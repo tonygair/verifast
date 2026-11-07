@@ -74,4 +74,8 @@ begin_parallel
   !refinement-checker type-enum-args_orig.rs type-enum-args_verified_bad.rs
   !refinement-checker type-nested_orig.rs type-nested_verified_bad.rs
   !refinement-checker type-nested-impl_orig.rs type-nested-impl_verified_bad.rs
+  refinement-checker raw-ptr_orig.rs raw-ptr_verified.rs
+  !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad1.rs
+  !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad2.rs
+  !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad3.rs
 end_parallel
