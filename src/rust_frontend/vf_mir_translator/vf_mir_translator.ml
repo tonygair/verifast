@@ -2500,8 +2500,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             tmp_rvalue_binders := !tmp_rvalue_binders @ [ rvalue_binder ];
             Ok (Ast.Var (loc, tmp_var_name))
         | `TrTypedConstantFn _ ->
-            failwith
-              "Todo: Functions as operand in rvalues are not supported yet"
+            Ast.static_error loc
+              "Function items as operands are not yet supported" None
         | `TrTypedConstantScalar expr -> Ok expr
       in
       let* oprs =
@@ -2537,11 +2537,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             (* A closure may be passed only if its body is verified in this run against the contract generated
                for a safe function with its signature (see `closure_bodies_to_verify`). Such a closure is a
                semantically well-typed value of its (capture-less, zero-sized) type, so a callee may use it
-               as its spec allows. *)
+               as its spec allows.
+               A function item (a zero-sized value of its own `FnDef` type) passed for a generic parameter is
+               treated like an unverified closure: the callee may call it through `Fn*`, which VeriFast does not
+               yet support, so the call is rejected. *)
             List.exists
               (fun arg -> match (arg : D.generic_arg) with
                  { kind = Type { kind = Closure { def_id } } } ->
                    not (List.mem def_id Args.body_tr_defs_ctx.verified_closures)
+               | { kind = Type { kind = FnDef _ } } -> true
                | _ -> false)
               substs
         | _ -> false
