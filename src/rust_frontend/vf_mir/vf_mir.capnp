@@ -279,6 +279,9 @@ struct AdtDef {
     clauses @7: List(Clause);
     implementsDrop @8: Bool;
     isReprC @11: Bool;
+    # For an enum: true if rustc's layout stores the tag apart from every variant's fields (no niche),
+    # i.e. it is non-generic and its layout is `Multiple` with direct tag encoding, or it has a single variant.
+    tagApartFromFields @12: Bool;
 }
 
 enum AliasTyKind {

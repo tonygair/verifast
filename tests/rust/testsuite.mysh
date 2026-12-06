@@ -38,6 +38,7 @@ verifast -allow_should_fail trait_fn_spec_module_file/main.rs
 verifast -allow_should_fail spec_type_path_str.rs
 verifast -allow_should_fail -allow_dead_code -skip_specless_fns closure_args.rs
 verifast -allow_should_fail -allow_dead_code -skip_specless_fns nested_file_module_ghost/main.rs
+verifast -allow_should_fail -allow_dead_code -ignore_ref_creation -ignore_unwind_paths enum_variant_place.rs
 begin_sequential
 cd unverified
   cd platform

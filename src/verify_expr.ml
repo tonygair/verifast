@@ -2889,6 +2889,28 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end
     | WFunCall (l, "#verifast_call_with_closure_genargs", [], [], Static) ->
       assert_false h env l "Function calls that pass closures are not yet supported" None
+    | WFunCall (l, "#inductive_discriminant_at", [InductiveType (i, targs) as t], w_addr::w::discrExprs, Static) ->
+      (* PROTOTYPE (enum variant places): if the enum's fields are split off (an enum_variant chunk for its
+         address is present), read the variant from that chunk, which owns the tag; otherwise read the value. *)
+      eval_h h env w_addr $. fun h env a ->
+      let enum_variant_symb = get_pred_symb "enum_variant" in
+      let variant_chunk =
+        h |> List.find_opt (function Chunk ((g, true), _, _, a'::_, _) -> g == enum_variant_symb && definitely_equal a' a | _ -> false)
+      in
+      begin match variant_chunk with
+        None -> eval_h h env (WFunCall (l, "#inductive_discriminant", [t], w::discrExprs, Static)) cont
+      | Some (Chunk (_, _, _, [_; k], _)) ->
+        let (_, _, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in
+        let rec iter ctor_index ctormap =
+          let _::ctormap = ctormap in
+          let verify_case () =
+            assume (ctxt#mk_eq k (ctxt#mk_intlit ctor_index)) $. fun () ->
+            cont h env (eval None [] (List.nth discrExprs ctor_index))
+          in
+          if ctormap = [] then verify_case () else branch verify_case (fun () -> iter (ctor_index + 1) ctormap)
+        in
+        iter 0 ctormap
+      end
     | WFunCall (l, "#inductive_discriminant", [InductiveType (i, targs)], w::discrExprs, Static) ->
       eval_h h env w $. fun h env v ->
       let (_, inductive_tparams, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in

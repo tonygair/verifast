@@ -676,6 +676,66 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       with_context (Executing (h, env, l, "Consuming points_to chunk")) $. fun () ->
       consume_chunk rules h env ghostenv [] [] l (generic_points_to_symb (), true) [pointeeType] real_unit dummypat (Some 1) [TermPat pointerTerm; SrcPat DummyPat] $. fun _ h coef [_; value] _ _ _ _ ->
       produce_c_object l coef pointerTerm pointeeType eval_h (Term value) false true h env cont
+    | ExprStmt (CallExpr (l, ("open_enum_variant" | "close_enum_variant" as cmd), targs, [], args, Static)) when dialect = Some Rust ->
+      (* PROTOTYPE (enum variant places).
+         open_enum_variant(p): [f]*p |-> V_i(x_0, .., x_n)  ~~>  [f]enum_variant::<E>(p, i) &*& [f]*E#variant_i_field_ptr_j(p) |-> x_j (each j)
+         close_enum_variant(p): the converse, for the variant i recorded in the enum_variant chunk.
+         Allowed only for non-generic enums for which the translator declared the field pointer functions,
+         i.e. whose rustc layout stores the tag apart from every variant's fields. Then the tag (and padding) is
+         owned by the abstract enum_variant chunk, which nothing else produces or consumes, so the variant
+         cannot change while the fields are split off, and typed writes to the fields cannot touch the tag. *)
+      require_pure ();
+      let e = match (targs, args) with ([], [LitPat e]) -> e | _ -> static_error l (cmd ^ " expects no type arguments and one argument.") None in
+      let (w, tp) = check_expr (pn,ilist) tparams tenv e in
+      let i = match tp with PtrType (InductiveType (i, [])) | RustRefType (_, _, InductiveType (i, [])) -> i | _ -> static_error l ("The argument of " ^ cmd ^ " must be a pointer to a non-generic enum.") None in
+      let (_, _, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in
+      let field_ptr_fun ci j = Printf.sprintf "%s#variant_%d_field_ptr_%d" i ci j in
+      ctormap |> List.iteri begin fun ci (_, (_, (_, _, _, pts, _))) ->
+        pts |> List.iteri begin fun j _ ->
+          if not (List.mem_assoc (field_ptr_fun ci j) purefuncmap) then
+            static_error l (cmd ^ " is supported only for non-generic enums whose layout stores the tag apart from every variant's fields (rustc's direct tag encoding, no niche).") None
+        end
+      end;
+      let enum_variant_symb = get_pred_symb "enum_variant" in
+      let enum_tp = InductiveType (i, []) in
+      eval_h h env w $. fun h env p ->
+      let field_ptr ci j = mk_app (get_pure_func_symb (field_ptr_fun ci j)) [p] in
+      let rec iter ci ctormap =
+        match ctormap with
+          [] -> success ()
+        | (_, (_, (_, _, _, pts, ctorsymb)))::ctormap ->
+          branch (fun () -> cont_variant ci pts ctorsymb) (fun () -> iter (ci + 1) ctormap)
+      and cont_variant ci pts ctorsymb =
+        if cmd = "open_enum_variant" then
+          with_context (Executing (h, env, l, "Consuming points_to chunk")) $. fun () ->
+          consume_points_to_chunk rules h [] ghostenv env [] l enum_tp real_unit dummypat p RegularPointsTo dummypat $. fun _ h coef v _ _ _ ->
+          let args = pts |> List.map (fun (x, pt) -> get_unique_var_symb (x ^ "_") pt) in
+          assume (ctxt#mk_eq v (mk_app ctorsymb args)) $. fun () ->
+          produce_chunk h (enum_variant_symb, true) [enum_tp] coef None [p; ctxt#mk_intlit ci] None $. fun h ->
+          let rec produce_fields h j fields =
+            match fields with
+              [] -> cont h env
+            | ((_, pt), x)::fields ->
+              produce_points_to_chunk l h pt coef (field_ptr ci j) x $. fun h ->
+              produce_fields h (j + 1) fields
+          in
+          produce_fields h 0 (List.combine pts args)
+        else
+          with_context (Executing (h, env, l, "Consuming enum_variant chunk")) $. fun () ->
+          consume_chunk rules h [] ghostenv env [] l (enum_variant_symb, true) [enum_tp] real_unit dummypat None [TermPat p; SrcPat DummyPat] $. fun _ h coef [_; k] _ _ _ _ ->
+          assume (ctxt#mk_eq k (ctxt#mk_intlit ci)) $. fun () ->
+          let rec consume_fields h j pts vs =
+            match pts with
+              [] ->
+              produce_points_to_chunk l h enum_tp coef p (mk_app ctorsymb (List.rev vs)) $. fun h ->
+              cont h env
+            | (_, pt)::pts ->
+              consume_points_to_chunk rules h [] ghostenv env [] l pt real_unit (TermPat coef) (field_ptr ci j) RegularPointsTo dummypat $. fun _ h _ v _ _ _ ->
+              consume_fields h (j + 1) pts (v::vs)
+          in
+          consume_fields h 0 pts []
+      in
+      iter 0 ctormap
     | ExprStmt (CallExpr (l, "open_points_to_", targs, [], args, Static)) when language = CLang ->
       require_pure();
       let e = match (targs, args) with ([], [LitPat e]) -> e | _ -> static_error l "open_points_to_ expects no type argument and one argument." None in

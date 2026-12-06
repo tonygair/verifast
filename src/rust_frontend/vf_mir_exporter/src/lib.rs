@@ -1187,6 +1187,26 @@ use rustc_span::RemapPathScopeComponents;
             });
             adt_def_cpn.set_implements_drop(adt_def.has_dtor(tcx));
             adt_def_cpn.set_is_repr_c(adt_def.repr().c());
+            adt_def_cpn.set_tag_apart_from_fields(Self::enum_tag_apart_from_fields(tcx, adt_def));
+        }
+
+        /// Whether, for every instance of this enum, rustc stores the tag in bytes that belong to no
+        /// variant field: the enum is not generic (so its layout is known here) and its layout is
+        /// `Multiple` with `TagEncoding::Direct` (with a niche encoding, the tag lives inside a
+        /// field of one variant), or it has exactly one variant and a `Single` layout (no tag).
+        fn enum_tag_apart_from_fields(tcx: TyCtxt<'tcx>, adt_def: &ty::AdtDef<'tcx>) -> bool {
+            if !adt_def.is_enum() || tcx.generics_of(adt_def.did()).count() != 0 {
+                return false;
+            }
+            let ty = tcx.type_of(adt_def.did()).skip_binder(); // not generic (checked above)
+            let Ok(layout) = tcx.layout_of(ty::TypingEnv::fully_monomorphized().as_query_input(ty)) else {
+                return false;
+            };
+            match &layout.variants {
+                rustc_abi::Variants::Multiple { tag_encoding: rustc_abi::TagEncoding::Direct, .. } => true,
+                rustc_abi::Variants::Single { .. } => adt_def.variants().len() == 1,
+                _ => false,
+            }
         }
 
         fn encode_adt_kind(adt_kind: ty::AdtKind, mut adt_kind_cpn: adt_kind_cpn::Builder<'_>) {

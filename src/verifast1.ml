@@ -5035,6 +5035,22 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let t = check_pure_type (pn, ilist) tparams Real te in
       let w = checkt_cast e t in
       w, t, None
+    | AddressOf (l, CallExpr (_, "#inductive_projection", [], [], [LitPat e_enum; LitPat (WIntLit (_, ctor_index)); LitPat (WIntLit (_, arg_index))], Static)) when is_rust ->
+      (* PROTOTYPE (enum variant places): `&(P as V).f` is `E#variant_i_field_ptr_j(&P)`. The translator declares
+         these functions only for enums whose layout keeps the tag apart from every variant field. The
+         points-to chunk of the field is obtained with the ghost command `open_enum_variant(&P)`. *)
+      let (w_addr, t_addr, _) = check (AddressOf (l, e_enum)) in
+      begin match unfold_inferred_type t_addr with
+        PtrType (InductiveType (i, [])) | RustRefType (_, _, InductiveType (i, [])) ->
+        let g = Printf.sprintf "%s#variant_%s_field_ptr_%s" i (string_of_big_int ctor_index) (string_of_big_int arg_index) in
+        if not (List.mem_assoc g purefuncmap) then
+          static_error l "Taking the address of a field of an enum variant is supported only for non-generic enums whose layout stores the tag apart from every variant's fields (rustc's direct tag encoding, no niche); this enum's layout may store the tag inside a field." None;
+        let (_, _, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in
+        let (_, (_, (_, _, _, param_names_types, _))) = List.nth ctormap (int_of_big_int ctor_index) in
+        let (_, tp) = List.nth param_names_types (int_of_big_int arg_index) in
+        (WPureFunCall (l, g, [], [w_addr]), PtrType tp, None)
+      | _ -> static_error l "Taking the address of a field of a variant of a generic enum is not supported." None
+      end
     | AddressOf (l, e) ->
       let (w, t, v) = check_expr_core_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv inAnnotation e in
       let t = unfold_inferred_type t in
@@ -5064,7 +5080,17 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let w, t, _ = check e in
       let InductiveType (i, targs) = t in
       let discrExprs = List.map (function LitPat e -> checkt e discrTp) discrExprs in
-      (WFunCall (l, "#inductive_discriminant", [t], w::discrExprs, Static), discrTp, None)
+      (* PROTOTYPE (enum variant places): if the enum is a place whose address can be taken and whose variant
+         fields can be split off (see open_enum_variant), also pass the place's address, so that the
+         discriminant can be read from an enum_variant chunk when the fields are split off. *)
+      let w_addr_opt =
+        if not is_rust || targs <> [] || not (List.exists (fun (g, _) -> String.starts_with ~prefix:(i ^ "#variant_") g) purefuncmap) then None
+        else try let (w_addr, _, _) = check (AddressOf (l, e)) in Some w_addr with StaticError _ -> None
+      in
+      begin match w_addr_opt with
+        None -> (WFunCall (l, "#inductive_discriminant", [t], w::discrExprs, Static), discrTp, None)
+      | Some w_addr -> (WFunCall (l, "#inductive_discriminant_at", [t], w_addr::w::discrExprs, Static), discrTp, None)
+      end
     | CallExpr (l, "#inductive_projection", [], [], [LitPat e; LitPat (WIntLit (_, ctor_index) as i1); LitPat (WIntLit (_, arg_index) as i2)], Static) ->
       let w, t, _ = check e in
       let InductiveType (i, targs) = t in

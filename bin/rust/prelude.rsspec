@@ -33,6 +33,11 @@ lem close_tuple_0_own(t: thread_id_t);
 
 pred<T1, T2> <(T1, T2)>.share(k, t, l) = <T1>.share(k, t, &(*l).0) &*& <T2>.share(k, t, &(*l).1);
 
+// PROTOTYPE (enum variant places). `enum_variant(l, i)`: the enum at `l` is of variant `i` (the index of the
+// variant in the enum's declaration); this chunk owns the enum's tag and padding while the variant's fields are
+// split off. Produced and consumed only by the ghost commands `open_enum_variant(l)` / `close_enum_variant(l)`.
+pred enum_variant<E>(l: *E, variant: i32);
+
 lem open_tuple_4_own<T1, T2, T3, T4>(t: thread_id_t, v: (T1, T2, T3, T4));
     req <(T1, T2, T3, T4)>.own(t, v);
     ens <T1>.own(t, v.0) &*& <T2>.own(t, v.1) &*& <T3>.own(t, v.2) &*& <T4>.own(t, v.3);

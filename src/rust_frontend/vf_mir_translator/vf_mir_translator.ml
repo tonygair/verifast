@@ -6704,7 +6704,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                    Ast.Ctor (loc, simple_name ^ "::" ^ variant_name, ps)
             in
             let decl = Ast.Inductive (def_loc, name, vf_tparams, ctors) in
-            Ok (Mir.Enum, [], [], decl, Rust_parser.own_pred_decls_for_enum def_loc name ctors vf_tparams)
+            (* PROTOTYPE (enum variant places). For an enum whose layout keeps the tag apart from every
+               variant field (see the exporter), declare, for each field j of variant i, the uninterpreted
+               function `E#variant_i_field_ptr_j(l: *E) -> *T` that gives the field's address. Its existence
+               is what allows taking the address of `(P as V).f` (see `check_expr_core`) and the ghost commands
+               `open_enum_variant` / `close_enum_variant` (see verifast.ml). Other enums get no such functions,
+               so those remain rejected. *)
+            let variant_field_ptr_decls =
+              if not (tag_apart_from_fields_get adt_def_cpn) || vf_tparams <> [] then []
+              else
+                variants
+                |> List.mapi (fun i Mir.{ fields } ->
+                       fields
+                       |> List.mapi (fun j Mir.{ ty } ->
+                              Ast.Func
+                                ( def_loc, Fixpoint, [],
+                                  Some (PtrTypeExpr (def_loc, ty.vf_ty)),
+                                  Printf.sprintf "%s#variant_%d_field_ptr_%d" name i j,
+                                  [ (PtrTypeExpr (def_loc, ConstructedTypeExpr (def_loc, name, [])), "l") ],
+                                  false, (None, None), None, false, None, false, [] )))
+                |> List.flatten
+            in
+            Ok (Mir.Enum, [], [], decl, Rust_parser.own_pred_decls_for_enum def_loc name ctors vf_tparams @ variant_field_ptr_decls)
         | UnionKind -> failwith "Todo: AdtDef::Union"
         | Undefined _ -> Error (`TrAdtDef "Unknown ADT kind")
       in
