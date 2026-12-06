@@ -851,7 +851,12 @@ mod ptr {
         //@ req true;
         //@ ens result == NonNull::without_provenance(addr);
         //@ on_unwind_ens false;
-        
+
+    }
+
+    // std declares these four for `T: ?Sized` (core::ptr::NonNull); `without_provenance` above is Sized-only in std too.
+    impl<T: ?Sized> NonNull<T> {
+
         unsafe fn new_unchecked(ptr: *mut T) -> NonNull<T>;
         //@ req ptr as usize != 0;
         //@ ens result.as_ptr() == ptr;
