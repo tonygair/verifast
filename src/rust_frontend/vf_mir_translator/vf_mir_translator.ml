@@ -3417,8 +3417,43 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let* operand = translate_operand operand_cpn loc in
           tr_operand operand
       | Repeat repeat_data_cpn ->
-          Ast.static_error loc
-            "Array repeat expressions are not yet supported" None
+          (* `[x; N]` with a literal length N: assign the (Copy) operand to each of the N elements, as for an
+             array aggregate `[x, x, ..., x]`. *)
+          let open RepeatData in
+          let* count_expr = translate_ty_const (D.decode_ty_const (count_get repeat_data_cpn)) loc in
+          let* count =
+            match count_expr with
+            | Ast.CastExpr (_, _, Ast.IntLit (_, n, _, _, _)) -> Ok (Big_int.int_of_big_int n)
+            | Ast.IntLit (_, n, _, _, _) -> Ok (Big_int.int_of_big_int n)
+            | _ ->
+                Ast.static_error loc
+                  "Array repeat expressions whose length is not a literal are not yet supported" None
+          in
+          let* tmp_rvalue_binders, operand_exprs =
+            translate_operands [ (operand_get repeat_data_cpn, loc) ]
+          in
+          let operand_expr = List.hd operand_exprs in
+          let init_stmts_builder (lhs_place, lhs_place_is_mutable) =
+            tmp_rvalue_binders
+            @ List.init count (fun i ->
+                  let open Ast in
+                  ExprStmt
+                    (AssignExpr
+                       ( loc,
+                         ReadArray
+                           ( loc,
+                             lhs_place,
+                             IntLit
+                               ( loc,
+                                 Big_int.big_int_of_int i,
+                                 true,
+                                 false,
+                                 NoLSuffix ) ),
+                         (if lhs_place_is_mutable then Mutation
+                          else Initialization),
+                         operand_expr )))
+          in
+          Ok (`TrRvalueAggregate init_stmts_builder)
       | Ref ref_data_cpn ->
           let open RefData in
           let region_cpn = region_get ref_data_cpn in

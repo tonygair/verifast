@@ -72,6 +72,7 @@ cd purely_unsafe
   verifast -ignore_unwind_paths leftpad.rs
   verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ghost_after_tail_expr.rs
   verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_local_free.rs
+  verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_repeat.rs
   verifast arrays.rs
   verifast -allow_assume std_thread.rs
   verifast -allow_should_fail -allow_dead_code nonmut_let_immut.rs
