@@ -148,4 +148,11 @@ begin_parallel
   !refinement-checker const-fn-table_orig.rs const-fn-table_verified_bad.rs
   !refinement-checker const-dyn-table_orig.rs const-dyn-table_verified_bad.rs
   !refinement-checker const-uninit_orig.rs const-uninit_verified_bad.rs
+  refinement-checker match-guard_orig.rs match-guard_verified.rs
+  !refinement-checker match-guard2_orig.rs match-guard2_verified_bad.rs
+  !refinement-checker match-guard3_orig.rs match-guard3_verified_bad.rs
+  !refinement-checker match-guard-raw_orig.rs match-guard-raw_verified_bad.rs
+  !refinement-checker match-guard-before_orig.rs match-guard-before_verified_bad.rs
+  !refinement-checker match-guard-part_orig.rs match-guard-part_verified_bad.rs
+  refinement-checker match-ref-arg_orig.rs match-ref-arg_verified.rs
 end_parallel

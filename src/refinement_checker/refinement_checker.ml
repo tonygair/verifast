@@ -346,6 +346,7 @@ type term =
 | SliceConstant of ty * string
 | AddressOfNonMutLocal of < > * local_variable_path (* The object serves to ensure two AddressOfNonMutLocal values do not compare equal even if their variable names happen to match. *)
 | FieldTerm of term * int
+| DowncastTerm of term * int (* The variant with the given index of the given enum value *)
 | UnevaluatedConstTerm of string * gen_arg list
 | RepeatTerm of term * const_expr
 | ConstExprTerm of const_expr (* The value of a const generic parameter *)
@@ -363,6 +364,7 @@ let rec string_of_term = function
 | Closure (id, args, ts) -> Printf.sprintf "Closure %s [%s] %s" id (String.concat "; " (List.map string_of_gen_arg args)) (string_of_terms ts)
 | AddressOfNonMutLocal (_, lv_path) -> Printf.sprintf "AddressOfNonMutLocal %s" (string_of_lv_path lv_path)
 | FieldTerm (term, i) -> Printf.sprintf "FieldTerm %s %d" (string_of_term term) i
+| DowncastTerm (term, i) -> Printf.sprintf "DowncastTerm %s %d" (string_of_term term) i
 | UnevaluatedConstTerm (def, args) -> Printf.sprintf "UnevaluatedConstTerm %s::<%s>" def (String.concat ", " (List.map string_of_gen_arg args))
 | RepeatTerm (term, count) -> Printf.sprintf "RepeatTerm %s %s" (string_of_term term) (string_of_const_expr count)
 | ConstExprTerm e -> Printf.sprintf "ConstExprTerm %s" (string_of_const_expr e)
@@ -1741,6 +1743,135 @@ let fns_to_be_inlined: (string * body) list =
   }
 ]
 
+(* In `Some(x) if x > 0 => ..`, rustc gives the guard a shared reference `r = &(L as Some).0` to the matched variant's field,
+   and reads the field through it. `read_guard_refs` replaces such a reference by a copy of the field: `r = copy (L as Some).0`,
+   and `copy *r` by `copy r`. So a verified version that tests a copy of the field can be checked against it.
+
+   It does so only if, in the whole body:
+   - r is assigned once, is not the return place or a parameter, and is otherwise only read through (`copy *r` or a field of it): it is not
+     itself copied, passed, reborrowed or compared. So replacing it changes no other value.
+   - the address of L, or of a part of L, is taken nowhere else (other than by references that are replaced too), and L is not
+     dropped. So no pointer to L exists through which the field could be written.
+   Then the field can be written only by name, and the borrow checker rejects a write by name between the creation of r and a
+   use of r. So each read through r gives the value that the field had when r was created.
+   A body with a construct that is not handled here is left as it is. *)
+module Guard_refs = struct
+
+  open Vf_mir_decoder
+
+  exception Unsupported
+
+  (* A place that is (part of) the storage of its local *)
+  let is_in_local ({projection}: place) = not (List.mem Deref projection)
+
+  let iter_operand ~read (o: operand) =
+    match o with
+      Copy p -> read `Copy p
+    | Move p -> read `Move p
+    | Constant _ | RuntimeChecks _ -> ()
+
+  let iter_rvalue ~read ~addr (rv: rvalue) =
+    let operand = iter_operand ~read in
+    match rv with
+      Use o -> operand o
+    | Ref {place} -> addr place
+    | RawPtr {place} -> addr place
+    | Cast {operand=o} -> operand o
+    | BinaryOp {operandl; operandr} -> operand operandl; operand operandr
+    | Aggregate {operands} -> List.iter operand operands
+    | UnaryOp {operand=o} -> operand o
+    | Discriminant {place} -> read `Copy place
+    | Repeat {operand=o} -> operand o
+    | ThreadLocalRef -> raise Unsupported
+
+  let iter_bodies ~read ~write ~addr (bbs: basic_block list) =
+    let operand = iter_operand ~read in
+    bbs |> List.iter @@ fun ({statements; terminator={kind}}: basic_block) ->
+      statements |> List.iter begin fun ({kind}: statement) ->
+        match kind with
+          Assign {lhs_place; rhs_rvalue} -> iter_rvalue ~read ~addr rhs_rvalue; write lhs_place
+        | Nop | StorageLive _ | StorageDead _ -> ()
+        | Assume o -> operand o
+        | SetDiscriminant | PlaceMention _ | CopyNonOverlapping -> raise Unsupported
+      end;
+      match kind with
+        Goto _ | UnwindResume | Return | Unreachable | UnwindTerminate -> ()
+      | SwitchInt {discr} -> operand discr
+      | Call {func; args; destination} -> operand func; List.iter operand args; write destination
+      | Drop {place} -> addr place
+      | Assert {cond} -> operand cond
+      | TailCall | Yield | CoroutineDrop | FalseEdge | InlineAsm -> raise Unsupported
+
+  let as_guard_ref ({kind}: statement) =
+    match kind with
+      Assign {lhs_place={local={name=r}; projection=[]}; rhs_rvalue=Ref {bor_kind=Shared; place={local={name=l}; projection=[Downcast _; Field _]}}} when r <> l -> Some (r, l)
+    | _ -> None
+
+  let read_guard_refs ({inputs; local_decls; basic_blocks=bbs}: body): basic_block list =
+    (* The return place (local 0) is read by the caller, and the parameters (the next locals) have a value at entry. *)
+    let interface_locals = local_decls |> List.filteri (fun i _ -> i <= List.length inputs) |> List.map (fun ({id={name}}: local_decl) -> name) in
+    let candidates = bbs |> List.concat_map (fun ({statements}: basic_block) -> List.filter_map as_guard_ref statements) in
+    let candidates = List.filter (fun (r, _) -> not (List.mem r interface_locals)) candidates in
+    if candidates = [] then bbs else
+    try
+      let is_candidate r = List.mem_assoc r candidates in
+      let bad_refs = ref [] in
+      let writes = ref [] in
+      let addrs = ref [] in (* The locals of which the address (of a part) is taken, with multiplicity *)
+      iter_bodies bbs
+        ~read:(fun mode ({local={name}; projection}: place) ->
+          if is_candidate name then
+            match mode, projection with
+              `Copy, Deref::_ -> ()
+            | _ -> bad_refs := name::!bad_refs)
+        ~write:(fun ({local={name}; projection}: place) ->
+          if is_candidate name then
+            if projection = [] then writes := name::!writes else bad_refs := name::!bad_refs)
+        ~addr:(fun ({local={name}} as p: place) ->
+          if is_candidate name then bad_refs := name::!bad_refs;
+          if is_in_local p then addrs := name::!addrs);
+      let count x xs = List.length (List.filter ((=) x) xs) in
+      let candidates = candidates |> List.filter (fun (r, _) -> not (List.mem r !bad_refs) && count r !writes = 1) in
+      (* Every taking of L's address must be by a reference that is replaced. *)
+      let candidates = candidates |> List.filter (fun (_, l) -> count l !addrs = List.length (List.filter (fun (_, l') -> l' = l) candidates)) in
+      let is_replaced r = List.mem_assoc r candidates in
+      let place ({local={name}; projection} as p: place) =
+        match projection with
+          Deref::projection when is_replaced name -> {p with projection}
+        | _ -> p
+      in
+      let operand (o: operand): operand = match o with Copy p -> Copy (place p) | Move p -> Move (place p) | _ -> o in
+      let rvalue (rv: rvalue): rvalue =
+        match rv with
+          Use o -> Use (operand o)
+        | Cast d -> Cast {d with operand=operand d.operand}
+        | BinaryOp d -> BinaryOp {d with operandl=operand d.operandl; operandr=operand d.operandr}
+        | Aggregate d -> Aggregate {d with operands=List.map operand d.operands}
+        | UnaryOp d -> UnaryOp {d with operand=operand d.operand}
+        | Discriminant d -> Discriminant {d with place=place d.place}
+        | Repeat d -> Repeat {d with operand=operand d.operand}
+        | Ref _ | RawPtr _ | ThreadLocalRef -> rv
+      in
+      bbs |> List.map @@ fun (bb: basic_block) ->
+        let statements = bb.statements |> List.map @@ fun (s: statement) ->
+          match as_guard_ref s, s.kind with
+            Some (r, _), Assign ({rhs_rvalue=Ref {place}} as d) when is_replaced r -> {s with kind=Assign {d with rhs_rvalue=Use (Copy place)}}
+          | _, Assign d -> {s with kind=Assign {d with rhs_rvalue=rvalue d.rhs_rvalue}}
+          | _, Assume o -> {s with kind=Assume (operand o)}
+          | _ -> s
+        in
+        let kind: terminator_kind =
+          match bb.terminator.kind with
+            SwitchInt d -> SwitchInt {d with discr=operand d.discr}
+          | Call d -> Call {d with func=operand d.func; args=List.map operand d.args}
+          | Assert d -> Assert {d with cond=operand d.cond}
+          | k -> k
+        in
+        {bb with statements; terminator={bb.terminator with kind}}
+    with Unsupported -> bbs
+
+end
+
 (* We translate the MIR basic block to an RCIR basic block, which uses more elementary instructions that interact with an operand stack. *)
 type command =
   Store of place (* Pop a value from the top of the operand stack and store it at the specified place *)
@@ -2064,6 +2195,10 @@ let rec process_commands bodies (local_tys: local_tys) (env: env) opnds (i_bb: b
       | Closure (_, _, vs) -> cont env (List.nth vs index::opnds)
       | _ -> cont env (FieldTerm (v, index)::opnds)
       end
+    | Downcast variant_idx ->
+      (* A function of the enum value: two reads of one variant of equal values give equal results. *)
+      let v::opnds = opnds in
+      cont env (DowncastTerm (v, variant_idx)::opnds)
     | Aggregate (Adt {adt_kind=StructKind; adt_id={name}; gen_args}, n) ->
       let vs, opnds = popn n opnds in
       cont env (StructValue (Adt (canonicalize_item_name name, Struct, List.map (decode_gen_arg i_bb#genv) gen_args), vs)::opnds)
@@ -2996,7 +3131,9 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
       iter env0 env1
     in
     try
-      check_basic_block_refines_basic_block env0 (basic_block_info_of root_genv0 (Array.of_list body0.basic_blocks) [] 0) env1 (basic_block_info_of root_genv1 (Array.of_list body1.basic_blocks) [] 0)
+      let bbs0 = Array.of_list (Guard_refs.read_guard_refs body0) in
+      let bbs1 = Array.of_list (Guard_refs.read_guard_refs body1) in
+      check_basic_block_refines_basic_block env0 (basic_block_info_of root_genv0 bbs0 [] 0) env1 (basic_block_info_of root_genv1 bbs1 [] 0)
     with LocalAddressTaken (x0, x1) ->
       let address_taken = (x0, x1) :: address_taken in
       if !verbosity >= verbosity_basic_block then Printf.printf "Caught LocalAddressTaken; restarting with address_taken = %s\n" (String.concat ", " (List.map (fun (x0, x1) -> Printf.sprintf "%s = %s" (string_of_lv_path x0) (string_of_lv_path x1)) address_taken));
