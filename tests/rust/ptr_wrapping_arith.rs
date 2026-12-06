@@ -41,6 +41,15 @@ unsafe fn read_next_unknown(p: *const u8) -> u8
     *q //~should_fail
 }
 
+// One before the start can be formed, but not dereferenced.
+unsafe fn read_before_start(p: *const u8) -> u8
+//@ req [?f](*p |-> ?v0);
+//@ ens [f](*p |-> v0);
+{
+    let q = p.wrapping_sub(1);
+    *q //~should_fail
+}
+
 // Wrapping arithmetic is not ordinary arithmetic in general.
 unsafe fn not_ordinary(p: *const u8) -> *const u8
 //@ req true;
