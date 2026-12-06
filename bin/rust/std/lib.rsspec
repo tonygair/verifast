@@ -571,8 +571,17 @@ mod mem {
         req true;
         ens align_of_val(x) == std::mem::align_of::<T>();
     
+    // TRUSTED. Rust reference, Type layout: `()` is guaranteed to have size 0 and alignment 1.
+    lem_auto size_of_unit();
+        req true;
+        ens std::mem::size_of::<()>() == 0;
+
+    lem_auto align_of_unit();
+        req true;
+        ens std::mem::align_of::<()>() == 1;
+
     fix MAX_SLICE_LEN<T>() -> usize;
-    
+
     lem MAX_SLICE_LEN_def<T>();
         req true;
         ens MAX_SLICE_LEN::<T>() == if std::mem::size_of::<T>() == 0 { usize::MAX } else { isize::MAX / std::mem::size_of::<T>() };
@@ -710,7 +719,14 @@ mod mem {
         //@ req true;
         //@ ens result == Alignment::new(std::mem::align_of::<T>());
         //@ on_unwind_ens false;
-        
+
+        // TRUSTED. Safety (std docs): always safe if T is Sized; if T has a slice tail, the size of the entire value must fit in isize.
+        // (For `dyn` types, which VeriFast does not support, the vtable must also be valid.)
+        unsafe fn of_val_raw<T: ?Sized>(val: *T) -> Alignment;
+        //@ req size_of_val(val) <= isize::MAX;
+        //@ ens result == Alignment::new(align_of_val(val)) &*& result.as_nonzero_usize().get() == align_of_val(val);
+        //@ on_unwind_ens false;
+
     }
     
     mod verifast {
@@ -1593,6 +1609,12 @@ mod alloc {
         //@ ens [f](*self |-> l) &*& result == l.align() &*& is_power_of_2(result) == true;
         //@ on_unwind_ens false;
         
+        // TRUSTED. std: the smallest multiple of `alignment` that is at least `self.size()`, minus `self.size()`.
+        fn padding_needed_for<'a>(self: &'a Layout, alignment: std::mem::Alignment) -> usize;
+        //@ req [?f](*self |-> ?l);
+        //@ ens [f](*self |-> l) &*& result == align_up(l.size(), alignment.as_nonzero_usize().get()) - l.size();
+        //@ on_unwind_ens false;
+
         fn alignment<'a>(self: &'a Layout) -> std::mem::Alignment;
         //@ req [?f](*self |-> ?l);
         //@ ens [f](*self |-> l) &*& result == std::mem::Alignment::new(l.align()) &*& result.as_nonzero_usize().get() == l.align();

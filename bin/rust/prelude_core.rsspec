@@ -34,6 +34,10 @@ fix truncate_signed(x: i32, nbBits: i32) -> i32; // nbBits does not include the 
 
 fix abs(x: i32) -> i32 { if x < 0 { -x } else { x } }
 
+// The least multiple of `align` that is at least `n` (if `0 <= n` and `1 <= align`). The offsets of the fields of a `repr(C)` struct,
+// and its size, are defined in terms of this function (see `RustReprCLayout` in verifast1.ml).
+fix align_up(n: i32, align: i32) -> i32 { (n + align - 1) / align * align }
+
 fix is_power_of_2(n: i32) -> bool;
 
 lem_auto is_power_of_2_lem();
@@ -67,6 +71,48 @@ lem div_rem_nonneg(D: i32, d: i32);
 lem div_rem_nonneg_unique(D: i32, d: i32, q: i32, r: i32);
     req 0 <= D &*& 0 <= r &*& r < d &*& D == d * q + r;
     ens D / d == q &*& D % d == r;
+
+// `align_up(n, align)` is the only multiple of `align` between `n` and `n + align - 1`.
+lem align_up_unique(n: i32, align: i32, q: i32)
+    req 0 <= n &*& 1 <= align &*& n <= q * align &*& q * align < n + align;
+    ens align_up(n, align) == q * align;
+{
+    div_rem_nonneg_unique(n + align - 1, align, q, n + align - 1 - q * align);
+}
+
+// VeriFast defines these for each Rust struct that is `repr(C)` or `repr(C, align(N))`, and not packed (see `assume_repr_c_layout` in
+// verifast1.ml). For other types, they are unspecified.
+fix is_c_struct(type_id: *_) -> bool;
+fix c_struct_end(type_id: *_) -> i32; // The offset of the last field plus its size
+fix c_struct_sizes(type_id: *_) -> list<i32>; // The sizes of the fields
+fix c_struct_aligns(type_id: *_) -> list<i32>; // The alignments of the fields, and N (or 1)
+
+fix all_at_least(n: i32, xs: list<i32>) -> bool {
+    match xs {
+        nil => true,
+        cons(x, xs0) => n <= x && all_at_least(n, xs0)
+    }
+}
+
+fix max_align(aligns: list<i32>) -> i32 {
+    match aligns {
+        nil => 1,
+        cons(align, aligns0) => if align <= max_align(aligns0) { max_align(aligns0) } else { align }
+    }
+}
+
+// TRUSTED. The size and the alignment of a `repr(C)` struct (the Rust reference is quoted in verifast1.ml).
+// The conditions hold for each struct that has a layout, unless it takes up half of the address space. They are there because ghost
+// code can also mention types that rustc refuses to lay out. Without the last one, a struct with a field of size isize::MAX and one of
+// alignment 8 would have a size of at least isize::MAX (that of its field), but also, by `is_valid_layout_size_of_align_of` in
+// std/lib.rsspec, of at most isize::MAX - 7.
+lem c_struct_layout<S>();
+    req is_c_struct(typeid(S)) == true &*&
+        all_at_least(0, c_struct_sizes(typeid(S))) == true &*&
+        all_at_least(1, c_struct_aligns(typeid(S))) == true &*&
+        c_struct_end(typeid(S)) <= isize::MAX / 2;
+    ens std::mem::align_of::<S>() == max_align(c_struct_aligns(typeid(S))) &*&
+        std::mem::size_of::<S>() == align_up(c_struct_end(typeid(S)), std::mem::align_of::<S>());
 
 inductive pointer_provenance =
     pointer_provenance_ctor(i32); // Do not rely on this definition; it is subject to change.

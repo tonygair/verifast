@@ -6790,6 +6790,72 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | _ -> ()
   end
 
+  (* TRUSTED. The layout of a Rust struct that is `repr(C)` or `repr(C, align(N))`, and not packed. [min_align] is N, or 1.
+     The Rust reference (Type layout, The C representation, #[repr(C)] Structs):
+       "The alignment of the struct is the alignment of the most-aligned field in it, or one if there are no fields.
+        The size and offset of fields is determined by the following algorithm. Start with a current offset of 0 bytes. For each field
+        in declaration order in the struct, first determine the size and alignment of the field. If the current offset is not a
+        multiple of the field's alignment, then add padding bytes to the current offset until it is a multiple of the field's
+        alignment. The offset for the field is what the current offset is now. Then increase the current offset by the size of the
+        field. Finally, the size of the struct is the current offset rounded up to the nearest multiple of the struct's alignment."
+     Ghost code can mention types that rustc refuses to lay out. The axioms must be consistent for those too (see
+     [mk_rust_size_limits]):
+     - The axioms below are definitions: of the offset of each field after the first, which nothing else constrains, and of the
+       functions c_struct_end, c_struct_sizes and c_struct_aligns, declared in prelude_core.rsspec for this purpose.
+     - The size and the alignment of the struct follow from these by the lemma c_struct_layout in prelude_core.rsspec, which explains
+       its own conditions. (It is a lemma, not an axiom, because Redux tries a conditional axiom only once.)
+     The offset of a field of type `dyn Tr` depends on the value, not only on the type. So these axioms must be reconsidered before
+     VeriFast supports struct fields of such types. *)
+  let align_up_symb = lazy_purefuncsymb "align_up"
+  let is_c_struct_symb = lazy_purefuncsymb "is_c_struct"
+  let c_struct_end_symb = lazy_purefuncsymb "c_struct_end"
+  let c_struct_sizes_symb = lazy_purefuncsymb "c_struct_sizes"
+  let c_struct_aligns_symb = lazy_purefuncsymb "c_struct_aligns"
+  let int_list_nil_symb = lazy_purefuncsymb "nil"
+  let int_list_cons_symb = lazy_purefuncsymb "cons"
+
+  let assume_repr_c_layout sn tparams type_info_func fmap min_align =
+    let mk_align_up n align = mk_app (align_up_symb ()) [n; align] in
+    let mk_int_list ts =
+      List.fold_right (fun t ts -> mk_app (int_list_cons_symb ()) [apply_conversion ProverInt ProverInductive t; ts])
+        ts (mk_app (int_list_nil_symb ()) [])
+    in
+    let zero = ctxt#mk_intlit 0 in
+    (* [end_], [sizes] and [aligns] describe the fields seen so far: the end of the last one, the sizes, and the alignments (and
+       [min_align]). If the size of a field is not known to VeriFast, nothing is said about what comes after it. *)
+    let rec iter fields is_first end_ sizes aligns =
+      match fields with
+        [] ->
+        let define symb mk_value =
+          assume_type_axiom tparams type_info_func begin fun targs_env targs s ->
+            let app = mk_app (symb ()) [ctxt#mk_app type_info_func targs] in
+            (sn ^ "_c_struct", app, ctxt#mk_eq app (mk_value targs_env))
+          end
+        in
+        define is_c_struct_symb (fun _ -> ctxt#mk_true);
+        define c_struct_end_symb end_;
+        define c_struct_sizes_symb (fun targs_env -> mk_int_list (sizes targs_env));
+        define c_struct_aligns_symb (fun targs_env -> mk_int_list (aligns targs_env))
+      | (f, (lf, Real, t, Some offset_func, _))::fields ->
+        let offset targs_env = if is_first then zero else mk_align_up (end_ targs_env) (alignof_core lf targs_env t) in
+        if not is_first then
+          assume_type_axiom tparams type_info_func begin fun targs_env targs s ->
+            let o = ctxt#mk_app offset_func targs in
+            (sn ^ "_" ^ f ^ "_repr_c_offset", o, ctxt#mk_eq o (offset targs_env))
+          end;
+        let size_is_known =
+          let dummy_env = List.map (fun x -> (tparam_typeid_varname x, void_pointer_typeid_term)) tparams in
+          match sizeof_core lf dummy_env t with _ -> true | exception StaticError _ -> false
+        in
+        if size_is_known then
+          iter fields false
+            (fun targs_env -> ctxt#mk_add (offset targs_env) (sizeof_core lf targs_env t))
+            (fun targs_env -> sizeof_core lf targs_env t :: sizes targs_env)
+            (fun targs_env -> alignof_core lf targs_env t :: aligns targs_env)
+      | _::fields -> iter fields is_first end_ sizes aligns
+    in
+    iter fmap true (fun _ -> zero) (fun _ -> []) (fun _ -> [ctxt#mk_intlit min_align])
+
   let () = List.combine structmap1 structdeclmap |> List.iter begin fun ((sn, (l, tparams, body_opt, padding_predsym_opt, type_info_func)), (_, (_, _, _, attrs))) ->
     let assume_axiom axiom =assume_type_axiom tparams type_info_func axiom in
     let packed = List.mem Packed attrs in
@@ -6818,7 +6884,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | _::fs -> offset_iter fs current is_first
         end
       in
-      offset_iter fmap (fun targs_env -> ctxt#mk_intlit 0) true
+      offset_iter fmap (fun targs_env -> ctxt#mk_intlit 0) true;
+      attrs |> List.iter begin function
+        RustReprCLayout min_align -> assume_repr_c_layout sn tparams type_info_func fmap min_align
+      | _ -> ()
+      end
     | None -> if packed then static_error l "A struct declaration cannot be packed." None
   end
 

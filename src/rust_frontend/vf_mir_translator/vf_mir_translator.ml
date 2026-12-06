@@ -7168,7 +7168,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       (*instance_pred_decl list*) [],
                       (*is polymorphic*) false ),
                   (*struct_attr list*)
-                  if is_repr_c_get adt_def_cpn then [ ReprC ] else [] )
+                  (if is_repr_c_get adt_def_cpn then [ Ast.ReprC ] else [])
+                  @
+                  (* The translator drops only PhantomData fields (see above), which have size 0 and alignment 1, so they
+                     do not affect the repr(C) layout of the other fields. *)
+                  match Stdint.Uint64.to_int (c_layout_min_align_get adt_def_cpn) with
+                  | 0 -> []
+                  | min_align -> [ Ast.RustReprCLayout min_align ] )
             in
             let struct_typedef_aux =
               Ast.TypedefDecl

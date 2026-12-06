@@ -1122,6 +1122,7 @@ and
   struct_attr =
   | Packed
   | ReprC
+  | RustReprCLayout of int (* Rust: laid out by the plain repr(C) algorithm (not packed). The argument is the N of align(N), or 1. *)
 and
   inductive_origin =
   | GhostInductive (* An `inductive` declaration: a mathematical datatype, without a memory layout *)

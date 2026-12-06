@@ -22,6 +22,7 @@ verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail atomic_init_re
 verifast -allow_should_fail -allow_dead_code zst_struct_size.rs
 verifast -allow_should_fail -allow_dead_code enum_size.rs
 verifast -allow_should_fail ghost_inductive_no_size.rs
+verifast -allow_should_fail -allow_dead_code repr_c_layout.rs
 verifast -skip_specless_fns const_generic_param.rs
 verifast -allow_should_fail -allow_dead_code const_param_array_len.rs
 verifast -allow_should_fail assoc_type_field.rs

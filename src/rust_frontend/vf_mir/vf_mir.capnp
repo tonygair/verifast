@@ -288,6 +288,9 @@ struct AdtDef {
     # For an enum: true if rustc's layout stores the tag apart from every variant's fields (no niche),
     # i.e. it is non-generic and its layout is `Multiple` with direct tag encoding, or it has a single variant.
     tagApartFromFields @12: Bool;
+    # For a struct that rustc lays out by the plain repr(C) algorithm (repr(C), possibly with align(N); not packed):
+    # N, or 1 if there is no align(N). Otherwise 0.
+    cLayoutMinAlign @13: UInt64;
 }
 
 enum AliasTyKind {
