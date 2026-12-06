@@ -767,6 +767,18 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       if List.mem x ghostenv then static_error l "The argument for this call must be a non-ghost variable." None;
       let (w, tp) = check_expr (pn,ilist) tparams tenv e in
       assume_is_of_type l (ev w) tp (fun () -> cont h env)
+    | ExprStmt (CallExpr (l, "produce_limits", [], [], [LitPat (CallExpr (_, "len", [], [], [LitPat (Var (lv, x) as e)], Instance) as elen)], Static)) when language = CLang && dialect = Some Rust ->
+      (* `produce_limits(x.len())`: the length in a slice or str (fat) pointer held by a program variable is a usize. As
+         for an integer variable, this holds only for program variables: a ghost pointer value can have any length. *)
+      if not pure then static_error l "This function may be called only from a pure context." None;
+      if List.mem x ghostenv then static_error l "The argument for this call must be the length of a non-ghost variable." None;
+      let (_, tp) = check_expr (pn,ilist) tparams tenv e in
+      begin match unfold_inferred_type_deep tp with
+        PtrType (Str|Slice _) | RustRefType (_, _, (Str|Slice _)) -> ()
+      | _ -> static_error lv "A variable of a slice or str pointer or reference type was expected." None
+      end;
+      let (wlen, tplen) = check_expr (pn,ilist) tparams tenv elen in
+      assume_is_of_type l (ev wlen) tplen (fun () -> cont h env)
     | ExprStmt (CallExpr (l, "produce_instanceof", [], [], [LitPat (Var (lv, x) as e)], Static)) when language = Java ->
       if not pure then static_error l "This function may be called only from a pure context." None;
       let (w, tp) = check_expr (pn,ilist) tparams tenv e in
