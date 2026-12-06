@@ -82,4 +82,6 @@ begin_parallel
   !refinement-checker raw-ptr-local_orig.rs raw-ptr-local_verified_bad1.rs
   !refinement-checker raw-ptr-local_orig.rs raw-ptr-local_verified_bad2.rs
   !refinement-checker raw-ptr-local_orig.rs raw-ptr-local_verified_bad3.rs
+  refinement-checker array-len-const_orig.rs array-len-const_verified.rs
+  !refinement-checker array-len-const_orig.rs array-len-const_verified_bad.rs
 end_parallel

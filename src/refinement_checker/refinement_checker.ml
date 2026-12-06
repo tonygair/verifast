@@ -390,7 +390,12 @@ let canonicalize_item_name name =
 
 let eval_mir_const genv mir_const_cpn =
   match mir_const_cpn with
-    Ty mir_ty_const_cpn -> failwith "Using typesystem constant expressions as MIR constant operands is not yet supported"
+    Ty {const} ->
+    (* E.g. the array length in the bounds check of `a[0]`. A literal is the same value as the same literal given as a `Val`. *)
+    begin match decode_const_expr genv const with
+      LiteralConstExpr c -> ScalarInt c
+    | ParamConstExpr _ -> failwith "Using const generic parameters as MIR constant operands is not yet supported"
+    end
   | Val mir_val_const_cpn ->
     let ty = decode_ty genv mir_val_const_cpn.ty in
     let mir_const_value_cpn = mir_val_const_cpn.const_value in
