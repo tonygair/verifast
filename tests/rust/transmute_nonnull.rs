@@ -24,6 +24,20 @@ unsafe fn address<T>(p: *const T, q: *mut T) -> usize
     p.addr() + q.addr()
 }
 
+unsafe fn cast_mutability<T>(p: *mut T) -> *mut T
+//@ req true;
+//@ ens result == p;
+{
+    p.cast_const().cast_mut()
+}
+
+unsafe fn cast_mutability_wrong<T>(p: *mut T, q: *mut T) -> *const T
+//@ req true;
+//@ ens result == q; //~should_fail
+{
+    p.cast_const()
+}
+
 // Null is not a valid NonNull.
 unsafe fn maybe_null<T>(p: *const T) -> NonNull<T>
 //@ req true;

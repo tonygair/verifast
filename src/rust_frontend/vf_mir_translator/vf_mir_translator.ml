@@ -2713,6 +2713,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                          ( fn_loc,
                            PtrTypeExpr (fn_loc, gen_arg_ty_info.vf_ty),
                            arg )) )
+            (* `p.cast_const()` and `p.cast_mut()` are `p as *const T` and `p as *mut T`: the same pointer. *)
+            | "std::ptr::mut_ptr::<impl *mut T>::cast_const"
+            | "std::ptr::const_ptr::<impl *const T>::cast_mut" ->
+                let [ arg ] = args in
+                Ok (tmp_rvalue_binders, FnCallResult arg)
             (* `p.addr()`: the address of p, as for `p as usize` (which also exposes the provenance; VeriFast does not
                model that). *)
             | "std::ptr::const_ptr::<impl *const T>::addr"

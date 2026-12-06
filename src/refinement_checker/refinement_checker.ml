@@ -447,7 +447,101 @@ let update_env x v env = (x, v) :: List.remove_assoc x env
 
 let local_name (locals: local_decl array) i = locals.(i).id.name
 
+(* The bodies of `NonNull::<T>::as_ref` and `NonNull::<T>::as_mut` in core/src/ptr/non_null.rs:
+     pub const unsafe fn as_ref<'a>(&self) -> &'a T { unsafe { &*self.as_ptr().cast_const() } }
+     pub const unsafe fn as_mut<'a>(&mut self) -> &'a mut T { unsafe { &mut *self.as_ptr() } }
+   without the debug checks, and without the reborrows of the new reference that rustc adds when it is returned.
+   So a verified version can write out the dereference, and VeriFast then checks the creation of the reference. *)
+let nonnull_ref_fn name mutability: string * body =
+  let def_path = "std::ptr::NonNull::<T>::" ^ name in
+  let span =
+    let loc = {file={name=Real (LocalPath ("<core>/non_null.rs:" ^ name))}; line=Stdint.Uint64.of_int 1; col={pos=Stdint.Uint64.of_int 1}} in
+    Regular {lo=loc; hi=loc}
+  in
+  let place ?(projection=[]) x = {local={name=x}; projection; local_is_mutable=false; kind=Other} in
+  let tparam: Vf_mir_decoder.ty = {kind=Param "T"} in
+  let nonnull: Vf_mir_decoder.ty = {kind=Adt {id={name="std::ptr::NonNull"}; kind=StructKind; substs=[{kind=Type tparam}]}} in
+  let raw_ptr mutability: Vf_mir_decoder.ty = {kind=RawPtr {mutability; ty=tparam}} in
+  let reference ty: Vf_mir_decoder.ty = {kind=Ref {region={id="'<erased>"}; mutability; ty}} in
+  let local_decl (x, ty): local_decl = {id={name=x}; ty; mutability=Not; source_info={span}} in
+  let assign x rhs_rvalue: statement = {kind=Assign {lhs_place=place x; rhs_rvalue}; source_info={span}} in
+  let block i statements kind: basic_block =
+    {id={index=Stdint.Uint32.of_int i}; statements; terminator={kind; source_info={span}}; is_cleanup=false}
+  in
+  let call fn arg destination target: terminator_kind =
+    Call {
+      func=Constant {
+        const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name=fn}; substs=[{kind=Type tparam}]; late_bound_generic_param_count=0}}};
+        span
+      };
+      args=[Move (place arg)];
+      destination=place destination;
+      target=Something {index=Stdint.Uint32.of_int target};
+      unwind_action=Continue;
+      call_span=span;
+      ghost_generic_arg_list=Nothing
+    }
+  in
+  let load_self = assign "nn" (Use (Copy (place ~projection:[Deref] "self"))) in
+  let create_ref p =
+    assign "result" (Ref {
+      region={id="'<erased>"};
+      bor_kind=(match mutability with Not -> Shared | Mut -> Mut);
+      place_ty=tparam;
+      place=place ~projection:[Deref] p;
+      is_implicit=false;
+      place_does_not_need_drop=false
+    })
+  in
+  let basic_blocks =
+    match mutability with
+      Not -> [
+        block 0 [load_self] (call "std::ptr::NonNull::<T>::as_ptr" "nn" "p" 1);
+        block 1 [] (call "std::ptr::mut_ptr::<impl *mut T>::cast_const" "p" "cp" 2);
+        block 2 [create_ref "cp"] Return
+      ]
+    | Mut -> [
+        block 0 [load_self] (call "std::ptr::NonNull::<T>::as_ptr" "nn" "p" 1);
+        block 1 [create_ref "p"] Return
+      ]
+  in
+  def_path,
+  {
+    fn_sig_span=span;
+    def_kind=Fn;
+    def_path;
+    module_def_path="std::ptr";
+    contract={annotations=[]; span};
+    output=reference tparam;
+    inputs=[reference nonnull];
+    local_decls=List.map local_decl ["result", reference tparam; "self", reference nonnull; "nn", nonnull; "p", raw_ptr Mut; "cp", raw_ptr Not];
+    basic_blocks;
+    span;
+    is_from_expansion=false;
+    imp_span=span;
+    var_debug_info=[];
+    ghost_stmts=[];
+    ghost_decl_blocks=[];
+    loop_spec_blocks=[];
+    unsafety=Unsafe;
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing;
+    impl_block_generics=[];
+    impl_block_clauses=[];
+    hir_generics={
+      params=[{name=Plain {name={name="T"}; span}; bounds=(); span; pure_wrt_drop=false; kind=Type}];
+      where_clause=();
+      span
+    };
+    generics=[{name="T"; kind=Type}; {name="'a"; kind=Lifetime}];
+    clauses=[];
+    is_trait_fn=false;
+    is_drop_fn=false;
+    visibility=Public;
+  }
+
 let fns_to_be_inlined: (string * body) list =
+  nonnull_ref_fn "as_ref" Not ::
+  nonnull_ref_fn "as_mut" Mut ::
   let local x = {local={name=x}; projection=[]; local_is_mutable=false; kind=Other} in
  [
   (
