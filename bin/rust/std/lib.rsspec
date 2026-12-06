@@ -2428,7 +2428,8 @@ mod io {
 mod sync {
     mod atomic {
 
-        // Rust's declaration order (core::sync::atomic::Ordering).
+        // All five, in std's order, although only SeqCst has specs: if some were missing, VeriFast would conclude that an ordering that is none of
+        // the others is SeqCst (atomic_weak_orderings.rs).
         enum Ordering {
             Relaxed,
             Release,
@@ -2496,162 +2497,7 @@ mod sync {
         lem_type AtomicUsize_compare_exchange_ghop(self: *AtomicUsize, current: usize, new: usize, pre: pred(), post: pred(std::result::Result<usize, usize>)) = lem();
             req atomic_mask(MaskTop) &*& is_AtomicUsize_compare_exchange_op(?op, self, current, new, ?P, ?Q) &*& P() &*& pre();
             ens atomic_mask(MaskTop) &*& is_AtomicUsize_compare_exchange_op(op, self, current, new, P, Q) &*& Q(?result) &*& post(result);
-
-        // ---------------------------------------------------------------------------------------------------------------
-        // TRUSTED (G64 stage 1; Tony 2026-12-06 15:32 "can we do em both", 15:36 "Option 1: all";
-        // design: ObVault designs/TRUST_ch27_atomic_orderings_2026-12-06.md §3, rules R1-R8).
-        // Release/acquire ownership transfer for non-SeqCst operations on an `Atomic<usize>`.
-        // - `ra_cell(p, v, payload)`: the location's value and the resources released into it and not yet acquired.
-        //   Made from a plain `usize` before the location is shared. Changed only during an atomic step on p.
-        // - `ra_step(p, acq, rel)`: exists only during one atomic step on p; the step's ghost op must give it back.
-        // - R1 put in: only with `rel` (Release/AcqRel/SeqCst store side). R2 take out ready: only with `acq` on the same
-        //   cell. R3 take out with a relaxed read: wrapped as `acq_pending(P)`. R4 `fence(Acquire)` opens it.
-        // - R5 RMWs keep the payload (release sequences continue through RMWs); R6 a store clears it.
-        // - R7 `compare_exchange_weak` may fail spuriously; R8 a failed CAS gets its failure ordering's rights.
-        // - Only the (operation, ordering) pairs that alloc::sync::Arc uses are specified; the others are refused.
-        // Residual trust (design doc §6): T1 the encoding is sound for C++20 release/acquire (argued from RustBelt
-        // Relaxed, POPL 2020); T2 memory that moves between threads is held in a payload, never raw in an atomic-space
-        // invariant (review rule); T4 `acq_pending` is not passed to another thread (review rule); T5 VeriFast's
-        // lifetime logic is SC.
-        // ---------------------------------------------------------------------------------------------------------------
-
-        fix ord_acq(o: Ordering) -> bool { o == Ordering::Acquire || o == Ordering::AcqRel || o == Ordering::SeqCst }
-        fix ord_rel(o: Ordering) -> bool { o == Ordering::Release || o == Ordering::AcqRel || o == Ordering::SeqCst }
-
-        pred ra_cell(p: *AtomicUsize; v: usize, payload: list<pred()>);
-        pred ra_step(p: *AtomicUsize, acq: bool, rel: bool);
-        // During a CAS step, before its outcome is known: the rights for success (acq_s, rel_s) and failure (acq_f).
-        pred ra_cas_step(p: *AtomicUsize, acq_s: bool, rel_s: bool, acq_f: bool);
-        pred acq_pending(P: pred());
-
-        pred ra_emp() = true;
-
-        // R10 (G64; TRUSTED, PENDING TONY'S RULING; its own commit): access to a location, and the way back to plain
-        // memory.
-        // - `ra_access(p)` is a fractional permission, created whole with the cell. Every operation on p needs a
-        //   fraction of it at the instant of its step (see the op lemma types below).
-        // - A thread gives up its fraction only by depositing it into some payload with a release step (R1); a holder
-        //   who keeps it, or leaks it, just prevents the conversion below.
-        // - `ra_cell_to_usize` needs the WHOLE cell (empty payload) and the WHOLE `ra_access(p)`. Holding every
-        //   fraction means each earlier accessor released its fraction after its last access to p, and this thread
-        //   acquired it (R2, or R3 + R4); so each earlier access to p happens-before the non-atomic accesses that
-        //   follow (C++20 [intro.races]: no data race).
-        // - alloc::sync::Arc: strong and weak owners hold fractions of both cells' access. The last strong owner gathers
-        //   the strong fractions from the strong payload (fetch_sub(Release); fence(Acquire)) and deposits them into the
-        //   weak payload with its weak.fetch_sub(Release); every Weak deposits its fractions on its weak.fetch_sub
-        //   (Release). The last weak owner takes the weak payload (fence(Acquire)) and so holds both cells' whole access.
-        pred ra_access(p: *AtomicUsize;);
-
-        // Cells (and access) are keyed by `ref_origin` (as Ch7 keys its `Atomic_slot`s): a shared reference created to
-        // the location (`&(*inner).strong`) is a different pointer value with the same origin, and the methods receive
-        // it as `self`. `ra_loc(o, x)`: persistent marker that the location with origin o is an `ra_cell` location, made
-        // from the place x (where R10 gives the memory back).
-        pred ra_loc(o: *AtomicUsize; x: *usize);
-
-        lem usize_to_ra_cell(p: *usize);
-            nonghost_callers_only
-            req *p |-> ?v &*& (p as usize) % std::mem::size_of::<usize>() == 0;
-            ens ra_cell(ref_origin(p as *AtomicUsize), v, nil) &*& ra_access(ref_origin(p as *AtomicUsize)) &*&
-                [_]ra_loc(ref_origin(p as *AtomicUsize), p);
-
-        lem ra_cell_to_usize(o: *AtomicUsize);                             // R10
-            req ra_cell(o, ?v, nil) &*& ra_access(o) &*& [_]ra_loc(o, ?x);
-            ens *x |-> v;
-
-        // S1, option B (TRUSTED; Tony 2026-12-06 15:55 "approve init_ref_ra_cell"): initialise a shared reference p to an
-        // `ra_cell` location, for any lifetime k. Sound because nothing can reach the location through p except the
-        // `ra_cell` specs above:
-        // - ptr::read / ptr::write and every other plain access need a points-to chunk at the location;
-        // - the atomic intrinsics need `atomic_points_to`;
-        // - the SeqCst `Atomic<usize>` methods need `AtomicUsize(p, _)`, i.e. a points-to;
-        // - every other `Atomic<usize>` method needs an `ra_*` ghost op, i.e. the location's `ra_cell` (and, by R10, a
-        //   fraction of its `ra_access`);
-        // and an `ra_cell` is abstract: only R10's `ra_cell_to_usize` turns it back into a points-to, and that needs the
-        // whole cell and the whole access. (Test atomic_init_ref_ra_cell.rs, N10-style: the SeqCst load is refused on
-        // such a reference.) The reference never needs ending: `ref_initialized(p)` is only ever given as a fraction.
-        // Consistent with Ch7: an `ra_cell` is made from a plain `*p |-> v`, so it never yields Ch7's
-        // `<Atomic<T>>.share` for the same location.
-        lem init_ref_ra_cell(k: lifetime_t, p: *AtomicUsize);
-            req ref_init_perm(p, ?x) &*& [_]ra_loc(ref_origin(x), ?y);
-            ens [_]frac_borrow(k, ref_initialized_(p)) &*& [_]ra_loc(ref_origin(p), y);
-
-        lem ra_deposit(p: *AtomicUsize, P: pred());                        // R1
-            req ra_step(p, ?a, true) &*& ra_cell(p, ?v, ?ps) &*& P();
-            ens ra_step(p, a, true) &*& ra_cell(p, v, cons(P, ps));
-
-        lem ra_take(p: *AtomicUsize);                                      // R2
-            req ra_step(p, true, ?r) &*& ra_cell(p, ?v, cons(?P, ?ps));
-            ens ra_step(p, true, r) &*& ra_cell(p, v, ps) &*& P();
-
-        lem ra_take_pending(p: *AtomicUsize);                              // R3
-            req ra_step(p, false, ?r) &*& ra_cell(p, ?v, cons(?P, ?ps));
-            ens ra_step(p, false, r) &*& ra_cell(p, v, ps) &*& acq_pending(P);
-
-        lem acq_pending_emp();
-            req true;
-            ens acq_pending(ra_emp);
-
-        lem acq_pending_join(P: pred(), Q: pred());
-            req acq_pending(P) &*& acq_pending(Q);
-            ens acq_pending(sep(P, Q));
-
-        // Physical steps: each is performed by the hardware operation; the client's ghost op calls it exactly once.
-        // (R10: each op needs a fraction of `ra_access(ref_origin(self))` at the instant of its step.)
-        lem_type ra_fetch_add_op(self: *AtomicUsize, val: usize, P: pred(), Q: pred(usize)) = lem();
-            req [?fa]ra_access(ref_origin(self)) &*& ra_cell(ref_origin(self), ?v0, ?ps) &*& P();
-            ens [fa]ra_access(ref_origin(self)) &*& ra_cell(ref_origin(self), (v0 + val) % (usize::MAX + 1), ps) &*& Q(v0);   // R5
-
-        lem_type ra_fetch_sub_op(self: *AtomicUsize, val: usize, P: pred(), Q: pred(usize)) = lem();
-            req [?fa]ra_access(ref_origin(self)) &*& ra_cell(ref_origin(self), ?v0, ?ps) &*& P();
-            ens [fa]ra_access(ref_origin(self)) &*& ra_cell(ref_origin(self), (v0 - val + usize::MAX + 1) % (usize::MAX + 1), ps) &*& Q(v0); // R5
-
-        lem_type ra_store_op(self: *AtomicUsize, val: usize, P: pred(), Q: pred()) = lem();
-            req [?fa]ra_access(ref_origin(self)) &*& ra_cell(ref_origin(self), _, _) &*& P();
-            ens [fa]ra_access(ref_origin(self)) &*& ra_cell(ref_origin(self), val, nil) &*& Q();                               // R6
-
-        // The CAS op turns the pending-outcome token into the step token for the actual outcome (R8). With
-        // `weak`, a failure is possible even when the values match (R7).
-        lem_type ra_cas_op(self: *AtomicUsize, current: usize, new: usize, weak: bool, P: pred(), Q: pred(std::result::Result<usize, usize>)) = lem();
-            req [?fa]ra_access(ref_origin(self)) &*& ra_cell(ref_origin(self), ?v0, ?ps) &*& ra_cas_step(ref_origin(self), ?acq_s, ?rel_s, ?acq_f) &*& P();
-            ens [fa]ra_access(ref_origin(self)) &*& Q(?r) &*&
-                if v0 != current {
-                    ra_cell(ref_origin(self), v0, ps) &*& r == std::result::Result::Err(v0) &*& ra_step(ref_origin(self), acq_f, false)
-                } else if !weak {
-                    ra_cell(ref_origin(self), new, ps) &*& r == std::result::Result::Ok(v0) &*& ra_step(ref_origin(self), acq_s, rel_s)
-                } else if r == std::result::Result::Ok(v0) {
-                    ra_cell(ref_origin(self), new, ps) &*& ra_step(ref_origin(self), acq_s, rel_s)
-                } else {
-                    ra_cell(ref_origin(self), v0, ps) &*& r == std::result::Result::Err(v0) &*& ra_step(ref_origin(self), acq_f, false)
-                };
-
-        // Stage 1 loads: the step touches the cell (so the location is shown to be an atomic `ra_cell` location, never
-        // plain memory accessed non-atomically elsewhere) but gets no step token and no value: it learns nothing and
-        // moves nothing. Stage 2 (R9) adds a lower bound on the value and the payload rights.
-        lem_type ra_load_op(self: *AtomicUsize, P: pred(), Q: pred()) = lem();
-            req [?fa]ra_access(ref_origin(self)) &*& [?f]ra_cell(ref_origin(self), ?v, ?ps) &*& P();
-            ens [fa]ra_access(ref_origin(self)) &*& [f]ra_cell(ref_origin(self), v, ps) &*& Q();
-
-        lem_type ra_load_ghop(self: *AtomicUsize, pre: pred(), post: pred()) = lem();
-            req atomic_mask(MaskTop) &*& is_ra_load_op(?op, self, ?P, ?Q) &*& P() &*& pre();
-            ens atomic_mask(MaskTop) &*& is_ra_load_op(op, self, P, Q) &*& Q() &*& post();
-
-        // Ghost-op wrappers: the step token is handed in and must come back.
-        lem_type ra_fetch_add_ghop(self: *AtomicUsize, val: usize, acq: bool, rel: bool, pre: pred(), post: pred(usize)) = lem();
-            req atomic_mask(MaskTop) &*& is_ra_fetch_add_op(?op, self, val, ?P, ?Q) &*& P() &*& ra_step(ref_origin(self), acq, rel) &*& pre();
-            ens atomic_mask(MaskTop) &*& is_ra_fetch_add_op(op, self, val, P, Q) &*& Q(?r) &*& ra_step(ref_origin(self), acq, rel) &*& post(r);
-
-        lem_type ra_fetch_sub_ghop(self: *AtomicUsize, val: usize, acq: bool, rel: bool, pre: pred(), post: pred(usize)) = lem();
-            req atomic_mask(MaskTop) &*& is_ra_fetch_sub_op(?op, self, val, ?P, ?Q) &*& P() &*& ra_step(ref_origin(self), acq, rel) &*& pre();
-            ens atomic_mask(MaskTop) &*& is_ra_fetch_sub_op(op, self, val, P, Q) &*& Q(?r) &*& ra_step(ref_origin(self), acq, rel) &*& post(r);
-
-        lem_type ra_store_ghop(self: *AtomicUsize, val: usize, rel: bool, pre: pred(), post: pred()) = lem();
-            req atomic_mask(MaskTop) &*& is_ra_store_op(?op, self, val, ?P, ?Q) &*& P() &*& ra_step(ref_origin(self), false, rel) &*& pre();
-            ens atomic_mask(MaskTop) &*& is_ra_store_op(op, self, val, P, Q) &*& Q() &*& ra_step(ref_origin(self), false, rel) &*& post();
-
-        lem_type ra_cas_ghop(self: *AtomicUsize, current: usize, new: usize, weak: bool, acq_s: bool, rel_s: bool, acq_f: bool, pre: pred(), post: pred(std::result::Result<usize, usize>)) = lem();
-            req atomic_mask(MaskTop) &*& is_ra_cas_op(?op, self, current, new, weak, ?P, ?Q) &*& P() &*& ra_cas_step(ref_origin(self), acq_s, rel_s, acq_f) &*& pre();
-            ens atomic_mask(MaskTop) &*& is_ra_cas_op(op, self, current, new, weak, P, Q) &*& Q(?r) &*& ra_step(ref_origin(self), _, _) &*& post(r);
-
+        
         @*/
 
         impl Atomic<usize> {
@@ -2668,8 +2514,8 @@ mod sync {
             fn fetch_add<'a>(self: &'a AtomicUsize, val: usize, order: Ordering) -> usize;
             /*@
             req match order {
-                    Ordering::Relaxed => is_ra_fetch_add_ghop(?ghop, self, val, false, false, ?pre, ?post) &*& pre() &*& ens post(result) on_unwind_ens false,
-                    Ordering::Release => is_ra_fetch_add_ghop(?ghop, self, val, false, true, ?pre, ?post) &*& pre() &*& ens post(result) on_unwind_ens false,
+                    Ordering::Relaxed => false,
+                    Ordering::Release => false,
                     Ordering::Acquire => false,
                     Ordering::AcqRel => false,
                     Ordering::SeqCst => is_AtomicUsize_fetch_add_ghop(?ghop, self, val, ?pre, ?post) &*& pre() &*& ens post(result) on_unwind_ens false,
@@ -2679,79 +2525,21 @@ mod sync {
             //@ on_unwind_ens false;
 
             fn fetch_sub<'a>(self: &'a AtomicUsize, val: usize, order: Ordering) -> usize;
-            /*@
-            req match order {
-                    Ordering::Relaxed => false,
-                    Ordering::Release => is_ra_fetch_sub_ghop(?ghop, self, val, false, true, ?pre, ?post) &*& pre() &*& ens post(result) on_unwind_ens false,
-                    Ordering::Acquire => false,
-                    Ordering::AcqRel => false,
-                    Ordering::SeqCst => is_AtomicUsize_fetch_sub_ghop(?ghop, self, val, ?pre, ?post) &*& pre() &*& ens post(result) on_unwind_ens false,
-                };
-            @*/
-            //@ ens true;
+            //@ req order == std::sync::atomic::Ordering::SeqCst &*& is_AtomicUsize_fetch_sub_ghop(?ghop, self, val, ?pre, ?post) &*& pre();
+            //@ ens post(result);
             //@ on_unwind_ens false;
 
-            // Stage 1: a Relaxed or Acquire load returns an arbitrary value and moves nothing; its step must touch the
-            // location's `ra_cell` (R9, which lets a load learn its value and take from the payload, is stage 2).
             fn load<'a>(self: &'a AtomicUsize, order: Ordering) -> usize;
-            /*@
-            req match order {
-                    Ordering::Relaxed => is_ra_load_ghop(?ghop, self, ?pre, ?post) &*& pre() &*& ens post() on_unwind_ens false,
-                    Ordering::Release => false,
-                    Ordering::Acquire => is_ra_load_ghop(?ghop, self, ?pre, ?post) &*& pre() &*& ens post() on_unwind_ens false,
-                    Ordering::AcqRel => false,
-                    Ordering::SeqCst => is_AtomicUsize_load_ghop(?ghop, self, ?pre, ?post) &*& pre() &*& ens post(result) on_unwind_ens false,
-                };
-            @*/
-            //@ ens true;
-            //@ on_unwind_ens false;
-
-            fn store<'a>(self: &'a AtomicUsize, val: usize, order: Ordering);
-            /*@
-            req match order {
-                    Ordering::Relaxed => false,
-                    Ordering::Release => is_ra_store_ghop(?ghop, self, val, true, ?pre, ?post) &*& pre() &*& ens post() on_unwind_ens false,
-                    Ordering::Acquire => false,
-                    Ordering::AcqRel => false,
-                    Ordering::SeqCst => false,
-                };
-            @*/
-            //@ ens true;
+            //@ req order == std::sync::atomic::Ordering::SeqCst &*& is_AtomicUsize_load_ghop(?ghop, self, ?pre, ?post) &*& pre();
+            //@ ens post(result);
             //@ on_unwind_ens false;
 
             fn compare_exchange<'a>(self: &'a AtomicUsize, current: usize, new: usize, success: Ordering, failure: Ordering) -> std::result::Result<usize, usize>;
-            /*@
-            req if success == Ordering::SeqCst && failure == Ordering::SeqCst {
-                    is_AtomicUsize_compare_exchange_ghop(?ghop, self, current, new, ?pre, ?post) &*& pre() &*& ens post(result) on_unwind_ens false
-                } else if (success == Ordering::Relaxed || success == Ordering::Acquire) && failure == Ordering::Relaxed {
-                    is_ra_cas_ghop(?ghop, self, current, new, false, ord_acq(success), false, false, ?pre, ?post) &*& pre() &*&
-                    ens post(result) on_unwind_ens false
-                } else {
-                    false
-                };
-            @*/
-            //@ ens true;
-            //@ on_unwind_ens false;
-
-            fn compare_exchange_weak<'a>(self: &'a AtomicUsize, current: usize, new: usize, success: Ordering, failure: Ordering) -> std::result::Result<usize, usize>;
-            /*@
-            req if success == Ordering::Acquire && failure == Ordering::Relaxed {
-                    is_ra_cas_ghop(?ghop, self, current, new, true, true, false, false, ?pre, ?post) &*& pre() &*&
-                    ens post(result) on_unwind_ens false
-                } else {
-                    false
-                };
-            @*/
-            //@ ens true;
+            /*@ req success == std::sync::atomic::Ordering::SeqCst &*& failure == std::sync::atomic::Ordering::SeqCst &*&
+                is_AtomicUsize_compare_exchange_ghop(?ghop, self, current, new, ?pre, ?post) &*& pre(); @*/
+            //@ ens post(result);
             //@ on_unwind_ens false;
         }
-
-        // R4 (G64 stage 1, TRUSTED): an acquire fence makes a resource taken by an earlier relaxed read usable.
-        // Release and Relaxed fences are refused (std panics on Relaxed; Release is not used by Arc).
-        fn fence(order: Ordering);
-        //@ req (order == Ordering::Acquire || order == Ordering::AcqRel || order == Ordering::SeqCst) &*& acq_pending(?P);
-        //@ ens P();
-        //@ on_unwind_ens false;
 
         trait AtomicPrimitive {
 
