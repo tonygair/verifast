@@ -722,8 +722,31 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (* Placeholders in traitArgs stand for the clause's late-bound lifetimes (lifetime wildcards; see instantiate_type).
          The typeid equality asserted below is then one instance (a fresh placeholder typeid per lifetime) of the clause,
          which holds for all lifetimes. *)
-      let traitArgs = List.map (fun te -> check_pure_type_core typedefmap (pn,ilist) tparams te Real allow_inferred_types) traitArgs in
+      let traitArgs_te = traitArgs in
+      let traitArgs = List.map (fun te -> check_pure_type_core typedefmap (pn,ilist) tparams te Real allow_inferred_types) traitArgs_te in
       ctxt#assert_term (ctxt#mk_eq (typeid_of_type_projection traitName (List.map (typeid_of_core l env) traitArgs) assocTypeName (List.assoc (x ^ "_typeid") env)) (typeid_of_core l env tp));
+      (* With late-bound lifetimes, also assert the typeid equality for all of them, so that e.g. the postcondition of a
+         call `f(x)` with `F: FnMut(&u8) -> bool`, `< <F as FnOnce<(&'x u8,)>>::Output>.own(t, r)`, is `<bool>.own(t, r)`.
+         `tp` does not mention the late-bound lifetimes: check_pure_type above rejects placeholders. *)
+      begin
+        let traitArgs' = List.map (fun te -> check_pure_type_core typedefmap (pn,ilist) tparams te Real allow_inferred_types) traitArgs_te in
+        let rec collect acc t =
+          match unfold_inferred_type t with
+            InferredType (obj, state) -> if List.exists (fun (_, state') -> state' == state) acc then acc else (obj, state)::acc
+          | t -> type_fold_open acc collect t
+        in
+        match List.fold_left collect [] traitArgs' with
+          [] -> ()
+        | placeholders ->
+          let tn = type_info_type_node in
+          let bound_lfts = List.mapi (fun i (obj, state) -> let x = Printf.sprintf "'#bound%d" i in resolve_inferred_type obj state (GhostTypeParam x); x) placeholders in
+          ctxt#begin_formal;
+          let env' = List.mapi (fun i x -> (x ^ "_typeid", ctxt#mk_bound i tn)) bound_lfts @ env in
+          let lhs = typeid_of_type_projection traitName (List.map (typeid_of_core l env') traitArgs') assocTypeName (List.assoc (x ^ "_typeid") env) in
+          let rhs = typeid_of_core l env tp in
+          ctxt#end_formal;
+          ctxt#assume_forall "type projection clause with late-bound lifetimes" [lhs] (List.map (fun _ -> tn) bound_lfts) (ctxt#mk_eq lhs rhs)
+      end;
       register_tparam_eq x ((traitName, traitArgs, assocTypeName), tp);
       cont h env
     | ExprStmt (CallExpr (l, "#register_concrete_type_projection_equality", ProjectionTypeExpr (_, te, traitName, traitArgs, assocTypeName)::tp::params, [], [], Static)) when dialect = Some Rust && params <> [] ->
