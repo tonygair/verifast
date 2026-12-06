@@ -514,10 +514,25 @@ let check_body_refines_body def_path body verified_body =
     if !verbosity >= verbosity_body then
       Printf.printf
         "Function bodies for %s are different; checking refinement...\n" def_path;
-    check_nested_items def_path body verified_body;
-    check_body_refines_body original_bodies verified_bodies def_path body verified_body;
-    push original_checked_spans (CheckedBody def_path, decode_body_span body);
-    push verified_checked_spans (CheckedBody def_path, decode_body_span verified_body))
+    match check_nested_items def_path body verified_body with
+      () ->
+      check_body_refines_body original_bodies verified_bodies def_path body verified_body;
+      push original_checked_spans (CheckedBody def_path, decode_body_span body);
+      push verified_checked_spans (CheckedBody def_path, decode_body_span verified_body)
+    | exception Failure msg ->
+      (* Perhaps the function's text differs only in comments, or inside functions nested in it (e.g. the `drop` of a guard type).
+         Then what holds for a file holds for the function: the declarations are the same, so is the function's own code, and the nested
+         functions are checked one by one, like all others. So compare the function as part of its file, in check_files_match: do not
+         add its span to the checked spans. Not if it comes from a macro expansion, because then its span is not its text, and not if
+         there are closures in it, because their spans are added to the checked spans, though they can use its local variables. *)
+      let has_closure vf_mir (body: body) =
+        vf_mir.nested_items |> List.exists (fun (item: nested_item) -> item.item_kind = "Closure" && List.mem body.def_path item.enclosing_fns)
+      in
+      if body.def_kind = Closure || verified_body.def_kind = Closure || body.is_from_expansion || verified_body.is_from_expansion ||
+         has_closure original_vf_mir body || has_closure verified_vf_mir verified_body then
+        failwith msg;
+      if !verbosity >= verbosity_body then
+        Printf.printf "Function %s will be compared as text: %s\n" def_path msg)
 
 (* The tokens of a file, as rustc's lexer gives them: their text, start and end *)
 let tokens_of_file vf_mir path =
