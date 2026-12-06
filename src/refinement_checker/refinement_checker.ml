@@ -3751,7 +3751,20 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
           else
             error (Printf.sprintf "In function %s, cannot prove that statement %d of basic block %s in the original version refines the terminator of basic block %s in the verified version" def_path i_s0 i_bb0#to_string i_bb1#to_string)
         end
-      | Ref {place={projection=[Deref]}}::_, _ -> check_command_refines_command ()
+      | Ref {bor_kind=bor_kind0; place={projection=[Deref]; local={name=x0}}}::_, _
+        when
+          (* If the verified program's next command is a reborrow of another kind or of another pointer, it is not the
+             counterpart of this one but an inserted one: see the next case. This one still needs a counterpart. *)
+          begin match ss_i1 with
+            Ref {bor_kind=bor_kind1; place={projection=[Deref]; local={name=x1}}}::_ ->
+            bor_kind0 = bor_kind1 &&
+            begin match List.assoc_opt {lv_caller=caller0; lv_name=x0} env0, List.assoc_opt {lv_caller=caller1; lv_name=x1} env1 with
+              Some (Value v0), Some (Value v1) -> values_equal env0 env1 v0 v1
+            | _ -> true
+            end
+          | _ -> true
+          end ->
+        check_command_refines_command ()
       | _, Ref {place={projection=[Deref]; local={name=rhsPlaceLocalName1}}}::ss_i1_plus_1 ->
         (* Process assignments of the form `x = &*y;` where x and y are locals whose address is not taken.
           * We are here using the property that inserting such statements can only cause a program to have more UB, so if it verifies, the original program is also safe.
