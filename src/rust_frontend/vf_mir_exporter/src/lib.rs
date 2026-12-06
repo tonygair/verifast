@@ -896,21 +896,39 @@ use rustc_span::RemapPathScopeComponents;
                                         },
                                         required_fn_cpn.reborrow().init_unsafety(),
                                     );
-                                    required_fn_cpn.fill_lifetime_params(
+                                    // The trait's own lifetime parameters (e.g. `'a` in `Searcher<'a>`), which a call's
+                                    // generic arguments list after `Self`, then the function's own. An elided lifetime
+                                    // (`&mut self`) is named as encode_region names it in the function's types.
+                                    let trait_lifetime_params: Vec<String> = self
+                                        .tcx
+                                        .generics_of(trait_def_id)
+                                        .own_params
+                                        .iter()
+                                        .filter(|p| matches!(p.kind, ty::GenericParamDefKind::Lifetime))
+                                        .map(|p| p.name.to_string())
+                                        .collect();
+                                    let fn_lifetime_params: Vec<String> =
                                         sig0.bound_vars().iter().map(|bound_var| match bound_var {
                                             ty::BoundVariableKind::Ty(bound_ty_kind) => todo!(),
                                             ty::BoundVariableKind::Region(bound_region_kind) => {
                                                 match bound_region_kind {
                                                     ty::BoundRegionKind::Anon => todo!(),
-                                                    ty::BoundRegionKind::Named(
-                                                        def_id,
-                                                    ) => self.tcx.item_name(def_id).to_string(),
+                                                    ty::BoundRegionKind::Named(def_id) => {
+                                                        let symbol = self.tcx.item_name(def_id);
+                                                        if symbol.as_str() == "'_" {
+                                                            Self::anonymous_late_bound_lifetime_name(def_id.index.as_usize())
+                                                        } else {
+                                                            symbol.to_string()
+                                                        }
+                                                    }
                                                     ty::BoundRegionKind::NamedForPrinting(name) => name.to_string(),
                                                     ty::BoundRegionKind::ClosureEnv => todo!(),
                                                 }
                                             }
                                             ty::BoundVariableKind::Const => todo!(),
-                                        }),
+                                        }).collect();
+                                    required_fn_cpn.fill_lifetime_params(
+                                        trait_lifetime_params.iter().chain(fn_lifetime_params.iter()).map(|s| s.as_str()).collect::<Vec<_>>().into_iter(),
                                     );
                                     required_fn_cpn.fill_inputs(
                                         sig.inputs(),
@@ -1458,6 +1476,18 @@ use rustc_span::RemapPathScopeComponents;
                 body_cpn.fill_impl_block_clauses(impl_clauses, |clause_cpn, clause| {
                     Self::encode_clause(enc_ctx, clause, clause_cpn);
                 });
+            } else if let Some(trait_did) = tcx.trait_of_assoc(def_id) {
+                // A default method body in a trait: the trait's generic parameters (e.g. `'a` in `Searcher<'a>`) are
+                // in scope in its spec, as an impl's are in an impl method's. `Self` is added by the translator
+                // (is_trait_fn), so it is left out here.
+                let trait_gens = tcx.generics_of(trait_did);
+                let params: Vec<_> = trait_gens.own_params.iter().filter(|p| p.name.as_str() != "Self").collect();
+                body_cpn.reborrow().fill_impl_block_generics(
+                    params,
+                    |generic_param_cpn, generic_param| {
+                        Self::encode_generic_param_def(generic_param, generic_param_cpn);
+                    },
+                );
             }
 
             if !is_closure {
