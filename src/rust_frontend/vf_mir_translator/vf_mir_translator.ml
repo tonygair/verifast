@@ -7804,6 +7804,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | ( RawPtr { ty = ty1; mutability = mut1 },
         RawPtr { ty = ty2; mutability = mut2 } ) ->
         if mut1 = mut2 then match_types env ty1 ty2 else None
+    | Slice ty1, Slice ty2 -> match_types env ty1 ty2
+    | Str, Str -> Some env
     | _ -> None
 
   and match_type_lists env tys1 tys2 =
@@ -8078,6 +8080,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | Ast.ManifestTypeExpr (_, Int (Signed, FixedWidthRank 3)) -> {kind = Type {kind=Int I64}}
     | Ast.ManifestTypeExpr (_, Int (Signed, FixedWidthRank 4)) -> {kind = Type {kind=Int I128}}
     | Ast.ManifestTypeExpr (_, Int (Signed, PtrRank)) -> {kind = Type {kind=Int ISize}}
+    | Ast.ManifestTypeExpr (_, Str) -> {kind = Type {kind=Str}}
+    | Ast.SliceTypeExpr (_, te) as te0 ->
+      begin match generic_arg_of_type_expr tparams te with
+        { kind = Type ty } -> {kind = Type {kind=Slice ty}}
+      | _ -> Ast.static_error (Ast.type_expr_loc te0) "This type expression is not supported in function specializations" None
+      end
     | te -> Ast.static_error (Ast.type_expr_loc te) "This type expression is not supported in function specializations" None
 
   let translate_vf_mir (extern_specs : string list)
