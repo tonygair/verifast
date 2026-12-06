@@ -195,6 +195,11 @@ begin_parallel
   !refinement-checker text-non-ascii_orig.rs text-non-ascii_verified_bad.rs
   refinement-checker include_orig/lib.rs include_verified/lib.rs
   !refinement-checker include_orig/lib.rs include_verified_bad/lib.rs
+  refinement-checker promoted-empty_orig.rs promoted-empty_verified.rs
+  refinement-checker promoted-empty-const_orig.rs promoted-empty-const_verified.rs
+  !refinement-checker promoted-len1_orig.rs promoted-len1_verified_bad.rs
+  !refinement-checker promoted-empty-elem_orig.rs promoted-empty-elem_verified_bad.rs
+  !refinement-checker promoted-empty-addr_orig.rs promoted-empty-addr_verified_bad.rs
   !refinement-checker nested-static-in-static-closure_orig.rs nested-static-in-static-closure_verified_bad.rs
   !refinement-checker nested-impl-in-static-closure_orig.rs nested-impl-in-static-closure_verified_bad.rs
   !refinement-checker nested-fn-in-const-closure_orig.rs nested-fn-in-const-closure_verified_bad.rs

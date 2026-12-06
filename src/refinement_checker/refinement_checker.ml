@@ -348,6 +348,7 @@ type term =
 | FieldTerm of term * int
 | DowncastTerm of term * int (* The variant with the given index of the given enum value *)
 | UnevaluatedConstTerm of string * gen_arg list
+| PromotedEmptyArrayRef of string * gen_arg list * ty (* `&[]` in a generic fn: the fn's path with the constant's number, the fn's generic args, the type *)
 | RepeatTerm of term * const_expr
 | ConstExprTerm of const_expr (* The value of a const generic parameter *)
 
@@ -366,6 +367,7 @@ let rec string_of_term = function
 | FieldTerm (term, i) -> Printf.sprintf "FieldTerm %s %d" (string_of_term term) i
 | DowncastTerm (term, i) -> Printf.sprintf "DowncastTerm %s %d" (string_of_term term) i
 | UnevaluatedConstTerm (def, args) -> Printf.sprintf "UnevaluatedConstTerm %s::<%s>" def (String.concat ", " (List.map string_of_gen_arg args))
+| PromotedEmptyArrayRef (def, args, ty) -> Printf.sprintf "PromotedEmptyArrayRef %s::<%s> (%s)" def (String.concat ", " (List.map string_of_gen_arg args)) (string_of_ty ty)
 | RepeatTerm (term, count) -> Printf.sprintf "RepeatTerm %s %s" (string_of_term term) (string_of_const_expr count)
 | ConstExprTerm e -> Printf.sprintf "ConstExprTerm %s" (string_of_const_expr e)
 and string_of_terms ts =
@@ -449,12 +451,21 @@ let eval_mir_const genv mir_const_cpn =
       end
     | Slice bytes -> SliceConstant (ty, bytes)
     end
-  | Unevaluated {def; args} ->
-    (* Such a const is compared by its path. That is only right if its text is compared too, as it is outside the fns. *)
+  | Unevaluated {def; args; ty} when (try ignore (Str.search_forward (Str.regexp_string "::{promoted#") def 0); true with Not_found -> false) ->
     (* Soundness: a promoted const is an expression in the fn's own body, such as `X::A` in `&X::A`, with a body of its own that is
        not available here. Two of them can have the same number and type, and differ. *)
-    if try ignore (Str.search_forward (Str.regexp_string "::{promoted#") def 0); true with Not_found -> false then
-      failwith (Printf.sprintf "The value of the promoted constant %s depends on a type or const parameter; comparing such constants is not supported" def);
+    begin match decode_ty genv ty with
+      Ref (_, Array (_, LiteralConstExpr (USizeValue (_, n))), _) as ty when n = Stdint.Uint64.zero ->
+      (* Except a reference to an empty array, however it is written: `&[]`, `&mut []`, `&X::E` with `const E: [u8; 0]` (G134). The
+         array has no contents that could differ, and its length and element type are in the type, which is compared. What is left is
+         its address. Which one it gets is unspecified, but a program can observe it, and two such constants need not have the same
+         one. So the constant is equal only to the one with the same number in the same fn, not to every `&[]`. *)
+      PromotedEmptyArrayRef (def, List.map (decode_gen_arg genv) args, ty)
+    | _ ->
+      failwith (Printf.sprintf "The value of the promoted constant %s depends on a type or const parameter; comparing such constants is not supported" def)
+    end
+  | Unevaluated {def; args} ->
+    (* Such a const is compared by its path. That is only right if its text is compared too, as it is outside the fns. *)
     if Hashtbl.mem nested_consts def then
       failwith (Printf.sprintf "The value of %s is not known here, and it is declared inside a function; comparing such consts is not supported" def);
     UnevaluatedConstTerm (def, List.map (decode_gen_arg genv) args)
