@@ -283,6 +283,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        precondition and postcondition of a loop specification) contained `t |-?-> _`: its storage is consumed
        wherever the invariant is consumed and produced again, with unknown contents, wherever it is produced. This
        is sound for any choice of temporaries, since it only adds such conjuncts. *)
+    let loop_token_marker = InductiveType ("#lifetime_token", []) in
     let rust_loop_temporaries h tenv env es ss asns =
       (* Each temporary's storage is claimed with the fraction it has at the loop head: a temporary that MIR assigns
          only once is a constant local, whose storage VeriFast holds at fraction 1/2 (G44: claiming the whole storage
@@ -348,12 +349,26 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           Some (RefType t), Some addr ->
           begin match uninit_storage_coef addr with Some coef -> Some (addr, t, coef) | None -> None end
         | _ -> None
-      end)
+      end) @
+      (* The fn body's function lifetime token, if the invariant does not mention the function lifetime: claimed at
+         its loop-head fraction, so that calls in the loop body can use it (e.g. for the erased lifetime of a reborrow
+         `&mut *self`; see verify_call). Sound for the same reason: it only adds `[f]lifetime_token(func_lft)`. *)
+      (match List.find_opt (fun (y, _) -> String.starts_with ~prefix:"func_lft" y) env with
+         Some (y, func_lft) when not (List.mem y !in_asns) ->
+         let symb = get_pred_symb "lifetime_token" in
+         begin match h |> List.find_map (function Chunk ((g, true), _, coef, [k], _) when g == symb && definitely_equal k func_lft -> Some coef | _ -> None) with
+           Some coef -> [(func_lft, loop_token_marker, coef)]
+         | None -> []
+         end
+       | _ -> [])
     in
     let consume_loop_temporaries l h env temps cont =
       let rec iter h temps =
         match temps with
           [] -> cont h
+        | (lft, t, coef)::temps when t == loop_token_marker ->
+          consume_chunk rules h env [] [] [] l (get_pred_symb "lifetime_token", true) [] real_unit (TermPat coef) (Some 1) [TermPat lft] $. fun _ h _ _ _ _ _ _ ->
+          iter h temps
         | (addr, t, coef)::temps ->
           consume_c_object_core_core l (TermPat coef) addr t h env true true $. fun _ h _ ->
           iter h temps
@@ -364,6 +379,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let rec iter h temps =
         match temps with
           [] -> cont h
+        | (lft, t, coef)::temps when t == loop_token_marker ->
+          iter (Chunk ((get_pred_symb "lifetime_token", true), [], coef, [lft], None) :: h) temps
         | (addr, t, coef)::temps ->
           produce_c_object l coef addr t eval_h Uninitialized true true h env $. fun h _ ->
           iter h temps
