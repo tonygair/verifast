@@ -343,6 +343,10 @@ cd safe_abstraction
   verifast -ignore_unwind_paths -ignore_ref_creation ../impl_spec_self_types_ok.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail ../impl_spec_unsupported_contract.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../safe_trait_default_fn_promise.rs
+  verifast -ignore_unwind_paths ../unsafe_trait_promise.rs
+  verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ../unsafe_trait_promise_bad.rs
+  verifast -allow_should_fail -allow_dead_code ../unsafe_trait_promise_unwind.rs
+  verifast -ignore_unwind_paths -skip_specless_fns ../unsafe_trait_promise_skipped.rs | grep -F "WARNING: 6 UNCHECKED implementations: generic code relies on a promise in the trait fn's contract that nobody checked for <S as UnsafeTrait>::small, <S as UnsafeTrait>::also_small, <E as UnsafeTrait>::small, <S as SafeTrait>::one, <S as std::alloc::Allocator>::allocate, <S as std::alloc::Allocator>::deallocate"
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../impl_spec_more_self_types.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../safe_trait_default_fn_callers.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../safe_trait_fn_spec_callers.rs
