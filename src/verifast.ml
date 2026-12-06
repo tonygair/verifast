@@ -283,7 +283,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        precondition and postcondition of a loop specification) contained `t |-?-> _`: its storage is consumed
        wherever the invariant is consumed and produced again, with unknown contents, wherever it is produced. This
        is sound for any choice of temporaries, since it only adds such conjuncts. *)
-    let rust_loop_temporaries h tenv env es ss =
+    let rust_loop_temporaries h tenv env es ss asns =
       (* Each temporary's storage is claimed with the fraction it has at the loop head: a temporary that MIR assigns
          only once is a constant local, whose storage VeriFast holds at fraction 1/2 (G44: claiming the whole storage
          failed there). A temporary without storage at the loop head is not claimed; by the argument above, any
@@ -291,14 +291,38 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let storage_coef addr =
         h |> List.find_map (function Chunk (_, _, coef, t0::_, _) when definitely_equal t0 addr -> Some coef | _ -> None)
       in
+      (* G46: a named local whose storage is in memory, that the loop mentions but its invariant (or loop
+         specification) does not, and whose storage is uninitialized (`points_to_`) at the loop head, is claimed
+         likewise. Such a local is (re)initialized inside the loop before it is used, as a local declared in the
+         loop body is; it cannot be named at the loop head in Rust. Locals with a value at the loop head are left
+         framed out, so their value is kept, and locals the invariant mentions are left to the invariant. *)
+      let uninit_storage_coef addr =
+        let symb = generic_points_to__symb () in
+        h |> List.find_map (function Chunk ((g, true), _, coef, t0::_, _) when g == symb && definitely_equal t0 addr -> Some coef | _ -> None)
+      in
       if dialect <> Some Rust then [] else
       let mentioned = ref [] in
+      let named = ref [] in
+      let collect_vars acc e =
+        try
+          expr_iter
+            begin function
+              Var (_, x) | WVar (_, x, _) when String.length x > 0 && not (List.mem x !acc) -> acc := x::!acc
+            | _ -> ()
+            end
+            e
+        with _ -> ()
+      in
+      let in_asns = ref [] in
+      List.iter (collect_vars in_asns) asns;
       let visit_expr e =
         try
           expr_iter
             begin function
               Var (_, x) | WVar (_, x, _) when String.length x > 0 && x.[0] = '$' && not (List.mem x !mentioned) ->
               mentioned := x::!mentioned
+            | Var (_, x) | WVar (_, x, _) when String.length x > 0 && x.[0] <> '$' && not (List.mem x !named) && not (List.mem x !in_asns) ->
+              named := x::!named
             | _ -> ()
             end
             e
@@ -313,12 +337,18 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       in
       List.iter visit_expr es;
       List.iter (stmt_iter visit_stmt) ss;
-      List.rev !mentioned |> List.filter_map begin fun x ->
+      (List.rev !mentioned |> List.filter_map begin fun x ->
         match try_assoc x tenv, try_assoc x env with
           Some (RefType t), Some addr ->
           begin match storage_coef addr with Some coef -> Some (addr, t, coef) | None -> None end
         | _ -> None
-      end
+      end) @
+      (List.rev !named |> List.filter_map begin fun x ->
+        match try_assoc x tenv, try_assoc x env with
+          Some (RefType t), Some addr ->
+          begin match uninit_storage_coef addr with Some coef -> Some (addr, t, coef) | None -> None end
+        | _ -> None
+      end)
     in
     let consume_loop_temporaries l h env temps cont =
       let rec iter h temps =
@@ -2180,7 +2210,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let break h env = cont h (List.filter (fun (x, _) -> List.mem_assoc x tenv) env) in
       let lblenv = (break_label (), fun blocks_done sizemap tenv ghostenv h env -> break h env)::lblenv in
       let xs = expr_assigned_variables e @ block_assigned_variables ss @ block_assigned_variables final_ss in
-      let temps = rust_loop_temporaries h tenv env [e] (ss @ final_ss) in
+      let temps = rust_loop_temporaries h tenv env [e] (ss @ final_ss) [p] in
       let e = check_condition (pn,ilist) tparams tenv e in
       let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs in
       let (p, tenv') = check_asn (pn,ilist) tparams tenv p in
@@ -2263,7 +2293,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | _ -> (ss, ref [])
       in
       let xs = (expr_assigned_variables e) @ (block_assigned_variables ss)  @ block_assigned_variables final_ss in
-      let temps = rust_loop_temporaries h tenv env [e] (ss @ final_ss) in
+      let temps = rust_loop_temporaries h tenv env [e] (ss @ final_ss) [pre; post] in
       let e = check_condition (pn,ilist) tparams tenv e in
       let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs in
       let (pre, tenv') = check_asn (pn,ilist) tparams tenv pre in

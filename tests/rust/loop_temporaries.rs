@@ -138,6 +138,67 @@ unsafe fn half_owned_temp_given_away(n: usize)
     }
 }
 
+unsafe fn read_u8(p: *const u8) -> u8
+//@ req [?f](*p) |-> ?v;
+//@ ens [f](*p) |-> v &*& result == v;
+{
+    *p
+}
+
+unsafe fn keep_u8(p: *const u8)
+//@ req [?f](*p) |-> ?v;
+//@ ens true;
+{
+    //@ leak [f](*p) |-> v;
+}
+
+// A named local in memory that is initialized in the loop body: its storage is uninitialized at the loop head,
+// where Rust cannot name it, so it is claimed like a temporary (G46).
+unsafe fn named_local_in_loop(n: usize)
+//@ req true;
+//@ ens true;
+{
+    let mut i = 0;
+    loop {
+        //@ inv 0 <= i;
+        if i >= n { break; }
+        let r = 7u8;
+        read_u8(&r);
+        i += 1;
+    }
+}
+
+// Its storage must still be there again at the end of each iteration.
+unsafe fn named_local_in_loop_given_away(n: usize)
+//@ req true;
+//@ ens true;
+{
+    let mut i = 0;
+    loop {
+        //@ inv 0 <= i; //~should_fail
+        if i >= n { break; }
+        let r = 7u8;
+        keep_u8(&r);
+        i += 1;
+    }
+}
+
+// A named local with a value at the loop head is left to the invariant, which keeps its value.
+unsafe fn named_local_with_value(n: usize) -> u8
+//@ req true;
+//@ ens result == 7;
+{
+    let r = 7u8;
+    let mut i = 0;
+    loop {
+        //@ inv 0 <= i &*& [1/2](r) |-> 7;
+        if i >= n { break; }
+        read_u8(&r);
+        i += 1;
+    }
+    read_u8(&r)
+}
+
 // The user's invariant is still checked.
 fn wrong_inv(n: usize)
 //@ req true;
