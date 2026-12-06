@@ -380,6 +380,7 @@ verifast -wrapping_arithmetic -ignore_unwind_paths -allow_should_fail -allow_dea
 verifast -wrapping_arithmetic -ignore_unwind_paths -allow_should_fail -allow_dead_code unchecked_binops_limits.rs
 !verifast -wrapping_arithmetic wrapping_arithmetic_unwind.rs
 !verifast -wrapping_arithmetic wrapping_arithmetic_unwind_neg.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code enum_lifetime_args.rs
 verifast -allow_should_fail -allow_dead_code slice_ptr_field_facts.rs
 verifast -allow_should_fail -allow_dead_code transmute_nonnull_null.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code own_mono_generic_slice_fields2.rs

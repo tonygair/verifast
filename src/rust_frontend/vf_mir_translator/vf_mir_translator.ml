@@ -617,6 +617,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
   let translate_region_expr loc (reg_cpn : D.region) =
     vf_ty_arg_of_region loc reg_cpn.id
 
+  (* The general type predicates, applied to the type's typeid. For a type without a `type_pred_def` these are
+     abstract: they mean what RustBelt says they mean for the type, and a proof can use them only through the
+     general lemmas (`share_full_borrow`, `open_full_borrow_content`, ...). *)
+  let general_shr loc vf_ty lft tid l =
+    let open Ast in
+    Ok
+      (CoefAsn
+         ( loc,
+           DummyPat,
+           ExprCallExpr
+             ( loc,
+               TypePredExpr (loc, vf_ty, "share"),
+               [ LitPat lft; LitPat tid; LitPat l ] ) ))
+
+  let general_fbc loc vf_ty tid l =
+    let open Ast in
+    Ok
+      (ExprCallExpr
+         ( loc,
+           TypePredExpr (loc, vf_ty, "full_borrow_content"),
+           [ LitPat tid; LitPat l ] ))
+
   let int_size_rank = Ast.PtrRank
 
   let simple_shr ?(targs = []) loc fbc_name lft tid l =
@@ -923,12 +945,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         let targs =
           targs
           |> List.map @@ function
-             | Mir.GenArgLifetime _ ->
-                 raise
-                   (Ast.StaticError
-                      ( loc,
-                        "Lifetime arguments are not yet supported here",
-                        None ))
+             (* The inductive type of an enum takes its lifetime parameters first, then its type and const
+                parameters (see `vf_tparams` where AdtDefs are translated), which is also rustc's order. *)
+             | Mir.GenArgLifetime region -> vf_ty_arg_of_region loc region
              | Mir.GenArgType arg_ty -> arg_ty.vf_ty
              | Mir.GenArgConst ty_expr -> ty_expr
         in
@@ -939,15 +958,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             (ExprCallExpr
                (loc, TypePredExpr (loc, vf_ty, "own"), [ LitPat tid; LitPat v ]))
         in
-        let shr lft tid l =
-          Error
-            "Expressing shared ownership of an enum value is not yet supported"
-        in
-        let full_bor_content tid l =
-          Error
-            "Expressing the full borrow content of an enum value is not yet \
-             supported"
-        in
+        let shr = general_shr loc vf_ty in
+        let full_bor_content = general_fbc loc vf_ty in
         (* Todo: Nested structs *)
         let points_to tid l vid_op =
           let* pat = RustBelt.Aux.vid_op_to_var_pat vid_op loc in
@@ -1251,14 +1263,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                            True loc;
                          ] ) ) )))
     in
-    let ref_ty_name = match mut with Mir.Not -> "&str" | Mir.Mut -> "&mut str" in
-    let shr lft tid l =
-      Error (Printf.sprintf "Expressing shared ownership of %s values is not yet supported" ref_ty_name)
-    in
-    let full_bor_content tid l =
-      Error
-        (Printf.sprintf "Expressing the full borrow content of %s values is not yet supported" ref_ty_name)
-    in
+    let shr = general_shr loc vf_ty in
+    let full_bor_content = general_fbc loc vf_ty in
     (* As for `&[T]` (see `slice_ref_ty_info`): a place holding a `&str`/`&mut str` holds a fat pointer
        (address + length), and its points-to is the plain `*l |-> v`; it says nothing about the bytes. *)
     let points_to tid l vid_op =
@@ -1375,13 +1381,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                ],
                Static ))
     in
-    let shr lft tid l =
-      Error "Expressing shared ownership of &[_] values is not yet supported"
-    in
-    let full_bor_content tid l =
-      Error
-        "Expressing the full borrow content of &[_] values is not yet supported"
-    in
+    let shr = general_shr loc vf_ty in
+    let full_bor_content = general_fbc loc vf_ty in
     let points_to tid l vid_op =
       let* pat = RustBelt.Aux.vid_op_to_var_pat vid_op loc in
       Ok (PointsTo (loc, l, RegularPointsTo, pat))
