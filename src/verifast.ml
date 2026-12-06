@@ -4276,7 +4276,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         Rocq_writer.rocq_suppress_output rocq_writer begin fun () ->
           (* G43: a Rust Drop::drop impl may have an explicit spec whose postcondition gives more than the generated
              contract (e.g. memory the drop wrote through a raw pointer); see check_func_header_compat_core. *)
-          let allow_post_leaks = dialect = Some Rust && String.ends_with ~suffix:" as std::ops::Drop>::drop" g in
+          let allow_post_leaks =
+            dialect = Some Rust &&
+            (String.ends_with ~suffix:" as std::ops::Drop>::drop" g || String.ends_with ~suffix:" as core::ops::Drop>::drop" g)
+          in
           check_func_header_compat_core ~allow_post_leaks l lproof_end ("Function '" ^ g ^ "'") "Function prototype implementation check" fenv
             (k, tparams', rt, ps, nonghost_callers_only, pre, post, [], terminates)
             (k0, tparams0_with_bounds, rt0, ps0, nonghost_callers_only0, [], fenv, pre0, post0, [], terminates0)
