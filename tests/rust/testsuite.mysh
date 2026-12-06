@@ -5,6 +5,7 @@ verifast -skip_specless_fns const_generic_param.rs
 verifast -allow_should_fail assoc_type_field.rs
 verifast -allow_dead_code -allow_should_fail struct_layout.rs
 verifast ghost_cmd_inj.rs
+verifast -allow_should_fail -allow_dead_code alias_type_own.rs
 verifast parser_test.rs
 verifast ghost_while.rs
 verifast -allow_should_fail type_pred_defs_for_imported_structs.rs

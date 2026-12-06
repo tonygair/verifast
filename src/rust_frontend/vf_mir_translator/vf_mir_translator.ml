@@ -1092,15 +1092,29 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let alias_name = String.sub def_id (def_id_separator + 1) (String.length def_id - def_id_separator - 1) in
     let vf_ty = ProjectionTypeExpr (loc, self_ty.vf_ty, trait_name, vf_targs, alias_name) in
     let size = SizeofExpr (loc, TypeExpr vf_ty) in
+    (* As for a type parameter (see translate_param_ty), the type predicates
+       of a projection type are the general ones, applied to its typeid. *)
     let own tid vs =
-      Error "Expressing ownership of alias types is not yet supported"
+      Ok
+        (ExprCallExpr
+           (loc, TypePredExpr (loc, vf_ty, "own"), [ LitPat tid; LitPat vs ]))
     in
     let shr lft tid l =
-      Error "Expressing shared ownership of alias types is not yet supported"
+      Ok
+        (CoefAsn
+           ( loc,
+             DummyPat,
+             ExprCallExpr
+               ( loc,
+                 TypePredExpr (loc, vf_ty, "share"),
+                 [ LitPat lft; LitPat tid; LitPat l ] ) ))
     in
     let full_bor_content tid l =
-      Error
-        "Expressing the full borrow content of alias types is not yet supported"
+      Ok
+        (ExprCallExpr
+           ( loc,
+             TypePredExpr (loc, vf_ty, "full_borrow_content"),
+             [ LitPat tid; LitPat l ] ))
     in
     let points_to tid l vid_op =
       let* pat = RustBelt.Aux.vid_op_to_var_pat vid_op loc in
