@@ -3639,6 +3639,12 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             let lifetime_inclusion_func_symb = get_pure_func_symb "lifetime_inclusion" in
             let lft_of_typeid_func_symb = get_pure_func_symb "lft_of" in
             let lft_of_type_func_symb = get_pure_func_symb "lft_of_type" in
+            (* The lifetimes in a type parameter marked #[may_dangle] can be over when this fn (a drop fn) runs. *)
+            let may_dangle =
+              !rust_may_dangle_type_params |> flatmap (fun (fn, params) ->
+                if g = fn || String.ends_with ~suffix:("::" ^ fn) g then List.map (fun x -> x ^ "_typeid") params else [])
+            in
+            let tparam_typeid_env = List.filter (fun (x, _) -> not (List.mem x may_dangle)) tparam_typeid_env in
             let rec iter tparam_typeid_env cont =
               match tparam_typeid_env with
                 [] -> cont ()

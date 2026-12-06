@@ -43,6 +43,7 @@ extern crate rustc_span;
 extern crate rustc_trait_selection;
 
 mod hir_utils;
+mod may_dangle;
 mod preprocessor;
 mod rewrite_check;
 
@@ -369,6 +370,8 @@ impl rustc_driver::Callbacks for CompilerCalls {
             bodies: Vec::new(),
         };
         tcx.hir_visit_all_item_likes_in_crate(&mut visitor);
+
+        may_dangle::analyze(tcx, visitor.bodies.iter().map(|(def_id, _)| *def_id));
 
         let mut bodies = Vec::new();
         // Trigger borrow checking of all bodies.
@@ -2151,6 +2154,14 @@ use rustc_span::RemapPathScopeComponents;
                                     if let Some(drop_did) = tcx.lang_items().drop_trait() {
                                         if trait_did == drop_did {
                                             body_cpn.set_is_drop_fn(true);
+                                            let impl_did = tcx.impl_of_assoc(def_id).expect("drop fn of an impl");
+                                            let params = crate::may_dangle::type_params(tcx, impl_did);
+                                            body_cpn.fill_may_dangle_type_params(
+                                                params.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter(),
+                                            );
+                                            if let Some(problem) = crate::may_dangle::problem(def_id) {
+                                                body_cpn.set_may_dangle_problem(&problem);
+                                            }
                                         }
                                     }
                                 }

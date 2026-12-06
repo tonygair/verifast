@@ -9693,6 +9693,20 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           Rocq_writer.rocq_print_big_list_element Args.rocq_writer @@ fun () ->
           let* body_loc = translate_span_data (BodyRd.fn_sig_span_get body_cpn) in
           check_not_in_other_crate body_loc (BodyRd.def_path_get body_cpn);
+          (* `#[may_dangle]` on a Drop impl (G222): lifetimes in the marked parameters can be over when drop runs. *)
+          let* () =
+            match BodyRd.may_dangle_problem_get body_cpn with
+            | "" -> Ok ()
+            | problem ->
+              let* loc = translate_span_data (BodyRd.fn_sig_span_get body_cpn) in
+              Ast.static_error loc problem None
+          in
+          begin match BodyRd.may_dangle_type_params_get_list body_cpn with
+          | [] -> ()
+          | params ->
+            Ast.rust_may_dangle_type_params :=
+              (TrName.translate_def_path (BodyRd.def_path_get body_cpn), params) :: !Ast.rust_may_dangle_type_params
+          end;
           (* In a fn of an impl block (not a trait fn), `Self` in the specs and ghost code is the impl's self type. *)
           let* impl_self_te =
             if BodyRd.is_trait_fn_get body_cpn then Ok None

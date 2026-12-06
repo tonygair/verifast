@@ -929,6 +929,10 @@ struct Body {
     implementedTraitFn @28: Text; # The path of the trait fn that this fn of a trait impl implements; "" for other fns
     isTraitFn @12: Bool;
     isDropFn @13: Bool; # Implements std::ops::Drop::drop
+    # For a drop fn: the impl's type parameters marked #[may_dangle], whose lifetimes can be over when it runs; and, if VeriFast cannot
+    # accept the impl's #[may_dangle] attributes, why not (else empty). See vf_mir_exporter/src/may_dangle.rs.
+    mayDangleTypeParams @29: List(Text);
+    mayDangleProblem @30: Text;
     visibility @22: Visibility;
 }
 

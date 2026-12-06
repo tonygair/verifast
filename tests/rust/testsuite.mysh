@@ -266,6 +266,13 @@ cd safe_abstraction
   verifast fbc_precise.rs
   verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_own.rs
   verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code send_not_assumed.rs
+  verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail ../may_dangle_lifetime.rs
+  verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume -allow_should_fail ../may_dangle_bound.rs
+  verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume -allow_should_fail ../may_dangle_fn_ptr.rs
+  verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume -allow_should_fail ../may_dangle_not_owned.rs
+  verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume -allow_should_fail ../may_dangle_specialization.rs
+  verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume -allow_should_fail -allow_dead_code ../may_dangle_token.rs
+  verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume -allow_dead_code ../may_dangle_ok.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../impl_spec_in_module.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../impl_spec_other_module.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_dead_code ../impl_spec_other_module_ok.rs
