@@ -272,11 +272,24 @@ fn ghost_tag(rest: &str, is_block_comment: bool, after_expression: bool, ghost_t
     }
 }
 
+/// The prefixes of the names of the helper items that the preprocessor adds. No other item may have such a name.
+pub const HELPER_NAME_PREFIXES: [&str; 2] = ["VeriFast_", "VF_"];
+
+/// Where the preprocessor put the helper items and the uses of them.
+#[derive(Default)]
+pub struct HelperText {
+    /// The length of the helper items, which are the last thing in the result. (There are no CRs in them.)
+    pub items_len: u32,
+    /// The start and the length, as rustc counts them, of each use of a helper item.
+    pub uses: Vec<(u32, u32)>,
+}
+
 pub fn preprocess(
     input: &str,
     read_only: bool,
     directives: &mut Vec<Box<GhostRange>>,
     ghost_ranges: &mut Vec<Box<GhostRange>>,
+    helper_text: &mut HelperText,
 ) -> String {
     let input_starts_with_bom = input.starts_with("\u{feff}");
     let mut cs = TextIterator {
@@ -339,12 +352,14 @@ pub fn preprocess(
                         ghost_ranges[last.start_ghost_range_index].start.column
                     );
                 }
+                let helpers_start = output.len();
                 if let Some(name) = &ghost_tail_name {
                     output.push_str(&format!("\n\n#[allow(non_camel_case_types, non_snake_case)]\ntrait {name} {{ fn {name}(self) -> Self where Self: Sized; }}\nimpl<VfT> {name} for VfT {{ #[inline(always)] fn {name}(self) -> Self {{ self }} }}\n"));
                 }
                 if !read_only {
                     output.push_str("\n\nconst fn VeriFast_ghost_command() {}\nfn VeriFast_alloc<T>() -> *mut T { VeriFast_alloc() }\nfn VF_free<T>(_ptr: *mut T) {}\n");
                 }
+                helper_text.items_len = (output.len() - helpers_start) as u32;
                 return output;
             }
             Some(c) => {
@@ -382,6 +397,7 @@ pub fn preprocess(
                                 open_blocks.pop();
                                 if !read_only && ghost_range.kind == GhostRangeKind::BlockDecls {
                                     output.push_str(VF_GHOST_CMD_TAG);
+                                    helper_text.uses.push((cs.pos.byte_pos, VF_GHOST_CMD_TAG_LEN));
                                     cs.pos.byte_pos += VF_GHOST_CMD_TAG_LEN;
                                 }
                             }
@@ -430,6 +446,7 @@ pub fn preprocess(
                                             if in_fn_body {
                                                 let tag = ghost_tag(&input[cs.src_pos as usize..], false, ghost_follows_expression(&output, last_token_char) && !fn_body_is_const, &mut ghost_tail_name);
                                                 output.push_str(&tag);
+                                                helper_text.uses.push((cs.pos.byte_pos, tag.len() as u32));
                                                 cs.pos.byte_pos += tag.len() as u32;
                                             } else if start_of_whitespace.byte_pos == 0 {
                                                 output.push_str(VF_SYNTHETIC_FIRST_TOKENS);
@@ -615,6 +632,7 @@ pub fn preprocess(
                                                 if !read_only {
                                                     let tag = ghost_tag(&input[cs.src_pos as usize..], true, ghost_follows_expression(&output, last_token_char) && !fn_body_is_const, &mut ghost_tail_name);
                                                     output.push_str(&tag);
+                                                    helper_text.uses.push((cs.pos.byte_pos, tag.len() as u32));
                                                     cs.pos.byte_pos += tag.len() as u32;
                                                 }
                                             } else {
@@ -888,6 +906,7 @@ pub fn preprocess(
                                                 cs.next();
                                             }
                                             cs.pos.byte_pos -= src_len as u32;
+                                            helper_text.uses.push((byte_pos, "VeriFast_alloc".len() as u32));
                                             output.push_str("VeriFast_alloc ::  <");
                                             output.push_str(type_expr);
                                             output.push_str(">(");
@@ -922,6 +941,7 @@ pub fn preprocess(
                                             for _ in 0..src_len {
                                                 cs.next();
                                             }
+                                            helper_text.uses.push((byte_pos, "VF_free".len() as u32));
                                             output.push_str("VF_free(");
                                             output.push_str(ptr_expr);
                                             // " as *mut u8, Layout::new::<"

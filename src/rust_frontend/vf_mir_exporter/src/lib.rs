@@ -52,7 +52,7 @@ use rustc_interface::Config;
 use rustc_middle::mir;
 use rustc_middle::ty::{self, TyCtxt};
 use rustc_session::Session;
-use rustc_span::Span;
+use rustc_span::{BytePos, Span};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::thread_local;
@@ -114,6 +114,79 @@ struct SourceFile {
     path: Box<std::path::Path>,
     directives: Vec<Box<preprocessor::GhostRange>>,
     ghost_ranges: Vec<Box<preprocessor::GhostRange>>,
+    helper_text: preprocessor::HelperText,
+}
+
+/// The helper items that the preprocessor added to the source files, and the uses of them that it added.
+#[derive(Default)]
+struct Helpers {
+    items: Vec<(BytePos, BytePos)>,
+    uses: Vec<(BytePos, BytePos)>,
+}
+
+impl Helpers {
+    /// Whether the preprocessor added the item (or part of an item) at `span`.
+    fn is_item(&self, span: Span) -> bool {
+        self.items.iter().any(|(lo, hi)| *lo <= span.lo() && span.hi() <= *hi)
+    }
+
+    /// Whether the preprocessor added the use of a helper in the expression at `span`: the expression starts with it or, if
+    /// it is a method call, ends with it.
+    fn is_use(&self, span: Span) -> bool {
+        self.uses
+            .iter()
+            .any(|(lo, hi)| (*lo <= span.lo() && span.lo() < *hi) || (*lo < span.hi() && span.hi() <= *hi))
+    }
+
+    /// Soundness: VeriFast does not verify the preprocessor's helpers, and knows the calls of them by their names. So refuse
+    /// - other items with such names,
+    /// - uses of helpers that the preprocessor did not add: without VeriFast, the name there means something else,
+    /// - uses of other fns with a name that VeriFast takes for that of a ghost-tail method (e.g. of another crate).
+    fn reserved_names<'tcx>(&self, tcx: TyCtxt<'tcx>, bodies: &Vec<(mir::Body<'tcx>, Span)>) -> Vec<Span> {
+        use rustc_hir::def::DefKind;
+        let is_reserved = |name: &str| preprocessor::HELPER_NAME_PREFIXES.iter().any(|prefix| name.starts_with(prefix));
+        let mut spans = Vec::new();
+        for def_id in tcx.iter_local_def_id() {
+            match tcx.def_kind(def_id) {
+                DefKind::Field | DefKind::TyParam | DefKind::ConstParam | DefKind::LifetimeParam | DefKind::Use => continue,
+                _ => {}
+            }
+            let span = tcx.def_span(def_id);
+            if tcx.opt_item_name(def_id.to_def_id()).is_some_and(|name| is_reserved(name.as_str())) && !self.is_item(span) {
+                spans.push(span);
+            }
+        }
+        for (body, _) in bodies {
+            if !self.is_item(body.span) {
+                let mut visitor = HelperUseVisitor { tcx, helpers: self, spans: &mut spans };
+                mir::visit::Visitor::visit_body(&mut visitor, body);
+            }
+        }
+        spans
+    }
+}
+
+/// Collects the uses of fns that are refused (see `Helpers::reserved_names`) in a body.
+struct HelperUseVisitor<'tcx, 'b> {
+    tcx: TyCtxt<'tcx>,
+    helpers: &'b Helpers,
+    spans: &'b mut Vec<Span>,
+}
+
+impl<'tcx, 'b> mir::visit::Visitor<'tcx> for HelperUseVisitor<'tcx, 'b> {
+    fn visit_const_operand(&mut self, constant: &mir::ConstOperand<'tcx>, _location: mir::Location) {
+        if let ty::FnDef(def_id, _) = constant.const_.ty().kind() {
+            let is_helper = def_id.is_local() && self.helpers.is_item(self.tcx.def_span(*def_id));
+            let is_refused = if is_helper {
+                !self.helpers.is_use(constant.span)
+            } else {
+                self.tcx.def_path_str(*def_id).contains(preprocessor::VF_GHOST_TAIL_PREFIX)
+            };
+            if is_refused {
+                self.spans.push(constant.span);
+            }
+        }
+    }
 }
 
 struct SourceFiles {
@@ -136,7 +209,8 @@ impl SourceFiles {
         all_directives: &mut Vec<Box<preprocessor::GhostRange>>,
         all_ghost_ranges: &mut Vec<Box<preprocessor::GhostRange>>,
         sm: &rustc_span::source_map::SourceMap,
-    ) {
+    ) -> Helpers {
+        let mut helpers = Helpers::default();
         let mut source_files = core::mem::replace(&mut self.source_files, Vec::new());
         for mut source_file in source_files.drain(..) {
             let filename = rustc_span::FileName::Real(sm.path_mapping().to_real_filename(sm.working_dir(), &*source_file.path));
@@ -150,7 +224,14 @@ impl SourceFiles {
                 ghost_range.set_span(start_pos);
                 all_ghost_ranges.push(ghost_range);
             }
+            let end_pos = rustc_source_file.end_position();
+            helpers.items.push((end_pos - BytePos(source_file.helper_text.items_len), end_pos));
+            for (start, len) in source_file.helper_text.uses {
+                let start = start_pos + BytePos(start);
+                helpers.uses.push((start, start + BytePos(len)));
+            }
         }
+        helpers
     }
 }
 
@@ -178,8 +259,14 @@ impl rustc_span::source_map::FileLoader for FileLoader {
         } else {
             let mut directives = Vec::new();
             let mut ghost_ranges = Vec::new();
-            let preprocessed_contents =
-                preprocessor::preprocess(contents.as_str(), self.read_only, &mut directives, &mut ghost_ranges);
+            let mut helper_text = preprocessor::HelperText::default();
+            let preprocessed_contents = preprocessor::preprocess(
+                contents.as_str(),
+                self.read_only,
+                &mut directives,
+                &mut ghost_ranges,
+                &mut helper_text,
+            );
             if self.read_only {
                 assert_eq!(preprocessed_contents, contents);
             }
@@ -187,6 +274,7 @@ impl rustc_span::source_map::FileLoader for FileLoader {
                 path: path.into(),
                 directives,
                 ghost_ranges,
+                helper_text,
             });
             Ok(preprocessed_contents)
         }
@@ -235,9 +323,17 @@ impl rustc_driver::Callbacks for CompilerCalls {
 
         /*** Collecting MIR bodies */
         trace!("Collecting MIR bodies");
+        let mut directives = Vec::new();
+        let mut ghost_ranges = Vec::new();
+        let helpers = self.source_files.lock().unwrap().export_data(
+            &mut directives,
+            &mut ghost_ranges,
+            tcx.sess.source_map(),
+        );
         // Collect definition ids of bodies.
         let mut visitor = HirVisitor {
             tcx,
+            helpers: &helpers,
             structs: Vec::new(),
             ty_aliases: Vec::new(),
             trait_impls: Vec::new(),
@@ -273,13 +369,7 @@ impl rustc_driver::Callbacks for CompilerCalls {
         //     .collect();
 
         let mut vf_mir_capnp_builder = vf_mir_builder::VfMirCapnpBuilder::new(tcx);
-        let mut directives = Vec::new();
-        let mut ghost_ranges = Vec::new();
-        self.source_files.lock().unwrap().export_data(
-            &mut directives,
-            &mut ghost_ranges,
-            tcx.sess.source_map(),
-        );
+        vf_mir_capnp_builder.set_reserved_names(helpers.reserved_names(tcx, &bodies));
 
         trace!("Ghost Ranges:\n{:#?}", ghost_ranges);
         for gr in &ghost_ranges {
@@ -405,15 +495,16 @@ struct TraitImplInfo {
 }
 
 /// Visitor that collects all body definition ids mentioned in the program.
-struct HirVisitor<'tcx> {
+struct HirVisitor<'tcx, 'b> {
     tcx: TyCtxt<'tcx>,
+    helpers: &'b Helpers,
     structs: Vec<LocalDefId>,
     ty_aliases: Vec<LocalDefId>,
     trait_impls: Vec<TraitImplInfo>,
     bodies: Vec<(LocalDefId, Span)>,
 }
 
-impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx> {
+impl<'tcx, 'b> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx, 'b> {
 
     type NestedFilter = rustc_middle::hir::nested_filter::All;
 
@@ -424,8 +515,8 @@ impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx> {
     fn visit_item(&mut self, item: &'tcx rustc_hir::Item<'tcx>) {
         match &item.kind {
             rustc_hir::ItemKind::Fn{ident, sig, generics, body, has_body} => {
-                if ident.as_str().starts_with("VeriFast_") || ident.as_str().starts_with("VF_") {
-                    // Skip VeriFast helper functions
+                if self.helpers.is_item(item.span) {
+                    // Skip the helper functions that the preprocessor added
                     return;
                 }
                 self.bodies.push((item.owner_id.def_id, sig.span))
@@ -783,6 +874,7 @@ use rustc_span::RemapPathScopeComponents;
         trait_impls: Vec<super::TraitImplInfo>,
         bodies: Vec<(mir::Body<'tcx>, Span)>,
         annots: LinkedList<Box<GhostRange>>,
+        reserved_names: Vec<Span>,
     }
 
     impl<'tcx: 'a, 'a> VfMirCapnpBuilder<'tcx> {
@@ -795,7 +887,12 @@ use rustc_span::RemapPathScopeComponents;
                 trait_impls: Vec::new(),
                 bodies: Vec::new(),
                 annots: LinkedList::new(),
+                reserved_names: Vec::new(),
             }
+        }
+
+        pub(super) fn set_reserved_names(&mut self, reserved_names: Vec<Span>) {
+            self.reserved_names = reserved_names;
         }
 
         pub(super) fn set_directives(&mut self, directives: Vec<Box<GhostRange>>) {
@@ -836,6 +933,9 @@ use rustc_span::RemapPathScopeComponents;
             vf_mir_cpn.set_pointer_width(compiler.sess.target.pointer_width.try_into().unwrap());
             let tcx = self.tcx;
             vf_mir_cpn.fill_std_lookalikes(&Self::std_lookalikes(tcx), |span_cpn, span| {
+                Self::encode_span_data(tcx, &span.data(), span_cpn);
+            });
+            vf_mir_cpn.fill_reserved_names(&self.reserved_names, |span_cpn, span| {
                 Self::encode_span_data(tcx, &span.data(), span_cpn);
             });
             self.encode_trait_impls(&mut vf_mir_cpn);

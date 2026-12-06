@@ -9400,6 +9400,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             let* loc = translate_span_data span_cpn in
             Ast.static_error loc "This gives an item a path that starts with std:: or core::, though it is not from the standard library. VeriFast would take it for the standard library's." None
       in
+      (* Soundness: the preprocessor's helpers are not verified, and calls of them are known by their names. *)
+      let* () =
+        match VfMirRd.VfMir.reserved_names_get_list vf_mir_cpn with
+        | [] -> Ok ()
+        | span_cpn :: _ ->
+            let* loc = translate_span_data span_cpn in
+            Ast.static_error loc "Names that start with VeriFast_ or VF_ are reserved for VeriFast's own helper functions" None
+      in
       let* trait_impls =
         translate_trait_impls (VfMirRd.VfMir.trait_impls_get_list vf_mir_cpn)
       in
