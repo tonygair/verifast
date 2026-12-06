@@ -807,8 +807,33 @@ mod mem {
         req true;
         ens std::mem::align_of::<MaybeUninit<T>>() == std::mem::align_of::<T>();
     
+    // TRUSTED (G82/G122). "A wrapper type to construct uninitialized instances of T": every value of the type is valid
+    // and it owns nothing (it never drops its content: "dropping a MaybeUninit<T> will never call T's drop code").
+    // RustBelt's ownership predicate of MaybeUninit<T> is true for every byte sequence of the right length.
+    lem close_MaybeUninit_own<T>(t: thread_id_t, v: MaybeUninit<T>);
+        req true;
+        ens <MaybeUninit<T>>.own(t, v);
+
     @*/
     
+    // TRUSTED (G122). The slice methods of `impl<T> [MaybeUninit<T>]`. "Gets a shared [mutable] reference to the
+    // contained value. [...] it is up to the caller to guarantee that the MaybeUninit<T> elements really are in an
+    // initialized state." The elements' points-to chunks at type T say exactly that. As for `from_raw_parts_mut`, the
+    // result is the same pointer and the chunk stays with the caller.
+    impl<T> [MaybeUninit<T>] {
+
+        unsafe fn assume_init_ref<'a>(self: &'a [MaybeUninit<T>]) -> &'a [T];
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs;
+        //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as *T == self as *T &*& result.len() == self.len();
+        //@ on_unwind_ens false;
+
+        unsafe fn assume_init_mut<'a>(self: &'a mut [MaybeUninit<T>]) -> &'a mut [T];
+        //@ req (self as *T)[..self.len()] |-> ?vs;
+        //@ ens (self as *T)[..self.len()] |-> vs &*& result as *T == self as *T &*& result.len() == self.len();
+        //@ on_unwind_ens false;
+
+    }
+
     impl<T> MaybeUninit<T> {
     
         // TRUSTED, approved (G82). "Creates a new MaybeUninit<T> in an uninitialized state." Nothing is said about the result, so the
@@ -816,6 +841,19 @@ mod mem {
         fn uninit() -> MaybeUninit<T>;
         //@ req true;
         //@ ens true;
+        //@ on_unwind_ens false;
+
+        // "Creates a new MaybeUninit<T> initialized with the given value."
+        fn new(val: T) -> MaybeUninit<T>;
+        //@ req true;
+        //@ ens result == MaybeUninit::new(val);
+        //@ on_unwind_ens false;
+
+        // "Extracts the value from the MaybeUninit<T> container. [...] It is up to the caller to guarantee that the
+        // MaybeUninit<T> really is in an initialized state."
+        unsafe fn assume_init(self: MaybeUninit<T>) -> T;
+        //@ req MaybeUninit::inner(self) == some(?v);
+        //@ ens result == v;
         //@ on_unwind_ens false;
 
         fn write<'a>(self: &'a mut MaybeUninit<T>, value: T) -> &'a mut T;

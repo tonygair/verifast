@@ -840,6 +840,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | _ ->
       if String.starts_with ~prefix:"core::" name then
         "std::" ^ String.sub name 6 (String.length name - 6)
+      else if String.starts_with ~prefix:"<[" name then
+        (* rustc prints the items of an inherent impl on a slice `[M::X<T>]` that is in X's own module without the
+           impl's module: `<[M::X<T>]>::f`. Spec files declare them in module M, as `M::<impl [X<T>]>::f`. *)
+        match Str.search_forward (Str.regexp {|^<\[\([A-Za-z0-9_:]+\)::\([A-Za-z0-9_]+<[A-Za-z0-9_, ]*>\)\]>::|}) name 0 with
+        | exception Not_found -> name
+        | _ ->
+          let m = Str.matched_group 1 name in
+          let x = Str.matched_group 2 name in
+          let rest = Str.string_after name (Str.match_end ()) in
+          let m = if String.starts_with ~prefix:"core::" m then "std::" ^ String.sub m 6 (String.length m - 6) else m in
+          m ^ "::<impl [" ^ x ^ "]>::" ^ rest
       else name
 
   let translate_adt_def_id (adt_def_id_cpn : D.adt_def_id) =
