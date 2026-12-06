@@ -262,6 +262,8 @@ struct VariantDef {
         ty @1: Ty;
         vis @2: Visibility;
         span @3: SpanData;
+        # rustc's `needs_drop` for the field type: false only if dropping the field runs no code, for every instance.
+        needsDrop @4: Bool;
     }
 
     span @2: SpanData;

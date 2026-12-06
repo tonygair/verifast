@@ -8,9 +8,13 @@ pub struct Inner {
 
 /*@
 
-pred <Inner>.own(t, i) = i.x == 1;
+pred <Inner>.own(t, i) = true;
 
 @*/
+
+impl Drop for Inner {
+    fn drop(&mut self) {}
+}
 
 pub struct Outer {
     k: u8,

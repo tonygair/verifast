@@ -1408,6 +1408,9 @@ use rustc_span::RemapPathScopeComponents;
             let ty_cpn = fdef_cpn.reborrow().init_ty();
             let ty = tcx.type_of(fdef.did).instantiate_identity().skip_normalization();
             Self::encode_ty(tcx, enc_ctx, ty, ty_cpn);
+            // In the ADT's own generic parameters: a type parameter without a `Copy` bound needs drop.
+            let typing_env = ty::TypingEnv::post_analysis(tcx, tcx.parent(fdef.did));
+            fdef_cpn.set_needs_drop(ty.needs_drop(tcx, typing_env));
             let vis_cpn = fdef_cpn.reborrow().init_vis();
             Self::encode_visibility(fdef.vis, vis_cpn);
             let span_cpn = fdef_cpn.init_span();

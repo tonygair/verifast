@@ -247,6 +247,7 @@ module Mir = struct
     ty : ty_info;
     vis : visibility;
     loc : Ast.loc;
+    needs_drop : bool; (* rustc's `needs_drop` for the field type *)
   }
 
   type variant_def_tr = {
@@ -6109,15 +6110,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | Public -> Ok Mir.Public
     | Restricted -> Ok Mir.Restricted
 
-  let translate_field_def ({name={name}; span; ty; vis} : D.variant_def_field_def) =
+  let translate_field_def ({name={name}; span; ty; vis; needs_drop} : D.variant_def_field_def) =
     let* loc = translate_decoded_span_data span in
     (* Todo @Nima: We are using the whole field definition span as the type span which should be corrected *)
     let* ty_info = translate_decoded_ty ty loc in
     let* vis = translate_visibility vis in
-    Ok Mir.{ name; ty = ty_info; vis; loc }
+    Ok Mir.{ name; ty = ty_info; vis; loc; needs_drop }
 
   let translate_to_vf_field_def
-      (Mir.{ name; ty = ty_info; vis; loc } : Mir.field_def_tr) =
+      (Mir.{ name; ty = ty_info; vis; loc; _ } : Mir.field_def_tr) =
     Ast.Field
       ( loc,
         Ast.Real (*ghostness*),
@@ -7577,7 +7578,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               let is_trivially_droppable =
                 fds
                 |> List.for_all @@ fun (fd : Mir.field_def_tr) ->
-                   type_is_trivially_droppable fd.ty.vf_ty
+                   (not fd.needs_drop) || type_is_trivially_droppable fd.ty.vf_ty
               in
               if is_trivially_droppable || implements_drop_get adt_def_cpn then
                 []

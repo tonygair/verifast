@@ -215,6 +215,9 @@ cd safe_abstraction
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../generic_impl_assoc_type_names.rs
   verifast -ignore_unwind_paths std_iter_field_drop.rs
   verifast -ignore_unwind_paths -allow_should_fail std_iter_field_drop_fail.rs
+  verifast needs_drop_fields.rs
+  verifast -allow_should_fail needs_drop_fields_fail.rs
+  verifast -allow_should_fail needs_drop_fields_generic_fail.rs
   verifast -ignore_unwind_paths impl_self_in_specs.rs
   verifast -ignore_unwind_paths -allow_should_fail impl_self_in_specs_fail.rs
   verifast -allow_should_fail public_fields.rs
