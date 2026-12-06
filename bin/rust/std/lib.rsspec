@@ -253,6 +253,17 @@ mod num {
 
     impl u64 {
     
+        // TRUSTED (G122), as for u32 and usize.
+        fn checked_add(self: u64, other: u64) -> std::option::Option<u64>;
+        //@ req true;
+        //@ ens if self + other <= u64::MAX { result == std::option::Option::Some(self + other) } else { result == std::option::Option::None };
+        //@ on_unwind_ens false;
+
+        fn checked_sub(self: u64, other: u64) -> std::option::Option<u64>;
+        //@ req true;
+        //@ ens if self < other { result == std::option::Option::None } else { result == std::option::Option::Some(self - other) };
+        //@ on_unwind_ens false;
+
         fn wrapping_add(self: u64, other: u64) -> u64;
         //@ req true;
         //@ ens true;
@@ -1358,6 +1369,41 @@ mod slice {
 
     /*@
 
+    // The elements that an IterMut still has to yield: `IterMut_len(it)` elements starting at `IterMut_ptr(it)`.
+    fix IterMut_ptr<'a, T>(it: IterMut<'a, T>) -> *T;
+    fix IterMut_len<'a, T>(it: IterMut<'a, T>) -> usize;
+
+    @*/
+
+    // TRUSTED. `for x in &mut s`: "iter_mut: Returns an iterator that allows modifying each value. The iterator yields all
+    // items from start to end." As for the other slice specs, only pointers are described; the elements' points-to
+    // chunks stay with the caller.
+    impl<'a, T> std::iter::IntoIterator for &'a mut [T] {
+
+        fn into_iter(self: &'a mut [T]) -> std::slice::IterMut<'a, T>;
+        //@ req true;
+        //@ ens IterMut_ptr(result) == self as *T &*& IterMut_len(result) == self.len();
+        //@ on_unwind_ens false;
+
+    }
+
+    impl<'a, T> std::iter::Iterator for std::slice::IterMut<'a, T> {
+
+        fn next<'b>(self: &'b mut std::slice::IterMut<'a, T>) -> std::option::Option<&'a mut T>;
+        //@ req *self |-> ?it;
+        /*@
+        ens *self |-> ?it1 &*&
+            match result {
+                Option::None => IterMut_len(it) == 0 &*& it1 == it,
+                Option::Some(x) => 0 < IterMut_len(it) &*& x as *T == IterMut_ptr(it) &*& IterMut_ptr(it1) == IterMut_ptr(it) + 1 &*& IterMut_len(it1) == IterMut_len(it) - 1
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
+    /*@
+
     // The elements that remain to be iterated over (`slice::Iter::as_slice`), as a ghost model of the iterator.
     fix Iter::as_slice<'a, T>(iter: Iter<'a, T>) -> *[T];
 
@@ -1547,6 +1593,17 @@ mod slice {
         //@ ens [f](self as *T)[..self.len()] |-> vs &*& result == self as *T;
         //@ on_unwind_ens false;
 
+        // TRUSTED (G122). "Returns a mutable reference to the last item in the slice, or None if it is empty."
+        fn last_mut<'a>(self: &'a mut [T]) -> std::option::Option<&'a mut T>;
+        //@ req true;
+        /*@
+        ens match result {
+                Option::None => self.len() == 0,
+                Option::Some(r) => 1 <= self.len() &*& r as *T == self as *T + (self.len() - 1)
+            };
+        @*/
+        //@ on_unwind_ens false;
+
         // "Returns a reference to an element [...] depending on the type of index. If given a position,
         // returns a reference to the element at that position or None if out of bounds."
         fn get<I, 'a>(self: &'a [T], index: I) -> std::option::Option<&'a T>;
@@ -1640,6 +1697,26 @@ mod slice {
         fn index<'a>(self: &'a [T], index: std::ops::RangeTo<usize>) -> &'a [T];
         //@ req true;
         //@ ens index.end <= self.len() &*& result as *T == self as *T &*& result.len() == index.end;
+        //@ on_unwind_ens true;
+
+    }
+
+    // TRUSTED (G122): as `index`, for `&mut s[..end]`.
+    impl<T> std::ops::IndexMut<std::ops::RangeTo<usize>> for [T] {
+
+        fn index_mut<'a>(self: &'a mut [T], index: std::ops::RangeTo<usize>) -> &'a mut [T];
+        //@ req true;
+        //@ ens index.end <= self.len() &*& result as *T == self as *T &*& result.len() == index.end;
+        //@ on_unwind_ens true;
+
+    }
+
+    // TRUSTED (G122): as `index`, for `&mut s[start..end]`.
+    impl<T> std::ops::IndexMut<std::ops::Range<usize>> for [T] {
+
+        fn index_mut<'a>(self: &'a mut [T], index: std::ops::Range<usize>) -> &'a mut [T];
+        //@ req true;
+        //@ ens index.start <= index.end &*& index.end <= self.len() &*& result as *T == self as *T + index.start &*& result.len() == index.end - index.start;
         //@ on_unwind_ens true;
 
     }
