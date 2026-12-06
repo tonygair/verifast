@@ -1405,7 +1405,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         (* A const generic parameter used as a const generic argument; it is a
            VeriFast type parameter, just like a type parameter is. *)
         | Param {name} -> Ast.IdentTypeExpr (loc, None, name)
-        | Value {ty; val_tree} -> 
+        | Value {ty; val_tree; fieldless_enum_index} ->
           begin match val_tree with
           | Leaf {data; size} ->
               let v = DecoderAux.uint128_get data in
@@ -1424,10 +1424,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                     else i
                   in
                   Ast.LiteralConstTypeExpr (loc, Z.of_int128 i)
-              | _ -> 
+              | _ ->
                   failwith "Unsupported constant type or size"
               end
-          | _ -> 
+          (* A fieldless enum variant whose discriminant equals its index, e.g.
+             `AtomicOrdering::Relaxed`: rustc encodes it as a branch holding the index, and the
+             exporter has checked the rest (see `fieldlessEnumIndex` in vf_mir.capnp). It becomes
+             that index, which is then also its discriminant. *)
+          | Branch [ { kind = Value { val_tree = Leaf { data; _ }; _ } } ] when fieldless_enum_index ->
+              Ast.LiteralConstTypeExpr (loc, Z.of_uint128 (DecoderAux.uint128_get data))
+          | Branch _ ->
+              failwith "Unsupported const generic argument: of the ADT values, only fieldless enum variants whose discriminant equals their index are supported"
+          | _ ->
               failwith "Unsupported constant value tree"
           end
         | _ -> 

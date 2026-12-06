@@ -2847,6 +2847,32 @@ use rustc_span::RemapPathScopeComponents;
             }
         }
 
+        /// Whether `val_tree` is a value of a fieldless enum variant of `ty` whose discriminant
+        /// equals its variant index, encoded by rustc as a branch holding just that index.
+        fn is_fieldless_enum_index(
+            tcx: TyCtxt<'tcx>,
+            ty: ty::Ty<'tcx>,
+            val_tree: &ty::ValTree<'tcx>,
+        ) -> bool {
+            let ty::Adt(adt_def, _) = ty.kind() else { return false };
+            if !adt_def.is_enum() {
+                return false;
+            }
+            let ty::ValTreeKind::Branch(children) = &**val_tree else { return false };
+            if children.len() != 1 {
+                return false;
+            }
+            let ty::ConstKind::Value(child) = children[0].kind() else { return false };
+            let ty::ValTreeKind::Leaf(scalar_int) = *child.valtree else { return false };
+            let index = scalar_int.to_bits_unchecked();
+            if index >= adt_def.variants().len() as u128 {
+                return false;
+            }
+            let variant_idx = rustc_abi::VariantIdx::from_usize(index as usize);
+            adt_def.variant(variant_idx).fields.is_empty()
+                && adt_def.discriminant_for_variant(tcx, variant_idx).val == index
+        }
+
         fn encode_typesystem_constant(
             tcx: TyCtxt<'tcx>,
             enc_ctx: &mut EncCtx<'tcx, 'a>,
@@ -2893,6 +2919,7 @@ use rustc_span::RemapPathScopeComponents;
                 // Used to hold computed value.
                 CK::Value(value) => {
                     let mut value_cpn = const_kind_cpn.init_value();
+                    value_cpn.set_fieldless_enum_index(Self::is_fieldless_enum_index(tcx, value.ty, &value.valtree));
                     Self::encode_ty(tcx, enc_ctx, value.ty, value_cpn.reborrow().init_ty());
                     Self::encode_val_tree(tcx, enc_ctx, &value.valtree, value_cpn.init_val_tree());
                 }

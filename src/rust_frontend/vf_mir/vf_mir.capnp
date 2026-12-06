@@ -173,6 +173,10 @@ struct ValTree {
 struct Value {
     ty @0: Ty;
     valTree @1: ValTree;
+    # True iff `ty` is an enum, `valTree` is a branch whose only child is a leaf holding a variant
+    # index, that variant has no fields, and its discriminant equals its index (e.g.
+    # `AtomicOrdering::Relaxed`). Only such enum values are accepted as const generic arguments.
+    fieldlessEnumIndex @2: Bool;
 }
 
 struct ConstKind {

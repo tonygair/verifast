@@ -144,6 +144,7 @@ let string_of_literal_const_expr = function
 | U128Value i -> Printf.sprintf "U128Value %s" (Stdint.Uint128.to_string i)
 | USizeValue (size, i) -> Printf.sprintf "USizeValue %d %s" size (Stdint.Uint64.to_string i)
 | CharValue i -> Printf.sprintf "CharValue %s" (Stdint.Uint32.to_string i)
+| AdtValue (name, _, data) -> Printf.sprintf "AdtValue %s %s" name (Stdint.Uint128.to_string data)
 
 let string_of_const_expr = function
   ParamConstExpr param -> Printf.sprintf "ParamConstExpr %s" param
@@ -297,7 +298,15 @@ and decode_const_expr genv const_cpn =
     let valtree = value_cpn.val_tree in
     match valtree with
       Leaf scalar_int_cpn -> LiteralConstExpr (decode_scalar_int ty scalar_int_cpn)
-    | Branch _ -> failwith "Branch not supported"
+    (* A fieldless enum variant whose discriminant equals its index (checked by the exporter; see
+       `fieldlessEnumIndex` in vf_mir.capnp). The result keeps the enum's name and arguments, so
+       values of different types never compare equal. *)
+    | Branch [ { kind = Value { val_tree = Leaf { data; _ }; _ } } ] when value_cpn.fieldless_enum_index ->
+      begin match ty with
+        Adt (name, _, args) -> LiteralConstExpr (AdtValue (name, args, decode_uint128 data))
+      | _ -> failwith "A fieldless enum value whose type is not an ADT"
+      end
+    | Branch _ -> failwith "Branch not supported: of the ADT values, only fieldless enum variants whose discriminant equals their index are supported"
 
 type call_path = basic_block_path option
 and basic_block_path = {bb_caller: basic_block_path option; bb_index: int}
