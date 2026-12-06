@@ -2258,8 +2258,19 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | None ->
           let func_lft_name = "'__vf_func_lft" in
           (* The function lifetime is not a type of the caller, so it is used only for a lifetime parameter that does
-             not occur in the result type, through which it could escape the call. *)
-          let occurs_in_signature = match tr with Some t -> occurs x t | None -> false in
+             not occur in the result type, through which it could escape the call, nor inside the pointee type of a
+             parameter (e.g. 'y in `other: &'b &'y [u8]`): there it is part of the type of a chunk the callee requires
+             from the caller's memory, whose type the caller never wrote with the function lifetime (G57). The lifetime
+             of a reference parameter itself (e.g. of `&mut self`) is not part of its pointee's type. *)
+          let occurs_in_pointee t =
+            match unfold_inferred_type t with
+              RustRefType (_, _, t0) | PtrType t0 -> occurs x t0
+            | _ -> occurs x t
+          in
+          let occurs_in_signature =
+            (match tr with Some t -> occurs x t | None -> false) ||
+            List.exists (fun (_, t) -> occurs_in_pointee t) ps
+          in
           if occurs_in_signature || List.mem func_lft_name !used then None else
           match List.find_opt (fun (y, _) -> String.starts_with ~prefix:"func_lft" y) env with
             Some (_, func_lft) when holds func_lft ->

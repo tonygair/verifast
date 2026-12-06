@@ -53,6 +53,7 @@ verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dea
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code erased_lifetime_trait_param.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code erased_lifetime_trait_param_arg.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code loop_func_lft_token.rs
+verifast -ignore_unwind_paths -ignore_ref_creation -disable_overflow_check -skip_specless_fns -allow_should_fail -allow_dead_code loop_call_pointee_lifetime.rs
 verifast -allow_should_fail -allow_dead_code lemma_without_body.rs
 verifast -allow_should_fail -allow_dead_code assume_stmt.rs
 verifast hidden_locals.rs
