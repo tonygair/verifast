@@ -74,4 +74,26 @@ unsafe fn local() -> u32
     0
 }
 
+// The content of a Box counts as reached through a raw pointer: the compiler goes through the pointer in the Box. Its owner has the evidence.
+unsafe fn boxed(b: Box<UnsafeCell<u32>>) -> Box<UnsafeCell<u32>>
+//@ req std::boxed::Box_in::<u32, std::alloc::Global>(?t, b, ?id, ?v) &*& [?q]lifetime_token(id.lft);
+//@ ens std::boxed::Box_in::<u32, std::alloc::Global>(t, result, id, v) &*& [q]lifetime_token(id.lft);
+{
+    //@ let p = std::boxed::Box_separate_contents(&b);
+    //@ open_points_to_at_lft(p, q);
+    let _a: &UnsafeCell<u32> = &*b;
+    //@ close_points_to_at_lft(p);
+    //@ std::boxed::Box_unseparate_contents(&b);
+    b
+}
+
+unsafe fn boxed_no_evidence(b: Box<UnsafeCell<u32>>)
+//@ req std::boxed::Box_in::<u32, std::alloc::Global>(?t, b, ?id, ?v);
+//@ ens true;
+{
+    //@ let p = std::boxed::Box_separate_contents(&b);
+    //@ leak points_to_at_lft(_, p, _);
+    let _a: &UnsafeCell<u32> = &*b; //~should_fail
+}
+
 fn main() {}
