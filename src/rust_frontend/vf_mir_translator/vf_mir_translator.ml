@@ -4117,7 +4117,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                           as overflow; MIR's Shl/Shr would mask it). *)
                        | Ast.ShiftLeft -> Ast.TruncatingExpr (loc, e)
                        (* -wrapping_arithmetic: MIR's Add, Sub, Mul, Shl and Shr wrap around (or mask the shift
-                          amount); a build with overflow checks panics instead, which is safe. The Unchecked
+                          amount). A build with overflow checks panics instead: see -ignore_unwind_paths in rust_fe.ml. The Unchecked
                           operators are UB on overflow and keep their checks. *)
                        | Ast.Add | Sub | Mul | ShiftRight when TranslatorArgs.wrapping_arithmetic -> Ast.TruncatingExpr (loc, e)
                        | _ -> e ))

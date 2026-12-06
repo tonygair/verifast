@@ -335,7 +335,7 @@ type _ vfparam =
 | Vfparam_skip_specless_fns: bool vfparam (* Skip verification of functions for which the user did not provide a precondition and postcondition. This is the default behavior for C, C++ and Java but not for Rust. *)
 | Vfparam_ignore_ref_creation: bool vfparam
 | Vfparam_ignore_unwind_paths: bool vfparam (* In Rust, ignore control flow paths due to stack unwinding after a panic. *)
-| Vfparam_wrapping_arithmetic: bool vfparam (* In Rust, +, -, * and shifts on integers wrap around (as in a build without overflow checks) instead of being required not to overflow. *)
+| Vfparam_wrapping_arithmetic: bool vfparam (* In Rust, +, -, *, negation and shifts on integers may overflow; the result is then some value of the type. *)
 
 let cast_vfarg: type t1 t2. t1 vfparam -> t1 -> t2 vfparam -> t2 option = fun p0 a0 p ->
   (* if Obj.magic p0 = Obj.magic p then Some (Obj.magic a0) else None *)
@@ -426,7 +426,7 @@ let vfparams = [
   "skip_specless_fns", (Vfparam Vfparam_skip_specless_fns, "Skip verification of functions for which the user did not provide a precondition and postcondition. This is the default behavior for C, C++ and Java but not for Rust.");
   "ignore_ref_creation", (Vfparam Vfparam_ignore_ref_creation, "In Rust, treat &E or &mut E like &raw E. This is unsound!");
   "ignore_unwind_paths", (Vfparam Vfparam_ignore_unwind_paths, "In Rust, ignore control flow paths due to stack unwinding after a panic. This is sound only when compiling with -C panic=abort.");
-  "wrapping_arithmetic", (Vfparam Vfparam_wrapping_arithmetic, "In Rust, let +, -, * and shifts on integers wrap around, as rustc defines for builds without overflow checks, instead of requiring a proof that they do not overflow. (With overflow checks they panic, which is safe too.) Unchecked operations are not affected.");
+  "wrapping_arithmetic", (Vfparam Vfparam_wrapping_arithmetic, "In Rust, do not require a proof that +, -, *, negation and shifts on integers do not overflow. If they might, the result is some value of the type; the wrapped value that rustc defines is one, but a proof cannot rely on it. Only for builds without overflow checks or with -C panic=abort: otherwise an overflow unwinds, which is not verified. Therefore requires -ignore_unwind_paths. Unchecked operations, division and pointer arithmetic are not affected.");
 ]
 
 type vfbinding = Vfbinding: 'a vfparam * 'a -> vfbinding

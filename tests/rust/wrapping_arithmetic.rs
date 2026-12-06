@@ -182,7 +182,49 @@ unsafe fn shr_negative(a: i8) -> i8
     a >> 1
 }
 
-// Two evaluations of an overflowing operation are not related, and a comparison sees one value of the type
+// One evaluation has one value, however often it is read
+
+unsafe fn same_value(a: u8, b: u8) -> bool
+//@ req true;
+//@ ens result == true;
+{
+    let x = a + b;
+    let y = x;
+    x == y && x - y == 0
+}
+
+// Nothing is known about how two evaluations compare: neither that they are equal (they are) nor that they differ
+
+unsafe fn two_evaluations_equal(a: u8, b: u8) -> bool
+//@ req true;
+//@ ens result == true; //~should_fail
+{
+    let x = a + b;
+    let y = a + b;
+    x == y
+}
+
+unsafe fn two_evaluations_differ(a: u8, b: u8) -> bool
+//@ req true;
+//@ ens result == false; //~should_fail
+{
+    let x = a + b;
+    let y = a + b;
+    x == y
+}
+
+unsafe fn two_evaluations_contradict(a: u8)
+//@ req a == 255;
+//@ ens true;
+{
+    let x = a + 1;
+    let y = a + 1;
+    if x != y {
+        //@ assert false; //~should_fail
+    }
+}
+
+// A value of the type need not be more than the operand
 
 unsafe fn grows(a: usize) -> bool
 //@ req true;
