@@ -109,6 +109,7 @@ cd purely_unsafe
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code unsize_array_ptr.rs
   verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_field_points_to.rs
   verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ghost_after_return_value.rs
+  verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ghost_ranges_same_line.rs
   verifast arrays.rs
   verifast -allow_assume std_thread.rs
   verifast -allow_should_fail -allow_dead_code nonmut_let_immut.rs

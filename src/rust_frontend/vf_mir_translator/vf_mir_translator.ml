@@ -2097,6 +2097,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let var_id_trs_map_ref = Args.var_id_trs_map_ref
       let ghost_stmts = ref Args.ghost_stmts
       let body_imp_loc = Args.body_imp_loc
+
+      (* The ghost commands that a ghost tag (`crate::VeriFast_ghost_command()` or a ghost-tail method call) has
+         already been matched with. A tag is matched with a ghost command on its line by line only (the tags shift the
+         columns of the preprocessed source), so several ghost ranges on one line are matched in order: each tag takes
+         the first command on its line that no tag has taken yet (G60; before, every tag on the line took the first,
+         so the others never ran). Each ghost command is run once, by one tag. *)
+      let tagged_ghost_stmts : Ast.stmt list ref = ref []
+
+      let take_tagged_ghost_stmt (line : int) =
+        let line_of gs = let (_, gs_line, _), _ = Ast.(gs |> stmt_loc |> lexed_loc) in gs_line in
+        match List.find_opt (fun gs -> line_of gs = line && not (List.memq gs !tagged_ghost_stmts)) !ghost_stmts with
+        | Some gs -> tagged_ghost_stmts := gs :: !tagged_ghost_stmts; gs
+        | None -> failwith (Printf.sprintf "No ghost command (left) on line %d for a ghost tag" line)
       let body_tr_defs_ctx = Args.body_tr_defs_ctx
 
       let fetch_ghost_stmts_before (l : Ast.loc0) =
@@ -3023,27 +3036,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               let (_, ln, col), _ = loc in
               (ln, col)
             in
-            let phl = get_start_loc (Ast.lexed_loc call_loc) in
-            let ghost_stmt =
-              List.find
-                (fun gs ->
-                  let gsl = get_start_loc Ast.(gs |> stmt_loc |> lexed_loc) in
-                  let (gsl_l, gsl_c), (phl_l, phl_c) = (gsl, phl) in
-                  gsl_l = phl_l)
-                !State.ghost_stmts
-            in
+            let phl_l, _ = get_start_loc (Ast.lexed_loc call_loc) in
+            let ghost_stmt = State.take_tagged_ghost_stmt phl_l in
             ([ ghost_stmt ], targets)
         | FnCallResult (Ast.CallExpr (call_loc, "#VeriFast_ghost_tail", _, _, _, _)) ->
             (* The call ends on the line of its ghost command (the tag is inserted just before it);
                it starts with the tail expression, possibly on an earlier line. *)
             let _, (_, end_line, _) = Ast.lexed_loc call_loc in
-            let ghost_stmt =
-              List.find
-                (fun gs ->
-                  let (_, gs_line, _), _ = Ast.(gs |> stmt_loc |> lexed_loc) in
-                  gs_line = end_line)
-                !State.ghost_stmts
-            in
+            let ghost_stmt = State.take_tagged_ghost_stmt end_line in
             let call_stmts =
               if ListAux.is_empty fn_call_tmp_rval_ctx then call_stmts
               else [ Ast.BlockStmt (loc, [], fn_call_tmp_rval_ctx @ call_stmts, loc, ref []) ]
