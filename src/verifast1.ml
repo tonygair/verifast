@@ -2608,6 +2608,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             Func (_, Fixpoint, [], _, g, [], _, _, None, _, None, _, _) when String.ends_with ~suffix:"_sized" g -> Some (full_name pn g)
           | _ -> None))
 
+  (* The markers of traits declared in spec files (headers) are in purefuncmap0. *)
+  let assoc_type_is_sized traitName assocTypeName =
+    let marker = traitName ^ "::" ^ assocTypeName ^ "_sized" in
+    List.mem marker sized_assoc_types || List.mem_assoc marker purefuncmap0
+
   let struct_sizedness_map1 =
     let rec sizedness_of_type t: (bool, string) Either.t =
       match unfold_inferred_type t with
@@ -2629,7 +2634,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         (* An associated type is Sized unless it is declared ?Sized; the MIR translator marks the Sized ones
            (sized_assoc_types). Any other projection is conservatively not known to be Sized: it is then not
            accepted where a Sized type is required, and pointers to it are not assumed to be thin. *)
-        Left (List.mem (traitName ^ "::" ^ assocTypeName ^ "_sized") sized_assoc_types)
+        Left (assoc_type_is_sized traitName assocTypeName)
     and get_struct_sizedness sn =
       match try_assoc sn struct_sizedness_map1 with
         Some (l, state_ref) -> finish_struct_sizedness_checking l sn state_ref
@@ -4624,7 +4629,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | GhostTypeParam x -> None
     | BoundedGhostTypeParam (x, {sized}) -> if sized then Some true else None
     | InferredType _ -> None
-    | ProjectionType (t, traitName, traitArgs, assocTypeName) -> None
+    | ProjectionType (t, traitName, traitArgs, assocTypeName) ->
+      (* None: not known to be Sized (see sized_assoc_types) *)
+      if assoc_type_is_sized traitName assocTypeName then Some true else None
     | _ -> failwith ("sizedness_of_type: unexpected type " ^ string_of_type t)
 
   let rec check_expr_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv (inAnnotation: bool option) e: (expr (* typechecked expression *) * type_ (* expression type *) * big_int option (* constant integer expression => value*)) =

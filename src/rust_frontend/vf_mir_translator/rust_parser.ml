@@ -1116,10 +1116,22 @@ and parse_decl = function%parser
     (_, Kwd "}")
   ] ->
   let prefix = x ^ "::" in
-  let ds = ds |> List.flatten |> List.map (prefix_decl_name l prefix) in
+  let ds = List.flatten ds in
+  (* Each associated type `type A;` is Sized, as in Rust (`type A: ?Sized;` is not supported here): declare the marker
+     by which VeriFast knows it, as the MIR translator does for the crate's own traits (sized_assoc_types in verifast1.ml). *)
+  let sized_markers =
+    ds |> List.filter_map begin function
+      Func (la, Fixpoint, _, Some (PtrTypeExpr (_, ManifestTypeExpr (_, Void))), g, [], _, _, None, _, None, _, _) when String.ends_with ~suffix:"_typeid" g ->
+        let a = String.sub g 0 (String.length g - String.length "_typeid") in
+        Some (Func (la, Fixpoint, [], Some (ManifestTypeExpr (la, Bool)), a ^ "_sized", [], false, (None, None), None, false, None, false, []))
+    | _ -> None
+    end
+  in
+  let sized_markers = List.map (prefix_decl_name l prefix) sized_markers in
+  let ds = List.map (prefix_decl_name l prefix) ds in
   let tparams = tparams_with_default_bounds_exprs tparams in
   let ds = List.map (decl_add_type_params l (("Self", {sized=false})::tparams)) ds in
-  ds
+  sized_markers @ ds
 | [ (l, Kwd "mod"); (lx, Ident x); (_, Kwd "{");
     [%let ds = rep parse_decl];
     (_, Kwd "}")
@@ -1129,7 +1141,8 @@ and parse_decl = function%parser
 | [ (l, Kwd "type"); (lx, Ident x); parse_type_params as tparams;
     [%let ds = function%parser
        [ (_, Kwd "="); parse_type as tp; (_, Kwd ";") ] -> [TypedefDecl (l, tp, x, tparams)]
-     | [ (_, Kwd ";") ] -> [Func (l, Fixpoint, [], Some (PtrTypeExpr (l, ManifestTypeExpr (l, Void))), x ^ "_typeid", [], false, (None, None), None, false, None, false, [])]
+     (* An associated type of a trait. Its own parameters (`type A<'a>;`) are parameters of its typeid too. *)
+     | [ (_, Kwd ";") ] -> [Func (l, Fixpoint, tparams_with_default_bounds_exprs tparams, Some (PtrTypeExpr (l, ManifestTypeExpr (l, Void))), x ^ "_typeid", [], false, (None, None), None, false, None, false, [])]
     ]
   ] -> ds
 | [ (l, Kwd "fn"); [%let d = parse_func_rest Regular] ] -> [d]
