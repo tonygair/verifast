@@ -157,4 +157,36 @@ begin_parallel
   !refinement-checker match-guard-before_orig.rs match-guard-before_verified_bad.rs
   !refinement-checker match-guard-part_orig.rs match-guard-part_verified_bad.rs
   refinement-checker match-ref-arg_orig.rs match-ref-arg_verified.rs
+  refinement-checker nested-fn_orig.rs nested-fn_verified.rs
+  refinement-checker nested-impl-elsewhere_orig.rs nested-impl-elsewhere_verified.rs
+  !refinement-checker nested-static_orig.rs nested-static_verified_bad.rs
+  !refinement-checker nested-static-in-closure_orig.rs nested-static-in-closure_verified_bad.rs
+  !refinement-checker nested-static-in-const-block_orig.rs nested-static-in-const-block_verified_bad.rs
+  !refinement-checker nested-static-same-path_orig.rs nested-static-same-path_verified_bad.rs
+  !refinement-checker nested-mod_orig.rs nested-mod_verified_bad.rs
+  !refinement-checker nested-fn-uses-const_orig.rs nested-fn-uses-const_verified_bad.rs
+  !refinement-checker nested-fn-in-fn-uses-const_orig.rs nested-fn-in-fn-uses-const_verified_bad.rs
+  !refinement-checker nested-fn-closure-uses-const_orig.rs nested-fn-closure-uses-const_verified_bad.rs
+  !refinement-checker nested-fn-same-path_orig.rs nested-fn-same-path_verified_bad.rs
+  !refinement-checker nested-fn-uses-use_orig.rs nested-fn-uses-use_verified_bad.rs
+  !refinement-checker nested-fn-uses-alias_orig.rs nested-fn-uses-alias_verified_bad.rs
+  !refinement-checker nested-macro_orig.rs nested-macro_verified_bad.rs
+  !refinement-checker nested-macro-export_orig.rs nested-macro-export_verified_bad.rs
+  !refinement-checker nested-impl-const_orig.rs nested-impl-const_verified_bad.rs
+  !refinement-checker nested-impl-in-dropped-fn_orig.rs nested-impl-in-dropped-fn_verified_bad.rs
+  !refinement-checker nested-impl-in-wrapper_orig.rs nested-impl-in-wrapper_verified_bad.rs
+  !refinement-checker nested-const-block-generic_orig.rs nested-const-block-generic_verified_bad.rs
+  !refinement-checker nested-extern_orig.rs nested-extern_verified_bad.rs
+  refinement-checker nested-const-block_orig.rs nested-const-block_verified.rs
+  refinement-checker nested-fn-panic_orig.rs nested-fn-panic_verified.rs
+  !refinement-checker nested-const-block-shadow_orig.rs nested-const-block-shadow_verified_bad.rs
+  !refinement-checker nested-const-block-params_orig.rs nested-const-block-params_verified_bad.rs
+  !refinement-checker nested-const-block-swap_orig.rs nested-const-block-swap_verified_bad.rs
+  !refinement-checker nested-fn-scope_orig.rs nested-fn-scope_verified_bad.rs
+  refinement-checker static-closure_orig.rs static-closure_verified.rs
+  !refinement-checker nested-static-in-static-closure_orig.rs nested-static-in-static-closure_verified_bad.rs
+  !refinement-checker nested-impl-in-static-closure_orig.rs nested-impl-in-static-closure_verified_bad.rs
+  !refinement-checker nested-fn-in-const-closure_orig.rs nested-fn-in-const-closure_verified_bad.rs
+  !refinement-checker nested-fn-VF_orig.rs nested-fn-VF_verified_bad.rs
+  !refinement-checker nested-alias-named-as-fn_orig.rs nested-alias-named-as-fn_verified_bad.rs
 end_parallel

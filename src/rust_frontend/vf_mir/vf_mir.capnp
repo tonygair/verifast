@@ -1042,6 +1042,16 @@ struct Module {
     ghostDeclBatches @3: List(Annotation);
 }
 
+# A fn or closure, or any other definition (an item, a const block, ...) inside one, at any depth. For the refinement checker.
+struct NestedItem {
+    itemPath @0: Text; # Its def path, as in Body.defPath
+    itemKind @1: Text; # The name of its rustc DefKind, e.g. "Static", or "ConstBlock"
+    enclosingFns @2: List(Text); # The def paths of the fns and closures that it is in, innermost first
+    # For a const block that does not come from a macro: the type and const params that are in scope, with the where-clauses, and
+    # the text of the block. Otherwise empty.
+    constBlockText @3: Text;
+}
+
 struct VfMir {
     targetTriple @7: Text;
     pointerWidth @8: UInt8;
@@ -1070,6 +1080,7 @@ struct VfMir {
     unverifiedCode @16: List(RewriteError);
     # The structs and enums of this crate of which the initializer of a constant or static makes or changes a value by its fields
     initializerAdts @17: List(RootName);
+    nestedItems @18: List(NestedItem);
 }
 
 struct RewriteError {

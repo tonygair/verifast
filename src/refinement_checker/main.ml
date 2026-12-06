@@ -146,19 +146,80 @@ let closure_parent_def_path def_path =
   assert (String.sub def_path (last_colon - 1) 11 = "::{closure#");
   String.sub def_path 0 (last_colon - 1)
 
-let rec bodies_are_identical def_path body0 body1 =
+(* If an item with this path is declared inside a fn, in both crates, and the fns that it is in declare nothing that a name in
+   it could refer to, except itself and each other, returns the item in both crates. Then, if its text is the same, it means
+   the same, even if the fns that it is in differ: it cannot use their local variables.
+   Other fns are not allowed either: it depends on the blocks that they are in whether a name refers to them. *)
+let find_independent_nested_item path =
+  let find (nested_items: nested_item list) =
+    match nested_items |> List.filter (fun (item: nested_item) -> item.item_path = path) with
+      [item] ->
+      let is_independent =
+        nested_items |> List.for_all (fun (other: nested_item) ->
+          not (List.exists (fun fn -> List.mem fn item.enclosing_fns) other.enclosing_fns) ||
+          other.item_path = path || List.mem path other.enclosing_fns ||
+          (* A type alias can have the same path as a fn: types and fns have different namespaces. *)
+          List.mem other.item_kind ["Fn"; "AssocFn"] && List.mem other.item_path item.enclosing_fns ||
+          (* These have no name. *)
+          List.mem other.item_kind ["ConstBlock"; "Closure"])
+      in
+      if is_independent then Some item else None
+    | _ -> None
+  in
+  match find original_vf_mir.nested_items, find verified_vf_mir.nested_items with
+    Some item0, Some item1 when item0.item_kind = item1.item_kind && item0.enclosing_fns = item1.enclosing_fns -> Some (item0, item1)
+  | _ -> None
+
+let () =
+  let is_const (item: nested_item) = List.mem item.item_kind ["Const"; "AssocConst"; "AnonConst"; "ConstBlock"] in
+  let is_same_const_block path =
+    match find_independent_nested_item path with
+      Some (item0, item1) -> item0.const_block_text <> "" && item0.const_block_text = item1.const_block_text
+    | None -> false
+  in
+  original_vf_mir.nested_items @ verified_vf_mir.nested_items |> List.iter (fun (item: nested_item) ->
+    if is_const item && not (is_same_const_block item.item_path) then
+      Hashtbl.replace nested_consts item.item_path ())
+
+(* The same text means the same only if the names in it do. So the body of a fn that is declared inside another fn is not
+   identical if the outer fn's is not: it can use a const, a macro, a `use`, ... that is declared there. Unless there is none.
+   `visited` has the keys of the fns whose text is being compared already: fns inside each other can have the same path. *)
+let rec bodies_are_identical ?(visited=[]) def_path body0 body1 =
+  List.mem def_path visited ||
+  let visited = def_path :: visited in
   body0.def_kind = body1.def_kind &&
-  if body0.def_kind = Closure then
+  let parent_bodies =
+    if body0.def_kind <> Closure then None else
     let parent_def_path = closure_parent_def_path def_path in
     match List.assoc_opt parent_def_path original_bodies, List.assoc_opt parent_def_path verified_bodies with
-    | Some parent_body0, Some parent_body1 ->
-      bodies_are_identical parent_def_path parent_body0 parent_body1
-    | _ -> false
-  else
+    | None, None -> None (* A closure in a const or static *)
+    | parent_body0, parent_body1 -> Some (parent_def_path, parent_body0, parent_body1)
+  in
+  match parent_bodies with
+  | Some (parent_def_path, Some parent_body0, Some parent_body1) -> bodies_are_identical ~visited parent_def_path parent_body0 parent_body1
+  | Some _ -> false
+  | None ->
     not body0.is_from_expansion && not body1.is_from_expansion &&
     let snippet0 = load_span_snippet (decode_body_span body0) in
     let snippet1 = load_span_snippet (decode_body_span body1) in
-    snippet0 = snippet1
+    snippet0 = snippet1 &&
+    (enclosing_fns_are_identical visited original_vf_mir body0 && enclosing_fns_are_identical visited verified_vf_mir body1 ||
+     body0.def_path = body1.def_path && find_independent_nested_item body0.def_path <> None)
+and enclosing_fns_are_identical visited vf_mir (body: body) =
+  let items = vf_mir.nested_items |> List.filter (fun (item: nested_item) -> item.item_path = body.def_path) in
+  if items = [] then failwith (Printf.sprintf "Internal error: it is not known which functions %s is in" body.def_path);
+  items |> List.for_all @@ fun (item: nested_item) ->
+    item.enclosing_fns |> List.for_all @@ fun enclosing_fn ->
+      (* Several fns can have the same path. Then all of them must be identical. *)
+      let path = canonicalize_def_path enclosing_fn in
+      let with_path bodies = bodies |> List.filter (fun (_, (body: body)) -> canonicalize_def_path body.def_path = path) in
+      let fns0 = with_path original_bodies in
+      let fns1 = with_path verified_bodies in
+      fns0 <> [] && List.length fns0 = List.length fns1 &&
+      fns0 |> List.for_all @@ fun (key, fn0) ->
+        match List.assoc_opt key fns1 with
+          Some fn1 -> bodies_are_identical ~visited key fn0 fn1
+        | None -> false
 
 let wrapper_fn_spans =
   verified_bodies |> List.map (fun (fn, body) ->
@@ -206,32 +267,43 @@ let private_trait_unsafe_keyword_spans =
 let original_checked_spans = ref []
 let verified_checked_spans = ref (private_trait_unsafe_keyword_spans @ wrapper_fn_spans)
 
-(* Outside the functions that are checked, the two crates are textually identical, so a type name or an associated type
-   means the same in both. That is not so for types and trait impls declared inside a function whose text differs: the
-   checker only compares function bodies, not declarations. So refuse a type declared there in both crates (their values
-   would have the same type name), and any trait impl declared there. *)
-let check_no_nested_types def_path body verified_body =
-  let is_inside body span =
-    let (path, line, col), _ = decode_span span in
-    let (body_path, start_line, start_col), (_, end_line, end_col) = decode_body_span body in
-    path = body_path && (start_line, start_col) <= (line, col) && (line, col) < (end_line, end_col)
+(* Outside the functions that are checked, the two crates are textually identical, so a name means the same in both. That is
+   not so for what is declared inside a function whose text differs: the checker only compares function bodies, not
+   declarations. Of these, the following are fine, and the rest is refused:
+   - Fns: their bodies are compared, as MIR (see bodies_are_identical).
+   - Consts: their values are compared where they are used (see nested_consts for those without a known value).
+   - `use` declarations and type aliases: in MIR, names are resolved.
+   - A type that is declared in one of the crates only. If it is in both, their values would have the same type name.
+   What is refused can also matter outside the function: an impl, or a macro with #[macro_export]. *)
+let check_nested_item_kind message vf_mir (item: nested_item) =
+  match item.item_kind with
+    "Fn" | "Closure" when not (List.exists (fun (body: body) -> body.def_path = item.item_path) vf_mir.bodies) ->
+    (* The exporter leaves out fns with a name that starts with VF_ or VeriFast_, so their bodies are not compared. *)
+    failwith (Printf.sprintf "%s declares %s, whose body is not available; that is not supported" message item.item_path)
+  | "Fn" | "Closure" | "Const" | "AnonConst" | "ConstBlock" | "Use" | "ExternCrate" | "TyAlias" | "Struct" | "Enum" | "Union" -> ()
+  | "AssocFn" | "AssocConst" | "AssocTy" -> () (* The impl or trait that it is in is refused. *)
+  | kind -> failwith (Printf.sprintf "%s declares %s (%s); that is not supported" message item.item_path kind)
+
+let check_nested_items def_path body verified_body =
+  let nested_items vf_mir (body: body) =
+    vf_mir.nested_items |> List.filter (fun (item: nested_item) -> List.mem body.def_path item.enclosing_fns)
   in
-  let nested_adts vf_mir body =
-    list_of_ind_list vf_mir.adt_defs |> List.filter_map (fun (adt_def: adt_def) ->
-      if adt_def.is_local && is_inside body adt_def.def_span then Some adt_def.id.name else None)
-  in
-  let verified_adts = nested_adts verified_vf_mir verified_body in
-  nested_adts original_vf_mir body |> List.iter (fun name ->
-    if List.mem name verified_adts then
-      failwith (Printf.sprintf "The bodies of function %s differ, and both declare type %s; comparing types declared in a function body is not supported" def_path name));
-  (* The span of a function generated by `#[derive(Clone)]`, and that of the impl it is in, is the word `Clone`. *)
-  let is_derived body = Str.string_match (Str.regexp "^[A-Za-z0-9_:]+$") (load_span_snippet (decode_body_span body)) 0 in
-  let has_nested_impl vf_mir body =
-    (* is_derived last: the source of a function expanded from a macro of another crate may not be available *)
-    List.exists (fun (trait_impl: trait_impl) -> is_inside body trait_impl.span) vf_mir.trait_impls && not (is_derived body)
-  in
-  if has_nested_impl original_vf_mir body || has_nested_impl verified_vf_mir verified_body then
-    failwith (Printf.sprintf "The bodies of function %s differ, and one declares a trait impl; that is not supported" def_path)
+  let items = nested_items original_vf_mir body in
+  let verified_items = nested_items verified_vf_mir verified_body in
+  let is_type (item: nested_item) = List.mem item.item_kind ["Struct"; "Enum"; "Union"] in
+  items |> List.iter (fun (item: nested_item) ->
+    if is_type item && List.exists (fun (item1: nested_item) -> is_type item1 && canonicalize_def_path item1.item_path = canonicalize_def_path item.item_path) verified_items then
+      failwith (Printf.sprintf "The bodies of function %s differ, and both declare type %s; comparing types declared in a function body is not supported" def_path item.item_path));
+  let message = Printf.sprintf "The bodies of function %s differ, and one" def_path in
+  List.iter (check_nested_item_kind message original_vf_mir) items;
+  List.iter (check_nested_item_kind message verified_vf_mir) verified_items
+
+(* The text of these functions is not compared with anything. *)
+let () =
+  verified_vf_mir.nested_items |> List.iter (fun (item: nested_item) ->
+    item.enclosing_fns |> List.iter (fun enclosing_fn ->
+      if String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path enclosing_fn) then
+        check_nested_item_kind (Printf.sprintf "Function %s" enclosing_fn) verified_vf_mir item))
 
 let check_body_refines_body def_path body verified_body =
   if bodies_are_identical def_path body verified_body then begin
@@ -241,7 +313,7 @@ let check_body_refines_body def_path body verified_body =
     if !verbosity >= verbosity_body then
       Printf.printf
         "Function bodies for %s are different; checking refinement...\n" def_path;
-    check_no_nested_types def_path body verified_body;
+    check_nested_items def_path body verified_body;
     check_body_refines_body original_bodies verified_bodies def_path body verified_body;
     push original_checked_spans (decode_body_span body);
     push verified_checked_spans (decode_body_span verified_body))

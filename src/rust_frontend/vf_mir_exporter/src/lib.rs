@@ -1004,6 +1004,7 @@ use rustc_span::RemapPathScopeComponents;
             });
             self.encode_trait_impls(&mut vf_mir_cpn);
             self.encode_concrete_assoc_types(&mut vf_mir_cpn);
+            self.encode_nested_items(&mut vf_mir_cpn);
             self.encode_mir(vf_mir_cpn);
             msg_cpn
         }
@@ -1086,7 +1087,87 @@ use rustc_span::RemapPathScopeComponents;
             names
         }
 
-        fn encode_trait_impls(&mut self,vf_mir_cpn: &mut vf_mir_cpn::Builder<'_>) {
+        /// See `NestedItem.constBlockText`.
+        fn const_block_text(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::LocalDefId) -> Option<String> {
+            let span = tcx.hir_body_owned_by(def_id).value.span;
+            if span.from_expansion() {
+                return None;
+            }
+            let text = tcx.sess.source_map().span_to_snippet(span).ok()?;
+            let mut scope = Vec::new();
+            let mut item = Some(tcx.typeck_root_def_id(def_id.to_def_id()));
+            while let Some(item_def_id) = item {
+                let generics = tcx.generics_of(item_def_id);
+                for param in &generics.own_params {
+                    if !matches!(param.kind, GenericParamDefKind::Lifetime) {
+                        scope.push(param.name.to_string());
+                    }
+                }
+                for (clause, _) in tcx.clauses_of(item_def_id).clauses {
+                    scope.push(format!("{clause}"));
+                }
+                item = generics.parent;
+            }
+            Some(format!("[{}] {}", scope.join(", "), text))
+        }
+
+        /// Exports all fns and closures, and whatever else is declared inside one. This goes by rustc's definitions, not by spans: the
+        /// span of an item that comes from a macro can be anywhere. The paths are those of the bodies (`Body.defPath`).
+        fn encode_nested_items(&mut self, vf_mir_cpn: &mut vf_mir_cpn::Builder<'_>) {
+            use rustc_hir::def::DefKind;
+            let tcx = self.tcx;
+            let local_def_ids: Vec<_> = tcx.iter_local_def_id().collect();
+            let mut nested_items = Vec::new();
+            for def_id in local_def_ids {
+                let def_kind = tcx.def_kind(def_id);
+                if matches!(
+                    def_kind,
+                    DefKind::LifetimeParam
+                        | DefKind::TyParam
+                        | DefKind::ConstParam
+                        | DefKind::Field
+                        | DefKind::Variant
+                        | DefKind::Ctor(..)
+                        | DefKind::OpaqueTy
+                ) {
+                    // Part of another definition.
+                    continue;
+                }
+                let has_body = |def_kind| matches!(def_kind, DefKind::Fn | DefKind::AssocFn | DefKind::Closure);
+                let mut enclosing_fns = Vec::new();
+                let mut ancestor = def_id;
+                while let Some(parent) = tcx.opt_local_parent(ancestor) {
+                    if has_body(tcx.def_kind(parent)) {
+                        enclosing_fns.push(super::unique_path(tcx, parent.to_def_id()));
+                    }
+                    ancestor = parent;
+                }
+                if !enclosing_fns.is_empty() || has_body(def_kind) {
+                    // `Static { .. }` -> `Static`
+                    let is_const_block = def_kind == DefKind::AnonConst
+                        && matches!(tcx.hir_node_by_def_id(def_id), rustc_hir::Node::ConstBlock(_));
+                    let kind: String = if is_const_block {
+                        "ConstBlock".to_string()
+                    } else {
+                        format!("{def_kind:?}").chars().take_while(|c| c.is_ascii_alphanumeric()).collect()
+                    };
+                    let const_block_text = if is_const_block {
+                        Self::const_block_text(tcx, def_id).unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    nested_items.push((super::unique_path(tcx, def_id.to_def_id()), kind, enclosing_fns, const_block_text));
+                }
+            }
+            vf_mir_cpn.fill_nested_items(&nested_items, |mut item_cpn, (def_path, kind, enclosing_fns, const_block_text)| {
+                item_cpn.set_const_block_text(const_block_text);
+                item_cpn.set_item_path(def_path);
+                item_cpn.set_item_kind(kind);
+                item_cpn.fill_enclosing_fns(enclosing_fns.iter().map(|s| s.as_str()));
+            });
+        }
+
+        fn encode_trait_impls(&mut self, vf_mir_cpn: &mut vf_mir_cpn::Builder<'_>) {
             let tcx = self.tcx;
             let freeze_impls: Vec<Span> = tcx
                 .lang_items()

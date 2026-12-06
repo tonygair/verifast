@@ -404,6 +404,9 @@ let rec check_allocation_is_comparable ({has_partial_pointers; pointers}: alloca
     | VTable -> failwith "Constants that contain trait object pointers are not supported"
     | TypeId -> failwith "Constants that contain type IDs are not supported"
 
+(* The def paths of the consts and const blocks that are declared inside a fn, in either crate. Set by main.ml. *)
+let nested_consts: (string, unit) Hashtbl.t = Hashtbl.create 100
+
 let eval_mir_const genv mir_const_cpn =
   match mir_const_cpn with
     Ty {const} ->
@@ -446,7 +449,11 @@ let eval_mir_const genv mir_const_cpn =
       end
     | Slice bytes -> SliceConstant (ty, bytes)
     end
-  | Unevaluated {def; args} -> UnevaluatedConstTerm (def, List.map (decode_gen_arg genv) args)
+  | Unevaluated {def; args} ->
+    (* Such a const is compared by its path. That is only right if its text is compared too, as it is outside the fns. *)
+    if Hashtbl.mem nested_consts def then
+      failwith (Printf.sprintf "The value of %s is not known here, and it is declared inside a function; comparing such consts is not supported" def);
+    UnevaluatedConstTerm (def, List.map (decode_gen_arg genv) args)
 
 let eval_const_operand genv const_operand_cpn =
   let mir_const_cpn = const_operand_cpn.const in
