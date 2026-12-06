@@ -8479,7 +8479,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         | Some id1' -> if id1' = id2 then Some env else None
         end
     | Type ty1, Type ty2 -> match_types env ty1 ty2
+    (* Two usize constants *)
+    | ( Const { kind = Value { ty = { kind = UInt USize }; val_tree = Leaf { data = n1 } } },
+        Const { kind = Value { ty = { kind = UInt USize }; val_tree = Leaf { data = n2 } } } ) ->
+        if n1 = n2 then Some env else None
     | Const c1, Const c2 -> None (* TODO *)
+    (* Different kinds of arguments, e.g. a parameter N of an impl in an .rsspec file (always taken to be a type
+       parameter) and a const argument: not supported, so they do not match. *)
+    | _ -> None
 
   and match_gen_arg_lists env args1 args2 =
     match (args1, args2) with
@@ -9000,6 +9007,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         { kind = Type ty } -> {kind = Type {kind=Slice ty}}
       | _ -> Ast.static_error (Ast.type_expr_loc te0) "This type expression is not supported in function specializations" None
       end
+    (* A literal const generic argument. It stands for a usize: it matches no const argument of another type. *)
+    | Ast.LiteralConstTypeExpr (_, n) ->
+      (* Uint64.of_string rejects anything that does not fit in 64 bits. *)
+      let data : D.uint128 = { h = Stdint.Uint64.zero; l = Stdint.Uint64.of_string (Z.to_string n) } in
+      let usize : D.ty = { kind = UInt USize } in
+      {kind = Const { kind = Value { ty = usize; val_tree = Leaf { data; size = 8 }; fieldless_enum_index = false } }}
     (* An array type with a literal length. *)
     | Ast.StaticArrayTypeExpr (_, te, Ast.LiteralConstTypeExpr (_, n)) as te0 ->
       begin match generic_arg_of_type_expr tparams te with
