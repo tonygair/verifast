@@ -6,6 +6,14 @@ module LocAux = Src_loc_aux
 
 module DecoderAux = Decoder_aux
 
+(* Whether a callee is the identity method that the preprocessor uses to tag a ghost command after
+   a tail expression (VF_GHOST_TAIL_PREFIX in vf_mir_exporter/src/preprocessor.rs). *)
+let is_ghost_tail_fn_name (name : string) =
+  let pat = "VeriFast_ghost_tail_" in
+  let n = String.length name and m = String.length pat in
+  let rec go i = i + m <= n && (String.sub name i m = pat || go (i + 1)) in
+  go 0
+
 module IntAux = struct
   module Make (StdintMod : sig
     type t
@@ -2531,6 +2539,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       match callee with
       | `TrOperandMove (Var (_, fn_name), place_is_mutable) ->
           translate_regular_fn_call [] fn_name
+      | `TrTypedConstantFn fn_def_ty_cpn
+        when is_ghost_tail_fn_name fn_def_ty_cpn.id.name -> (
+          (* The preprocessor's tag for a ghost command after a tail expression: an identity method
+             (see VF_GHOST_TAIL_PREFIX in vf_mir_exporter/src/preprocessor.rs). Its result is its argument;
+             `translate_fn_call` adds the ghost command. *)
+          match args with
+          | [ arg ] ->
+              Ok
+                ( tmp_rvalue_binders,
+                  FnCallResult
+                    (Ast.CallExpr
+                       (call_loc, "#VeriFast_ghost_tail", [], [], [ Ast.LitPat arg ], Ast.Static)) )
+          | _ -> Error (`TrFnCall "VeriFast_ghost_tail: expected one argument"))
       | `TrTypedConstantFn fn_def_ty_cpn -> (
           let fn_name = fn_def_ty_cpn.id.name in
           let substs_cpn = fn_def_ty_cpn.substs in
@@ -2874,6 +2895,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             in
             let call_stmt =
               match fn_call_rexpr with
+              | FnCallResult
+                  (Ast.CallExpr (_, "#VeriFast_ghost_tail", [], [], [ Ast.LitPat arg ], _)) ->
+                  assignment arg
               | FnCallResult e -> assignment e
               | FnCallOutcome e ->
                   if TranslatorArgs.ignore_unwind_paths then assignment e
@@ -2928,6 +2952,22 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 !State.ghost_stmts
             in
             ([ ghost_stmt ], targets)
+        | FnCallResult (Ast.CallExpr (call_loc, "#VeriFast_ghost_tail", _, _, _, _)) ->
+            (* The call ends on the line of its ghost command (the tag is inserted just before it);
+               it starts with the tail expression, possibly on an earlier line. *)
+            let _, (_, end_line, _) = Ast.lexed_loc call_loc in
+            let ghost_stmt =
+              List.find
+                (fun gs ->
+                  let (_, gs_line, _), _ = Ast.(gs |> stmt_loc |> lexed_loc) in
+                  gs_line = end_line)
+                !State.ghost_stmts
+            in
+            let call_stmts =
+              if ListAux.is_empty fn_call_tmp_rval_ctx then call_stmts
+              else [ Ast.BlockStmt (loc, [], fn_call_tmp_rval_ctx @ call_stmts, loc, ref []) ]
+            in
+            (call_stmts @ [ ghost_stmt ], targets)
         | _ ->
             ( (if ListAux.is_empty fn_call_tmp_rval_ctx then call_stmts
                else
