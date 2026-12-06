@@ -210,17 +210,24 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           if sized && not sized0 then static_error l (msg ^ Printf.sprintf "Implementation Sized bound on type parameter %s not satisfied." x) None;
           (x, if sized then BoundedGhostTypeParam (x, {sized; eqs=[]}) else GhostTypeParam x0)
     in
+    (* The prototype's types with concrete projections normalized (G61: e.g. `<char as Pattern>::Searcher<'a>` in a
+       trait fn's prototype instantiated for an impl, against the impl's normalized `CharSearcher<'a>`), as the
+       implementation's are by instantiate_type. *)
+    let normalize0 t =
+      if dialect <> Some Rust then t else
+      instantiate_type (("#normalize", Void) :: List.map (fun (x0, _) -> (x0, GhostTypeParam x0)) tparams0_with_bounds) t
+    in
     begin
       match (rt, rt0) with
         (None, None) -> ()
-      | (Some rt, Some rt0) -> expect_type_core l (msg ^ "Return types: ") None (instantiate_type tpenv rt) rt0
+      | (Some rt, Some rt0) -> expect_type_core l (msg ^ "Return types: ") None (instantiate_type tpenv rt) (normalize0 rt0)
       | _ -> static_error l (msg ^ "Return types do not match.") None
     end;
     begin
       (if (List.length xmap) > (List.length xmap0) then static_error l (msg ^ "Implementation has more parameters than prototype.") None);
       List.iter 
         (fun ((x, t), (x0, t0)) ->
-           expect_type_core l (msg ^ "Parameter '" ^ x ^ "': ") None t0 (instantiate_type tpenv t);
+           expect_type_core l (msg ^ "Parameter '" ^ x ^ "': ") None (normalize0 t0) (instantiate_type tpenv t);
         )
         (zip2 xmap xmap0)
     end;
@@ -351,8 +358,23 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           let rhs = check_pure_type (pn,ilist) (params @ tparams1) Ghost rhs in
           if params = [] then
             register_concrete_projection_eq t (traitName, traitArgs, assocTypeName) rhs
-          else
-            register_parametric_concrete_projection_eq t (traitName, traitArgs, assocTypeName) params rhs
+          else begin
+            let already = List.exists (fun (k, _, _) -> k = (t, traitName, traitArgs, assocTypeName)) !global_parametric_concrete_projection_eqs in
+            register_parametric_concrete_projection_eq t (traitName, traitArgs, assocTypeName) params rhs;
+            if not already then begin
+            (* Its typeid equality, for every instantiation of the params:
+               forall 'p... typeid(<T as Trait<Args>>::Assoc<'p..>) == typeid(U). Asserted once, globally (a fact about
+               the crate's impls), so that e.g. an inherited contract's `<Self::Assoc<'a>>.own` with Self = T matches the
+               impl's `<U>.own`. *)
+            let tn = type_info_type_node in
+            ctxt#begin_formal;
+            let env' = List.mapi (fun k p -> (p ^ "_typeid", ctxt#mk_bound k tn)) params in
+            let lhs = typeid_of_type_projection traitName (List.map (typeid_of_core l env') traitArgs) assocTypeName (typeid_of_core l env' t) in
+            let rhs_typeid = typeid_of_core l env' rhs in
+            ctxt#end_formal;
+            ctxt#assume_forall "concrete projection of a generic associated type" [lhs] (List.map (fun _ -> tn) params) (ctxt#mk_eq lhs rhs_typeid)
+            end
+          end
         with StaticError _ -> ()
         end;
         iter ss

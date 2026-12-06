@@ -2012,11 +2012,16 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      the lifetime args are first in Args @ 'p.. (as in projection types) and U may mention the params. *)
   let parametric_concrete_projection_eqs: ((type_ * string * type_ list * string) * string list * type_) list ref = ref []
   let parametric_concrete_projection_eqs_stack = ref []
+  (* All equalities registered so far, not scoped: they are facts about the crate's trait impls (rustc's own impl
+     definitions), so they also hold where no function body registered them, e.g. when an impl fn's header is checked
+     against the prototype it inherits from the trait fn (G61). *)
+  let global_concrete_projection_eqs: ((type_ * string * type_ list * string) * type_) list ref = ref []
+  let global_parametric_concrete_projection_eqs: ((type_ * string * type_ list * string) * string list * type_) list ref = ref []
   (* instantiate_type, defined below (it normalizes projections itself). *)
   let instantiate_type_fwd : ((string * type_) list -> type_ -> type_) ref = ref (fun _ t -> t)
 
   let normalize_concrete_projection t traitName traitArgs assocTypeName =
-    match try_assoc (t, traitName, traitArgs, assocTypeName) !concrete_projection_eqs with
+    match try_assoc (t, traitName, traitArgs, assocTypeName) (!concrete_projection_eqs @ !global_concrete_projection_eqs) with
       Some t' -> t'
     | None ->
       let try_eq ((t0, traitName0, traitArgs0, assocTypeName0), params, rhs) =
@@ -2036,7 +2041,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           Some bindings when List.for_all (fun p -> List.mem_assoc p bindings) params -> Some (!instantiate_type_fwd bindings rhs)
         | _ -> None
       in
-      match List.find_map try_eq !parametric_concrete_projection_eqs with
+      match List.find_map try_eq (!parametric_concrete_projection_eqs @ !global_parametric_concrete_projection_eqs) with
         Some t' -> t'
       | None -> ProjectionType (t, traitName, traitArgs, assocTypeName)
 
@@ -2116,11 +2121,13 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   let register_concrete_projection_eq t eq_lhs rhs =
     let (traitName, traitArgs, assocTypeName) = eq_lhs in
-    concrete_projection_eqs := ((t, traitName, traitArgs, assocTypeName), rhs) :: !concrete_projection_eqs
+    concrete_projection_eqs := ((t, traitName, traitArgs, assocTypeName), rhs) :: !concrete_projection_eqs;
+    global_concrete_projection_eqs := ((t, traitName, traitArgs, assocTypeName), rhs) :: !global_concrete_projection_eqs
 
   let register_parametric_concrete_projection_eq t eq_lhs params rhs =
     let (traitName, traitArgs, assocTypeName) = eq_lhs in
-    parametric_concrete_projection_eqs := ((t, traitName, traitArgs, assocTypeName), params, rhs) :: !parametric_concrete_projection_eqs
+    parametric_concrete_projection_eqs := ((t, traitName, traitArgs, assocTypeName), params, rhs) :: !parametric_concrete_projection_eqs;
+    global_parametric_concrete_projection_eqs := ((t, traitName, traitArgs, assocTypeName), params, rhs) :: !global_parametric_concrete_projection_eqs
   
   let lookup_tparam_bounds_opt x =
     List.assoc_opt x !tparam_bounds_table
