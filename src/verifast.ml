@@ -2953,6 +2953,28 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 end
                 env
             in
+            (* In Rust, a local that is first assigned inside the loop, before the invariant (e.g. a variable bound
+               by the pattern of a `while let` or `for` loop), is not yet in env at the start of the block. rustc only
+               accepts MIR in which every local is initialized before it is used, so at the invariant such a local
+               holds some value that the invariant does not constrain; give it a fresh symbol. *)
+            let env =
+              if dialect <> Some Rust then env else
+              let missing =
+                assigned_vars |> List.filter begin fun x ->
+                  not (List.mem_assoc x env) &&
+                  match try_assoc x tenv with
+                    None | Some (RefType _) -> false
+                  | Some _ -> true
+                end
+              in
+              List.fold_left
+                begin fun env x ->
+                  if List.mem_assoc x env then env else
+                  (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))::env
+                end
+                env
+                missing
+            in
             produce_asn env [] [] ghostenv env inv real_unit None None (fun h ghostenv env ->
               let blocks_done = block::blocks_done in
               verify_miniblock (pn,ilist) blocks_done lblenv tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env ss (cont blocks_done) return_cont econt
