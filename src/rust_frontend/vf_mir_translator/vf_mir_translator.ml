@@ -6010,6 +6010,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let init_for_fd ({ name = f; ty; vis; loc = l } : Mir.field_def_tr) =
       let e =
         match ty.vf_ty with
+        | PtrTypeExpr (_, (ManifestTypeExpr (_, Str) | SliceTypeExpr (_, ManifestTypeExpr _)))
+        | RustRefTypeExpr (_, _, _, (ManifestTypeExpr (_, Str) | SliceTypeExpr (_, ManifestTypeExpr _))) ->
+            (* A pointer to `str`, or to a slice whose element type mentions no type parameter, has the same
+               type in both instantiations up to lifetimes, which VeriFast ignores when checking it against the
+               field type. Keep the value as it is: a cast to `*void` would strip its metadata (the length). *)
+            Select (l, Var (l, "v"), f)
         | PtrTypeExpr (_, _) | RustRefTypeExpr (_, _, _, _) ->
             CastExpr
               ( l,

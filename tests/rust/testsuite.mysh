@@ -41,6 +41,7 @@ verifast -allow_should_fail -allow_dead_code -skip_specless_fns nested_file_modu
 verifast -allow_should_fail -allow_dead_code -ignore_ref_creation -ignore_unwind_paths enum_variant_place.rs
 verifast -allow_should_fail -allow_dead_code tuple_2_own.rs
 verifast -allow_should_fail -allow_dead_code simple_type_share.rs
+verifast -allow_should_fail -allow_dead_code own_mono_fat_ref_fields.rs
 begin_sequential
 cd unverified
   cd platform
