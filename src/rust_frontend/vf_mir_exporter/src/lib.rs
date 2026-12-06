@@ -1289,7 +1289,8 @@ use rustc_span::RemapPathScopeComponents;
                     .into_iter()
                     .map(|pointee| ty::Ty::new_ref(tcx, region, pointee, mutability))
                     .collect(),
-                ty::TyKind::Tuple(elems) if !elems.is_empty() => {
+                // Not if with_wrappers: the check for G190 still takes `()` to be like a closure.
+                ty::TyKind::Tuple(elems) if !elems.is_empty() || !with_wrappers => {
                     let elems: Vec<ty::GenericArg<'tcx>> = elems.iter().map(|elem| elem.into()).collect();
                     of_args(&elems)?
                         .into_iter()

@@ -20,9 +20,12 @@
 //! body itself is accepted, because the body's callers are checked, unless the where-clauses also have the same bound for a type that
 //! VeriFast does not tell apart from X.
 //!
-//! Closures are not handled here: for the Fn traits, each closure is taken to have a type of its own.
+//! VeriFast's type of a closure consists of a number for the closure's path (G230, G231). So it does not tell a closure apart from
+//! itself with other generic arguments of the fn that contains it, but it does tell it apart from all other types, such as `()`. See
+//! `closure_determines_output`.
 
 use crate::vf_mir_builder::VfMirCapnpBuilder;
+use rustc_hir::def::DefKind;
 use rustc_hir::def_id::DefId;
 use rustc_infer::infer::{DefineOpaqueTypes, InferCtxt, TyCtxtInferExt};
 use rustc_middle::mir::{self, visit::TyContext, visit::Visitor};
@@ -180,11 +183,13 @@ impl<'tcx> TypeFolder<TyCtxt<'tcx>> for Merger<'tcx> {
 /// Puts a new inference variable in the place of each occurrence of
 /// - a type or const parameter or an alias: these can stand for any type, and for another one, that VeriFast does not tell apart from
 ///   the first, at each occurrence;
-/// - a fn pointer type, a closure or `()`: VeriFast might not tell it apart from types that cannot be written as a pattern;
-/// - a type that VeriFast does not support.
+/// - a fn pointer type or a closure: VeriFast might not tell it apart from types that cannot be written as a pattern;
+/// - a type that VeriFast does not support;
+/// - `()`, if `with_wrappers`, because vf_lookalikes does not handle it then.
 struct Generalizer<'tcx, 'i> {
     infcx: &'i InferCtxt<'tcx>,
-    params: Vec<(Ty<'tcx>, Ty<'tcx>)>, // the type parameters and their variables
+    with_wrappers: bool,
+    params:Vec<(Ty<'tcx>, Ty<'tcx>)>, // the type parameters and their variables
 }
 
 impl<'tcx, 'i> TypeFolder<TyCtxt<'tcx>> for Generalizer<'tcx, 'i> {
@@ -196,7 +201,7 @@ impl<'tcx, 'i> TypeFolder<TyCtxt<'tcx>> for Generalizer<'tcx, 'i> {
         match ty.kind() {
             ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Float(_) | ty::Str | ty::Never | ty::Infer(_) => ty,
             ty::Adt(..) | ty::RawPtr(..) | ty::Ref(..) | ty::Slice(_) | ty::Array(..) => ty.super_fold_with(self),
-            ty::Tuple(elems) if !elems.is_empty() => ty.super_fold_with(self),
+            ty::Tuple(elems) if !elems.is_empty() || !self.with_wrappers => ty.super_fold_with(self),
             ty::Param(_) => {
                 let var = self.infcx.next_ty_var(DUMMY_SP);
                 self.params.push((ty, var));
@@ -217,7 +222,6 @@ impl<'tcx, 'i> TypeFolder<TyCtxt<'tcx>> for Generalizer<'tcx, 'i> {
 /// Whether VeriFast might give an instance of `ty1` and one of `ty2` the same type. Parameters and aliases can stand for any type.
 fn may_coincide<'tcx>(ty1: Ty<'tcx>, ty2: Ty<'tcx>) -> bool {
     let is_open = |ty: Ty<'tcx>| matches!(ty.kind(), ty::Param(_) | ty::Alias(..) | ty::Infer(_));
-    let like_unit = |ty: Ty<'tcx>| ty.is_unit() || ty.is_closure();
     if is_wrapper(ty1) {
         let ty::Adt(_, args) = ty1.kind() else { unreachable!() };
         return may_coincide(args.type_at(0), ty2);
@@ -225,7 +229,7 @@ fn may_coincide<'tcx>(ty1: Ty<'tcx>, ty2: Ty<'tcx>) -> bool {
     if is_wrapper(ty2) {
         return may_coincide(ty2, ty1);
     }
-    if is_open(ty1) || is_open(ty2) || like_unit(ty1) && like_unit(ty2) {
+    if is_open(ty1) || is_open(ty2) {
         return true;
     }
     match (ty1.kind(), ty2.kind()) {
@@ -482,8 +486,9 @@ impl<'tcx> Checker<'tcx> {
                 }
                 if tcx.is_fn_trait(trait_did) {
                     match trait_ref.self_ty().kind() {
-                        ty::Closure(..) => {}
-                        ty::FnDef(_, args) if args.skip_binder().non_erasable_generics().next().is_none() => {}
+                        ty::Closure(def_id, args) if self.closure_determines_output(*def_id, args) => {}
+                        // VeriFast's type of a fn item is its path, without the generic arguments.
+                        ty::FnDef(_, args) if args.skip_binder().is_empty() => {}
                         _ => return not_told_apart(),
                     }
                 } else if !assoc_tys.is_empty()
@@ -527,6 +532,24 @@ impl<'tcx> Checker<'tcx> {
             }
         }
         Ok(())
+    }
+
+    /// Whether VeriFast's type of a closure determines its output type. VeriFast numbers the closures by their paths. These are unique
+    /// for the closures in the fns of this crate (see unique_path), but do not include the generic arguments of the fn. So the fn (or
+    /// the impl that it is in) must not have type or const params, and if it has lifetime params, then the output type must not mention
+    /// lifetimes, other than those of the closure's own arguments.
+    fn closure_determines_output(&self, def_id: DefId, args: GenericArgsRef<'tcx>) -> bool {
+        let tcx = self.tcx;
+        let root = tcx.typeck_root_def_id(def_id);
+        if !def_id.is_local() || !matches!(tcx.def_kind(root), DefKind::Fn | DefKind::AssocFn) {
+            return false;
+        }
+        let closure = args.as_closure();
+        if closure.parent_args().iter().any(|arg| arg.as_region().is_none()) {
+            return false;
+        }
+        let has_lifetime_params = !closure.parent_args().is_empty() || tcx.generics_of(root).has_late_bound_regions.is_some();
+        !has_lifetime_params || !self.erase(closure.sig()).output().skip_binder().has_erased_regions()
     }
 
     /// Whether the body has a where-clause for another trait reference that VeriFast does not tell apart from `trait_ref`, as in
@@ -602,7 +625,7 @@ impl<'tcx> Checker<'tcx> {
     fn might_apply_to_lookalike(&self, trait_ref: ty::TraitRef<'tcx>, other: DefId, with_wrappers: bool) -> bool {
         let tcx = self.tcx;
         let infcx = tcx.infer_ctxt().build(ty::TypingMode::non_body_analysis());
-        let mut generalizer = Generalizer { infcx: &infcx, params: Vec::new() };
+        let mut generalizer = Generalizer { infcx: &infcx, with_wrappers, params: Vec::new() };
         let mut headers: Vec<Vec<GenericArg<'tcx>>> = vec![Vec::new()];
         for arg in trait_ref.args.fold_with(&mut generalizer) {
             let alternatives: Vec<GenericArg<'tcx>> = match arg.as_type() {
@@ -655,7 +678,7 @@ impl<'tcx> Checker<'tcx> {
         if ty.is_ty_var() {
             return true;
         }
-        let ty = ty.fold_with(&mut Generalizer { infcx, params: Vec::new() });
+        let ty = ty.fold_with(&mut Generalizer { infcx, with_wrappers: true, params: Vec::new() });
         let Some(lookalikes) = VfMirCapnpBuilder::vf_lookalikes(tcx, infcx, ty, true) else { return true };
         let bounds: Vec<ty::TraitRef<'tcx>> = self
             .typing_env
@@ -672,7 +695,7 @@ impl<'tcx> Checker<'tcx> {
             .collect();
         lookalikes.into_iter().any(|lookalike| {
             bounds.iter().all(|bound| {
-                let mut generalizer = Generalizer { infcx, params: Vec::new() };
+                let mut generalizer = Generalizer { infcx, with_wrappers: true, params: Vec::new() };
                 let args: Vec<GenericArg<'tcx>> =
                     [lookalike.into()].into_iter().chain(bound.args.iter().skip(1).map(|arg| arg.fold_with(&mut generalizer))).collect();
                 let bound = ty::TraitRef::new_from_args(tcx, bound.def_id, tcx.mk_args(&args));
