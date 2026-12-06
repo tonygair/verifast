@@ -49,4 +49,34 @@ unsafe fn via_mut<T: ?Sized>(p: &mut NonNull<Inner<T>>) -> *mut Inner<T>
     r as *mut Inner<T>
 }
 
+// Fat-pointer metadata goes through new_unchecked / as_ptr / as_mut unchanged: neither lost nor invented.
+unsafe fn slice_roundtrip(q: *mut [u8]) -> *mut [u8]
+//@ req q as *u8 as usize != 0;
+//@ ens result.len() == q.len();
+{
+    unsafe { NonNull::new_unchecked(q).as_ptr() }
+}
+
+unsafe fn slice_metadata_lost(q: *mut [u8]) -> *mut [u8]
+//@ req q as *u8 as usize != 0 &*& q.len() == 3;
+//@ ens result.len() == 0; //~should_fail
+{
+    unsafe { NonNull::new_unchecked(q).as_ptr() }
+}
+
+unsafe fn slice_metadata_invented(q: *mut [u8]) -> *mut [u8]
+//@ req q as *u8 as usize != 0;
+//@ ens result.len() == q.len() + 1; //~should_fail
+{
+    unsafe { NonNull::new_unchecked(q).as_ptr() }
+}
+
+unsafe fn slice_via_mut(p: &mut NonNull<[u8]>) -> *mut [u8]
+//@ req *p |-> ?v;
+//@ ens *p |-> v &*& result.len() == v.as_ptr().len();
+{
+    let r: &mut [u8] = unsafe { p.as_mut() };
+    r as *mut [u8]
+}
+
 fn main() {}
