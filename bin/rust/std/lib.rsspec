@@ -177,8 +177,10 @@ mod cmp {
 
 mod num {
 
+    struct TryFromIntError;
+
     impl u32 {
-    
+
         fn checked_add(self: u32, other: u32) -> std::option::Option<u32>;
         //@ req true;
         //@ ens if self + other <= u32::MAX { result == std::option::Option::Some(self + other) } else { result == std::option::Option::None };
@@ -2008,7 +2010,20 @@ mod result {
         @*/
         //@ ens true;
         //@ on_unwind_ens thread_token(t);
-    
+
+        // "Returns the contained Ok value, consuming the self value. Panics if the value is an Err, with a panic
+        // message including the passed message." As unwrap.
+        fn expect<'a>(self: Result<T, E>, msg: &'a str) -> T;
+        /*@
+        req thread_token(?t) &*&
+            match self {
+                Result::Ok(r) => ens thread_token(t) &*& result == r,
+                Result::Err(err) => <E>.own(t, err) &*& ens false
+            };
+        @*/
+        //@ ens true;
+        //@ on_unwind_ens thread_token(t);
+
     }
 
     impl<T, E> std::ops::Try for std::result::Result<T, E> {
@@ -2471,6 +2486,17 @@ mod convert {
         fn into(self: u8) -> usize;
         //@ req true;
         //@ ens result == self;
+        //@ on_unwind_ens false;
+
+    }
+
+    // The narrowing conversion `usize` to `u8` (through the blanket `impl TryInto<U> for T where U: TryFrom<T>`):
+    // `Ok(value)` if it fits, an error otherwise.
+    impl std::convert::TryInto<u8> for usize {
+
+        fn try_into(self: usize) -> std::result::Result<u8, std::num::TryFromIntError>;
+        //@ req true;
+        //@ ens if self <= 255 { result == std::result::Result::Ok(self as u8) } else { result == std::result::Result::Err(?e) &*& <std::num::TryFromIntError>.own(currentThread, e) };
         //@ on_unwind_ens false;
 
     }
