@@ -1,0 +1,57 @@
+// Passing closures to functions. A closure that captures nothing and is not inside a generic item is
+// verified like a safe function: its body is checked against the contract generated for its signature
+// (environment reference plus arguments). It is then a well-typed value of its type and may be passed to a
+// function whose contract (here `<std::slice::Iter as Iterator>::fold`'s) requires only its ownership.
+// Other closures are not verified, and calls that pass them are still rejected.
+
+unsafe fn count_bytes<'a>(it: std::slice::Iter<'a, u8>) -> u64
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+{
+    //@ close_tuple_0_own(t);
+    //@ close u64_own(t, 0);
+    it.fold/*@::<'a, u8, u64, ()>@*/(0, |acc, _x| if acc < 1000 { acc + 1 } else { acc })
+}
+
+// The closure's argument types and lifetimes come from its MIR body.
+unsafe fn first_or<'a>(it: std::slice::Iter<'a, u8>, d: u8) -> u8
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+{
+    //@ close_tuple_0_own(t);
+    //@ close u8_own(t, d);
+    it.fold/*@::<'a, u8, u8, ()>@*/(d, |acc: u8, _x: &u8| acc / 2)
+}
+
+// The closure body is verified: an overflow in it is reported.
+unsafe fn count_bytes_overflow<'a>(it: std::slice::Iter<'a, u8>) -> u64
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+{
+    //@ close_tuple_0_own(t);
+    //@ close u64_own(t, 0);
+    it.fold/*@::<'a, u8, u64, ()>@*/(0, |acc, _x| acc + 1) //~should_fail
+}
+
+// A closure that captures a variable is not verified, so it cannot be passed.
+unsafe fn count_bytes_capture<'a>(it: std::slice::Iter<'a, u8>, step: u64) -> u64
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+{
+    it.fold(0, |acc, _x| acc | step) //~should_fail
+}
+
+// A closure inside a generic function is not verified, so it cannot be passed.
+unsafe fn count_bytes_generic<'a, T>(it: std::slice::Iter<'a, u8>, _v: T) -> u64
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+{
+    it.fold(0, |acc, _x| acc | 1) //~should_fail
+}
+
+fn main() {}

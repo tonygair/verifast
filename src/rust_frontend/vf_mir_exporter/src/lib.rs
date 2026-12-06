@@ -1361,12 +1361,10 @@ use rustc_span::RemapPathScopeComponents;
                 body_cpn.set_module_def_path(&tcx.def_path_str(parent_module.to_def_id()));
             }
 
-            if !is_closure {
-                Self::encode_unsafety(
-                    tcx.fn_sig(def_id).skip_binder().safety(),
-                    body_cpn.reborrow().init_unsafety(),
-                );
-            }
+            Self::encode_unsafety(
+                if is_closure { hir::Safety::Safe } else { tcx.fn_sig(def_id).skip_binder().safety() },
+                body_cpn.reborrow().init_unsafety(),
+            );
 
             if let Some(impl_did) = tcx.impl_of_assoc(def_id) {
                 let impl_hir_gens = tcx.hir_get_generics(impl_did.expect_local()).unwrap();
@@ -1446,24 +1444,21 @@ use rustc_span::RemapPathScopeComponents;
                 );
             } else {
                 let closure_ty = tcx.type_of(def_id).skip_binder();
-                if let ty::Closure(_, substs) = closure_ty.kind() {
-                    let sig = substs.as_closure().sig();
-                    let sig = sig.skip_binder();
-                    Self::encode_ty(
-                        tcx,
-                        enc_ctx,
-                        sig.output(),
-                        body_cpn.reborrow().init_output(),
-                    );
-                    let mut inputs = Vec::new();
-                    inputs.push(closure_ty);
-                    inputs.extend_from_slice(sig.inputs());
+                if let ty::Closure(_, _) = closure_ty.kind() {
+                    // The inputs and output of a closure body are those of its MIR body: the
+                    // environment (`&{closure}`, `&mut {closure}` or `{closure}`, depending on the
+                    // closure kind), the untupled arguments, and the return place. Their regions
+                    // are erased; the translator names them.
+                    let inputs: Vec<ty::Ty<'tcx>> =
+                        body.args_iter().map(|local| body.local_decls[local].ty).collect();
+                    let output = body.local_decls[mir::RETURN_PLACE].ty;
+                    Self::encode_ty(tcx, enc_ctx, output, body_cpn.reborrow().init_output());
                     body_cpn.fill_inputs(&inputs, |input_cpn, input| {
                         Self::encode_ty(tcx, enc_ctx, *input, input_cpn);
                     });
                     assert!(
-                        local_decls_count >= sig.inputs().len() as usize,
-                        "Local declarations of {} are not at least its args",
+                        local_decls_count > inputs.len() as usize,
+                        "Local declarations of {} are not more than its args",
                         def_path
                     );
                 }

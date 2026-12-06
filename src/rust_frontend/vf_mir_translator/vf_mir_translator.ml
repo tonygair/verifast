@@ -1948,6 +1948,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | FnDef fn_def_ty_cpn -> translate_fn_def_ty fn_def_ty_cpn loc
     | FnPtr fn_ptr_ty_cpn -> translate_fn_ptr_ty fn_ptr_ty_cpn loc
     | Dynamic _ -> Ast.static_error loc "Dynamic types are not yet supported" None
+    | Closure { substs = [ _kind; _sig; { kind = Type { kind = Tuple [] } } ] } ->
+        (* A closure that captures nothing and is not inside a generic item (its type arguments are only rustc's
+           synthetic kind, signature and (empty) upvars arguments) is a zero-sized value with trivial ownership,
+           like `()`; sharing it (`&{closure}`, the environment of an `Fn` closure) gives nothing to read, so its
+           sharing predicate is `True`. Calls that pass it are accepted only if its body is verified (see
+           `closure_bodies_to_verify`). *)
+        let* tuple0 = translate_tuple_ty [] loc in
+        Ok { tuple0 with interp = { tuple0.interp with shr = (fun _ _ _ -> Ok (True loc)) } }
     | Closure closure_ty_cpn ->
         (* This translation is sound provided that closures are consumed only by calls and such calls are rejected by VeriFast. *)
         let vf_ty = Ast.ManifestTypeExpr (loc, Ast.StructType (TrTyTuple.tuple0_name, [])) in
@@ -1984,6 +1992,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     directives : Mir.annot list;
     fn_specializer : string -> D.generic_arg list -> string * D.generic_arg list;
     concrete_projection_eq_stmts : Ast.stmt list;
+    verified_closures : string list;
+        (* Def paths of the closures whose bodies are verified in this run (see `closure_bodies_to_verify`) *)
   }
 
   type var_id_trs_entry = { id : string; internal_name : string }
@@ -2426,8 +2436,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         match D.decode_operand callee_cpn with
           Constant {const = Val {ty = {kind = FnDef { id = { name }; substs }}}} ->
             Printf.printf "%s\n" (String.concat ", " (List.map (fun arg -> string_of_generic_arg (decode_generic_arg arg)) substs));
+            (* A closure may be passed only if its body is verified in this run against the contract generated
+               for a safe function with its signature (see `closure_bodies_to_verify`). Such a closure is a
+               semantically well-typed value of its (capture-less, zero-sized) type, so a callee may use it
+               as its spec allows. *)
             List.exists
-              (fun arg -> match (arg : D.generic_arg) with { kind = Type { kind = Closure _ } } -> true | _ -> false)
+              (fun arg -> match (arg : D.generic_arg) with
+                 { kind = Type { kind = Closure { def_id } } } ->
+                   not (List.mem def_id Args.body_tr_defs_ctx.verified_closures)
+               | _ -> false)
               substs
         | _ -> false
       in
@@ -5177,6 +5194,47 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               [],
               Static )))
 
+  (* The inputs and output of a closure body (environment, untupled arguments, return type) come from its MIR
+     body, so their regions are erased. Name each erased region: the environment reference's region
+     `'_closure_env`, every other occurrence its own `'_closure<i>`. Returns the renamed inputs and output and
+     the names, which become the lifetime parameters of the closure's generated contract. Giving every occurrence
+     its own lifetime parameter quantifies over at least the lifetimes the closure's real signature allows, so
+     the closure body is verified for every call the signature permits (at worst incompletely, never for fewer
+     cases). *)
+  let name_closure_regions (inputs : D.ty list) (output : D.ty) =
+    let names = ref [] in
+    let fresh env =
+      let name =
+        if env then "'_closure_env" else Printf.sprintf "'_closure%d" (List.length !names)
+      in
+      if not (List.mem name !names) then names := !names @ [ name ];
+      ({ id = name } : D.region)
+    in
+    let rec rename env (ty : D.ty) : D.ty =
+      let region (r : D.region) = if r.id = "'<erased>" then fresh env else r in
+      let arg (a : D.generic_arg) : D.generic_arg =
+        match a.kind with
+        | Lifetime r -> { kind = Lifetime (region r) }
+        | Type t -> { kind = Type (rename false t) }
+        | Const _ -> a
+      in
+      match ty.kind with
+      | Ref r -> { kind = Ref { r with region = region r.region; ty = rename false r.ty } }
+      | Adt a -> { kind = Adt { a with substs = List.map arg a.substs } }
+      | Tuple tys -> { kind = Tuple (List.map (rename false) tys) }
+      | Slice t -> { kind = Slice (rename false t) }
+      | RawPtr p -> { kind = RawPtr { p with ty = rename false p.ty } }
+      | Array a -> { kind = Array { a with elem_ty = rename false a.elem_ty } }
+      | _ -> ty
+    in
+    let inputs =
+      match inputs with
+      | env_ty :: args -> rename true env_ty :: List.map (rename false) args
+      | [] -> []
+    in
+    let output = rename false output in
+    (inputs, output, !names)
+
   let translate_body (body_tr_defs_ctx : body_tr_defs_ctx) (body_cpn : BodyRd.t)
       =
     let open BodyRd in
@@ -5241,7 +5299,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let def_kind_cpn = def_kind_get body_cpn in
     let def_kind = DefKind.get def_kind_cpn in
     match def_kind with
-    | DefKind.Fn ->
+    | DefKind.Fn | DefKind.Closure ->
+        let is_closure = def_kind = DefKind.Closure in
         let def_path = def_path_get body_cpn in
         let name = TrName.translate_def_path def_path in
         Rocq_writer.rocq_print_tuple Args.rocq_writer @@ fun () ->
@@ -5255,7 +5314,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         let split_name = TrName.split_def_path moduleName name in
         let impl_block_gens = impl_block_generics_get_list body_cpn |> List.map translate_generic_param_def in
         let hir_gens_cpn = hir_generics_get body_cpn in
-        let* gens, gens_loc = translate_hir_generics hir_gens_cpn in
+        let inputs = inputs_get_list body_cpn |> List.map D.decode_ty in
+        let output = D.decode_ty (output_get body_cpn) in
+        let inputs, output, closure_lft_params =
+          if is_closure then name_closure_regions inputs output else (inputs, output, [])
+        in
+        let* gens, gens_loc =
+          if is_closure then
+            (* A verified closure has no generic parameters of its own (see `closure_bodies_to_verify`); its
+               lifetime parameters are the named regions of its inputs and output. *)
+            Ok (List.map (fun r -> (r, Hir.GenParamLifetime)) closure_lft_params, fn_sig_loc)
+          else translate_hir_generics hir_gens_cpn
+        in
         let early_bound_generic_param_names =
           generics_get_list body_cpn
           |> List.map @@ fun generic_param ->
@@ -5305,14 +5375,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                | `Outlives (r1, r2) -> [ (r1, r2) ]
                | _ -> [])
         in
-        let inputs = inputs_get_list body_cpn |> List.map D.decode_ty in
         Rocq_writer.rocq_print_big_record_field Args.rocq_writer "inputs" begin fun () ->
           Rocq_writer.rocq_print_small_list Args.rocq_writer @@ fun () ->
           inputs |> List.iter @@ fun ty ->
             Rocq_writer.rocq_print_small_list_element Args.rocq_writer @@ fun () ->
               Rocq_writer.rocq_print_data Args.rocq_writer Vf_mir_rocq.rocq_print_ty ty
         end;
-        let output = D.decode_ty (output_get body_cpn) in
         Rocq_writer.rocq_print_big_record_field Args.rocq_writer "output" begin fun () ->
           Rocq_writer.rocq_print_data Args.rocq_writer Vf_mir_rocq.rocq_print_ty output
         end;
@@ -5520,6 +5588,56 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             ({ id = loc; info = env_map } : VF0.debug_info_rust_fe) )
     | DefKind.AssocFn -> failwith "Todo: MIR Body kind AssocFn"
     | _ -> Error (`TrBodyFatal "Unknown MIR Body kind")
+
+  (* The closure bodies that are verified, given the function bodies that are verified.
+
+     A closure body is verified, like a safe function, against the contract generated for its signature
+     (environment reference plus untupled arguments; see the exporter). This makes the closure a semantically
+     well-typed value of its type, so passing it to a function is sound. Only closures for which the
+     translation of the closure type (an empty struct, see `translate_ty`) is exact are verified:
+     - the closure captures nothing (its tupled upvar type is `()`), so it is zero-sized and its ownership
+       is trivial;
+     - the closure is not inside a generic item (its type arguments are exactly rustc's three synthetic
+       closure arguments: kind, signature, upvars), so it has no type parameters.
+     And only closures whose parent item (function or closure) is verified in this run: a closure whose
+     parent is skipped is not verified either, so it cannot be passed. *)
+  let closure_bodies_to_verify (fn_bodies_cpn : BodyRd.t list) (closure_bodies_cpn : BodyRd.t list) =
+    let closure_suffix = "::{closure#" in
+    let parent_def_path def_path =
+      let n = String.length closure_suffix in
+      let rec find i =
+        if i < 0 then None
+        else if String.sub def_path i n = closure_suffix then Some (String.sub def_path 0 i)
+        else find (i - 1)
+      in
+      find (String.length def_path - n)
+    in
+    let is_supported body_cpn =
+      match BodyRd.inputs_get_list body_cpn with
+      | env_ty_cpn :: _ -> (
+          let closure_substs =
+            match (D.decode_ty env_ty_cpn : D.ty) with
+            | { kind = Ref { ty = { kind = Closure { substs } } } } | { kind = Closure { substs } } -> Some substs
+            | _ -> None
+          in
+          match closure_substs with
+          | Some [ _kind; _sig; { kind = Type { kind = Tuple [] } } ] -> true
+          | _ -> false)
+      | [] -> false
+    in
+    let rec iter verified_paths closures =
+      let newly_verified, rest =
+        List.partition
+          (fun body_cpn ->
+            match parent_def_path (BodyRd.def_path_get body_cpn) with
+            | Some parent -> List.mem parent verified_paths
+            | None -> false)
+          closures
+      in
+      if newly_verified = [] then []
+      else newly_verified @ iter (List.map BodyRd.def_path_get newly_verified @ verified_paths) rest
+    in
+    iter (List.map BodyRd.def_path_get fn_bodies_cpn) (List.filter is_supported closure_bodies_cpn)
 
   let translate_visibility (vis : D.visibility) =
     match vis with
@@ -8379,14 +8497,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           traits_cpn
       in
       let traits_decls = List.flatten traits_decls in
-      let bodies_cpn = VfMirRd.VfMir.bodies_get_list vf_mir_cpn in
-      let bodies_cpn =
-        bodies_cpn
-        |> List.filter (fun body_cpn ->
+      let all_bodies_cpn = VfMirRd.VfMir.bodies_get_list vf_mir_cpn in
+      let closure_bodies_cpn, bodies_cpn =
+        all_bodies_cpn
+        |> List.partition (fun body_cpn ->
                BodyRd.DefKind.get (BodyRd.def_kind_get body_cpn)
-               <> BodyRd.DefKind.Closure)
+               = BodyRd.DefKind.Closure)
       in
-      (* It's okay to ignore closure bodies so long as we crash when we encounter closure types as function call generic arguments. *)
+      (* Closure bodies that are not verified are ignored; calls that pass such closures are rejected (see `translate_fn_call_rexpr`). *)
       let bodies_cpn =
         if Args.skip_specless_fns then
           List.filter
@@ -8465,12 +8583,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              | Ok stmts -> stmts
              | Error _ -> [])
       in
+      let closure_bodies_cpn = closure_bodies_to_verify bodies_cpn closure_bodies_cpn in
+      let bodies_cpn = bodies_cpn @ closure_bodies_cpn in
+      let verified_closures = List.map BodyRd.def_path_get closure_bodies_cpn in
       let body_tr_defs_ctx =
         {
           adt_defs;
           directives = vf_mir_translator_directives;
           fn_specializer;
           concrete_projection_eq_stmts;
+          verified_closures;
         }
       in
       let* bodies_tr_res =

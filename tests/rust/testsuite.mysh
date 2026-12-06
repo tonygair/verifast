@@ -36,6 +36,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_searcher_s
 verifast -allow_should_fail safe_trait_fn_spec.rs
 verifast -allow_should_fail trait_fn_spec_module_file/main.rs
 verifast -allow_should_fail spec_type_path_str.rs
+verifast -allow_should_fail -allow_dead_code -skip_specless_fns closure_args.rs
 begin_sequential
 cd unverified
   cd platform

@@ -833,6 +833,18 @@ mod slice {
     
     struct IterMut<'a, T>;
 
+    impl<'a, T> std::iter::Iterator for std::slice::Iter<'a, T> {
+
+        // The contract of a safe function with this signature: the iterator, the initial value and the
+        // closure are owned. Calling `f` is sound because a closure can be passed only if its body is
+        // verified against the contract of a safe function with its signature.
+        fn fold<B, F>(self: std::slice::Iter<'a, T>, init: B, f: F) -> B;
+        //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, T>>.own(t, self) &*& <B>.own(t, init) &*& <F>.own(t, f);
+        //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <B>.own(t, result);
+        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+
+    }
+
     // Safety (std docs): `data` must be non-null, valid for both reads and writes for `len * size_of::<T>()`
     // many bytes, and properly aligned; it must point to `len` consecutive properly initialized values of
     // type `T`; the total size `len * size_of::<T>()` must be no larger than `isize::MAX`.
