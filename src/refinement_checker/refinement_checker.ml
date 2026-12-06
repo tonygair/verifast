@@ -348,6 +348,7 @@ type term =
 | FieldTerm of term * int
 | UnevaluatedConstTerm of string * gen_arg list
 | RepeatTerm of term * const_expr
+| ConstExprTerm of const_expr (* The value of a const generic parameter *)
 
 let rec string_of_term = function
   Symbol id -> Printf.sprintf "Symbol %d" id
@@ -364,6 +365,7 @@ let rec string_of_term = function
 | FieldTerm (term, i) -> Printf.sprintf "FieldTerm %s %d" (string_of_term term) i
 | UnevaluatedConstTerm (def, args) -> Printf.sprintf "UnevaluatedConstTerm %s::<%s>" def (String.concat ", " (List.map string_of_gen_arg args))
 | RepeatTerm (term, count) -> Printf.sprintf "RepeatTerm %s %s" (string_of_term term) (string_of_const_expr count)
+| ConstExprTerm e -> Printf.sprintf "ConstExprTerm %s" (string_of_const_expr e)
 and string_of_terms ts =
   Printf.sprintf "[%s]" (String.concat "; " (List.map string_of_term ts))
 
@@ -394,7 +396,7 @@ let eval_mir_const genv mir_const_cpn =
     (* E.g. the array length in the bounds check of `a[0]`. A literal is the same value as the same literal given as a `Val`. *)
     begin match decode_const_expr genv const with
       LiteralConstExpr c -> ScalarInt c
-    | ParamConstExpr _ -> failwith "Using const generic parameters as MIR constant operands is not yet supported"
+    | ParamConstExpr _ as e -> ConstExprTerm e (* A const generic parameter `N` used as a value: equal only to itself *)
     end
   | Val mir_val_const_cpn ->
     let ty = decode_ty genv mir_val_const_cpn.ty in
