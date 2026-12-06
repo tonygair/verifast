@@ -159,16 +159,18 @@ const VF_GHOST_CMD_TAG_LEN: u32 = VF_GHOST_CMD_TAG.len() as u32;
 
 /// A ghost command that follows the tail expression of a block (the next token is the block's
 /// closing brace, or the comma after a match arm) cannot be tagged with the statement
-/// `crate::VeriFast_ghost_command();`: the block would lose its value. Instead, the tail
+/// `crate::VeriFast_ghost_command();`: the block would lose its value. Likewise a ghost command
+/// between an expression and the `;` that ends its statement (e.g. `return e /*@ ... @*/;`, where
+/// the ghost command must run after `e` is evaluated and before the function returns). Instead, the
 /// expression is tagged with a call of the identity method `.VeriFast_ghost_tail_<n>()` of a
 /// trait that the preprocessor defines at the end of the file (`<n>` is unique per file, so that
 /// the traits of different files never make a method call ambiguous). The translator turns the
-/// call into the ghost command followed by the assignment of its argument to its destination.
+/// call into the assignment of its argument to its destination followed by the ghost command.
 pub const VF_GHOST_TAIL_PREFIX: &str = "VeriFast_ghost_tail_";
 static VF_GHOST_TAIL_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Whether the next token after the ghost range that starts at the beginning of `rest` (just after
-/// its opening `//@` or `/*@`) closes a block or ends a match arm.
+/// its opening `//@` or `/*@`) closes a block, ends a match arm, or ends a statement (`;`).
 fn ghost_range_is_followed_by_block_end(rest: &str, is_block_comment: bool) -> bool {
     let bytes = rest.as_bytes();
     let mut i = 0;
@@ -209,7 +211,7 @@ fn ghost_range_is_followed_by_block_end(rest: &str, is_block_comment: bool) -> b
         } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
             i = skip_block_comment(bytes, i + 2);
         } else {
-            return i < bytes.len() && (bytes[i] == b'}' || bytes[i] == b',');
+            return i < bytes.len() && (bytes[i] == b'}' || bytes[i] == b',' || bytes[i] == b';');
         }
     }
 }
@@ -220,6 +222,18 @@ fn token_ends_expression(last_token_char: Option<char>) -> bool {
         None | Some(';' | '{' | ',') => false,
         Some(_) => true,
     }
+}
+
+/// Whether a ghost range at the end of `output` (whose last token ends in `last_token_char`) follows an
+/// expression: as `token_ends_expression`, except after the keywords `return`, `break` and `continue`
+/// (e.g. `return /*@ ... @*/;`), which the ghost-tail method cannot be called on.
+fn ghost_follows_expression(output: &str, last_token_char: Option<char>) -> bool {
+    if !token_ends_expression(last_token_char) {
+        return false;
+    }
+    let trimmed = output.trim_end();
+    let word_start = trimmed.rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
+    !matches!(&trimmed[word_start..], "return" | "break" | "continue")
 }
 
 /// Whether the function header that ends `output` (just after its `fn` keyword) declares a `const fn`.
@@ -414,7 +428,7 @@ pub fn preprocess(
                                         let in_fn_body = fn_body_brace_depth != -1;
                                         if !read_only {
                                             if in_fn_body {
-                                                let tag = ghost_tag(&input[cs.src_pos as usize..], false, token_ends_expression(last_token_char) && !fn_body_is_const, &mut ghost_tail_name);
+                                                let tag = ghost_tag(&input[cs.src_pos as usize..], false, ghost_follows_expression(&output, last_token_char) && !fn_body_is_const, &mut ghost_tail_name);
                                                 output.push_str(&tag);
                                                 cs.pos.byte_pos += tag.len() as u32;
                                             } else if start_of_whitespace.byte_pos == 0 {
@@ -599,7 +613,7 @@ pub fn preprocess(
                                             };
                                             if is_ghost_cmd {
                                                 if !read_only {
-                                                    let tag = ghost_tag(&input[cs.src_pos as usize..], true, token_ends_expression(last_token_char) && !fn_body_is_const, &mut ghost_tail_name);
+                                                    let tag = ghost_tag(&input[cs.src_pos as usize..], true, ghost_follows_expression(&output, last_token_char) && !fn_body_is_const, &mut ghost_tail_name);
                                                     output.push_str(&tag);
                                                     cs.pos.byte_pos += tag.len() as u32;
                                                 }
