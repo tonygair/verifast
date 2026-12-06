@@ -2011,7 +2011,14 @@ let rec values_equal (env0: env) (env1: env) (v0: term) (v1: term): bool =
       | Address a1, Address a2 when values_equal env0 env1 a1 a2 -> true
       | _ -> false
       end
+  (* Aggregates of the same type with equal components are equal. E.g. the argument tuple of a closure call `f(&x)`. *)
+  | Tuple vs0, Tuple vs1 -> value_lists_equal env0 env1 vs0 vs1
+  | StructValue (ty0, vs0), StructValue (ty1, vs1) -> ty0 = ty1 && value_lists_equal env0 env1 vs0 vs1
+  | Closure (id0, args0, vs0), Closure (id1, args1, vs1) -> id0 = id1 && args0 = args1 && value_lists_equal env0 env1 vs0 vs1
+  | EnumValue (ty0, variant0, vs0), EnumValue (ty1, variant1, vs1) -> ty0 = ty1 && variant0 = variant1 && value_lists_equal env0 env1 vs0 vs1
   | _, _ -> v0 = v1
+and value_lists_equal env0 env1 vs0 vs1 =
+  List.length vs0 = List.length vs1 && List.for_all2 (values_equal env0 env1) vs0 vs1
 
 let check_place_element_refines_place_element index_locals_equal (elem0: place_elem) (elem1: place_elem) =
   match elem0, elem1 with
