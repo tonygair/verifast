@@ -5725,6 +5725,17 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | _ -> static_error l "The operand of a negation must be of a signed integer type" None
       end;
       (WOperation (l, Sub, [WIntLit (l, zero_big_int); w], t), t, None)
+    | CallExpr (l, "#elems_ptr", [elem_te], [], [LitPat e], Static) when is_rust ->
+      (* The address of a place of type [T] or [T; N], as a *T. T is taken from the place's type, if known: `elem_te` is
+         MIR's type of the element, in which the lifetimes are erased. *)
+      let w, t, _ = check e in
+      let te =
+        match unfold_inferred_type_deep t with
+          PtrType (Slice elem_t | StaticArrayType (elem_t, _)) | RustRefType (_, _, (Slice elem_t | StaticArrayType (elem_t, _))) ->
+          ManifestTypeExpr (l, elem_t)
+        | _ -> elem_te
+      in
+      check (CastExpr (l, PtrTypeExpr (l, te), TypedExpr (w, t)))
     | CallExpr (l, "#inductive_projection", [], [], [LitPat e; LitPat (WIntLit (_, ctor_index) as i1); LitPat (WIntLit (_, arg_index) as i2)], Static) ->
       let w, t, _ = check e in
       let InductiveType (i, targs) = t in

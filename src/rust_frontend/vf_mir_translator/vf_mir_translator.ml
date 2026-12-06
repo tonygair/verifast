@@ -2400,7 +2400,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                           offset_expr ] ) )
                 else (elem_ty, offset_expr)
             in
-            let elem_ptr = Ast.CastExpr (loc, PtrTypeExpr (loc, elem_ty), Ast.AddressOf (loc, e1)) in
+            let elem_ptr = Ast.CallExpr (loc, "#elems_ptr", [elem_ty], [], [LitPat (Ast.AddressOf (loc, e1))], Static) in
             (* `ReadArray` (rather than `Deref (elem_ptr + i)`) so that VeriFast can take the
                element from an `array` chunk (and update it on a write), as for C arrays. *)
             (Ast.ReadArray (loc, elem_ptr, index_expr), true)
