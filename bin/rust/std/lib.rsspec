@@ -937,6 +937,23 @@ mod slice {
 
     }
 
+    // `a == b` on two `&[u8]` (`impl PartialEq<&B> for &A where A: PartialEq<B>`: compares the referents):
+    // true iff the two slices have the same bytes.
+    impl<'x, 'y> std::cmp::PartialEq<&'y [u8]> for &'x [u8] {
+
+        fn eq<'a, 'b>(self: &'a &'x [u8], other: &'b &'y [u8]) -> bool;
+        /*@
+        req [?q1](*self) |-> ?s1 &*& [?q2](*other) |-> ?s2 &*&
+            [?f1](s1 as *u8)[..s1.len()] |-> ?bs1 &*& [?f2](s2 as *u8)[..s2.len()] |-> ?bs2;
+        @*/
+        /*@
+        ens [q1](*self) |-> s1 &*& [q2](*other) |-> s2 &*&
+            [f1](s1 as *u8)[..s1.len()] |-> bs1 &*& [f2](s2 as *u8)[..s2.len()] |-> bs2 &*& result == (bs1 == bs2);
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
     mod memchr {
 
         // Only bounds and equality are said: a returned index is in bounds and holds `x`.
@@ -980,6 +997,12 @@ mod str {
 
     // The string slice that remains to be iterated over (`Chars::as_str`).
     fix Chars::as_str<'a>(chars: Chars<'a>) -> *str;
+
+    // The string slice that remains to be iterated over (`CharIndices::as_str`) and the byte position of
+    // its start in the original string (`CharIndices::offset`). Ghost models only: no spec is given here
+    // for the Rust functions `CharIndices::as_str` / `offset`.
+    fix CharIndices::as_str<'a>(ci: CharIndices<'a>) -> *str;
+    fix CharIndices::offset<'a>(ci: CharIndices<'a>) -> usize;
 
     // The byte range `[start, end)` that index `i` selects in `str::get_unchecked`. Only defined for
     // `Range<usize>`; for other index types it is unspecified, so their calls cannot be verified.
@@ -1031,6 +1054,11 @@ mod str {
         fn chars<'a>(self: &'a str) -> Chars<'a>;
         //@ req true;
         //@ ens result.as_str() as *u8 == self as *u8 &*& result.as_str().len() == self.len();
+        //@ on_unwind_ens false;
+
+        fn char_indices<'a>(self: &'a str) -> CharIndices<'a>;
+        //@ req true;
+        //@ ens result.as_str() as *u8 == self as *u8 &*& result.as_str().len() == self.len() &*& result.offset() == 0;
         //@ on_unwind_ens false;
 
         fn is_empty<'a>(self: &'a str) -> bool;
@@ -1130,8 +1158,11 @@ mod str {
 
     impl<'a> std::iter::DoubleEndedIterator for std::str::Chars<'a> {
 
-        // Decodes the last UTF-8 sequence of the remaining bytes, which must be valid UTF-8. Only says that
-        // the remaining string shrinks at the end by the char's length.
+        // Decodes the last UTF-8 sequence of the remaining bytes, which must be valid UTF-8
+        // (`core::str::validations::next_code_point_reverse`). The remaining string shrinks at the end by
+        // the char's length; the removed bytes are the char's UTF-8 encoding, so (UTF-8 sequences being
+        // self-delimiting) the bytes that remain are valid UTF-8, and the first removed byte is the lead
+        // byte of a sequence of the char's length.
         fn next_back<'b>(self: &'b mut std::str::Chars<'a>) -> std::option::Option<char>;
         //@ req *self |-> ?chars0 &*& [?f](chars0.as_str() as *u8)[..chars0.as_str().len()] |-> ?bs &*& is_valid_utf8(bs) == true;
         /*@
@@ -1141,7 +1172,67 @@ mod str {
                 Option::Some(c) =>
                     bs != [] &*&
                     chars1.as_str() as *u8 == chars0.as_str() as *u8 &*&
-                    chars1.as_str().len() == chars0.as_str().len() - char_len_utf8(c)
+                    chars1.as_str().len() == chars0.as_str().len() - char_len_utf8(c) &*&
+                    char_len_utf8(c) <= chars0.as_str().len() &*&
+                    is_unicode_scalar_value(c) == true &*&
+                    drop(chars1.as_str().len(), bs) == char_utf8(c) &*&
+                    utf8_seq_len(nth(chars1.as_str().len(), bs)) == char_len_utf8(c) &*&
+                    is_valid_utf8(take(chars1.as_str().len(), bs)) == true
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
+    // `CharIndices` is modelled by the string that remains to be iterated over (`CharIndices::as_str`)
+    // and the byte position of its start in the original string (`CharIndices::offset`).
+
+    impl<'a> std::iter::Iterator for std::str::CharIndices<'a> {
+
+        // As `Chars::next`; the index is the byte position of the char ("the position of the char"):
+        // `offset()` before the call, which then grows by the char's length.
+        fn next<'b>(self: &'b mut std::str::CharIndices<'a>) -> std::option::Option<(usize, char)>;
+        //@ req *self |-> ?ci0 &*& [?f](ci0.as_str() as *u8)[..ci0.as_str().len()] |-> ?bs &*& is_valid_utf8(bs) == true;
+        /*@
+        ens [f](ci0.as_str() as *u8)[..ci0.as_str().len()] |-> bs &*& *self |-> ?ci1 &*&
+            match result {
+                Option::None => bs == [],
+                Option::Some(r) =>
+                    bs != [] &*&
+                    r.0 == ci0.offset() &*&
+                    char_utf8(r.1) == take(utf8_seq_len(head(bs)), bs) &*&
+                    char_len_utf8(r.1) == utf8_seq_len(head(bs)) &*&
+                    is_unicode_scalar_value(r.1) == true &*&
+                    ci1.as_str() as *u8 == ci0.as_str() as *u8 + utf8_seq_len(head(bs)) &*&
+                    ci1.as_str().len() == ci0.as_str().len() - utf8_seq_len(head(bs)) &*&
+                    ci1.offset() == ci0.offset() + utf8_seq_len(head(bs))
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
+    impl<'a> std::iter::DoubleEndedIterator for std::str::CharIndices<'a> {
+
+        // As `Chars::next_back`; the index is the byte position of the char: `offset()` plus the length
+        // of the string that remains after the call. `offset()` does not change.
+        fn next_back<'b>(self: &'b mut std::str::CharIndices<'a>) -> std::option::Option<(usize, char)>;
+        //@ req *self |-> ?ci0 &*& [?f](ci0.as_str() as *u8)[..ci0.as_str().len()] |-> ?bs &*& is_valid_utf8(bs) == true;
+        /*@
+        ens [f](ci0.as_str() as *u8)[..ci0.as_str().len()] |-> bs &*& *self |-> ?ci1 &*&
+            match result {
+                Option::None => bs == [],
+                Option::Some(r) =>
+                    bs != [] &*&
+                    ci1.as_str() as *u8 == ci0.as_str() as *u8 &*&
+                    ci1.as_str().len() == ci0.as_str().len() - char_len_utf8(r.1) &*&
+                    char_len_utf8(r.1) <= ci0.as_str().len() &*&
+                    ci1.offset() == ci0.offset() &*&
+                    r.0 == ci0.offset() + ci1.as_str().len() &*&
+                    is_unicode_scalar_value(r.1) == true &*&
+                    drop(ci1.as_str().len(), bs) == char_utf8(r.1) &*&
+                    utf8_seq_len(nth(ci1.as_str().len(), bs)) == char_len_utf8(r.1) &*&
+                    is_valid_utf8(take(ci1.as_str().len(), bs)) == true
             };
         @*/
         //@ on_unwind_ens false;
@@ -2338,7 +2429,17 @@ mod convert {
         fn into(self: Self) -> T;
         //@ req thread_token(currentThread) &*& <Self>.own(currentThread, self);
         //@ ens thread_token(currentThread) &*& <T>.own(currentThread, result);
-    
+
     }
-    
+
+    // `impl From<u8> for usize`: "Converts `u8` to `usize` losslessly." (`u8::into` goes through it.)
+    impl std::convert::Into<usize> for u8 {
+
+        fn into(self: u8) -> usize;
+        //@ req true;
+        //@ ens result == self;
+        //@ on_unwind_ens false;
+
+    }
+
 }
