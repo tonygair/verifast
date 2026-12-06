@@ -36,6 +36,7 @@ extern crate rustc_hir;
 extern crate rustc_index;
 extern crate rustc_infer;
 extern crate rustc_interface;
+extern crate rustc_lexer;
 extern crate rustc_middle;
 extern crate rustc_session;
 extern crate rustc_span;
@@ -43,6 +44,7 @@ extern crate rustc_trait_selection;
 
 mod hir_utils;
 mod preprocessor;
+mod rewrite_check;
 
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
 use rustc_driver::Compilation;
@@ -117,14 +119,33 @@ struct SourceFile {
     helper_text: preprocessor::HelperText,
 }
 
+/// Whether a crate is one of the compiler's own library crates (core, alloc, std, ..): it is in the sysroot.
+fn is_sysroot_crate<'tcx>(tcx: TyCtxt<'tcx>, cnum: rustc_hir::def_id::CrateNum) -> bool {
+    if cnum == rustc_hir::def_id::LOCAL_CRATE {
+        return false;
+    }
+    let Ok(sysroot) = tcx.sess.opts.sysroot.path().canonicalize() else { return false };
+    let mut paths = tcx.used_crate_source(cnum).paths().peekable();
+    paths.peek().is_some() && paths.all(|path| path.canonicalize().is_ok_and(|path| path.starts_with(&sysroot)))
+}
+
 /// The helper items that the preprocessor added to the source files, and the uses of them that it added.
 #[derive(Default)]
 struct Helpers {
     items: Vec<(BytePos, BytePos)>,
     uses: Vec<(BytePos, BytePos)>,
+    uses_before_end: Vec<BytePos>, // The starts of the uses that a `;` or a closing brace follows
+    errors: Vec<(Span, &'static str)>,
 }
 
 impl Helpers {
+    /// The uses of helpers that do not have the meaning that VeriFast gives them, with what is wrong.
+    fn rewrite_errors<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<(Span, &'static str)> {
+        let mut visitor = rewrite_check::RewriteVisitor { tcx, helpers: self, errors: self.errors.clone() };
+        tcx.hir_walk_toplevel_module(&mut visitor);
+        visitor.errors
+    }
+
     /// Whether the preprocessor added the item (or part of an item) at `span`.
     fn is_item(&self, span: Span) -> bool {
         self.items.iter().any(|(lo, hi)| *lo <= span.lo() && span.hi() <= *hi)
@@ -226,9 +247,17 @@ impl SourceFiles {
             }
             let end_pos = rustc_source_file.end_position();
             helpers.items.push((end_pos - BytePos(source_file.helper_text.items_len), end_pos));
-            for (start, len) in source_file.helper_text.uses {
-                let start = start_pos + BytePos(start);
-                helpers.uses.push((start, start + BytePos(len)));
+            let range = |u: &preprocessor::HelperUse| {
+                let start = start_pos + BytePos(u.start);
+                (start, start + BytePos(u.len))
+            };
+            helpers.uses.extend(source_file.helper_text.uses.iter().map(range));
+            helpers
+                .uses_before_end
+                .extend(source_file.helper_text.uses.iter().filter(|u| u.is_before_end).map(|u| range(u).0));
+            for (u, message) in &source_file.helper_text.errors {
+                let (lo, hi) = range(u);
+                helpers.errors.push((Span::with_root_ctxt(lo, hi), *message));
             }
         }
         helpers
@@ -370,6 +399,7 @@ impl rustc_driver::Callbacks for CompilerCalls {
 
         let mut vf_mir_capnp_builder = vf_mir_builder::VfMirCapnpBuilder::new(tcx);
         vf_mir_capnp_builder.set_reserved_names(helpers.reserved_names(tcx, &bodies));
+        vf_mir_capnp_builder.set_rewrite_errors(helpers.rewrite_errors(tcx));
 
         trace!("Ghost Ranges:\n{:#?}", ghost_ranges);
         for gr in &ghost_ranges {
@@ -875,6 +905,7 @@ use rustc_span::RemapPathScopeComponents;
         bodies: Vec<(mir::Body<'tcx>, Span)>,
         annots: LinkedList<Box<GhostRange>>,
         reserved_names: Vec<Span>,
+        rewrite_errors: Vec<(Span, &'static str)>,
     }
 
     impl<'tcx: 'a, 'a> VfMirCapnpBuilder<'tcx> {
@@ -888,7 +919,12 @@ use rustc_span::RemapPathScopeComponents;
                 bodies: Vec::new(),
                 annots: LinkedList::new(),
                 reserved_names: Vec::new(),
+                rewrite_errors: Vec::new(),
             }
+        }
+
+        pub(super) fn set_rewrite_errors(&mut self, rewrite_errors: Vec<(Span, &'static str)>) {
+            self.rewrite_errors = rewrite_errors;
         }
 
         pub(super) fn set_reserved_names(&mut self, reserved_names: Vec<Span>) {
@@ -938,6 +974,10 @@ use rustc_span::RemapPathScopeComponents;
             vf_mir_cpn.fill_reserved_names(&self.reserved_names, |span_cpn, span| {
                 Self::encode_span_data(tcx, &span.data(), span_cpn);
             });
+            vf_mir_cpn.fill_rewrite_errors(&self.rewrite_errors, |mut error_cpn, (span, message)| {
+                error_cpn.set_message(message);
+                Self::encode_span_data(tcx, &span.data(), error_cpn.init_span());
+            });
             vf_mir_cpn.fill_root_names(&Self::root_names(tcx), |mut root_name_cpn, (name, span)| {
                 root_name_cpn.set_name(name.as_str());
                 Self::encode_span_data(tcx, &span.data(), root_name_cpn.init_span());
@@ -948,14 +988,8 @@ use rustc_span::RemapPathScopeComponents;
             msg_cpn
         }
 
-        /// Whether a crate is one of the compiler's own library crates (core, alloc, std, ..): it is in the sysroot.
         fn is_sysroot_crate(tcx: TyCtxt<'tcx>, cnum: rustc_hir::def_id::CrateNum) -> bool {
-            if cnum == rustc_hir::def_id::LOCAL_CRATE {
-                return false;
-            }
-            let Ok(sysroot) = tcx.sess.opts.sysroot.path().canonicalize() else { return false };
-            let mut paths = tcx.used_crate_source(cnum).paths().peekable();
-            paths.peek().is_some() && paths.all(|path| path.canonicalize().is_ok_and(|path| path.starts_with(&sysroot)))
+            super::is_sysroot_crate(tcx, cnum)
         }
 
         /// Soundness: VeriFast knows the items of the standard library by their paths, which start with `std::` or `core::`.
@@ -2902,6 +2936,13 @@ use rustc_span::RemapPathScopeComponents;
             let mut id_cpn = fn_def_ty_cpn.reborrow().init_id();
             id_cpn.set_name(&def_path);
 
+            // For the translator, VeriFast_alloc and VF_free have one generic argument. See `rewrite_check`.
+            let allocated_ty = crate::rewrite_check::alloc_helper(tcx, *def_id)
+                .and_then(|helper| crate::rewrite_check::allocated_ty(helper, substs));
+            let substs = match allocated_ty {
+                Some(ty) => tcx.mk_args(&[ty.into()]),
+                None => substs,
+            };
             let substs_cpn = fn_def_ty_cpn.init_substs(substs.len());
             Self::encode_ty_args(enc_ctx, substs, substs_cpn);
         }
@@ -3524,8 +3565,16 @@ use rustc_span::RemapPathScopeComponents;
             let func_cpn = fn_call_data_cpn.reborrow().init_func();
             let func_span_opt = Self::encode_operand(tcx, enc_ctx, func, func_cpn);
 
-            // Encoding args
-            fn_call_data_cpn.fill_args(args, |arg_cpn, arg| {
+            // Encoding args. For the translator, VeriFast_alloc has no arguments and VF_free only the pointer. See `rewrite_check`.
+            let alloc_helper = func
+                .const_fn_def()
+                .and_then(|(def_id, _)| crate::rewrite_check::alloc_helper(tcx, def_id));
+            let args: Vec<_> = match alloc_helper {
+                None => args.iter().collect(),
+                Some(crate::rewrite_check::AllocHelper::Alloc) => Vec::new(),
+                Some(crate::rewrite_check::AllocHelper::Free) => args.iter().skip(1).take(1).collect(),
+            };
+            fn_call_data_cpn.fill_args(&args, |arg_cpn, arg| {
                 Self::encode_operand(tcx, enc_ctx, &arg.node, arg_cpn);
             });
 

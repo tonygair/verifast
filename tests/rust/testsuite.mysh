@@ -87,6 +87,15 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code reserved_name_
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code reserved_name_method.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code reserved_name_mod.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code reserved_name_use.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_alloc.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_dealloc.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_layout.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_tail_ref.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_tail_let_ref.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_macro.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_return.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_attribute.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value_loop.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value_loop_enum.rs

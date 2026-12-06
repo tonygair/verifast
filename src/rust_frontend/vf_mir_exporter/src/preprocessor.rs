@@ -280,8 +280,130 @@ pub const HELPER_NAME_PREFIXES: [&str; 2] = ["VeriFast_", "VF_"];
 pub struct HelperText {
     /// The length of the helper items, which are the last thing in the result. (There are no CRs in them.)
     pub items_len: u32,
-    /// The start and the length, as rustc counts them, of each use of a helper item.
-    pub uses: Vec<(u32, u32)>,
+    pub uses: Vec<HelperUse>,
+    /// The uses that can change the meaning of the program, with what is wrong. See `check_uses`.
+    pub errors: Vec<(HelperUse, &'static str)>,
+}
+
+/// A use of a helper item.
+#[derive(Clone, Copy)]
+pub struct HelperUse {
+    /// Its start and length, as rustc counts them.
+    pub start: u32,
+    pub len: u32,
+    /// Its start in the result, where a CRLF is two bytes.
+    output_start: usize,
+    /// Whether the next token is a `;` or a closing brace.
+    pub is_before_end: bool,
+}
+
+impl HelperText {
+    fn add_use(&mut self, output: &str, start: u32, len: usize) {
+        self.uses.push(HelperUse { start, len: len as u32, output_start: output.len(), is_before_end: false });
+    }
+
+    /// To be called when the result is complete.
+    fn check(&mut self, output: &str) {
+        use rustc_lexer::TokenKind;
+        for u in &mut self.uses {
+            let rest = &output[u.output_start + u.len as usize..];
+            u.is_before_end = rustc_lexer::tokenize(rest, rustc_lexer::FrontmatterAllowed::No)
+                .map(|token| token.kind)
+                .find(|kind| {
+                    !matches!(kind, TokenKind::Whitespace | TokenKind::LineComment { .. } | TokenKind::BlockComment { .. })
+                })
+                .is_some_and(|kind| matches!(kind, TokenKind::Semi | TokenKind::CloseBrace));
+        }
+        self.errors = check_uses(output, &self.uses);
+    }
+}
+
+/// Soundness: for rustc without VeriFast, the uses of helpers are not there. Going by the tokens, refuse the uses
+/// - in the arguments of a macro or of an attribute, or in a pattern of a macro_rules: which tokens there are can matter,
+/// - that follow an attribute: the attribute would be that of the use instead of that of the code after it,
+/// - that are not tokens at all, but e.g. part of a string literal.
+/// What the uses do where they are is checked in `rewrite_check`.
+fn check_uses(output: &str, uses: &[HelperUse]) -> Vec<(HelperUse, &'static str)> {
+    use rustc_lexer::TokenKind;
+    #[derive(Clone, Copy, PartialEq)]
+    enum Group {
+        Code,
+        Opaque,     // The arguments of a macro or of an attribute, or a pattern of a macro_rules
+        MacroRules, // The rules of a macro_rules
+    }
+    // Idents that are not the name of a macro if a `!` follows. (As a raw identifier, they can be.)
+    const KEYWORDS: [&str; 13] =
+        ["if", "return", "match", "while", "in", "break", "else", "let", "mut", "as", "move", "const", "yield"];
+    let mut errors = Vec::new();
+    let mut uses = uses.iter().peekable();
+    let mut groups: Vec<(Group, bool)> = Vec::new(); // With whether the group is that of an attribute
+    // The last three tokens, not counting whitespace and comments; whether the last one is a name.
+    let mut last: [&str; 3] = ["", "", ""];
+    let mut last_is_name = [false; 3];
+    let mut after_attribute = false;
+    let mut pos = rustc_lexer::strip_shebang(output).unwrap_or(0);
+    for token in rustc_lexer::tokenize(&output[pos..], rustc_lexer::FrontmatterAllowed::No) {
+        let start = pos;
+        pos += token.len as usize;
+        while let Some(u) = uses.next_if(|u| u.output_start < start) {
+            errors.push((*u, "VeriFast cannot handle this ghost command or allocation: it is not where VeriFast takes it to be"));
+        }
+        let text = &output[start..pos];
+        if let Some(u) = uses.next_if(|u| u.output_start == start) {
+            let is_comment = matches!(
+                token.kind,
+                TokenKind::Whitespace | TokenKind::LineComment { .. } | TokenKind::BlockComment { .. }
+            );
+            if is_comment {
+                errors.push((*u, "VeriFast cannot handle this ghost command or allocation: it is not where VeriFast takes it to be"));
+            } else if groups.iter().any(|(group, _)| *group == Group::Opaque)
+                || groups.last().is_some_and(|(group, _)| *group == Group::MacroRules)
+            {
+                errors.push((*u, "Ghost commands and allocations are not supported in the arguments of a macro"));
+            } else if after_attribute {
+                errors.push((*u, "Ghost commands are not supported between an attribute and the code that it is for"));
+            }
+        }
+        match token.kind {
+            TokenKind::Whitespace | TokenKind::LineComment { .. } | TokenKind::BlockComment { .. } => continue,
+            _ => {}
+        }
+        after_attribute = false;
+        match text {
+            "(" | "[" | "{" => {
+                let is_attribute = text == "[" && (last[2] == "#" || (last[1] == "#" && last[2] == "!"));
+                let is_macro = last[2] == "!" && last_is_name[1];
+                let is_macro_rules = last_is_name[2] && last[1] == "!" && last[0] == "macro_rules";
+                let is_decl_macro = last_is_name[2] && last[1] == "macro";
+                let group = match groups.last() {
+                    Some((Group::MacroRules, _)) => {
+                        if last[1] == "=" && last[2] == ">" { Group::Code } else { Group::Opaque }
+                    }
+                    _ if is_macro_rules => Group::MacroRules,
+                    _ if is_attribute || is_macro || is_decl_macro => Group::Opaque,
+                    _ => Group::Code,
+                };
+                groups.push((group, is_attribute));
+            }
+            ")" | "]" | "}" => {
+                if let Some((_, is_attribute)) = groups.pop() {
+                    after_attribute = is_attribute;
+                }
+            }
+            _ => {}
+        }
+        last = [last[1], last[2], text];
+        let is_name = match token.kind {
+            TokenKind::Ident => !KEYWORDS.contains(&text),
+            TokenKind::RawIdent => true,
+            _ => false,
+        };
+        last_is_name = [last_is_name[1], last_is_name[2], is_name];
+    }
+    for u in uses {
+        errors.push((*u, "VeriFast cannot handle this ghost command or allocation: it is not where VeriFast takes it to be"));
+    }
+    errors
 }
 
 pub fn preprocess(
@@ -357,9 +479,12 @@ pub fn preprocess(
                     output.push_str(&format!("\n\n#[allow(non_camel_case_types, non_snake_case)]\ntrait {name} {{ fn {name}(self) -> Self where Self: Sized; }}\nimpl<VfT> {name} for VfT {{ #[inline(always)] fn {name}(self) -> Self {{ self }} }}\n"));
                 }
                 if !read_only {
-                    output.push_str("\n\nconst fn VeriFast_ghost_command() {}\nfn VeriFast_alloc<T>() -> *mut T { VeriFast_alloc() }\nfn VF_free<T>(_ptr: *mut T) {}\n");
+                    // The uses of VeriFast_alloc and VF_free have the original `alloc`, `dealloc` and `Layout::new::<T>` as
+                    // arguments, so that rustc resolves these names. See `rewrite_check`.
+                    output.push_str("\n\nconst fn VeriFast_ghost_command() {}\nfn VeriFast_alloc<T, A, L>(alloc: A, new: L) -> *mut T { VeriFast_alloc(alloc, new) }\nfn VF_free<D, L>(_dealloc: D, _ptr: *mut u8, _new: L) {}\n");
                 }
                 helper_text.items_len = (output.len() - helpers_start) as u32;
+                helper_text.check(&output);
                 return output;
             }
             Some(c) => {
@@ -396,8 +521,8 @@ pub fn preprocess(
                                 ghost_range.block_end = Some(cs.pos);
                                 open_blocks.pop();
                                 if !read_only && ghost_range.kind == GhostRangeKind::BlockDecls {
+                                    helper_text.add_use(&output, cs.pos.byte_pos, VF_GHOST_CMD_TAG.len());
                                     output.push_str(VF_GHOST_CMD_TAG);
-                                    helper_text.uses.push((cs.pos.byte_pos, VF_GHOST_CMD_TAG_LEN));
                                     cs.pos.byte_pos += VF_GHOST_CMD_TAG_LEN;
                                 }
                             }
@@ -445,8 +570,8 @@ pub fn preprocess(
                                         if !read_only {
                                             if in_fn_body {
                                                 let tag = ghost_tag(&input[cs.src_pos as usize..], false, ghost_follows_expression(&output, last_token_char) && !fn_body_is_const, &mut ghost_tail_name);
+                                                helper_text.add_use(&output, cs.pos.byte_pos, tag.len());
                                                 output.push_str(&tag);
-                                                helper_text.uses.push((cs.pos.byte_pos, tag.len() as u32));
                                                 cs.pos.byte_pos += tag.len() as u32;
                                             } else if start_of_whitespace.byte_pos == 0 {
                                                 output.push_str(VF_SYNTHETIC_FIRST_TOKENS);
@@ -631,8 +756,8 @@ pub fn preprocess(
                                             if is_ghost_cmd {
                                                 if !read_only {
                                                     let tag = ghost_tag(&input[cs.src_pos as usize..], true, ghost_follows_expression(&output, last_token_char) && !fn_body_is_const, &mut ghost_tail_name);
+                                                    helper_text.add_use(&output, cs.pos.byte_pos, tag.len());
                                                     output.push_str(&tag);
-                                                    helper_text.uses.push((cs.pos.byte_pos, tag.len() as u32));
                                                     cs.pos.byte_pos += tag.len() as u32;
                                                 }
                                             } else {
@@ -902,21 +1027,14 @@ pub fn preprocess(
                                         if after.starts_with(type_expr) {
                                             // We have a match!
                                             let src_len = "alloc(Layout::new::<".len() + type_expr.len() + ">()) as *mut ".len() + type_expr.len();
-                                            for _ in 0..src_len {
+                                            let src_end = cs.src_pos + src_len as u32;
+                                            while cs.src_pos < src_end {
                                                 cs.next();
                                             }
-                                            cs.pos.byte_pos -= src_len as u32;
-                                            helper_text.uses.push((byte_pos, "VeriFast_alloc".len() as u32));
-                                            output.push_str("VeriFast_alloc ::  <");
-                                            output.push_str(type_expr);
-                                            output.push_str(">(");
-                                            let output_len = "VeriFast_alloc ::  <".len() + type_expr.len() + ">()".len();
-                                            cs.pos.byte_pos += output_len as u32;
-                                            for _ in 0..src_len as i32 - output_len as i32 {
-                                                output.push(' '); // Keep the output length the same for simplicity
-                                                cs.pos.byte_pos += 1;
-                                            }
-                                            output.push(')');
+                                            let text = format!("VeriFast_alloc::<{type_expr},_,_>(alloc,Layout::new::<{type_expr}>)");
+                                            cs.pos.byte_pos = byte_pos + text.len() as u32;
+                                            helper_text.add_use(&output, byte_pos, "VeriFast_alloc".len());
+                                            output.push_str(&text);
                                             inside_word = false;
                                             break;
                                         }
@@ -938,17 +1056,14 @@ pub fn preprocess(
                                             let type_expr = &after[..end_pos];
                                             // We have a match!
                                             let src_len = "dealloc(".len() + ptr_expr.len() + " as *mut u8, Layout::new::<".len() + type_expr.len() + ">())".len();
-                                            for _ in 0..src_len {
+                                            let src_end = cs.src_pos + src_len as u32;
+                                            while cs.src_pos < src_end {
                                                 cs.next();
                                             }
-                                            helper_text.uses.push((byte_pos, "VF_free".len() as u32));
-                                            output.push_str("VF_free(");
-                                            output.push_str(ptr_expr);
-                                            // " as *mut u8, Layout::new::<"
-                                            // " as *mut u8 as *mut        "
-                                            output.push_str(" as *mut u8 as *mut        ");
-                                            output.push_str(type_expr);
-                                            output.push_str("   )");
+                                            let text = format!("VF_free(dealloc,{ptr_expr} as *mut u8,Layout::new::<{type_expr}>)");
+                                            cs.pos.byte_pos = byte_pos + text.len() as u32;
+                                            helper_text.add_use(&output, byte_pos, "VF_free".len());
+                                            output.push_str(&text);
                                             inside_word = false;
                                             break;
                                         }

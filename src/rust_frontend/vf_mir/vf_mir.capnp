@@ -1053,6 +1053,13 @@ struct VfMir {
     reservedNames @13: List(SpanData);
     # The first names of paths that can be those of other items than the items of the (only) crate with that name
     rootNames @14: List(RootName);
+    # Changes by the preprocessor that do not have the meaning that VeriFast gives them
+    rewriteErrors @15: List(RewriteError);
+}
+
+struct RewriteError {
+    message @0: Text;
+    span @1: SpanData;
 }
 
 struct RootName {

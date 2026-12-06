@@ -1,6 +1,6 @@
 // verifast_options{ignore_unwind_paths extern:../../../tests/rust/unverified/platform disable_overflow_check}
 
-use std::alloc::{Layout, alloc, handle_alloc_error};
+use std::alloc::{Layout, alloc, dealloc, handle_alloc_error};
 //use platform::threading::Thread;
 //@ use std::alloc::{Layout, alloc_block};
 //@ use platform::threading::{Thread, thread_run_joinable};
