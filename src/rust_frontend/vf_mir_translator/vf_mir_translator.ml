@@ -9210,9 +9210,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                                       name_get def_cpn );
                                   rhs.vf_ty;
                                 ]
-                                (* A generic associated type's own lifetime params, which the equality holds for
-                                   every instantiation of (G61). *)
-                                @ List.map (fun x -> Ast.IdentTypeExpr (loc, None, x)) (own_lifetime_params_get_list def_cpn),
+                                (* The params of a generic impl (G75) and a generic associated type's own lifetime
+                                   params (G61): the equality holds for every instantiation of them. *)
+                                @ List.map (fun x -> Ast.IdentTypeExpr (loc, None, x)) (params_get_list def_cpn),
                                 [],
                                 [],
                                 Ast.Static ));

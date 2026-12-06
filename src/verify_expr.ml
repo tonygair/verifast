@@ -350,18 +350,19 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | ExprStmt (CallExpr (_, "#register_concrete_type_projection_equality", ProjectionTypeExpr (_, te, traitName, traitArgs, assocTypeName)::rhs::params, _, _, _))::ss ->
         (* If a type is not known to VeriFast (e.g. a struct of another crate without a spec), the
            equality is not registered. *)
-        (* params: a generic associated type's own lifetime params (G61). *)
+        (* params: the params of a generic impl (G75), then a generic associated type's own lifetime params (G61). *)
         let params = params |> List.map (function IdentTypeExpr (_, None, x) -> x | _ -> failwith "register_concrete_type_projection_equality: param expected") in
         begin try
-          let t = check_pure_type (pn,ilist) tparams1 Ghost te in
+          let t = check_pure_type (pn,ilist) (params @ tparams1) Ghost te in
           let traitArgs = List.map (check_pure_type (pn,ilist) (params @ tparams1) Ghost) traitArgs in
           let rhs = check_pure_type (pn,ilist) (params @ tparams1) Ghost rhs in
           if params = [] then
             register_concrete_projection_eq t (traitName, traitArgs, assocTypeName) rhs
           else begin
-            let already = List.exists (fun (k, _, _) -> k = (t, traitName, traitArgs, assocTypeName)) !global_parametric_concrete_projection_eqs in
+            let already = List.mem (t, traitName, traitArgs, assocTypeName) !asserted_parametric_projection_typeid_eqs in
             register_parametric_concrete_projection_eq t (traitName, traitArgs, assocTypeName) params rhs;
             if not already then begin
+            asserted_parametric_projection_typeid_eqs := (t, traitName, traitArgs, assocTypeName) :: !asserted_parametric_projection_typeid_eqs;
             (* Its typeid equality, for every instantiation of the params:
                forall 'p... typeid(<T as Trait<Args>>::Assoc<'p..>) == typeid(U). Asserted once, globally (a fact about
                the crate's impls), so that e.g. an inherited contract's `<Self::Assoc<'a>>.own` with Self = T matches the

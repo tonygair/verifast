@@ -717,12 +717,13 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       register_tparam_eq x ((traitName, traitArgs, assocTypeName), tp);
       cont h env
     | ExprStmt (CallExpr (l, "#register_concrete_type_projection_equality", ProjectionTypeExpr (_, te, traitName, traitArgs, assocTypeName)::tp::params, [], [], Static)) when dialect = Some Rust && params <> [] ->
-      (* A generic associated type's own lifetime params (G61): the equality holds for every instantiation of them. It
-         is registered for type normalization only (its typeid equality would be a quantified fact). *)
+      (* The params of a generic impl (G75) and a generic associated type's own lifetime params (G61): the equality holds
+         for every instantiation of them. It is registered for type normalization only (its typeid equality would be a
+         quantified fact). *)
       let params = params |> List.map (function IdentTypeExpr (_, None, x) -> x | _ -> static_error l "Parameter expected" None) in
       begin match
         try
-          let t = check_pure_type (pn,ilist) tparams Real te in
+          let t = check_pure_type (pn,ilist) (params @ tparams) Real te in
           let tp = check_pure_type (pn,ilist) (params @ tparams) Real tp in
           let traitArgs = List.map (check_pure_type (pn,ilist) (params @ tparams) Real) traitArgs in
           Some (t, tp, traitArgs)

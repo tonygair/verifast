@@ -34,10 +34,12 @@ extern crate rustc_borrowck;
 extern crate rustc_driver;
 extern crate rustc_hir;
 extern crate rustc_index;
+extern crate rustc_infer;
 extern crate rustc_interface;
 extern crate rustc_middle;
 extern crate rustc_session;
 extern crate rustc_span;
+extern crate rustc_trait_selection;
 
 mod hir_utils;
 mod preprocessor;
@@ -805,21 +807,85 @@ use rustc_span::RemapPathScopeComponents;
             });
         }
 
-        /// The associated type definitions of the local crate's trait impls that have no generic
-        /// parameters, for associated types that have no generic parameters.
+        /// Whether some impl of the trait of `impl_def_id` other than `impl_def_id` itself might apply to an instance
+        /// of `impl_def_id`'s header. The other impl's where-clauses count (it does not apply where one of them cannot
+        /// hold), but those of `impl_def_id` do not: the answer "no" must hold for EVERY instance of the header. This
+        /// is rustc's overlap check (rustc_trait_selection::traits::coherence::overlap) without the first impl's
+        /// where-clauses. Anything rustc cannot decide counts as "might apply".
+        fn another_impl_might_apply(tcx: TyCtxt<'tcx>, impl_def_id: rustc_hir::def_id::DefId) -> bool {
+            use rustc_infer::infer::{DefineOpaqueTypes, TyCtxtInferExt};
+            use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt;
+            use rustc_trait_selection::traits::{Obligation, ObligationCause};
+
+            let trait_def_id = tcx.impl_trait_ref(impl_def_id).skip_binder().def_id;
+            tcx.all_impls(trait_def_id).filter(|other| *other != impl_def_id).any(|other| {
+                let infcx = tcx
+                    .infer_ctxt()
+                    .with_next_trait_solver(tcx.next_trait_solver_in_coherence())
+                    .build(ty::TypingMode::Coherence);
+                let param_env = ty::ParamEnv::empty();
+                let args = infcx.fresh_args_for_item(rustc_span::DUMMY_SP, impl_def_id);
+                let other_args = infcx.fresh_args_for_item(rustc_span::DUMMY_SP, other);
+                let header = tcx.impl_trait_ref(impl_def_id).instantiate(tcx, args).skip_norm_wip();
+                let other_header = tcx.impl_trait_ref(other).instantiate(tcx, other_args).skip_norm_wip();
+                let Ok(unified) = infcx
+                    .at(&ObligationCause::dummy(), param_env)
+                    .eq(DefineOpaqueTypes::Yes, header, other_header)
+                else {
+                    return false;
+                };
+                unified.obligations.iter().all(|o| infcx.predicate_may_hold(o))
+                    && tcx.clauses_of(other).instantiate(tcx, other_args).iter().all(|(clause, _)| {
+                        infcx.predicate_may_hold(&Obligation::new(
+                            tcx,
+                            ObligationCause::dummy(),
+                            param_env,
+                            clause.skip_norm_wip().as_predicate(),
+                        ))
+                    })
+            })
+        }
+
+        /// Whether the associated types of a GENERIC impl `impl<C..> Trait for T` (G75) can be exported as rules
+        /// `<T as Trait>::Assoc == U` that hold for all C.. for which `<T as Trait>::Assoc` is well-formed. Then
+        /// `T: Trait` holds, so some impl applies; it must be this one if no other impl can apply to any instance of T.
+        /// This does not need the impl's own where-clauses: rustc has checked the types in the program for
+        /// well-formedness. Also:
+        /// - the trait has no type or const params, so that no impl in another crate can apply to T either (orphan rule);
+        /// - T is not a bare type param (a blanket impl), a trait object or an alias, and mentions all the impl's params.
+        fn generic_impl_determines_assoc_types(tcx: TyCtxt<'tcx>, impl_def_id: rustc_hir::def_id::DefId) -> bool {
+            use ty::TypeVisitableExt;
+            let trait_ref = tcx.impl_trait_ref(impl_def_id).skip_binder();
+            if trait_ref.args.iter().skip(1).any(|arg| arg.as_region().is_none()) || trait_ref.has_aliases() {
+                return false;
+            }
+            if matches!(trait_ref.self_ty().kind(), ty::TyKind::Param(_) | ty::TyKind::Dynamic(..)) {
+                return false;
+            }
+            let impl_args = ty::GenericArgs::identity_for_item(tcx, impl_def_id);
+            let mentioned: Vec<ty::GenericArg<'tcx>> = trait_ref.args.iter().flat_map(|arg| arg.walk()).collect();
+            impl_args.iter().all(|param| mentioned.contains(&param)) && !Self::another_impl_might_apply(tcx, impl_def_id)
+        }
+
+        /// The associated type definitions of the local crate's trait impls, for associated types whose own generic
+        /// parameters (if any) are lifetimes (G61): those of impls without generic parameters, and those of the generic
+        /// impls that determine them (G75, see generic_impl_determines_assoc_types).
         fn encode_concrete_assoc_types(&mut self, vf_mir_cpn: &mut vf_mir_cpn::Builder<'_>) {
             let mut enc_ctx = EncCtx::new(self.tcx, EncKind::Other, LinkedList::new(), Vec::new());
             let mut defs = Vec::new();
             for (_trait_def_id, impls) in self.tcx.all_local_trait_impls(()).iter() {
                 for impl_def_id in impls {
                     let impl_def_id = impl_def_id.to_def_id();
-                    if !self.tcx.generics_of(impl_def_id).own_params.is_empty() {
+                    let is_generic = !self.tcx.generics_of(impl_def_id).own_params.is_empty();
+                    if is_generic && !Self::generic_impl_determines_assoc_types(self.tcx, impl_def_id) {
                         continue;
                     }
                     for item in self.tcx.associated_items(impl_def_id).in_definition_order() {
                         // A generic associated type is included if its own generic params are lifetimes (G61).
+                        // A `default type` of a generic impl can be specialized, so it is not (G75).
                         if item.kind.as_def_kind() == rustc_hir::def::DefKind::AssocTy
                             && self.tcx.generics_of(item.def_id).own_params.iter().all(|p| matches!(p.kind, ty::GenericParamDefKind::Lifetime))
+                            && !(is_generic && self.tcx.defaultness(item.def_id).is_default())
                         {
                             defs.push((impl_def_id, item.def_id, item.name().to_string()));
                         }
@@ -832,19 +898,39 @@ use rustc_span::RemapPathScopeComponents;
                     &self.tcx.def_span(*item_def_id).data(),
                     def_cpn.reborrow().init_span(),
                 );
-                let trait_ref = self.tcx.impl_trait_ref(*impl_def_id).skip_binder();
+                // The params of a generic impl's rule get names that no Rust param can have (G75): VeriFast looks type
+                // params up by name, and the bounds of a fn's own `C` must not be used for the impl's `C`.
+                let impl_args_count = self.tcx.generics_of(*impl_def_id).count();
+                let mut params: Vec<String> = Vec::new();
+                let args = ty::GenericArgs::for_item(self.tcx, *item_def_id, |param, _| {
+                    if impl_args_count == 0 {
+                        params.push(param.name.to_string());
+                        return self.tcx.mk_param_from_def(param);
+                    }
+                    let fresh_name = format!("{}$impl", param.name);
+                    let name = rustc_span::Symbol::intern(&fresh_name);
+                    params.push(fresh_name);
+                    match param.kind {
+                        ty::GenericParamDefKind::Lifetime => {
+                            ty::Region::new_early_param(self.tcx, ty::EarlyParamRegion { index: param.index, name }).into()
+                        }
+                        ty::GenericParamDefKind::Type { .. } => ty::Ty::new_param(self.tcx, param.index, name).into(),
+                        ty::GenericParamDefKind::Const { .. } => {
+                            ty::Const::new_param(self.tcx, ty::ParamConst::new(param.index, name)).into()
+                        }
+                    }
+                });
+                let trait_ref = self.tcx.impl_trait_ref(*impl_def_id).instantiate(self.tcx, args).skip_normalization();
                 def_cpn.set_of_trait(&self.tcx.def_path_str(trait_ref.def_id));
                 // The associated type's own lifetime params follow the trait's args, as in a projection type
-                // `<T as Trait<..>>::Assoc<'p..>`. The impl has no params, so the identity args of the item are its own.
-                let own_args = ty::GenericArgs::identity_for_item(self.tcx, *item_def_id);
-                let gen_args: Vec<ty::GenericArg<'tcx>> = trait_ref.args.iter().chain(own_args.iter()).collect();
+                // `<T as Trait<..>>::Assoc<'p..>`. They follow the impl's params in `args`.
+                let gen_args: Vec<ty::GenericArg<'tcx>> = trait_ref.args.iter().chain(args.iter().skip(impl_args_count)).collect();
                 def_cpn.fill_gen_args(gen_args.iter().copied(), |gen_arg_cpn, gen_arg| {
                     Self::encode_gen_arg(enc_ctx.tcx, &mut enc_ctx, gen_arg, gen_arg_cpn);
                 });
-                let own_lifetime_params: Vec<String> = self.tcx.generics_of(*item_def_id).own_params.iter().map(|p| p.name.to_string()).collect();
-                def_cpn.fill_own_lifetime_params(own_lifetime_params.iter().map(|s| s.as_str()));
+                def_cpn.fill_params(params.iter().map(|s| s.as_str()));
                 def_cpn.set_name(name.as_str());
-                let ty = self.tcx.type_of(*item_def_id).instantiate_identity().skip_normalization();
+                let ty = self.tcx.type_of(*item_def_id).instantiate(self.tcx, args).skip_normalization();
                 Self::encode_ty(enc_ctx.tcx, &mut enc_ctx, ty, def_cpn.init_ty());
             });
         }

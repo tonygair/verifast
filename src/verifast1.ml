@@ -2009,7 +2009,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   (* G61: equalities for a generic associated type whose own generic params are lifetimes:
      `<T as Trait<Args>>::Assoc<'p..> == U` for every 'p.. (the params): ((T, Trait, Args @ 'p.., Assoc), 'p.., U), where
-     the lifetime args are first in Args @ 'p.. (as in projection types) and U may mention the params. *)
+     the lifetime args are first in Args @ 'p.. (as in projection types) and U may mention the params.
+     G75: also for the associated types of a generic impl `impl<C..> Trait for T`; then C.. are params too, and T mentions
+     them. The exporter sends such an equality only if no other impl can apply to any instance of T. *)
   let parametric_concrete_projection_eqs: ((type_ * string * type_ list * string) * string list * type_) list ref = ref []
   let parametric_concrete_projection_eqs_stack = ref []
   (* All equalities registered so far, not scoped: they are facts about the crate's trait impls (rustc's own impl
@@ -2017,6 +2019,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      against the prototype it inherits from the trait fn (G61). *)
   let global_concrete_projection_eqs: ((type_ * string * type_ list * string) * type_) list ref = ref []
   let global_parametric_concrete_projection_eqs: ((type_ * string * type_ list * string) * string list * type_) list ref = ref []
+  (* The left-hand sides of the parametric equalities whose (quantified) typeid equality has been asserted. *)
+  let asserted_parametric_projection_typeid_eqs: (type_ * string * type_ list * string) list ref = ref []
   (* instantiate_type, defined below (it normalizes projections itself). *)
   let instantiate_type_fwd : ((string * type_) list -> type_ -> type_) ref = ref (fun _ t -> t)
 
@@ -2025,19 +2029,30 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       Some t' -> t'
     | None ->
       let try_eq ((t0, traitName0, traitArgs0, assocTypeName0), params, rhs) =
-        if t0 <> t || traitName0 <> traitName || assocTypeName0 <> assocTypeName || List.length traitArgs0 <> List.length traitArgs then None else
-        let rec iter bindings args0 args =
-          match args0, args with
-            [], [] -> Some bindings
-          | (GhostTypeParam p | BoundedGhostTypeParam (p, _))::args0, arg::args when List.mem p params ->
+        if traitName0 <> traitName || assocTypeName0 <> assocTypeName then None else
+        (* One-way matching: only the equality's params are instantiated. The params of a generic impl can occur
+           anywhere in the self type (G75: `<P<C> as Trait>::Assoc`). *)
+        let rec iter bindings t0 t =
+          match t0, unfold_inferred_type t with
+            (GhostTypeParam p | BoundedGhostTypeParam (p, _) | RealTypeParam p), t when List.mem p params ->
             begin match List.assoc_opt p bindings with
-              None -> iter ((p, arg)::bindings) args0 args
-            | Some arg' -> if arg' = arg then iter bindings args0 args else None
+              None -> Some ((p, t)::bindings)
+            | Some t' -> if t' = t then Some bindings else None
             end
-          | arg0::args0, arg::args -> if arg0 = arg then iter bindings args0 args else None
+          | StructType (s0, ts0), StructType (s, ts) when s0 = s -> iter_list bindings ts0 ts
+          | InductiveType (i0, ts0), InductiveType (i, ts) when i0 = i -> iter_list bindings ts0 ts
+          | PtrType t0, PtrType t -> iter bindings t0 t
+          | RustRefType (lft0, kind0, t0), RustRefType (lft, kind, t) when kind0 = kind -> iter_list bindings [lft0; t0] [lft; t]
+          | StaticArrayType (t0, n0), StaticArrayType (t, n) -> iter_list bindings [t0; n0] [t; n]
+          | Slice t0, Slice t -> iter bindings t0 t
+          | t0, t -> if t0 = t then Some bindings else None
+        and iter_list bindings ts0 ts =
+          match ts0, ts with
+            [], [] -> Some bindings
+          | t0::ts0, t::ts -> Option.bind (iter bindings t0 t) (fun bindings -> iter_list bindings ts0 ts)
           | _ -> None
         in
-        match iter [] traitArgs0 traitArgs with
+        match iter_list [] (t0::traitArgs0) (t::traitArgs) with
           Some bindings when List.for_all (fun p -> List.mem_assoc p bindings) params -> Some (!instantiate_type_fwd bindings rhs)
         | _ -> None
       in
@@ -2641,6 +2656,42 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   
   let structmap = structmap1 @ structmap0
   let struct_sizedness_map = struct_sizedness_map1 @ struct_sizedness_map0
+
+  (* The Rust frontend starts every fn body with the same statements for the crate's associated type definitions. They are
+     facts about the crate's impls, so register them for type normalization now, so that also the ghost declarations that
+     are checked before the fns (e.g. the body of a user-defined `.own` that uses a field declared with a projection type)
+     see them (G75). Their typeid equalities are asserted where the fns are checked. *)
+  let () =
+    if dialect = Some Rust then begin
+      let rec register_eqs pn_ilist = function
+        ExprStmt (CallExpr (_, "#register_concrete_type_projection_equality", ProjectionTypeExpr (_, te, traitName, traitArgs, assocTypeName)::rhs::params, _, _, _))::ss ->
+        begin try
+          let params = params |> List.map (function IdentTypeExpr (_, None, x) -> x | te -> static_error (type_expr_loc te) "Parameter expected" None) in
+          let check = check_pure_type pn_ilist params Ghost in
+          let t = check te in
+          let traitArgs = List.map check traitArgs in
+          let rhs = check rhs in
+          if params = [] then
+            global_concrete_projection_eqs := ((t, traitName, traitArgs, assocTypeName), rhs) :: !global_concrete_projection_eqs
+          else
+            global_parametric_concrete_projection_eqs := ((t, traitName, traitArgs, assocTypeName), params, rhs) :: !global_parametric_concrete_projection_eqs
+        with StaticError _ -> () (* As for the fns: a type is not known to VeriFast. *)
+        end;
+        register_eqs pn_ilist ss
+      | _ -> ()
+      in
+      let first_body =
+        ps |> List.find_map begin fun (PackageDecl (_, pn, ilist, ds)) ->
+          ds |> List.find_map begin function
+            Func (_, Regular, _, _, _, _, _, _, _, _, Some (ss, _), _, _) -> Some ((pn, ilist), ss)
+          | _ -> None
+          end
+        end
+      in
+      match first_body with
+        Some (pn_ilist, ss) -> register_eqs pn_ilist ss
+      | None -> ()
+    end
 
   let union_size = union_size_partial unionmap
 
