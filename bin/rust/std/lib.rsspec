@@ -702,6 +702,11 @@ mod mem {
         req is_power_of_2(align) == true;
         ens Alignment::new(align).as_nonzero_usize().get() == align;
     
+    // TRUSTED. Like close_Layout_own: an Alignment is a Copy type that stores a power of two; it owns nothing.
+    lem close_Alignment_own(t: thread_id_t, align: Alignment);
+        req true;
+        ens <Alignment>.own(t, align);
+
     lem Alignment_is_power_of_2(align: Alignment);
         req true;
         ens is_power_of_2(align.as_nonzero_usize().get()) == true;
@@ -1609,10 +1614,14 @@ mod alloc {
         //@ ens [f](*self |-> l) &*& result == l.align() &*& is_power_of_2(result) == true;
         //@ on_unwind_ens false;
         
-        // TRUSTED. std: the smallest multiple of `alignment` that is at least `self.size()`, minus `self.size()`.
+        // TRUSTED. std: the smallest multiple of `alignment` that is at least `self.size()`, minus `self.size()`. That multiple is at
+        // most `Alignment::MAX` (aka `isize::MAX + 1`), because `self.size()` is at most `isize::MAX`.
         fn padding_needed_for<'a>(self: &'a Layout, alignment: std::mem::Alignment) -> usize;
         //@ req [?f](*self |-> ?l);
-        //@ ens [f](*self |-> l) &*& result == align_up(l.size(), alignment.as_nonzero_usize().get()) - l.size();
+        /*@
+        ens [f](*self |-> l) &*& result == align_up(l.size(), alignment.as_nonzero_usize().get()) - l.size() &*&
+            align_up(l.size(), alignment.as_nonzero_usize().get()) <= isize::MAX + 1;
+        @*/
         //@ on_unwind_ens false;
 
         fn alignment<'a>(self: &'a Layout) -> std::mem::Alignment;

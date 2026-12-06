@@ -54,7 +54,7 @@ struct ThreeHuge<T> {
 
 // Positive: what Arc's `data_offset` needs. Together with `inner_data` below, the result is the offset of the field `data`.
 unsafe fn data_offset<T>(ptr: *const T) -> usize
-//@ req std::mem::size_of_val(ptr) <= isize::MAX &*& std::mem::align_of_val(ptr) == std::mem::align_of::<T>() &*& align_up(16, std::mem::align_of::<T>()) <= usize::MAX;
+//@ req std::mem::size_of_val(ptr) <= isize::MAX &*& std::mem::align_of_val(ptr) == std::mem::align_of::<T>();
 //@ ens result == align_up(16, std::mem::align_of::<T>());
 {
     //@ inner_unit_layout();
@@ -67,6 +67,14 @@ unsafe fn data_offset<T>(ptr: *const T) -> usize
 unsafe fn padding_is_not_zero(layout: Layout, alignment: Alignment) -> usize
 //@ req true;
 //@ ens result == 0; //~should_fail
+{
+    layout.padding_needed_for(alignment)
+}
+
+// The rounded size can be isize::MAX + 1 (size isize::MAX, alignment 2).
+unsafe fn rounded_size_bound_is_tight(layout: Layout, alignment: Alignment) -> usize
+//@ req true;
+//@ ens align_up(layout.size(), alignment.as_nonzero_usize().get()) <= isize::MAX; //~should_fail
 {
     layout.padding_needed_for(alignment)
 }
