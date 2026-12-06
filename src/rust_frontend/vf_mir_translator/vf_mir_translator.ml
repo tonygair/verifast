@@ -3632,6 +3632,40 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             in
             Ok (`TrRvalueExpr e)
           | _ ->
+          (* An unsizing coercion from a pointer or reference to an array `[T; N]` (literal N) to one to the slice `[T]`:
+             the same address and provenance, with length N (`ptr_unsize_array` in bin/rust/prelude_core.rsspec). *)
+          let pointee (t : D.ty) = match t.kind with
+            | RawPtr { ty } -> Some ty
+            | Ref { ty } -> Some ty
+            | _ -> None
+          in
+          let array_len (t : D.ty) = match t.kind with
+            | Array { elem_ty; size = { kind = Value { val_tree = Leaf { data } } } } -> Some (elem_ty, data)
+            | _ -> None
+          in
+          let unsize_array =
+            match cast_data.kind, pointee cast_data.operand_ty, pointee cast_data.ty with
+            | PointerCoercion, Some src, Some { kind = Slice _ } -> array_len src
+            | _ -> None
+          in
+          match unsize_array, operand with
+          | Some (elem_ty, len),
+            (`TrOperandCopy expr | `TrOperandMove (expr, _)) ->
+              let* elem_ty_info = translate_decoded_ty elem_ty loc in
+              let len = IntAux.Uint128.to_big_int (DecoderAux.uint128_get len) in
+              Ok
+                (`TrRvalueExpr
+                   (Ast.CallExpr
+                      ( loc,
+                        "ptr_unsize_array",
+                        [ elem_ty_info.vf_ty ],
+                        [],
+                        [
+                          LitPat (Ast.CastExpr (loc, Ast.ManifestTypeExpr (loc, Ast.InductiveType ("pointer", [])), expr));
+                          LitPat (Ast.IntLit (loc, len, true, false, Ast.NoLSuffix));
+                        ],
+                        Static )))
+          | _ ->
           let* ty_info = translate_decoded_ty cast_data.ty loc in
           let ty = ty_info.vf_ty in
           match operand with

@@ -94,6 +94,19 @@ fix ptr_cast<T, U>(p: *T) -> *U { pointer_cast(typeid(T), typeid(U), p as pointe
 fix pointer_metadata_as_usize(metadata: pointer_metadata) -> usize;
 fix ptr_len<t>(p: *t) -> usize { pointer_metadata_as_usize((p as pointer).metadata) }
 
+// The metadata of a slice pointer of length `len`.
+fix pointer_metadata_of_len(len: usize) -> pointer_metadata;
+
+lem_auto(pointer_metadata_of_len(len)) pointer_metadata_as_usize_of_len(len: usize);
+    req true;
+    ens pointer_metadata_as_usize(pointer_metadata_of_len(len)) == len;
+
+// The pointer that an unsizing coercion of a pointer `p` to an array `[T; n]` to a pointer to the slice `[T]`
+// produces: the same provenance and address, with length `n`.
+fix ptr_unsize_array<T>(p: pointer, n: usize) -> *[T] {
+    pointer_ctor(p.provenance, p.address, pointer_metadata_of_len(n)) as *[T]
+}
+
 fix null_pointer_provenance() -> pointer_provenance;
 fix null_pointer() -> pointer { pointer_ctor(null_pointer_provenance, 0, pointer_metadata_none) }
 
