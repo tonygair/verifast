@@ -2465,10 +2465,30 @@ mod sync {
 
         pred ra_emp() = true;
 
+        // R10 (G64; TRUSTED, PENDING TONY'S RULING; its own commit): access to a location, and the way back to plain
+        // memory.
+        // - `ra_access(p)` is a fractional permission, created whole with the cell. Every operation on p needs a
+        //   fraction of it at the instant of its step (see the op lemma types below).
+        // - A thread gives up its fraction only by depositing it into some payload with a release step (R1); a holder
+        //   who keeps it, or leaks it, just prevents the conversion below.
+        // - `ra_cell_to_usize` needs the WHOLE cell (empty payload) and the WHOLE `ra_access(p)`. Holding every
+        //   fraction means each earlier accessor released its fraction after its last access to p, and this thread
+        //   acquired it (R2, or R3 + R4); so each earlier access to p happens-before the non-atomic accesses that
+        //   follow (C++20 [intro.races]: no data race).
+        // - alloc::sync::Arc: strong and weak owners hold fractions of both cells' access. The last strong owner gathers
+        //   the strong fractions from the strong payload (fetch_sub(Release); fence(Acquire)) and deposits them into the
+        //   weak payload with its weak.fetch_sub(Release); every Weak deposits its fractions on its weak.fetch_sub
+        //   (Release). The last weak owner takes the weak payload (fence(Acquire)) and so holds both cells' whole access.
+        pred ra_access(p: *AtomicUsize;);
+
         lem usize_to_ra_cell(p: *usize);
             nonghost_callers_only
             req *p |-> ?v &*& (p as usize) % std::mem::size_of::<usize>() == 0;
-            ens ra_cell(p as *AtomicUsize, v, nil);
+            ens ra_cell(p as *AtomicUsize, v, nil) &*& ra_access(p as *AtomicUsize);
+
+        lem ra_cell_to_usize(p: *AtomicUsize);                             // R10
+            req ra_cell(p, ?v, nil) &*& ra_access(p);
+            ens *(p as *usize) |-> v;
 
         lem ra_deposit(p: *AtomicUsize, P: pred());                        // R1
             req ra_step(p, ?a, true) &*& ra_cell(p, ?v, ?ps) &*& P();
@@ -2491,23 +2511,24 @@ mod sync {
             ens acq_pending(sep(P, Q));
 
         // Physical steps: each is performed by the hardware operation; the client's ghost op calls it exactly once.
+        // (R10: each op needs a fraction of `ra_access(self)` at the instant of its step.)
         lem_type ra_fetch_add_op(self: *AtomicUsize, val: usize, P: pred(), Q: pred(usize)) = lem();
-            req ra_cell(self, ?v0, ?ps) &*& P();
-            ens ra_cell(self, (v0 + val) % (usize::MAX + 1), ps) &*& Q(v0);                         // R5
+            req [?fa]ra_access(self) &*& ra_cell(self, ?v0, ?ps) &*& P();
+            ens [fa]ra_access(self) &*& ra_cell(self, (v0 + val) % (usize::MAX + 1), ps) &*& Q(v0);   // R5
 
         lem_type ra_fetch_sub_op(self: *AtomicUsize, val: usize, P: pred(), Q: pred(usize)) = lem();
-            req ra_cell(self, ?v0, ?ps) &*& P();
-            ens ra_cell(self, (v0 - val + usize::MAX + 1) % (usize::MAX + 1), ps) &*& Q(v0);         // R5
+            req [?fa]ra_access(self) &*& ra_cell(self, ?v0, ?ps) &*& P();
+            ens [fa]ra_access(self) &*& ra_cell(self, (v0 - val + usize::MAX + 1) % (usize::MAX + 1), ps) &*& Q(v0); // R5
 
         lem_type ra_store_op(self: *AtomicUsize, val: usize, P: pred(), Q: pred()) = lem();
-            req ra_cell(self, _, _) &*& P();
-            ens ra_cell(self, val, nil) &*& Q();                                                     // R6
+            req [?fa]ra_access(self) &*& ra_cell(self, _, _) &*& P();
+            ens [fa]ra_access(self) &*& ra_cell(self, val, nil) &*& Q();                               // R6
 
         // The CAS op turns the pending-outcome token into the step token for the actual outcome (R8). With
         // `weak`, a failure is possible even when the values match (R7).
         lem_type ra_cas_op(self: *AtomicUsize, current: usize, new: usize, weak: bool, P: pred(), Q: pred(std::result::Result<usize, usize>)) = lem();
-            req ra_cell(self, ?v0, ?ps) &*& ra_cas_step(self, ?acq_s, ?rel_s, ?acq_f) &*& P();
-            ens Q(?r) &*&
+            req [?fa]ra_access(self) &*& ra_cell(self, ?v0, ?ps) &*& ra_cas_step(self, ?acq_s, ?rel_s, ?acq_f) &*& P();
+            ens [fa]ra_access(self) &*& Q(?r) &*&
                 if v0 != current {
                     ra_cell(self, v0, ps) &*& r == std::result::Result::Err(v0) &*& ra_step(self, acq_f, false)
                 } else if !weak {
@@ -2522,8 +2543,8 @@ mod sync {
         // plain memory accessed non-atomically elsewhere) but gets no step token and no value: it learns nothing and
         // moves nothing. Stage 2 (R9) adds a lower bound on the value and the payload rights.
         lem_type ra_load_op(self: *AtomicUsize, P: pred(), Q: pred()) = lem();
-            req [?f]ra_cell(self, ?v, ?ps) &*& P();
-            ens [f]ra_cell(self, v, ps) &*& Q();
+            req [?fa]ra_access(self) &*& [?f]ra_cell(self, ?v, ?ps) &*& P();
+            ens [fa]ra_access(self) &*& [f]ra_cell(self, v, ps) &*& Q();
 
         lem_type ra_load_ghop(self: *AtomicUsize, pre: pred(), post: pred()) = lem();
             req atomic_mask(MaskTop) &*& is_ra_load_op(?op, self, ?P, ?Q) &*& P() &*& pre();

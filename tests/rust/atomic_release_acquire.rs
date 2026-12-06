@@ -21,6 +21,7 @@ lem ghost_full_and_half(g: i32)
 }
 
 pred_ctor Inv(c: *std::sync::atomic::AtomicUsize, d: *u32, g: i32)() =
+    [_]std::sync::atomic::ra_access(c) &*& // a dummy fraction: access forever, no conversion back (R10)
     std::sync::atomic::ra_cell(c, ?n, ?ps) &*&
     if n == 1 {
         [1/2]ghost_cell::<bool>(g, false) &*& ps == nil

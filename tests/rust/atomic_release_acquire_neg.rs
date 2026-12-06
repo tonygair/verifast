@@ -18,6 +18,7 @@ lem ghost_full_and_half(g: i32)
 }
 
 pred_ctor Inv(c: *std::sync::atomic::AtomicUsize, d: *u32, g: i32)() =
+    [_]std::sync::atomic::ra_access(c) &*& // a dummy fraction: access forever, no conversion back (R10)
     std::sync::atomic::ra_cell(c, ?n, ?ps) &*&
     if n == 1 {
         [1/2]ghost_cell::<bool>(g, false) &*& ps == nil
@@ -145,12 +146,12 @@ unsafe fn n3_relaxed_take(c: &AtomicUsize, d: *mut u32) -> bool
 
 // N4 (R2, same cell only): an Acquire CAS on `e` used to take the payload released into `c`.
 unsafe fn n4_acquire_other_cell(c: &AtomicUsize, e: &AtomicUsize, d: *mut u32)
-//@ req [_]exists::<i32>(?g) &*& [_]atomic_space(Mh, Inv(c, d, g)) &*& std::sync::atomic::ra_cell(e, _, _) &*& [_]frac_borrow(?k, ref_initialized_(e)) &*& [?q]lifetime_token(k);
+//@ req [_]exists::<i32>(?g) &*& [_]atomic_space(Mh, Inv(c, d, g)) &*& std::sync::atomic::ra_cell(e, _, _) &*& [_]std::sync::atomic::ra_access(e) &*& [_]frac_borrow(?k, ref_initialized_(e)) &*& [?q]lifetime_token(k);
 //@ ens [q]lifetime_token(k);
 {
     {
         /*@
-        pred Pre() = [_]atomic_space(Mh, Inv(c, d, g)) &*& std::sync::atomic::ra_cell(e, _, _);
+        pred Pre() = [_]atomic_space(Mh, Inv(c, d, g)) &*& std::sync::atomic::ra_cell(e, _, _) &*& [_]std::sync::atomic::ra_access(e);
         pred Post(res: std::result::Result<usize, usize>) = true;
         @*/
         /*@
