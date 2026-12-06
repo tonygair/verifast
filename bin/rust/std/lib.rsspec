@@ -1306,6 +1306,83 @@ mod str {
 
     //@ pred str(str: *str; bytes: list<u8>);
 
+    // `core::str::pattern`: the guarantees documented on the unsafe traits `Searcher` and `ReverseSearcher` and on
+    // `DoubleEndedSearcher`, as specs for generic callers (`str::iter`). An `unsafe impl` promises them. TRUSTED.
+    mod pattern {
+
+        /*@
+
+        // Thread `t` owns the searcher `s`. `haystack` is the string it searches ("Will always return the same
+        // &str") and `hb` that string's bytes. Every later forward match starts at or after `front` and every later
+        // backward match ends at or before `back`. Abstract, so a searcher may keep its state anywhere.
+        pred Searcher_state<'a, S>(t: thread_id_t, s: S, haystack: *str, hb: list<u8>, front: usize, back: usize);
+
+        // True only if `S: DoubleEndedSearcher`: then `next()` and `next_back()` "can not walk past each other".
+        fix is_double_ended(searcher_typeid: *_) -> bool;
+
+        @*/
+
+        trait Pattern {
+
+            type Searcher<'a>;
+
+            // No spec for `into_searcher`. Its docs say that the searcher must search the given string, but in this version of
+            // Rust `Pattern` is a safe trait, so an impl need not do that, and VeriFast does not check it.
+
+        }
+
+        trait Searcher<'a> {
+
+            // "Getter for the underlying string to be searched in. Will always return the same &str."
+            fn haystack<'b>(self: &'b Self) -> &'a str;
+            //@ req [?f](*self |-> ?s) &*& Searcher_state::<'a, Self>(?t, s, ?haystack, ?hb, ?front, ?back);
+            //@ ens [f](*self |-> s) &*& Searcher_state::<'a, Self>(t, s, haystack, hb, front, back) &*& result == haystack;
+
+            // "Every returned Some((a, b)) must satisfy a <= b <= self.haystack().len(), and both endpoints must lie on
+            // UTF-8 character boundaries. Matched ranges must be returned in forward order, without revisiting
+            // previously consumed portions of the haystack." Backward matches count as consumed only for a
+            // double-ended searcher, so otherwise none may have been made (`back` is still the end).
+            fn next_match<'b>(self: &'b mut Self) -> std::option::Option<(usize, usize)>;
+            /*@
+            req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?s0 &*& Searcher_state::<'a, Self>(t, s0, ?haystack, ?hb, ?front, ?back) &*&
+                back == haystack.len() || is_double_ended(typeid(Self));
+            @*/
+            /*@
+            ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s1 &*&
+                match result {
+                    Option::None => Searcher_state::<'a, Self>(t, s1, haystack, hb, front, back),
+                    Option::Some(r) =>
+                        Searcher_state::<'a, Self>(t, s1, haystack, hb, r.1, back) &*&
+                        front <= r.0 &*& r.0 <= r.1 &*& r.1 <= back &*&
+                        is_char_boundary(hb, r.0) == true &*& is_char_boundary(hb, r.1) == true
+                };
+            @*/
+
+        }
+
+        trait ReverseSearcher<'a> {
+
+            // As `Searcher::next_match`, from the back.
+            fn next_match_back<'b>(self: &'b mut Self) -> std::option::Option<(usize, usize)>;
+            /*@
+            req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?s0 &*& Searcher_state::<'a, Self>(t, s0, ?haystack, ?hb, ?front, ?back) &*&
+                front == 0 || is_double_ended(typeid(Self));
+            @*/
+            /*@
+            ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s1 &*&
+                match result {
+                    Option::None => Searcher_state::<'a, Self>(t, s1, haystack, hb, front, back),
+                    Option::Some(r) =>
+                        Searcher_state::<'a, Self>(t, s1, haystack, hb, front, r.0) &*&
+                        front <= r.0 &*& r.0 <= r.1 &*& r.1 <= back &*&
+                        is_char_boundary(hb, r.0) == true &*& is_char_boundary(hb, r.1) == true
+                };
+            @*/
+
+        }
+
+    }
+
     struct Chars<'a>;
     
     struct CharIndices<'a>;
