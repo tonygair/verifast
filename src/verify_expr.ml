@@ -1979,6 +1979,20 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       begin match dialect with
         Some Rust ->
         let pats = [TermPat addr; TermPat (elemCountTerm); dummypat] in
+        let array_symb_ = array_symb () in
+        let has_init_chunk =
+          h |> List.exists begin function
+            Chunk ((g, true), [elemTp'], _, [addr'; count'; _], _) ->
+            g == array_symb_ && unify elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' elemCountTerm
+          | _ -> false
+          end
+        in
+        if consumeUninitChunk && has_init_chunk then
+          (* An initialized array is also a possibly-uninitialized one (`array_to_array_`), as `points_to` is a
+             `points_to_`: consume it, e.g. when freeing a struct local whose array field was assigned. *)
+          consume_chunk rules h typeid_env [] [] [] l (array_symb_, true) [elemTp] real_unit coefpat (Some 2) pats $. fun chunk h _ _ _ _ _ _ ->
+          cont [chunk] h (Some (get_unique_var_symb "elems" (list_type (option_type elemTp))))
+        else
         consume_chunk rules h typeid_env [] [] [] l ((if consumeUninitChunk then array__symb () else array_symb ()), true) [elemTp] real_unit coefpat (Some 2) pats $. fun chunk h _ [_; _; elems] _ _ _ _ ->
         (* The array value with these elements (`Array_of_elems`), not the list itself. *)
         let value = if consumeUninitChunk then elems else mk_app (array_of_elems_symb ()) [typeid_of_core l typeid_env elemTp; typeid_of_core l typeid_env elemCount; elems] in
@@ -2788,10 +2802,36 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     in
     let rec write_lvalue h env lvalue assignment_kind value cont =
       match lvalue with
-        LValues.Var (l, x, _) ->
+        LValues.Var (l, x, _) when dialect = Some Rust && List.mem_assoc x env && (match vartp l x with (StaticArrayType (_, _), None) -> true | _ -> false) ->
+        (* Rust: a local array lives in memory and its variable holds its address, as in C. Assigning it (e.g. the
+           MIR temporary in `_7 = copy _2`) writes its memory, like a write through a pointer to it; rebinding
+           the variable would make it an alias of the right-hand side's array. *)
+        check_assign l x;
+        has_heap_effects();
+        if pure then static_error l "Cannot write in a pure context" None;
+        let (tp, _) = vartp l x in
+        let addr = List.assoc x env in
+        let coefpat, coef = match assignment_kind with Mutation -> real_unit_pat, real_unit | Initialization -> TermPat real_half, real_half in
+        consume_c_object_core_core l coefpat addr tp h env true true $. fun _ h _ ->
+        produce_c_object l coef addr tp eval_h (Term value) false true h env $. fun h env ->
+        cont h env
+      | LValues.Var (l, x, _) ->
         check_assign l x;
         let (tpx, symb) = vartp l x in
         update_local_or_global h env tpx x symb value cont
+      | LValues.Field (l, Some target, fparent, tparams, fname, tp, targs, _, Real, _, _)
+          when dialect = Some Rust && (match instantiate_type (List.combine tparams targs) tp with StaticArrayType (_, _) -> true | _ -> false) ->
+        (* Rust: an array field of a struct in memory is held as the array chunk at the field's address
+           (as produce_c_object and open_points_to lay it out), not as a field chunk. Writing the field
+           replaces that array chunk, like a write through a pointer to the field. *)
+        has_heap_effects();
+        if pure then static_error l "Cannot write in a pure context" None;
+        let tp = instantiate_type (List.combine tparams targs) tp in
+        let addr = field_address l env target fparent targs fname in
+        let coefpat, coef = match assignment_kind with Mutation -> real_unit_pat, real_unit | Initialization -> TermPat real_half, real_half in
+        consume_c_object_core_core l coefpat addr tp h env true true $. fun _ h _ ->
+        produce_c_object l coef addr tp eval_h (Term value) false true h env $. fun h env ->
+        cont h env
       | LValues.Field (l, target, fparent, tparams, fname, tp, targs, fvalue, fghost, f_symb, f_symb__opt) ->
         has_heap_effects();
         if pure && fghost = Real then static_error l "Cannot write in a pure context" None;
@@ -3479,6 +3519,37 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | _ -> true
       in
       verify_expr (true, rhsHeapReadOnly) h env varName rhs $. fun h env vrhs ->
+      begin fun cont ->
+        (* Rust: an array place in memory (a local array or an array field) evaluates to its address, as in C.
+           Assigning it to an array local or an array field copies the array: read its value from its chunk(s). The
+           source's chunks are left exactly as they were (reading may auto-close its element chunks into one array
+           chunk; that rewrite loses nothing, and keeping the original layout lets the source local be freed the same
+           way as before). *)
+        let lhs_array_type =
+          match dialect, lvalue with
+            Some Rust, LValues.Field (_, Some _, _, ftparams, _, ftp, ftargs, _, Real, _, _) ->
+            Some (instantiate_type (List.combine ftparams ftargs) ftp)
+          | Some Rust, LValues.Var (_, x, _) -> try_assoc x tenv
+          | _ -> None
+        in
+        begin
+          match lhs_array_type with
+            Some (StaticArrayType (_, _) as atp) ->
+            let rhs_is_array_place =
+              match rhs with
+                WVar (_, x, LocalVar) -> (match try_assoc x tenv with Some (StaticArrayType (_, _)) -> true | _ -> false)
+              | WRead (_, _, _, tparams, _, frange, targs, false, _, _) ->
+                (match instantiate_type (List.combine tparams targs) frange with StaticArrayType (_, _) -> true | _ -> false)
+              | _ -> false
+            in
+            if rhs_is_array_place then
+              consume_c_object_core l dummypat vrhs atp h env false $. fun _ _ (Some value) ->
+              cont h value
+            else
+              cont h vrhs
+          | _ -> cont h vrhs
+        end
+      end $. fun h vrhs ->
       write_lvalue h env lvalue kind vrhs $. fun h env ->
       cont h env vrhs
     | CommaExpr (l, e1, e2) ->

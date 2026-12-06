@@ -117,6 +117,7 @@ cd purely_unsafe
   verifast -allow_assume std_thread.rs
   verifast -allow_should_fail -allow_dead_code nonmut_let_immut.rs
   verifast struct_exprs.rs
+  verifast -allow_should_fail -allow_dead_code array_field_aggregate.rs
   verifast scalars.rs
   verifast -ignore_unwind_paths alloc.rs
   verifast -ignore_unwind_paths reverse.rs
