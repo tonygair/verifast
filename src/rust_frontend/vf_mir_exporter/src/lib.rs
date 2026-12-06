@@ -830,6 +830,150 @@ use rustc_span::RemapPathScopeComponents;
             });
         }
 
+        /// The types that VeriFast might not tell apart from `ty` (G190), as patterns with inference variables, or None if
+        /// this is not known. VeriFast drops `UnsafeCell` and `ManuallyDrop` and does not distinguish `*const T` from
+        /// `*mut T`. It also drops the parameter types of function pointers and maps closures to `()`; such types are not
+        /// handled here (None).
+        fn vf_lookalikes(
+            tcx: TyCtxt<'tcx>,
+            infcx: &rustc_infer::infer::InferCtxt<'tcx>,
+            ty: ty::Ty<'tcx>,
+        ) -> Option<Vec<ty::Ty<'tcx>>> {
+            const MAX_COUNT: usize = 500;
+            let of_args = |args: &[ty::GenericArg<'tcx>]| -> Option<Vec<Vec<ty::GenericArg<'tcx>>>> {
+                let mut result = vec![Vec::new()];
+                for arg in args {
+                    let alternatives: Vec<ty::GenericArg<'tcx>> = match arg.as_type() {
+                        Some(ty) => Self::vf_lookalikes(tcx, infcx, ty)?.into_iter().map(|ty| ty.into()).collect(),
+                        None => vec![*arg],
+                    };
+                    if result.len() * alternatives.len() > MAX_COUNT {
+                        return None;
+                    }
+                    result = result
+                        .iter()
+                        .flat_map(|prefix: &Vec<_>| {
+                            alternatives.iter().map(|alternative| {
+                                let mut args = prefix.clone();
+                                args.push(*alternative);
+                                args
+                            })
+                        })
+                        .collect();
+                }
+                Some(result)
+            };
+            let mut result: Vec<ty::Ty<'tcx>> = match *ty.kind() {
+                ty::TyKind::Infer(_) => return Some(vec![ty]),
+                ty::TyKind::Adt(def, args) if def.is_unsafe_cell() || def.is_manually_drop() => {
+                    return Self::vf_lookalikes(tcx, infcx, args.type_at(0));
+                }
+                ty::TyKind::Bool | ty::TyKind::Char | ty::TyKind::Int(_) | ty::TyKind::Uint(_) | ty::TyKind::Str => vec![ty],
+                ty::TyKind::Slice(elem) => {
+                    Self::vf_lookalikes(tcx, infcx, elem)?.into_iter().map(|elem| ty::Ty::new_slice(tcx, elem)).collect()
+                }
+                ty::TyKind::Array(elem, len) => Self::vf_lookalikes(tcx, infcx, elem)?
+                    .into_iter()
+                    .map(|elem| ty::Ty::new_array_with_const_len(tcx, elem, len))
+                    .collect(),
+                ty::TyKind::RawPtr(pointee, _) => Self::vf_lookalikes(tcx, infcx, pointee)?
+                    .into_iter()
+                    .flat_map(|pointee| [ty::Ty::new_imm_ptr(tcx, pointee), ty::Ty::new_mut_ptr(tcx, pointee)])
+                    .collect(),
+                ty::TyKind::Ref(region, pointee, mutability) => Self::vf_lookalikes(tcx, infcx, pointee)?
+                    .into_iter()
+                    .map(|pointee| ty::Ty::new_ref(tcx, region, pointee, mutability))
+                    .collect(),
+                ty::TyKind::Tuple(elems) if !elems.is_empty() => {
+                    let elems: Vec<ty::GenericArg<'tcx>> = elems.iter().map(|elem| elem.into()).collect();
+                    of_args(&elems)?
+                        .into_iter()
+                        .map(|elems| {
+                            let elems: Vec<ty::Ty<'tcx>> = elems.iter().map(|elem| elem.expect_ty()).collect();
+                            ty::Ty::new_tup(tcx, &elems)
+                        })
+                        .collect()
+                }
+                ty::TyKind::Adt(def, args) => {
+                    of_args(args)?.into_iter().map(|args| ty::Ty::new_adt(tcx, def, tcx.mk_args(&args))).collect()
+                }
+                _ => return None,
+            };
+            for wrapper in [tcx.lang_items().unsafe_cell_type()?, tcx.lang_items().manually_drop()?] {
+                let content = infcx.next_ty_var(rustc_span::DUMMY_SP);
+                result.push(ty::Ty::new_adt(tcx, tcx.adt_def(wrapper), tcx.mk_args(&[content.into()])));
+            }
+            if result.len() > MAX_COUNT { None } else { Some(result) }
+        }
+
+        /// Whether the impl `other` might apply to an instance of the header of the impl `impl_def_id`, or to a trait
+        /// reference that VeriFast might not tell apart from one (G190). As for another_impl_might_apply, the where-clauses
+        /// of `other` count, those of `impl_def_id` do not, and anything that cannot be decided counts as "might apply".
+        fn impl_might_apply_to_lookalike(
+            tcx: TyCtxt<'tcx>,
+            impl_def_id: rustc_hir::def_id::DefId,
+            other: rustc_hir::def_id::DefId,
+        ) -> bool {
+            use rustc_infer::infer::{DefineOpaqueTypes, TyCtxtInferExt};
+            use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt;
+            use rustc_trait_selection::traits::{Obligation, ObligationCause};
+
+            let infcx = tcx
+                .infer_ctxt()
+                .with_next_trait_solver(tcx.next_trait_solver_in_coherence())
+                .build(ty::TypingMode::Coherence);
+            let param_env = ty::ParamEnv::empty();
+            let args = infcx.fresh_args_for_item(rustc_span::DUMMY_SP, impl_def_id);
+            let header = tcx.impl_trait_ref(impl_def_id).instantiate(tcx, args).skip_norm_wip();
+            let mut headers: Vec<Vec<ty::GenericArg<'tcx>>> = vec![Vec::new()];
+            for arg in header.args.iter() {
+                let alternatives: Vec<ty::GenericArg<'tcx>> = if let Some(ty) = arg.as_type() {
+                    let Some(tys) = Self::vf_lookalikes(tcx, &infcx, ty) else { return true };
+                    tys.into_iter().map(|ty| ty.into()).collect()
+                } else if arg.as_const().is_some() {
+                    // VeriFast's projection types do not include the trait's const args.
+                    vec![infcx.next_const_var(rustc_span::DUMMY_SP).into()]
+                } else {
+                    vec![arg]
+                };
+                headers = headers
+                    .iter()
+                    .flat_map(|prefix| {
+                        alternatives.iter().map(|alternative| {
+                            let mut args = prefix.clone();
+                            args.push(*alternative);
+                            args
+                        })
+                    })
+                    .collect();
+                if headers.len() > 2000 {
+                    return true;
+                }
+            }
+            headers.iter().any(|header_args| {
+                infcx.probe(|_| {
+                    let header = ty::TraitRef::new_from_args(tcx, header.def_id, tcx.mk_args(header_args));
+                    let other_args = infcx.fresh_args_for_item(rustc_span::DUMMY_SP, other);
+                    let other_header = tcx.impl_trait_ref(other).instantiate(tcx, other_args).skip_norm_wip();
+                    let Ok(unified) = infcx
+                        .at(&ObligationCause::dummy(), param_env)
+                        .eq(DefineOpaqueTypes::Yes, header, other_header)
+                    else {
+                        return false;
+                    };
+                    unified.obligations.iter().all(|o| infcx.predicate_may_hold(o))
+                        && tcx.clauses_of(other).instantiate(tcx, other_args).iter().all(|(clause, _)| {
+                            infcx.predicate_may_hold(&Obligation::new(
+                                tcx,
+                                ObligationCause::dummy(),
+                                param_env,
+                                clause.skip_norm_wip().as_predicate(),
+                            ))
+                        })
+                })
+            })
+        }
+
         /// Whether some impl of the trait of `impl_def_id` other than `impl_def_id` itself might apply to an instance
         /// of `impl_def_id`'s header. The other impl's where-clauses count (it does not apply where one of them cannot
         /// hold), but those of `impl_def_id` do not: the answer "no" must hold for EVERY instance of the header. This
@@ -979,6 +1123,22 @@ use rustc_span::RemapPathScopeComponents;
                 });
                 def_cpn.fill_params(params.iter().map(|s| s.as_str()));
                 def_cpn.set_name(name.as_str());
+                // The other impls of the trait, for the check that VeriFast tells their headers apart from this one (G190)
+                let (local_impls, foreign_impls): (Vec<_>, Vec<_>) = self
+                    .tcx
+                    .all_impls(trait_ref.def_id)
+                    .filter(|other| other != impl_def_id && self.tcx.impl_polarity(*other) != ty::ImplPolarity::Negative)
+                    .partition(|other| other.is_local());
+                def_cpn.set_foreign_impl_might_apply(
+                    foreign_impls.iter().any(|other| Self::impl_might_apply_to_lookalike(self.tcx, *impl_def_id, *other)),
+                );
+                def_cpn.fill_other_impls(&local_impls, |mut other_cpn, other| {
+                    other_cpn.set_might_apply(Self::impl_might_apply_to_lookalike(self.tcx, *impl_def_id, *other));
+                    let other_header = self.tcx.impl_trait_ref(*other).skip_binder();
+                    other_cpn.fill_gen_args(other_header.args, |gen_arg_cpn, gen_arg| {
+                        Self::encode_gen_arg(enc_ctx.tcx, &mut enc_ctx, gen_arg, gen_arg_cpn);
+                    });
+                });
                 let ty = self.tcx.type_of(*item_def_id).instantiate(self.tcx, args).skip_normalization();
                 Self::encode_ty(enc_ctx.tcx, &mut enc_ctx, ty, def_cpn.init_ty());
             });

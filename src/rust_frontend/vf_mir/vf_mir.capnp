@@ -988,6 +988,16 @@ struct ConcreteAssocType {
     name @3: Text;
     ty @4: Ty;
     params @5: List(Text); # The impl's params, then the associated type's own (lifetime) params; `genArgs` and `ty` may mention them
+
+    # Another impl of the trait in the local crate
+    struct OtherImpl {
+        genArgs @0: List(GenericArg); # The self type and the trait's args; may mention the other impl's params
+        # False only if rustc can show that the other impl, with its where-clauses, applies to no trait reference that
+        # VeriFast might not tell apart from an instance of this one (see vf_lookalikes in the exporter).
+        mightApply @1: Bool;
+    }
+    otherImpls @6: List(OtherImpl);
+    foreignImplMightApply @7: Bool; # The same for the impls of other crates: whether one of them might apply
 }
 
 struct Module {

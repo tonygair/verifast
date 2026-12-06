@@ -8536,6 +8536,62 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         match_type_lists env' rest1 rest2
     | _ -> None
 
+  (* Whether two translated types, with the type parameters of two impls, can have an instance in common (G190). VeriFast does
+     not tell some Rust types apart (e.g. `*const T` and `*mut T`, or `UnsafeCell<T>` and `T`), so this is about the types as
+     VeriFast sees them. `SameIfParams`: only if a type parameter is instantiated accordingly. Lifetimes are ignored, and
+     type expressions that are not handled count as `Same`. *)
+  type vf_types_comparison = Different | SameIfParams | Same
+
+  let combine_vf_types_comparisons cs =
+    if List.mem Different cs then Different
+    else if List.mem SameIfParams cs then SameIfParams
+    else Same
+
+  let rec compare_vf_types (te1 : Ast.type_expr) (te2 : Ast.type_expr) =
+    let open Ast in
+    let is_lifetime = function
+      | IdentTypeExpr (_, _, x) -> String.starts_with ~prefix:"'" x
+      | ManifestTypeExpr (_, StaticLifetime) | InferredTypeExpr _ -> true
+      | _ -> false
+    in
+    (* `()`, and closures *)
+    let norm = function
+      | ManifestTypeExpr (l, StructType (sn, [])) -> StructTypeExpr (l, Some sn, None, [], [])
+      | te -> te
+    in
+    let is_simple = function
+      | Int (_, _) | Bool | RustChar | Str | UnionType _ (* `!` *) -> true
+      | _ -> false
+    in
+    let has_known_head = function
+      | StructTypeExpr (_, Some _, _, _, _) | PtrTypeExpr _ | RustRefTypeExpr _ | SliceTypeExpr _ | StaticArrayTypeExpr _
+      | LiteralConstTypeExpr _ | FuncTypeExpr _ | ConstructedTypeExpr _ (* an enum *) ->
+          true
+      | ManifestTypeExpr (_, t) -> is_simple t
+      | _ -> false
+    in
+    match (norm te1, norm te2) with
+    | te1, te2 when is_lifetime te1 || is_lifetime te2 -> Same
+    | IdentTypeExpr (_, None, _), _ | _, IdentTypeExpr (_, None, _) -> SameIfParams
+    | StructTypeExpr (_, Some sn1, _, _, targs1), StructTypeExpr (_, Some sn2, _, _, targs2) ->
+        if sn1 <> sn2 then Different else compare_vf_type_lists targs1 targs2
+    | ConstructedTypeExpr (_, n1, targs1), ConstructedTypeExpr (_, n2, targs2) ->
+        if n1 <> n2 then Different else compare_vf_type_lists targs1 targs2
+    | PtrTypeExpr (_, te1), PtrTypeExpr (_, te2) -> compare_vf_types te1 te2
+    | RustRefTypeExpr (_, _, kind1, te1), RustRefTypeExpr (_, _, kind2, te2) ->
+        if kind1 <> kind2 then Different else compare_vf_types te1 te2
+    | SliceTypeExpr (_, te1), SliceTypeExpr (_, te2) -> compare_vf_types te1 te2
+    | StaticArrayTypeExpr (_, te1, n1), StaticArrayTypeExpr (_, te2, n2) -> compare_vf_type_lists [ te1; n1 ] [ te2; n2 ]
+    | LiteralConstTypeExpr (_, n1), LiteralConstTypeExpr (_, n2) -> if Z.to_string n1 = Z.to_string n2 then Same else Different
+    | FuncTypeExpr _, FuncTypeExpr _ -> Same
+    | ManifestTypeExpr (_, t1), ManifestTypeExpr (_, t2) when is_simple t1 && is_simple t2 ->
+        if t1 = t2 then Same else Different
+    | te1, te2 -> if has_known_head te1 && has_known_head te2 then Different else Same
+
+  and compare_vf_type_lists tes1 tes2 =
+    if List.length tes1 <> List.length tes2 then Same
+    else combine_vf_types_comparisons (List.map2 compare_vf_types tes1 tes2)
+
   let compute_trait_impl_fn_specialisations trait_impls =
     trait_impls
     |> Util.flatmap
@@ -9298,6 +9354,42 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                      in
                      let trait_name = canonicalize_item_name of_trait in
                      let* rhs = translate_ty (ty_get def_cpn) loc in
+                     (* If VeriFast does not tell the trait reference of another impl apart from this one, e.g. because the
+                        self types are `W<*const u8>` and `W<*mut u8>`, the projection stands for both impls' associated
+                        types, so neither equality is registered (G190). *)
+                     let clashes_with other_impl_cpn =
+                       let open OtherImpl in
+                       let header =
+                         try
+                           match List.map Vf_mir_decoder.decode_generic_arg (gen_args_get_list other_impl_cpn) with
+                           | { kind = Type other_self_ty } :: other_trait_args -> (
+                               match
+                                 let* other_self_ty = translate_decoded_ty other_self_ty loc in
+                                 let* other_gen_args =
+                                   ListAux.try_map (fun arg -> translate_generic_arg arg loc) other_trait_args
+                                 in
+                                 Ok
+                                   (other_self_ty.vf_ty
+                                   :: Util.flatmap
+                                        (function Mir.GenArgType arg_ty -> [ arg_ty.vf_ty ] | _ -> [])
+                                        other_gen_args)
+                               with
+                               | Ok tes -> Some tes
+                               | Error _ -> None)
+                           | _ -> None
+                         with Ast.StaticError _ | Failure _ -> None
+                       in
+                       match header with
+                       (* VeriFast has no such type, so it only matters whether the impl's params hide a clash. *)
+                       | None -> might_apply_get other_impl_cpn
+                       | Some other_tes -> (
+                           match compare_vf_type_lists (self_ty.vf_ty :: targs) other_tes with
+                           | Different -> false
+                           | SameIfParams -> might_apply_get other_impl_cpn
+                           | Same -> true)
+                     in
+                     if foreign_impl_might_apply_get def_cpn || List.exists clashes_with (other_impls_get_list def_cpn) then Ok []
+                     else
                      Ok
                        [
                          Ast.ExprStmt
