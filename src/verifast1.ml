@@ -381,9 +381,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   (** Execute [cont] in a temporary context. *)
   let in_temporary_context cont =
     push();
-    let r = cont() in
-    pop();
-    r
+    (* Also pop when cont raises: an error that a should_fail directive expects is caught (check_should_fail)
+       and verification goes on, which must not inherit this context's path condition and context stack. *)
+    do_finally cont pop
   
   let execute_branch cont =
     let SymExecSuccess = in_temporary_context cont in
