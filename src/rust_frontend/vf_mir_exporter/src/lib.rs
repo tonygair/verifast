@@ -333,6 +333,60 @@ impl rustc_driver::Callbacks for CompilerCalls {
 //     original_mir_borrowck(tcx, def_id)
 // }
 
+thread_local! {
+    /// See unique_path.
+    static UNIQUE_FN_PATHS: RefCell<Option<HashMap<rustc_hir::def_id::DefId, String>>> = const { RefCell::new(None) };
+}
+
+/// The path of a fn or closure, unique in the crate. rustc gives the fns of different impls the same path if the impls' self
+/// types are printed in the same way: with specialization (`impl<T> Tr for T` and `impl<T: Special> Tr for T`), and for
+/// `impl<T> Tr for T` and `impl Tr for T` where the latter's T is a struct. The same then goes for the fns and closures
+/// inside them. All but the first fn with the same path, in source order, get a suffix `#n`, which no path in Rust code has,
+/// and the path of a closure is made from the unique path of what it is in.
+/// The path of a trait's own fn is never changed: calls through the trait, and the specs of the trait, use it.
+fn unique_path<'tcx>(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId) -> String {
+    use rustc_hir::def::DefKind;
+    if !def_id.is_local() {
+        return tcx.def_path_str(def_id);
+    }
+    match tcx.def_kind(def_id) {
+        DefKind::Closure => {
+            let path = tcx.def_path_str(def_id);
+            let i = path.rfind("::{closure#").expect("the path of a closure");
+            format!("{}{}", unique_path(tcx, tcx.parent(def_id)), &path[i..])
+        }
+        DefKind::Fn | DefKind::AssocFn => UNIQUE_FN_PATHS.with_borrow_mut(|paths| {
+            paths
+                .get_or_insert_with(|| {
+                    let mut fns: Vec<_> = tcx
+                        .hir_crate_items(())
+                        .definitions()
+                        .map(|def_id| def_id.to_def_id())
+                        .filter(|def_id| matches!(tcx.def_kind(*def_id), DefKind::Fn | DefKind::AssocFn))
+                        .collect();
+                    fns.sort_by_key(|def_id| def_id.index);
+                    let mut counts: HashMap<String, usize> = HashMap::new();
+                    fns.into_iter()
+                        .map(|def_id| {
+                            let path = tcx.def_path_str(def_id);
+                            if tcx.trait_of_assoc(def_id).is_some() {
+                                return (def_id, path);
+                            }
+                            let count = counts.entry(path.clone()).or_insert(0);
+                            let n = *count;
+                            *count += 1;
+                            (def_id, if n == 0 { path } else { format!("{path}#{n}") })
+                        })
+                        .collect()
+                })
+                .get(&def_id)
+                .cloned()
+                .unwrap_or_else(|| tcx.def_path_str(def_id))
+        }),
+        _ => tcx.def_path_str(def_id),
+    }
+}
+
 struct TraitImplItemInfo {
     name: String,
     def_id: String,
@@ -398,7 +452,7 @@ impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx> {
                             items.push(
                                 TraitImplItemInfo {
                                     name: item.ident.to_string(),
-                                    def_id: self.tcx.def_path_str(def_id),
+                                    def_id: unique_path(self.tcx, def_id),
                                     is_external_unsafe: !of_trait.is_local()
                                         && is_fn
                                         && (trait_is_unsafe
@@ -1839,7 +1893,7 @@ use rustc_span::RemapPathScopeComponents;
                 _ => std::todo!("Unsupported definition kind"),
             };
 
-            let def_path = tcx.def_path_str(def_id);
+            let def_path = super::unique_path(tcx, def_id);
             body_cpn.set_def_path(&def_path);
 
             let parent_module = tcx.parent_module_from_def_id(def_id.expect_local());
@@ -2444,7 +2498,7 @@ use rustc_span::RemapPathScopeComponents;
                 }
                 ty::TyKind::Closure(def_id, gen_args) => {
                     let mut closure_ty_cpn = ty_kind_cpn.init_closure();
-                    closure_ty_cpn.set_def_id(&tcx.def_path_str(*def_id));
+                    closure_ty_cpn.set_def_id(&super::unique_path(tcx, *def_id));
                     closure_ty_cpn.fill_substs(gen_args.iter(), |gen_arg_cpn, gen_arg| {
                         Self::encode_gen_arg(tcx, enc_ctx, gen_arg, gen_arg_cpn);
                     });
@@ -2572,7 +2626,7 @@ use rustc_span::RemapPathScopeComponents;
             substs: ty::GenericArgsRef<'tcx>,
             mut fn_def_ty_cpn: fn_def_ty_cpn::Builder<'_>,
         ) {
-            let def_path = tcx.def_path_str(*def_id);
+            let def_path = super::unique_path(tcx, *def_id);
             let late_bound_generic_param_count =
                 tcx.fn_sig(*def_id).skip_binder().bound_vars().len();
             debug!(
@@ -2983,7 +3037,7 @@ use rustc_span::RemapPathScopeComponents;
                 }
                 mir::AggregateKind::Closure(def_id, gen_args) => {
                     let mut closure_data_cpn = agg_kind_cpn.init_closure();
-                    closure_data_cpn.set_closure_id(&enc_ctx.tcx.def_path_str(*def_id));
+                    closure_data_cpn.set_closure_id(&super::unique_path(enc_ctx.tcx, *def_id));
                     closure_data_cpn.fill_gen_args(gen_args.iter(), |gen_arg_cpn, gen_arg| {
                         Self::encode_gen_arg(enc_ctx.tcx, enc_ctx, gen_arg, gen_arg_cpn);
                     });

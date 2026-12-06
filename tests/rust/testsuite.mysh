@@ -61,6 +61,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike_
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike_extern_self.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike_ok.rs
 !refinement-checker std_lookalike.rs std_lookalike.rs
+verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_same_path.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value_loop.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value_loop_enum.rs

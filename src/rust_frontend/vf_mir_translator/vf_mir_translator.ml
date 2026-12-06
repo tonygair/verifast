@@ -9430,6 +9430,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       in
       let traits_decls = List.flatten traits_decls in
       let all_bodies_cpn = VfMirRd.VfMir.bodies_get_list vf_mir_cpn in
+      (* Soundness: which bodies are verified is known by their paths. The exporter makes these unique (unique_path). *)
+      let* () =
+        let seen = Hashtbl.create (List.length all_bodies_cpn) in
+        all_bodies_cpn
+        |> ListAux.try_map (fun body_cpn ->
+               let def_path = BodyRd.def_path_get body_cpn in
+               if Hashtbl.mem seen def_path then
+                 let* loc = translate_span_data (BodyRd.span_get body_cpn) in
+                 Ast.static_error loc (Printf.sprintf "Another function or closure has the same path: %s" def_path) None
+               else Ok (Hashtbl.add seen def_path ()))
+        |> Result.map ignore
+      in
       let closure_bodies_cpn, bodies_cpn =
         all_bodies_cpn
         |> List.partition (fun body_cpn ->

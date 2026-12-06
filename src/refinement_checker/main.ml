@@ -76,16 +76,44 @@ let ensure_unique_keys kvs =
     Hashtbl.add keys_seen k ();
     if seen = [] then (k, v) else (Printf.sprintf "%s__%d" k (List.length seen), v)
 
-(* Check, for each function body in original_vf_mir, that there is a matching function body in verified_vf_mir *)
-let original_bodies =
-  original_vf_mir.bodies
-  |> List.map (fun body -> (canonicalize_def_path body.def_path, body))
+(* The bodies with their keys. The bodies of the two crates with the same key are compared. The key of a fn is its def path
+   with the lifetimes' names left out, made unique (the def paths are unique, but two of them can differ in their lifetimes
+   only). The key of a closure is made from the key of the fn or closure that it is in: soundness: the closures in two fns
+   with the same canonical path must not be mixed up, since a body is compared with one other body only. *)
+let bodies_with_keys crate (bodies: body list) =
+  let fn_bodies = bodies |> List.filter (fun (body: body) -> body.def_kind <> Closure) in
+  let keys = Hashtbl.create (List.length bodies) in
+  let add_key (body: body) key =
+    if Hashtbl.mem keys body.def_path then
+      failwith (Printf.sprintf "%s: two bodies have the same path: %s" crate body.def_path);
+    Hashtbl.add keys body.def_path key
+  in
+  fn_bodies
+  |> List.map (fun (body: body) -> (canonicalize_def_path body.def_path, body))
   |> ensure_unique_keys
+  |> List.iter (fun (key, body) -> add_key body key);
+  let closure_re = Str.regexp_string "::{closure#" in
+  let rec key_of def_path =
+    match Hashtbl.find_opt keys def_path with
+      Some key -> key
+    | None ->
+      match Str.search_backward closure_re def_path (String.length def_path - 1) with
+        i when String.index_from def_path i '}' = String.length def_path - 1 ->
+        key_of (String.sub def_path 0 i) ^ String.sub def_path i (String.length def_path - i)
+      | _ | exception Not_found -> canonicalize_def_path def_path (* E.g. a const item *)
+  in
+  bodies |> List.iter (fun (body: body) -> if body.def_kind = Closure then add_key body (key_of body.def_path));
+  let result = bodies |> List.map (fun (body: body) -> (Hashtbl.find keys body.def_path, body)) in
+  let seen = Hashtbl.create (List.length bodies) in
+  result |> List.iter (fun (key, _) ->
+    if Hashtbl.mem seen key then failwith (Printf.sprintf "%s: two bodies have the same key: %s" crate key);
+    Hashtbl.add seen key ());
+  result
 
-let verified_bodies =
-  verified_vf_mir.bodies
-  |> List.map (fun body -> (canonicalize_def_path body.def_path, body))
-  |> ensure_unique_keys
+(* Check, for each function body in original_vf_mir, that there is a matching function body in verified_vf_mir *)
+let original_bodies = bodies_with_keys original_path original_vf_mir.bodies
+
+let verified_bodies = bodies_with_keys verified_path verified_vf_mir.bodies
 
 let get_line_offsets text =
   let rec get_line_offsets' text offset acc =

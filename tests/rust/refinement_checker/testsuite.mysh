@@ -1,6 +1,8 @@
 begin_parallel
   !refinement-checker missing_func_orig.rs missing_func_verified.rs
   refinement-checker basic_orig.rs basic_verified.rs
+  refinement-checker closures-in-specialized-impls_orig.rs closures-in-specialized-impls_verified.rs
+  !refinement-checker closures-in-specialized-impls_orig.rs closures-in-specialized-impls_verified_bad.rs
   refinement-checker closure-in-specced-fn_orig.rs closure-in-specced-fn_verified.rs
   !refinement-checker closure-in-specced-fn_orig.rs closure-in-specced-fn_verified_bad.rs
   refinement-checker enum-const-arg_orig.rs enum-const-arg_verified.rs
