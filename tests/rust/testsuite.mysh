@@ -8,6 +8,7 @@ verifast -skip_specless_fns -allow_should_fail -allow_dead_code assoc_type_concr
 verifast -allow_dead_code -allow_should_fail struct_layout.rs
 verifast ghost_cmd_inj.rs
 verifast -allow_should_fail -allow_dead_code alias_type_own.rs
+verifast -skip_specless_fns -allow_should_fail -allow_dead_code hrtb_projection_clause.rs
 verifast parser_test.rs
 verifast -allow_should_fail shifts.rs
 verifast ghost_while.rs

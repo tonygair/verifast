@@ -616,7 +616,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       cont h env
     | ExprStmt (CallExpr (l, "#register_type_projection_equality", [ProjectionTypeExpr (_, IdentTypeExpr (_, _, x), traitName, traitArgs, assocTypeName); tp], [], [], Static)) when dialect = Some Rust ->
       let tp = check_pure_type (pn,ilist) tparams Real tp in
-      let traitArgs = List.map (check_pure_type (pn,ilist) tparams Real) traitArgs in
+      (* Placeholders in traitArgs stand for the clause's late-bound lifetimes (lifetime wildcards; see instantiate_type).
+         The typeid equality asserted below is then one instance (a fresh placeholder typeid per lifetime) of the clause,
+         which holds for all lifetimes. *)
+      let traitArgs = List.map (fun te -> check_pure_type_core typedefmap (pn,ilist) tparams te Real allow_inferred_types) traitArgs in
       ctxt#assert_term (ctxt#mk_eq (typeid_of_type_projection traitName (List.map (typeid_of_core l env) traitArgs) assocTypeName (List.assoc (x ^ "_typeid") env)) (typeid_of_core l env tp));
       register_tparam_eq x ((traitName, traitArgs, assocTypeName), tp);
       cont h env

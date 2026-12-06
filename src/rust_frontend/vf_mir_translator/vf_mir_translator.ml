@@ -573,10 +573,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
 
   let translate_region (reg_cpn : RegionRd.t) = RegionRd.id_get reg_cpn
 
+  (* The late-bound lifetimes of the where-clause being translated (see translate_projection_clause). *)
+  let bound_regions_in_scope : string list ref = ref []
+
   let vf_ty_arg_of_region loc (reg : string) =
     match reg with
     | "'static" -> Ast.ManifestTypeExpr (loc, StaticLifetime)
     | "'<erased>" -> Ast.InferredTypeExpr loc
+    | x when List.mem x !bound_regions_in_scope -> Ast.InferredTypeExpr loc
     | x -> Ast.IdentTypeExpr (loc, None, x)
 
   let translate_region_expr loc (reg_cpn : D.region) =
@@ -5224,7 +5228,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              [ tparam ]
          | _ -> [])
 
-  let translate_projection_clause (loc : Ast.loc)
+  (* A clause with late-bound lifetimes (`for<'a> ...`, e.g. from `F: FnMut(&T) -> bool`) holds for every
+     instantiation of them, so each becomes a lifetime wildcard (InferredTypeExpr) in the registered
+     projection; VeriFast's instantiate_type matches a wildcard against any lifetime. *)
+  let rec translate_projection_clause (loc : Ast.loc)
+      (proj_clause_cpn : D.clause_projection) =
+    let saved = !bound_regions_in_scope in
+    bound_regions_in_scope := proj_clause_cpn.bound_regions @ saved;
+    let result =
+      try translate_projection_clause_core loc proj_clause_cpn
+      with e -> bound_regions_in_scope := saved; raise e
+    in
+    bound_regions_in_scope := saved;
+    result
+
+  and translate_projection_clause_core (loc : Ast.loc)
       (proj_clause_cpn : D.clause_projection) =
     let* assoc_type_def_id, tparam :: trait_args =
       let projection_term_cpn = proj_clause_cpn.projection_term in
@@ -5434,7 +5452,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         let projection_clauses =
           clauses
           |> Util.flatmap (function
-               | `Projection proj_clause_cpn when proj_clause_cpn.D.bound_regions = [] -> [ proj_clause_cpn ]
+               | `Projection proj_clause_cpn -> [ proj_clause_cpn ]
                | _ -> [])
         in
         let* projection_clause_stmts =

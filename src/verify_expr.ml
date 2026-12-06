@@ -330,7 +330,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       Some (ss, closeBraceLoc) ->
       let rec iter = function
         ExprStmt (CallExpr (_, "#register_type_projection_equality", [ProjectionTypeExpr (_, IdentTypeExpr (_, None, x), traitName, traitArgs, assocTypeName); rhs], _, _, _))::ss ->
-        let traitArgs = List.map (check_pure_type (pn,ilist) tparams1 Ghost) traitArgs in
+        (* Placeholders in traitArgs stand for the clause's late-bound lifetimes (lifetime wildcards; see instantiate_type). *)
+        let traitArgs = List.map (fun te -> check_pure_type_core typedefmap (pn,ilist) tparams1 te Ghost allow_inferred_types) traitArgs in
         let rhs = check_pure_type (pn,ilist) tparams1 Ghost rhs in
         register_tparam_eq x ((traitName, traitArgs, assocTypeName), rhs);
         iter ss

@@ -2026,9 +2026,29 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let traitArgs = List.map (instantiate_type tpenv) traitArgs in
       begin match t with
         BoundedGhostTypeParam (x, {eqs}) ->
-        begin match try_assoc (traitName, traitArgs, assocTypeName) eqs with
-          Some t -> t
-        | None -> ProjectionType (t, traitName, traitArgs, assocTypeName)
+        (* A where-clause projection with late-bound lifetimes (e.g. the one implied by
+           `F: FnMut(&T, &T) -> bool`, i.e. `for<'a, 'b> <F as FnOnce<(&'a T, &'b T)>>::Output == bool`)
+           is registered with an InferredType in place of each bound lifetime (see the Rust frontend's
+           translate_projection_clause). Such a lifetime matches any lifetime: the clause holds for all of
+           them. Where-clauses never contain erased lifetimes, so no other InferredType occurs in a key. *)
+        let rec key_matches k a =
+          k == a ||
+          match k, a with
+            RustRefType (InferredType _, kk, tk), RustRefType (_, ka, ta) -> kk = ka && key_matches tk ta
+          | RustRefType (lk, kk, tk), RustRefType (la, ka, ta) -> lk = la && kk = ka && key_matches tk ta
+          | PtrType tk, PtrType ta -> key_matches tk ta
+          | Slice tk, Slice ta -> key_matches tk ta
+          | StructType (sk, tks), StructType (sa, tas) -> sk = sa && key_matches_list tks tas
+          | InductiveType (ik, tks), InductiveType (ia, tas) -> ik = ia && key_matches_list tks tas
+          | (GhostTypeParam xk | BoundedGhostTypeParam (xk, _)), (GhostTypeParam xa | BoundedGhostTypeParam (xa, _)) -> xk = xa
+          | _ -> k = a
+        and key_matches_list ks as_ =
+          List.length ks = List.length as_ && List.for_all2 key_matches ks as_
+        in
+        let matching = eqs |> List.filter (fun ((tn, tas, an), _) -> tn = traitName && an = assocTypeName && key_matches_list tas traitArgs) in
+        begin match matching with
+          (_, t)::_ -> t
+        | [] -> ProjectionType (t, traitName, traitArgs, assocTypeName)
         end
       | _ -> normalize_concrete_projection t traitName traitArgs assocTypeName
       end
