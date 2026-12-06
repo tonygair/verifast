@@ -438,21 +438,6 @@ mod marker {
         req 0 < f &*& is_valid_ref_address(marker) == true;
         ens [f]ref_initialized::<PhantomData<T>>(marker);
 
-    // TRUSTED (Ch18 S5). If T0 is a subtype of T1, shared ownership at T0 is shared ownership at T1. `own_mono` says this
-    // for owned values only. In RustBelt, type inclusion is defined as: equal size, inclusion of the own predicate, AND
-    // inclusion of the shr predicate (`type_incl` in the RustBelt Coq development, theories/typing/type.v; cited from
-    // memory, to be checked before this is submitted). Rust's `&'a T` is covariant in T for the same reason. Residual
-    // assumption: no verified crate defines a custom `.share` that is not covariant where rustc infers the type to be
-    // (VeriFast checks own_mono for such types, not this).
-    lem share_subtype<T0, T1>(k: lifetime_t, t: thread_id_t, l: *T0);
-        req type_interp::<T0>() &*& type_interp::<T1>() &*& is_subtype_of::<T0, T1>() == true &*& [_](<T0>.share)(k, t, l);
-        ens type_interp::<T0>() &*& type_interp::<T1>() &*& [_](<T1>.share)(k, t, l as *T1);
-
-    // TRUSTED (Ch18 S6). Subtyping only concerns lifetimes, which do not exist at run time, so the layouts are equal.
-    lem subtype_layout<T0, T1>();
-        req is_subtype_of::<T0, T1>() == true;
-        ens std::mem::size_of::<T0>() == std::mem::size_of::<T1>() &*& std::mem::align_of::<T0>() == std::mem::align_of::<T1>();
-
     @*/
     
 }
