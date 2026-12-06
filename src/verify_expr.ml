@@ -2202,25 +2202,61 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          lifetime, and the caller must still supply the whole precondition at this instantiation, so any choice is
          sound; this one makes the callee's lifetime token requirement satisfiable from the caller's token. Only the
          caller's own (in-scope) lifetime parameters are candidates. *)
-      let held_lifetime () =
-        let lifetime_token_symb = get_pred_symb "lifetime_token" in
-        let lft_of_symb = get_pure_func_symb "lft_of" in
-        tparams |> List.find_opt begin fun c ->
-          String.starts_with ~prefix:"'" c && c <> "'static" && List.mem_assoc (c ^ "_typeid") env &&
-          let k = mk_app lft_of_symb [List.assoc (c ^ "_typeid") env] in
-          h |> List.exists begin function
-            Chunk ((g, true), _, _, [k'], _) -> g == lifetime_token_symb && definitely_equal k' k
-          | _ -> false
-          end
+      (* Distinct callee lifetime parameters get distinct lifetimes where possible, since a callee's contract claims
+         each token with its own fraction pattern. After the caller's lifetime parameters, the caller's function
+         lifetime (whose token every Rust fn body holds in full) is a candidate, as a lifetime type whose typeid is
+         `typeid_of_lft(func_lft)`, as `let_lft` does. *)
+      let lifetime_token_symb = get_pred_symb "lifetime_token" in
+      let holds k =
+        h |> List.exists begin function
+          Chunk ((g, true), _, _, [k'], _) -> g == lifetime_token_symb && definitely_equal k' k
+        | _ -> false
         end
       in
-      if dialect = Some Rust then
+      let used = ref [] in
+      let extra_env = ref [] in
+      (* Whether the callee's type parameter x may occur in type t (conservatively true for forms not handled). *)
+      let rec occurs x t =
+        match unfold_inferred_type t with
+          GhostTypeParam y | RealTypeParam y | BoundedGhostTypeParam (y, _) -> x = y
+        | StructType (_, ts) | InductiveType (_, ts) -> List.exists (occurs x) ts
+        | RustRefType (lft, _, t) -> occurs x lft || occurs x t
+        | PtrType t | Slice t -> occurs x t
+        | StaticArrayType (t, n) -> occurs x t || occurs x n
+        | Bool | Int _ | RustChar | Float | Double | LongDouble | Str | Void | StaticLifetime | LiteralConstType _ | InferredType _ -> false
+        | _ -> true
+      in
+      let held_lifetime x =
+        let lft_of_symb = get_pure_func_symb "lft_of" in
+        let from_params =
+          tparams |> List.find_opt begin fun c ->
+            String.starts_with ~prefix:"'" c && c <> "'static" && not (List.mem c !used) && List.mem_assoc (c ^ "_typeid") env &&
+            holds (mk_app lft_of_symb [List.assoc (c ^ "_typeid") env])
+          end
+        in
+        match from_params with
+          Some c -> Some c
+        | None ->
+          let func_lft_name = "'__vf_func_lft" in
+          (* The function lifetime is not a type of the caller, so it is used only for a lifetime parameter that does
+             not occur in the result type, through which it could escape the call. *)
+          let occurs_in_signature = match tr with Some t -> occurs x t | None -> false in
+          if occurs_in_signature || List.mem func_lft_name !used then None else
+          match List.find_opt (fun (y, _) -> String.starts_with ~prefix:"func_lft" y) env with
+            Some (_, func_lft) when holds func_lft ->
+            extra_env := (func_lft_name ^ "_typeid", mk_app (get_pure_func_symb "typeid_of_lft") [func_lft]) :: !extra_env;
+            Some func_lft_name
+          | _ -> None
+      in
+      if dialect = Some Rust then begin
+        (* Lifetimes already determined by the argument types are taken. *)
+        tpenv |> List.iter (fun (x, tp) -> match unfold_inferred_type tp with GhostTypeParam c when String.starts_with ~prefix:"'" x -> used := c :: !used | _ -> ());
         List.iter begin fun (x, tp) ->
           if String.starts_with ~prefix:"'" x then begin
             begin match unfold_inferred_type tp with
               InferredType _ ->
-              begin match held_lifetime () with
-                Some c -> ignore (unify tp (GhostTypeParam c))
+              begin match held_lifetime x with
+                Some c -> used := c :: !used; ignore (unify tp (GhostTypeParam c))
               | None -> ()
               end
             | _ -> ()
@@ -2231,6 +2267,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             if is_lifetime (unfold_inferred_type tp) then
                static_error l (Printf.sprintf "Type argument for type parameter %s must not be a lifetime variable" x) None
         end tpenv
+      end;
+      !extra_env
     in
     let ys: string list = List.map (function (p, t) -> p) ps in
     begin fun cont ->
@@ -2285,8 +2323,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       in
       iter h env [] pats ps
     end $. fun h env ts ->
-    check_rust_type_args h;
-    let targ_typeid_env = typeid_env_of_tpenv l env tpenv in
+    let extra_typeid_env = check_rust_type_args h in
+    let targ_typeid_env = typeid_env_of_tpenv l (extra_typeid_env @ env) tpenv in
     let funenv = funenv @ targ_typeid_env in
     let Some env' = zip ys ts in
     begin fun cont ->
