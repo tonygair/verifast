@@ -30,16 +30,17 @@ fn bytes_len(s: &str) -> usize
     s.as_bytes().len()
 }
 
+// The ceil/floor specs need the bytes (valid UTF-8); see str_char_boundary_specs.rs.
 unsafe fn ceil(s: &str, i: usize) -> usize
-//@ req i <= s.len();
-//@ ens i <= result &*& result <= s.len();
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true &*& i <= s.len();
+//@ ens [f](s as *u8)[..s.len()] |-> bs &*& i <= result &*& result <= s.len();
 {
     s.ceil_char_boundary(i)
 }
 
-fn floor(s: &str, i: usize) -> usize
-//@ req true;
-//@ ens result <= s.len() &*& result <= i || s.len() < i;
+unsafe fn floor(s: &str, i: usize) -> usize
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
+//@ ens [f](s as *u8)[..s.len()] |-> bs &*& result <= s.len() &*& result <= i || s.len() < i;
 {
     s.floor_char_boundary(i)
 }
