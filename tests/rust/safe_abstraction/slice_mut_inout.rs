@@ -65,7 +65,7 @@ fn swap_first_two<T>(s: &mut [T]) {
 
 // A caller passes the elements and their ownership, and gets them back.
 unsafe fn caller<'a>(s: &'a mut [u8], v: &'a mut [i32])
-//@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('a) &*& array::<u8>(s as *u8, s.len(), ?bs) &*& foreach(bs, own::<u8>(t)) &*& array::<i32>(v as *i32, v.len(), ?vs) &*& foreach(vs, own::<i32>(t));
+//@ req thread_token(?t) &*& t == currentThread &*& [?q]lifetime_token('a) &*& slice_ptr_valid::<u8>(s as *u8, s.len()) == true &*& slice_ptr_valid::<i32>(v as *i32, v.len()) == true &*& array::<u8>(s as *u8, s.len(), ?bs) &*& foreach(bs, own::<u8>(t)) &*& array::<i32>(v as *i32, v.len(), ?vs) &*& foreach(vs, own::<i32>(t));
 //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& array::<u8>(s as *u8, s.len(), ?bs1) &*& foreach(bs1, own::<u8>(t)) &*& array::<i32>(v as *i32, v.len(), ?vs1) &*& foreach(vs1, own::<i32>(t));
 //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& array::<u8>(s as *u8, s.len(), ?bs1) &*& foreach(bs1, own::<u8>(t)) &*& array::<i32>(v as *i32, v.len(), ?vs1) &*& foreach(vs1, own::<i32>(t));
 {

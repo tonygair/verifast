@@ -1394,8 +1394,25 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                     [ LitPat (CastExpr (loc, ManifestTypeExpr (loc, InductiveType ("pointer", [])), Var (loc, l))) ],
                     Static ) )
           in
+          let valid =
+            ExprAsn
+              ( loc,
+                CallExpr
+                  ( loc,
+                    "slice_ptr_valid",
+                    [ elem_ty_expr ],
+                    [],
+                    [
+                      LitPat elems_ptr;
+                      LitPat (CallExpr (loc, "ptr_len", [], [], [ LitPat (Var (loc, l)) ], Static));
+                    ],
+                    Static ) )
+          in
           Ok
             (Sep
+               ( loc,
+                 valid,
+                 Sep
                ( loc,
                  CallExpr
                    ( loc,
@@ -1417,7 +1434,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                        LitPat (Var (loc, value_id));
                        LitPat (CallExpr (loc, "own", [ elem_ty_expr ], [], [ LitPat tid ], Static));
                      ],
-                     Static ) )))
+                     Static ) ))))
     in
     {
       Mir.vf_ty;

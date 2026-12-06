@@ -559,11 +559,24 @@ pred array_share<T>(k: lifetime_t, t: thread_id_t, l: *T, length: usize) =
     if length == 0 { true }
     else { [_](<T>.share(k, t, l)) &*& [_]array_share(k, t, l + 1, length - 1) };
 
+// What every slice reference guarantees about its pointer (the Reference, "Behavior considered undefined"; the safety
+// conditions of `slice::from_raw_parts`). It is non-null and aligned, also if the slice is empty, and the elements take at
+// most isize::MAX bytes. The start and the end are within the limits of the allocation, but only if the elements take any
+// bytes at all: otherwise the pointer need not point into an allocation (it can e.g. be made with `wrapping_add`).
+// It is part of the ownership of `&[T]` and `&mut [T]` below: whoever creates the ownership proves it, whoever receives it
+// can use it.
+fix slice_ptr_valid<T>(p: *T, len: usize) -> bool {
+    p as usize != 0 && p as usize % std::mem::align_of::<T>() == 0 &&
+    len * std::mem::size_of::<T>() <= isize::MAX &&
+    (len == 0 || std::mem::size_of::<T>() == 0 || pointer_within_limits(p) && pointer_within_limits(p + len))
+}
+
 // Note: the element pointer is spelled `strip_pointer_metadata(l as pointer) as *T`, not
 // `l as *T`: the generic cast is an opaque `ptr_cast`, whereas monomorphic code casting a
 // `*[u8]` to `*u8` produces `strip_pointer_metadata(..)` directly, so the two would not match
 // when a client opens the predicate at a concrete element type.
 pred_ctor slice_share<T>()(k: lifetime_t, t: thread_id_t, l: *[T]) =
+    slice_ptr_valid::<T>(strip_pointer_metadata(l as pointer) as *T, l.len()) == true &*&
     array_share::<T>(k, t, strip_pointer_metadata(l as pointer) as *T, l.len());
 type_pred_def for<T> <[T]>.share = slice_share::<T>;
 
@@ -573,6 +586,7 @@ type_pred_def for<T> <[T]>.share = slice_share::<T>;
 // src/rust_frontend/vf_mir_translator/vf_mir_translator.ml (in-out `&mut [T]` parameters of generated
 // contracts); keep the two in sync.
 pred_ctor slice_full_borrow_content<T>(t: thread_id_t, l: *[T])() =
+    slice_ptr_valid::<T>(strip_pointer_metadata(l as pointer) as *T, l.len()) == true &*&
     array::<T>(strip_pointer_metadata(l as pointer) as *T, l.len(), ?elems) &*& foreach(elems, own::<T>(t));
 type_pred_def for<T> <[T]>.full_borrow_content = slice_full_borrow_content::<T>;
 

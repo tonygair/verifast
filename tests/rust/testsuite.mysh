@@ -276,6 +276,7 @@ cd safe_abstraction
   verifast test_const_generics.rs
   verifast test_const_generics_structs.rs
   verifast slice_ref.rs
+  verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_ptr_valid.rs
   verifast -allow_should_fail -allow_dead_code str_mut_ref.rs
   verifast -allow_should_fail -allow_dead_code slice_mut_inout.rs
   begin_sequential
