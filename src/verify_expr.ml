@@ -2387,9 +2387,21 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           | _ -> e, tp0, None
           in
           let tp = instantiate_type tpenv tp0 in
-          eval_h h env (SrcPat (LitPat (box (check_expr_t (pn,ilist) tparams tenv e tp) tp tp0))) $. fun h env t ->
+          let w = check_expr_t (pn,ilist) tparams tenv e tp in
+          eval_h h env (SrcPat (LitPat (box w tp tp0))) $. fun h env t ->
           begin fun cont ->
-            match ref_init_loc_opt with 
+            (* Rust: a local array lives in memory, and its variable evaluates to its address, as in C. Passing it by value
+               passes the array value that its memory holds, not its address (cf. AssignExpr). The memory is left as it
+               was. *)
+            match dialect, w, unfold_inferred_type tp with
+              Some Rust, WVar (_, x, LocalVar), (StaticArrayType (_, _) as atp)
+                when not pure && (match try_assoc x tenv with Some (StaticArrayType (_, _)) -> true | _ -> false) ->
+              consume_c_object_core l dummypat t atp h env false $. fun _ _ (Some value) ->
+              cont value
+            | _ -> cont t
+          end $. fun t ->
+          begin fun cont ->
+            match ref_init_loc_opt with
             | Some ref_init_loc -> 
               assert_term (ctxt#mk_not @@ ctxt#mk_eq t @@ null_pointer_term ()) h env ref_init_loc "A reference must be initialized to refer to a valid object." None;
               cont ()
