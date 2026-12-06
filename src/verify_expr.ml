@@ -2206,6 +2206,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          each token with its own fraction pattern. After the caller's lifetime parameters, the caller's function
          lifetime (whose token every Rust fn body holds in full) is a candidate, as a lifetime type whose typeid is
          `typeid_of_lft(func_lft)`, as `let_lft` does. *)
+      (* Rust only: other dialects' preludes do not declare lifetime_token (the C runtime build failed here). *)
+      if dialect <> Some Rust then [] else
       let lifetime_token_symb = get_pred_symb "lifetime_token" in
       let holds k =
         h |> List.exists begin function
