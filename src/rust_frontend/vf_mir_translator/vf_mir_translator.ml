@@ -3108,8 +3108,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | BitXor -> Ok Ast.BitXor
       | BitAnd -> Ok Ast.BitAnd
       | BitOr -> Ok Ast.BitOr
-      | Shl -> failwith "Todo: BinOp::Shl"
-      | Shr -> failwith "Todo: BinOp::Shr"
+      | Shl -> Ok Ast.ShiftLeft
+      | Shr -> Ok Ast.ShiftRight
       | Eq -> Ok Ast.Eq
       | Lt -> Ok Ast.Lt
       | Le -> Ok Ast.Le
@@ -3690,7 +3690,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                        lhs_place,
                        (if lhs_place_is_mutable then Mutation
                         else Initialization),
-                       Ast.Operation (loc, operator, [ exprl; exprr ]) ))
+                       let e = Ast.Operation (loc, operator, [ exprl; exprr ]) in
+                       match operator with
+                       (* Rust's `<<` drops the bits shifted out (it does
+                          not overflow), so the result is truncated to the
+                          type. Both shifts still require the shift amount
+                          to be less than the bit width (rustc checks this
+                          as overflow; MIR's Shl/Shr would mask it). *)
+                       | Ast.ShiftLeft -> Ast.TruncatingExpr (loc, e)
+                       | _ -> e ))
               in
               match rvalue_binder_stmts with
               | [] -> Ok [ assign_stmt ]
