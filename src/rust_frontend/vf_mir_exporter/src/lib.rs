@@ -892,6 +892,21 @@ use rustc_span::RemapPathScopeComponents;
         }
 
         fn encode_trait_impls(&mut self, vf_mir_cpn: &mut vf_mir_cpn::Builder<'_>) {
+            let tcx = self.tcx;
+            let freeze_impls: Vec<Span> = tcx
+                .lang_items()
+                .freeze_trait()
+                .map(|freeze_did| {
+                    tcx.all_impls(freeze_did)
+                        .filter(|impl_did| impl_did.is_local() && tcx.impl_polarity(*impl_did) != ty::ImplPolarity::Negative)
+                        .map(|impl_did| tcx.def_span(impl_did))
+                        .collect()
+                })
+                .unwrap_or_default();
+            vf_mir_cpn.fill_explicit_freeze_impls(&freeze_impls, |span_cpn, span| {
+                Self::encode_span_data(tcx, &span.data(), span_cpn);
+            });
+
             let mut enc_ctx = EncCtx::new(self.tcx, EncKind::Other, LinkedList::new(), Vec::new());
             vf_mir_cpn.fill_trait_impls(&self.trait_impls, |mut trait_impl_cpn, trait_impl| {
                 trace!("Encoding trait impl");
@@ -1754,6 +1769,55 @@ use rustc_span::RemapPathScopeComponents;
             }
         }
 
+        /// The type parameters P with a clause `P: Tr` (no other arguments) in `clauses`, with Tr.
+        fn param_trait_bounds(
+            clauses: &[(ty::Clause<'tcx>, rustc_span::Span)],
+        ) -> Vec<(ty::ParamTy, rustc_hir::def_id::DefId)> {
+            clauses
+                .iter()
+                .filter_map(|(clause, _)| {
+                    let trait_clause = clause.as_trait_clause()?.no_bound_vars()?;
+                    if trait_clause.polarity != ty::ClausePolarity::Positive
+                        || trait_clause.trait_ref.args.len() != 1
+                    {
+                        return None;
+                    }
+                    match trait_clause.self_ty().kind() {
+                        ty::Param(param) => Some((*param, trait_clause.def_id())),
+                        _ => None,
+                    }
+                })
+                .collect()
+        }
+
+        /// Whether `T: trait_did` implies `T: Freeze` (the lang item) for every T, as checked by rustc:
+        /// - trait_did is the Freeze lang item, or
+        /// - trait_did is a trait of this crate that is not `pub` (so no other crate can implement it), it is not an auto
+        ///   trait, and its only impl is a positive blanket impl `impl<U: Freeze> Tr for U`, with the bound on U itself.
+        fn trait_implies_freeze(tcx: TyCtxt<'tcx>, trait_did: rustc_hir::def_id::DefId) -> bool {
+            let Some(freeze_did) = tcx.lang_items().freeze_trait() else { return false };
+            // An `unsafe impl Freeze for M {}` is a claim that VeriFast does not check: M can have an UnsafeCell. So there are
+            // no facts if any crate but the one that defines Freeze has an explicit impl of it (also a negative one).
+            if tcx.all_impls(freeze_did).any(|impl_did| impl_did.krate != freeze_did.krate) {
+                return false;
+            }
+            if trait_did == freeze_did {
+                return true;
+            }
+            if !trait_did.is_local() || tcx.visibility(trait_did).is_public() || tcx.trait_is_auto(trait_did) {
+                return false;
+            }
+            let impls: Vec<_> = tcx.all_impls(trait_did).collect();
+            let [impl_did] = impls[..] else { return false };
+            if tcx.impl_polarity(impl_did) != ty::ImplPolarity::Positive {
+                return false;
+            }
+            let ty::Param(impl_self) = tcx.type_of(impl_did).skip_binder().kind() else { return false };
+            Self::param_trait_bounds(tcx.clauses_of(impl_did).clauses)
+                .iter()
+                .any(|(param, bound_did)| param == impl_self && *bound_did == freeze_did)
+        }
+
         fn encode_clause(
             enc_ctx: &mut EncCtx<'tcx, 'a>,
             clause: &(ty::Clause<'tcx>, rustc_span::Span),
@@ -1967,6 +2031,29 @@ use rustc_span::RemapPathScopeComponents;
                 .fill_clauses(clauses, |clause_cpn, clause| {
                     Self::encode_clause(enc_ctx, clause, clause_cpn);
                 });
+
+            let impl_clauses = tcx.impl_of_assoc(def_id).map_or(&[][..], |impl_did| tcx.clauses_of(impl_did).clauses);
+            let mut freeze_tparams: Vec<String> = Vec::new();
+            for (param, trait_did) in
+                Self::param_trait_bounds(impl_clauses).into_iter().chain(Self::param_trait_bounds(clauses))
+            {
+                let name = param.name.to_string();
+                if !freeze_tparams.contains(&name) && Self::trait_implies_freeze(tcx, trait_did) {
+                    freeze_tparams.push(name);
+                }
+            }
+            // A caller through a trait does not prove the facts that only the impl's bounds give. So a fn of a trait impl
+            // has them only if no verified code can call it through the trait. The translator checks that the trait fn
+            // has no contract; here, that it can have none elsewhere (another crate's spec, or a default body's).
+            if let Some(trait_fn) = tcx.opt_associated_item(def_id).and_then(|item| item.trait_item_def_id()) {
+                if trait_fn != def_id {
+                    body_cpn.set_implemented_trait_fn(&tcx.def_path_str(trait_fn));
+                    if !trait_fn.is_local() || tcx.defaultness(trait_fn).has_value() {
+                        freeze_tparams.clear();
+                    }
+                }
+            }
+            body_cpn.fill_freeze_tparams(freeze_tparams.iter().map(|x| x.as_str()));
 
             if !is_closure {
                 let contract_cpn = body_cpn.reborrow().init_contract();

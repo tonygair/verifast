@@ -921,6 +921,12 @@ struct Body {
     hirGenerics @11: Hir.Generics;
     generics @20: List(GenericParamDef); # Has only the early-bound generic params
     clauses @17: List(Clause);
+    # The type parameters T (the impl block's and the fn's own) for which rustc guarantees `T: Freeze` at every
+    # instantiation: T is bounded by the Freeze lang item, or by a crate-private trait whose only impl is
+    # `impl<U: Freeze> Tr for U`. Computed from rustc's data, not from the traits' names.
+    # Empty for a fn that implements a trait fn of another crate, or one that has a default body.
+    freezeTparams @27: List(Text);
+    implementedTraitFn @28: Text; # The path of the trait fn that this fn of a trait impl implements; "" for other fns
     isTraitFn @12: Bool;
     isDropFn @13: Bool; # Implements std::ops::Drop::drop
     visibility @22: Visibility;
@@ -1038,6 +1044,7 @@ struct VfMir {
     modules @6: List(Module);
     # Things that give an item that is not from the standard library a path that starts with `std::` or `core::`
     stdLookalikes @11: List(SpanData);
+    explicitFreezeImpls @12: List(SpanData); # The positive impls of the Freeze lang item in this crate, for any type
 }
 #Todo @Nima: For Clarity write a struct fields on top and then inner type definitions
 #Todo @Nima: Use a uniform naming. def_path for Rust style definition paths and Name for their corresponding translated names.

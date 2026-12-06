@@ -548,7 +548,7 @@ let nonnull_ref_fn name mutability: string * body =
     };
     generics=[{name="T"; kind=Type}; {name="'a"; kind=Lifetime}];
     clauses=[];
-    is_trait_fn=false;
+    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false;
     visibility=Public;
   }
@@ -766,7 +766,7 @@ let fns_to_be_inlined: (string * body) list =
         {name="A"; kind=Type};
       ];
       clauses=[];
-      is_trait_fn=false;
+      freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
       is_drop_fn=false;
       visibility=Public;
     }
@@ -864,7 +864,7 @@ let fns_to_be_inlined: (string * body) list =
       {name="A"; kind=Type};
     ];
     clauses=[];
-    is_trait_fn=false;
+    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false;
     visibility=Public;
   }
@@ -1103,7 +1103,7 @@ let fns_to_be_inlined: (string * body) list =
       {name="F"; kind=Type};
     ];
     clauses=[];
-    is_trait_fn=false;
+    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false;
     visibility=Public;
   });
@@ -1341,7 +1341,7 @@ let fns_to_be_inlined: (string * body) list =
       {name="O"; kind=Type};
     ];
     clauses=[];
-    is_trait_fn=false;
+    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false;
     visibility=Public;
   });
@@ -1557,7 +1557,7 @@ let fns_to_be_inlined: (string * body) list =
       {name="F"; kind=Type};
     ];
     clauses=[];
-    is_trait_fn=false;
+    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false;
     visibility=Public;
   });
@@ -1737,7 +1737,7 @@ let fns_to_be_inlined: (string * body) list =
       {name="F"; kind=Type};
     ];
     clauses=[];
-    is_trait_fn=false;
+    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false;
     visibility=Public;
   }

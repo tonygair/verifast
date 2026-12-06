@@ -2096,6 +2096,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     directives : Mir.annot list;
     fn_specializer : string -> D.generic_arg list -> string * D.generic_arg list;
     concrete_projection_eq_stmts : Ast.stmt list;
+    trait_fns_with_contract : string list; (* The required fns of this crate's traits that have a contract in this run *)
     verified_closures : string list;
         (* Def paths of the closures whose bodies are verified in this run (see `closure_bodies_to_verify`) *)
   }
@@ -4786,6 +4787,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
   let mk_sync_tparam_asn loc tparam =
     mk_sync_asn loc (IdentTypeExpr (loc, None, tparam))
 
+  (* `is_Freeze(typeid(T)) == true`; see Body.freezeTparams in vf_mir.capnp *)
+  let mk_freeze_tparam_asn loc tparam =
+    let open Ast in
+    ExprAsn
+      ( loc,
+        CallExpr
+          ( loc,
+            "is_Freeze",
+            [],
+            [],
+            [ LitPat (Typeid (loc, TypeExpr (IdentTypeExpr (loc, None, tparam)))) ],
+            Static ) )
+
   let gen_own_asn (adt_defs : Mir.adt_def_tr list) (thread_id : Ast.expr)
       (loc : Ast.loc) (v : Ast.expr) (ty_info : Mir.ty_info) =
     let raw_ty = ty_info.vf_ty in
@@ -4881,7 +4895,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         false (*virtual*),
         [] (*overrides*) )
 
-  let gen_contract (adt_defs : Mir.adt_def_tr list) (contract_loc : Ast.loc)
+  (* freeze_tparams: the type parameters for which rustc guarantees `T: Freeze`. As for Send and Sync, the fact is a
+     precondition: the fn's verified callers have to prove it. *)
+  let gen_contract ?(freeze_tparams : string list = []) (adt_defs : Mir.adt_def_tr list) (contract_loc : Ast.loc)
       (lft_vars : string list) (outlives_clauses : (string * string) list)
       (send_tparams : string list) (sync_tparams : string list)
       (params : (Ast.loc * string * Mir.ty_info) list)
@@ -4982,7 +4998,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     in
     let send_asns = send_tparams |> List.map (mk_send_tparam_asn contract_loc) in
     let sync_asns = sync_tparams |> List.map (mk_sync_tparam_asn contract_loc) in
-    let pre_lft_tks = pre_lft_tks @ outlives_asns @ send_asns @ sync_asns in
+    let freeze_asns = freeze_tparams |> List.map (mk_freeze_tparam_asn contract_loc) in
+    let pre_lft_tks = pre_lft_tks @ outlives_asns @ send_asns @ sync_asns @ freeze_asns in
     let post_lft_tks =
       List.map (fun lft_var -> lft_token_b lit_pat_b lft_var) lft_vars
     in
@@ -5985,7 +6002,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   body_tr_defs_ctx.adt_defs self_ty
                   self_ty_targs self_lft_args fn_sig_loc
               else
-                gen_contract body_tr_defs_ctx.adt_defs fn_sig_loc
+                (* A trait impl's fn that verified code can call through the trait (the trait fn has a contract) does not
+                   get the facts of the impl's bounds: such a caller does not prove them. *)
+                let freeze_tparams =
+                  if List.mem (implemented_trait_fn_get body_cpn) body_tr_defs_ctx.trait_fns_with_contract then []
+                  else freeze_tparams_get_list body_cpn
+                in
+                gen_contract ~freeze_tparams body_tr_defs_ctx.adt_defs fn_sig_loc
                   lft_param_names outlives_clauses send_tparams sync_tparams
                   param_decls
                   (ret_place_loc, ret_ty_info)
@@ -9364,6 +9387,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let* trait_impls =
         translate_trait_impls (VfMirRd.VfMir.trait_impls_get_list vf_mir_cpn)
       in
+      (* Soundness: a safe fn can rely on its `T: Freeze` bound (freezeTparams in vf_mir.capnp), also in a crate that this one
+         depends on, or that is verified without knowing this one. So a crate with a false Freeze impl must not verify,
+         and there is no way yet to prove that one is right. *)
+      let* () =
+        match VfMirRd.VfMir.explicit_freeze_impls_get_list vf_mir_cpn with
+        | [] -> Ok ()
+        | span_cpn :: _ ->
+            let* loc = translate_span_data span_cpn in
+            Ast.static_error loc "An explicit impl of Freeze is not supported: VeriFast cannot check that the type has no interior mutability" None
+      in
       (* Impls whose self type is not a struct are only used to check their fns against the trait's contracts. *)
       let struct_trait_impls = List.filter (fun { self_ty_is_struct } -> self_ty_is_struct) trait_impls in
       let fn_specialisations =
@@ -9604,6 +9637,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           directives = vf_mir_translator_directives;
           fn_specializer;
           concrete_projection_eq_stmts;
+          trait_fns_with_contract =
+            traits_decls |> List.filter_map (function
+              | Ast.Func (_, Ast.Regular, _, _, g, _, _, _, _, _, _, _, _) -> Some g
+              | _ -> None);
           verified_closures;
         }
       in
