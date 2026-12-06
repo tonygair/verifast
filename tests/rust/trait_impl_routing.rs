@@ -116,4 +116,85 @@ pub unsafe fn disjoint_wrong() -> u8
 //@ ens result == 16; //~should_fail
 { <D<u8> as T>::f() }
 
+// 6. Types that VeriFast identifies but Rust tells apart: `*const X` and `*mut X`; `UnsafeCell<X>` and `X`. Each pair below is
+// two impls for two types. ptr_const() and cell() are 0.
+pub struct Q<X> { x: X }
+impl T for Q<*const u8> { unsafe fn f() -> u8 { 0 } }
+impl T for Q<*mut u8> {
+    unsafe fn f() -> u8
+    //@ req true;
+    //@ ens result == 1;
+    { 1 }
+}
+pub unsafe fn ptr_const() -> u8
+//@ req true;
+//@ ens result == 1; //~should_fail
+{ <Q<*const u8> as T>::f() }
+
+pub unsafe fn ptr_mut() -> u8
+//@ req true;
+//@ ens result == 1;
+{ <Q<*mut u8> as T>::f() }
+
+impl T for Q<std::cell::UnsafeCell<u8>> { unsafe fn f() -> u8 { 0 } }
+impl T for Q<u8> {
+    unsafe fn f() -> u8
+    //@ req true;
+    //@ ens result == 1;
+    { 1 }
+}
+pub unsafe fn cell() -> u8
+//@ req true;
+//@ ens result == 1; //~should_fail
+{ <Q<std::cell::UnsafeCell<u8>> as T>::f() }
+
+// The same through a generic impl: its header matches both members of a pair, with X bound to the Rust type.
+pub struct R<X> { x: X }
+impl<X> T for R<*const X> { unsafe fn f() -> u8 { 0 } }
+impl<X> T for R<*mut X> {
+    unsafe fn f() -> u8
+    //@ req true;
+    //@ ens result == 1;
+    { 1 }
+}
+pub unsafe fn generic_ptr_const<X>() -> u8
+//@ req true;
+//@ ens result == 1; //~should_fail
+{ <R<*const X> as T>::f() }
+
+// 7. Blanket impls. Another crate can have `struct Loc; impl B1 for Loc`, as Loc does not implement Marker.
+pub trait B1 {
+    unsafe fn f() -> u8;
+    //@ req true;
+    //@ ens true;
+}
+impl<X: Marker> B1 for X {
+    unsafe fn f() -> u8
+    //@ req true;
+    //@ ens result == 1;
+    { 1 }
+}
+pub unsafe fn blanket_bounded<X: B1>() -> u8
+//@ req true;
+//@ ens result == 1; //~should_fail
+{ <X as B1>::f() }
+
+// blanket_spec::<u8>() is 0.
+pub trait B2 {
+    unsafe fn f() -> u8;
+    //@ req true;
+    //@ ens true;
+}
+impl<X> B2 for X { default unsafe fn f() -> u8 { 0 } }
+impl<X: Marker> B2 for X {
+    unsafe fn f() -> u8
+    //@ req true;
+    //@ ens result == 1;
+    { 1 }
+}
+pub unsafe fn blanket_spec<X>() -> u8
+//@ req true;
+//@ ens result == 1; //~should_fail
+{ <X as B2>::f() }
+
 fn main() {}
