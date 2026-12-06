@@ -101,4 +101,6 @@ begin_parallel
   refinement-checker closure-generics_orig.rs closure-generics_verified.rs
   !refinement-checker closure-generics_orig.rs closure-generics_verified_bad1.rs
   !refinement-checker closure-generics_orig.rs closure-generics_verified_bad2.rs
+  refinement-checker projection-type_orig.rs projection-type_verified.rs
+  !refinement-checker projection-type-size_orig.rs projection-type-size_verified_bad.rs
 end_parallel
