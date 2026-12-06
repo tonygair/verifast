@@ -555,6 +555,8 @@ let fns_to_be_inlined: (string * body) list =
               };
               target={index=Stdint.Uint32.of_int 2};
               unwind_action=Cleanup {index=Stdint.Uint32.of_int 4};
+              has_local_drop_fn=false;
+              local_drop_fn={kind=Param "A"};
             };
             source_info={span}
           };
@@ -579,6 +581,8 @@ let fns_to_be_inlined: (string * body) list =
               };
               target={index=Stdint.Uint32.of_int 4};
               unwind_action=Terminate;
+              has_local_drop_fn=false;
+              local_drop_fn={kind=Param "A"};
             };
             source_info={span}
           };

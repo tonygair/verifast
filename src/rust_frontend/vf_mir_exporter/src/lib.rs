@@ -2653,6 +2653,26 @@ use rustc_span::RemapPathScopeComponents;
                     Self::encode_place(enc_ctx, place, drop_data_cpn.reborrow().init_place());
                     Self::encode_basic_block_id(*target, drop_data_cpn.reborrow().init_target());
                     Self::encode_unwind_action(unwind, drop_data_cpn.reborrow().init_unwind_action());
+                    // G43: a struct of this crate with a Drop impl and no field that needs drop is dropped by
+                    // exactly a call of its `drop`. Rust requires Drop impls to be generic over all the ADT's
+                    // parameters (E0366), so the ADT's arguments are the impl method's arguments.
+                    let place_ty = place.ty(&enc_ctx.body().local_decls, tcx).ty;
+                    if let ty::TyKind::Adt(adt_def, args) = place_ty.kind() {
+                        if adt_def.did().is_local() && adt_def.is_struct() {
+                            if let Some(dtor) = tcx.adt_destructor(adt_def.did()) {
+                                let typing_env = enc_ctx.body().typing_env(tcx);
+                                let fields_need_no_drop = adt_def
+                                    .all_fields()
+                                    .all(|f| !f.ty(tcx, args).skip_normalization().needs_drop(tcx, typing_env));
+                                if fields_need_no_drop {
+                                    // type_of(drop) is FnDef(drop, identity args); instantiate with the ADT's args.
+                                    let fn_ty = tcx.type_of(dtor.did).instantiate(tcx, args).skip_normalization();
+                                    Self::encode_ty(tcx, enc_ctx, fn_ty, drop_data_cpn.reborrow().init_local_drop_fn());
+                                    drop_data_cpn.set_has_local_drop_fn(true);
+                                }
+                            }
+                        }
+                    }
                 }
                 mir::TerminatorKind::TailCall { .. } => terminator_kind_cpn.set_tail_call(()),
                 mir::TerminatorKind::Assert {

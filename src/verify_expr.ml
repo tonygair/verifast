@@ -191,7 +191,11 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     check_breakpoint [] env l;
     major_success ()
   
-  let check_func_header_compat_core l l' msg0 msg env00 (k, tparams_with_bounds, rt, xmap, nonghost_callers_only, pre, post, epost, terminates) (k0, tparams0_with_bounds, rt0, xmap0, nonghost_callers_only0, tpenv0, cenv0, pre0, post0, epost0, terminates0) prolog =
+  (* allow_post_leaks: chunks left after consuming post0 from post are dropped instead of reported. Used only for a
+     Rust Drop::drop impl with an explicit spec (see verifast.ml): its precondition must still follow from the
+     generated contract (so generic drop sites, which hold only the value's ownership, can run it), and extra
+     postcondition chunks are usable at the crate's own drop sites and simply lost elsewhere, which is sound. *)
+  let check_func_header_compat_core ?(allow_post_leaks = false) l l' msg0 msg env00 (k, tparams_with_bounds, rt, xmap, nonghost_callers_only, pre, post, epost, terminates) (k0, tparams0_with_bounds, rt0, xmap0, nonghost_callers_only0, tpenv0, cenv0, pre0, post0, epost0, terminates0) prolog =
     let msg1 = msg in
     let msg = msg ^ ": " in
     if k <> k0 then 
@@ -256,6 +260,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           produce_asn tparam_typeid_env tpenv h [] env post real_unit None None (fun h _ _ ->
             epilog h result @@ fun h ->
             consume_asn rules tpenv0 h tparam_typeid_env [] env0 post0 true real_unit (fun _ h _ env0 _ ->
+              if allow_post_leaks then major_success () else
               check_leaks h env0 l (msg ^ "Implementation leaks heap chunks")
             )
           )

@@ -790,6 +790,10 @@ struct TerminatorKind {
         place @0: Place;
         target @1: BasicBlockId;
         unwindAction @2: UnwindAction;
+        # Set if the place's type is a struct of this crate with a Drop impl and no field that needs drop:
+        # then dropping it is exactly a call of that impl's `drop` (a FnDef type).
+        hasLocalDropFn @3: Bool;
+        localDropFn @4: Ty;
     }
 
     struct AssertData {

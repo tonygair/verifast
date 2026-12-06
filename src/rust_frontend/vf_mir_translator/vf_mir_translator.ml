@@ -14,6 +14,21 @@ let is_ghost_tail_fn_name (name : string) =
   let rec go i = i + m <= n && (String.sub name i m = pat || go (i + 1)) in
   go 0
 
+(* G43: def paths of the crate's Drop::drop impls that have an explicit spec. Only drops of such types are
+   translated as direct calls of `drop`; other drops keep std::ptr::drop_in_place. *)
+let explicit_drop_fn_paths : string list ref = ref []
+
+let string_contains (s : string) (sub : string) =
+  let n = String.length s and m = String.length sub in
+  let rec go i = i + m <= n && (String.sub s i m = sub || go (i + 1)) in
+  go 0
+
+(* G43: a Drop::drop contract written against the opened form `*self |-> ?v &*& own(v)` (it does not mention
+   full_borrow_content). Contracts written against the older `Ty_full_borrow_content(t, self)` template keep
+   the old behaviour (template check against that form; drops via std::ptr::drop_in_place). *)
+let drop_contract_is_opened (raw_annots : string list) =
+  raw_annots <> [] && not (List.exists (fun a -> string_contains a "full_borrow_content") raw_annots)
+
 module IntAux = struct
   module Make (StdintMod : sig
     type t
@@ -3141,19 +3156,56 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                          Static ));
                 ] )
           in
+          (* G43: dropping a struct of this crate with a Drop impl and no field that needs drop is exactly a call of
+             that impl's `drop`, verified against its (possibly explicit) spec. With unwind paths, keep the generic
+             drop_in_place. *)
+          let* drop_stmt =
+            let generic_drop =
+              Ast.ExprStmt
+                (CallExpr
+                   ( loc,
+                     "std::ptr::drop_in_place",
+                     [],
+                     [],
+                     [ LitPat (AddressOf (loc, place)) ],
+                     Static ))
+            in
+            if has_local_drop_fn_get drop_data_cpn && TranslatorArgs.ignore_unwind_paths then
+              match (D.decode_ty (local_drop_fn_get drop_data_cpn)).kind with
+              | FnDef fn_def_ty when List.mem fn_def_ty.id.name !explicit_drop_fn_paths ->
+                  let fn_name = translate_fn_name fn_def_ty.id.name fn_def_ty.substs in
+                  let substs_cpn =
+                    fn_def_ty.substs
+                    @ List.init fn_def_ty.late_bound_generic_param_count
+                        (fun _ : D.generic_arg -> { kind = Lifetime { id = "'erased" } })
+                  in
+                  let fn_name, substs_cpn =
+                    Args.body_tr_defs_ctx.fn_specializer fn_name substs_cpn
+                  in
+                  let* substs =
+                    ListAux.try_map (fun arg -> translate_generic_arg arg loc) substs_cpn
+                  in
+                  let targs =
+                    substs
+                    |> Util.flatmap (function
+                         | Mir.GenArgType ty -> [ ty.vf_ty ]
+                         | Mir.GenArgLifetime _ -> [ Ast.InferredTypeExpr loc ]
+                         | Mir.GenArgConst ty -> [ ty ])
+                  in
+                  Ok
+                    (Ast.ExprStmt
+                       (CallExpr
+                          ( loc,
+                            fn_name,
+                            targs,
+                            [],
+                            [ LitPat (AddressOf (loc, place)) ],
+                            Static )))
+              | _ -> Ok generic_drop
+            else Ok generic_drop
+          in
           Ok
-            ( unfreeze_stmts
-              @ [
-                  Ast.ExprStmt
-                    (CallExpr
-                       ( loc,
-                         "std::ptr::drop_in_place",
-                         [],
-                         [],
-                         [ LitPat (AddressOf (loc, place)) ],
-                         Static ));
-                ]
-              @ freeze_stmts,
+            ( unfreeze_stmts @ [ drop_stmt ] @ freeze_stmts,
               Mir.GotoTerminator (loc, target),
               [ target ] )
       | Assert assert_data_cpn ->
@@ -4808,7 +4860,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       ( pre_asn,
         Rust_parser.mk_outcome_post contract_loc post_asn unwind_post_asn )
 
-  let gen_drop_contract adt_defs self_ty self_ty_targs self_lft_args limpl =
+  (* opened: the precondition is `*self |-> ?_v &*& Ty_own(_t, _v)` instead of `Ty_full_borrow_content(_t, self)`.
+     Used as the template for a drop impl with an explicit spec (G43), so that the spec can name self's value;
+     it is what every drop site (incl. std::ptr::drop_in_place's callers) holds. *)
+  let gen_drop_contract ?(opened = false) adt_defs self_ty self_ty_targs self_lft_args limpl =
     let outlives_clauses = [] in
     let open Ast in
     let ({ loc = ls; tparams; lft_params; fds_no_zst } : Mir.adt_def_tr) =
@@ -4901,6 +4956,22 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
            (Ast.Sep
               ( ls,
                 pre_na_token,
+                if opened then
+                  Ast.Sep
+                    ( ls,
+                      Ast.PointsTo
+                        ( ls,
+                          Ast.Deref (ls, Var (ls, "self")),
+                          RegularPointsTo,
+                          VarPat (ls, "_v") ),
+                      Ast.CallExpr
+                        ( ls,
+                          self_ty ^ "_own",
+                          self_ty_targs,
+                          [],
+                          [ LitPat (Var (ls, "_t")); LitPat (Var (ls, "_v")) ],
+                          if self_ty_targs = [] then PredFamCall else PredCtorCall ) )
+                else
                 Ast.CallExpr
                   ( ls,
                     self_ty ^ "_full_borrow_content",
@@ -5678,7 +5749,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       | _ -> [])
                     self_gen_args
                 in
-                gen_drop_contract body_tr_defs_ctx.adt_defs self_ty
+                gen_drop_contract
+                  ~opened:(drop_contract_is_opened
+                             (List.map AnnotationRd.raw_get (ContractRd.annotations_get_list contract_cpn)))
+                  body_tr_defs_ctx.adt_defs self_ty
                   self_ty_targs self_lft_args fn_sig_loc
               else
                 gen_contract body_tr_defs_ctx.adt_defs fn_sig_loc
@@ -8762,6 +8836,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                = BodyRd.DefKind.Closure)
       in
       (* Closure bodies that are not verified are ignored; calls that pass such closures are rejected (see `translate_fn_call_rexpr`). *)
+      explicit_drop_fn_paths :=
+        bodies_cpn
+        |> List.filter (fun body_cpn ->
+               BodyRd.is_drop_fn_get body_cpn
+               && drop_contract_is_opened
+                    (List.map AnnotationRd.raw_get
+                       (ContractRd.annotations_get_list (BodyRd.contract_get body_cpn))))
+        |> List.map BodyRd.def_path_get;
       let bodies_cpn =
         if Args.skip_specless_fns then
           List.filter
