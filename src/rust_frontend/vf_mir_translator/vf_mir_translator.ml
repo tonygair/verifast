@@ -1878,6 +1878,37 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     in
     Ok { Mir.vf_ty; interp }
 
+  (* The unsized type `str` itself (not `&str`), e.g. as a generic argument as
+     in `<str as Index<RangeFrom<usize>>>::index`. As for slices, its
+     ownership is not yet expressible. *)
+  and translate_str_ty (loc : Ast.loc) =
+    let vf_ty = Ast.ManifestTypeExpr (loc, Str) in
+    let size = Ast.SizeofExpr (loc, TypeExpr vf_ty) in
+    let own tid vs =
+      Error "Expressing ownership of a str is not yet supported"
+    in
+    let full_bor_content t l =
+      Error "Expressing the full borrow content of a str is not yet supported"
+    in
+    let points_to tid l vid_op =
+      let* pat = RustBelt.Aux.vid_op_to_var_pat vid_op loc in
+      Ok (Ast.PointsTo (loc, l, RegularPointsTo, pat))
+    in
+    let interp =
+      RustBelt.
+        {
+          size;
+          own;
+          shr =
+            (fun k t l ->
+              Error "Expressing the shared ownership of a str is not yet supported");
+          full_bor_content;
+          points_to;
+          pointee_fbc = None;
+        }
+    in
+    Ok { Mir.vf_ty; interp }
+
   and translate_ty (ty_cpn : D.ty) (loc : Ast.loc) =
     let open Ast in
     let kind_cpn = ty_cpn.kind in
@@ -1916,7 +1947,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         Ast.static_error loc "Placeholder types are not yet supported" None
     | Infer -> Ast.static_error loc "Infer types are not yet supported" None
     | Error -> Ast.static_error loc "Error types are not yet supported" None
-    | Str -> Ast.static_error loc "Str types are not yet supported" None
+    | Str -> translate_str_ty loc
     | Array array_ty_cpn -> translate_array_ty array_ty_cpn loc
     | Pattern -> Ast.static_error loc "Pattern types are not yet supported" None
     | Slice ty_cpn -> translate_slice_ty ty_cpn loc
