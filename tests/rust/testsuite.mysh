@@ -54,6 +54,11 @@ verifast -allow_should_fail -allow_dead_code unchecked_binops.rs
 verifast -allow_should_fail -allow_dead_code -disable_overflow_check unchecked_binops_no_overflow_check.rs
 verifast -allow_should_fail -allow_dead_code slice_ptr_field.rs
 verifast -allow_should_fail -allow_dead_code transmute_nonnull.rs
+verifast -allow_should_fail -allow_dead_code unchecked_binops_limits.rs
+verifast -allow_should_fail -allow_dead_code slice_ptr_field_facts.rs
+verifast -allow_should_fail -allow_dead_code transmute_nonnull_null.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code own_mono_generic_slice_fields2.rs
+verifast -allow_should_fail -allow_dead_code spec_file_assoc_type_sized.rs
 verifast ghost_while.rs
 verifast -allow_should_fail bare_str.rs
 verifast -allow_dead_code -allow_should_fail loop_spec_body.rs
@@ -219,6 +224,11 @@ cd safe_abstraction
   verifast needs_drop_fields.rs
   verifast -allow_should_fail needs_drop_fields_fail.rs
   verifast -allow_should_fail needs_drop_fields_generic_fail.rs
+  verifast -ignore_unwind_paths needs_drop_hidden.rs
+  verifast -ignore_unwind_paths needs_drop_hidden_copy.rs
+  verifast -ignore_unwind_paths -allow_should_fail needs_drop_hidden_array_fail.rs
+  verifast -ignore_unwind_paths -allow_should_fail needs_drop_hidden_projection_fail.rs
+  verifast -ignore_unwind_paths -allow_should_fail needs_drop_hidden_generic_fail.rs
   verifast -ignore_unwind_paths impl_self_in_specs.rs
   verifast -ignore_unwind_paths -allow_should_fail impl_self_in_specs_fail.rs
   verifast -allow_should_fail public_fields.rs

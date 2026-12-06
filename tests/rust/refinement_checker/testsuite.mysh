@@ -103,4 +103,42 @@ begin_parallel
   !refinement-checker closure-generics_orig.rs closure-generics_verified_bad2.rs
   refinement-checker projection-type_orig.rs projection-type_verified.rs
   !refinement-checker projection-type-size_orig.rs projection-type-size_verified_bad.rs
+  refinement-checker raw-ptr-two-locals_orig.rs raw-ptr-two-locals_verified.rs
+  !refinement-checker raw-ptr-two-locals_orig.rs raw-ptr-two-locals_verified_bad1.rs
+  !refinement-checker raw-ptr-two-locals_orig.rs raw-ptr-two-locals_verified_bad2.rs
+  !refinement-checker raw-ptr-two-locals_orig.rs raw-ptr-two-locals_verified_bad3.rs
+  !refinement-checker raw-ptr-two-locals_orig.rs raw-ptr-two-locals_verified_bad4.rs
+  refinement-checker const-param-order_orig.rs const-param-order_verified.rs
+  !refinement-checker const-param-order_orig.rs const-param-order_verified_bad1.rs
+  !refinement-checker const-param-order_orig.rs const-param-order_verified_bad2.rs
+  refinement-checker array-len-other_orig.rs array-len-other_verified.rs
+  !refinement-checker array-len-other_orig.rs array-len-other_verified_bad.rs
+  refinement-checker closure-generics2_orig.rs closure-generics2_verified.rs
+  !refinement-checker closure-generics2_orig.rs closure-generics2_verified_bad1.rs
+  !refinement-checker closure-generics2_orig.rs closure-generics2_verified_bad2.rs
+  !refinement-checker closure-generics2_orig.rs closure-generics2_verified_bad3.rs
+  !refinement-checker closure-generics2_orig.rs closure-generics2_verified_bad4.rs
+  refinement-checker closure-instance_orig.rs closure-instance_verified.rs
+  !refinement-checker closure-instance_orig.rs closure-instance_verified_bad.rs
+  refinement-checker projection-args_orig.rs projection-args_verified.rs
+  !refinement-checker projection-args_orig.rs projection-args_verified_bad1.rs
+  !refinement-checker projection-args_orig.rs projection-args_verified_bad2.rs
+  !refinement-checker projection-args_orig.rs projection-args_verified_bad3.rs
+  !refinement-checker projection-trait_orig.rs projection-trait_verified_bad1.rs
+  !refinement-checker projection-trait_orig.rs projection-trait_verified_bad2.rs
+  refinement-checker refs-in-aggregate_orig.rs refs-in-aggregate_verified.rs
+  !refinement-checker refs-in-aggregate_orig.rs refs-in-aggregate_verified_bad1.rs
+  !refinement-checker refs-in-aggregate_orig.rs refs-in-aggregate_verified_bad2.rs
+  !refinement-checker refs-in-aggregate_orig.rs refs-in-aggregate_verified_bad3.rs
+  refinement-checker nonnull-mutability_orig.rs nonnull-mutability_verified.rs
+  !refinement-checker nonnull-mutability_orig.rs nonnull-mutability_verified_bad1.rs
+  !refinement-checker nonnull-mutability_orig.rs nonnull-mutability_verified_bad2.rs
+  !refinement-checker nonnull-mutability_orig.rs nonnull-mutability_verified_bad3.rs
+  !refinement-checker variant-ref-write_orig.rs variant-ref-write_verified_bad.rs
+  refinement-checker type-raw-layout_orig.rs type-raw-layout_verified.rs
+  !refinement-checker type-raw-layout_orig.rs type-raw-layout_verified_bad.rs
+  refinement-checker type-closure-generic_orig.rs type-closure-generic_verified.rs
+  !refinement-checker type-closure-generic_orig.rs type-closure-generic_verified_bad.rs
+  refinement-checker type-transmute-ref_orig.rs type-transmute-ref_verified.rs
+  !refinement-checker type-transmute-ref_orig.rs type-transmute-ref_verified_bad.rs
 end_parallel
