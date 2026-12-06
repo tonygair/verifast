@@ -3,6 +3,7 @@ verifast -allow_should_fail unsized_cast.rs
 verifast -allow_should_fail size_of_ptr_unsized.rs
 verifast -allow_should_fail -allow_dead_code offset_from.rs
 verifast -allow_should_fail -allow_dead_code ptr_cast_byte_sub.rs
+verifast -allow_should_fail -allow_dead_code ptr_cast_unsized_tail.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code projection_field_sized.rs
 verifast -ignore_unwind_paths -allow_should_fail trait_default_fn_generics.rs
 verifast -ignore_unwind_paths -ignore_ref_creation trait_default_override.rs

@@ -4634,6 +4634,24 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       if assoc_type_is_sized traitName assocTypeName then Some true else None
     | _ -> failwith ("sizedness_of_type: unexpected type " ^ string_of_type t)
 
+  (* Whether the pointees [t1] and [t2] both end in the same type parameter T, directly or as the (nested) last field of a struct:
+     e.g. `T` and `ArcInner<T>`. Rust reference, Dynamically sized types: the metadata of a pointer to a struct is that of a pointer to its
+     last field. So whatever T is, pointers to [t1] and [t2] have the same kind of metadata, and casting one to the other (which rustc
+     accepts for this reason) changes neither the address, the provenance nor the metadata. *)
+  let have_same_unsized_tail t1 t2 =
+    let rec tail t =
+      match unfold_inferred_type t with
+        StructType (sn, targs) as t ->
+        begin match List.assoc sn struct_sizedness_map with
+          Either.Right i -> tail (List.nth targs i)
+        | Either.Left _ -> t
+        end
+      | t -> t
+    in
+    match tail t1, tail t2 with
+      (GhostTypeParam x | BoundedGhostTypeParam (x, _)), (GhostTypeParam y | BoundedGhostTypeParam (y, _)) -> x = y
+    | _ -> false
+
   let rec check_expr_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv (inAnnotation: bool option) e: (expr (* typechecked expression *) * type_ (* expression type *) * big_int option (* constant integer expression => value*)) =
     let (w, t, v) = check_expr_core_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv inAnnotation e in
     let t = unfold_inferred_type t in
@@ -5796,7 +5814,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               Upcast (w, t, t0)
             else
               let sizedness0 = sizedness_of_type pointeeType0 in
-              if sizedness <> None && sizedness0 = sizedness then
+              if sizedness <> None && sizedness0 = sizedness || have_same_unsized_tail pointeeType pointeeType0 then
                 Upcast (w, t, t0)
               else if sizedness0 = Some true then
                 WPureFunCall (expr_loc w, "strip_pointer_metadata", [], [w])
