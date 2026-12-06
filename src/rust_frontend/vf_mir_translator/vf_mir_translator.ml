@@ -8449,12 +8449,83 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   in
                   (canonicalize_item_name trait_fn_name, specializer)))
 
+  (* Substitution of type parameters (`Self`, and the trait's and the fn's lifetime parameters) by types, in type expressions and in the expressions,
+     patterns and assertions of a contract. Used to instantiate a trait fn's contract at an impl's self type
+     (compute_trait_impl_prototypes). Expression forms that are not handled raise Self_subst_unsupported, so
+     that an incomplete substitution is reported instead of leaving `Self` unbound or wrongly bound. *)
+  exception Self_subst_unsupported of Ast.loc
+
+  let rec subst_self_type_expr (self_te : (string * Ast.type_expr) list) (te : Ast.type_expr) : Ast.type_expr =
+    let open Ast in
+    let s = subst_self_type_expr self_te in
+    match te with
+    | IdentTypeExpr (_, None, x) when List.mem_assoc x self_te -> List.assoc x self_te
+    | PtrTypeExpr (l, t) -> PtrTypeExpr (l, s t)
+    | RustRefTypeExpr (l, lft, k, t) -> RustRefTypeExpr (l, s lft, k, s t)
+    | ArrayTypeExpr (l, t) -> ArrayTypeExpr (l, s t)
+    | StaticArrayTypeExpr (l, t, n) -> StaticArrayTypeExpr (l, s t, n)
+    | SliceTypeExpr (l, t) -> SliceTypeExpr (l, s t)
+    | ConstTypeExpr (l, t) -> ConstTypeExpr (l, s t)
+    | LValueRefTypeExpr (l, t) -> LValueRefTypeExpr (l, s t)
+    | ConstructedTypeExpr (l, x, ts) -> ConstructedTypeExpr (l, x, List.map s ts)
+    | StructTypeExpr (l, x, body, attrs, ts) -> StructTypeExpr (l, x, body, attrs, List.map s ts)
+    | ProjectionTypeExpr (l, t, tr, ts, a) -> ProjectionTypeExpr (l, s t, tr, List.map s ts, a)
+    | PredTypeExpr (l, ts, n) -> PredTypeExpr (l, List.map s ts, n)
+    | PureFuncTypeExpr (l, ps, req) -> PureFuncTypeExpr (l, List.map (fun (t, x) -> (s t, x)) ps, Option.map (subst_self_expr self_te) req)
+    | FuncTypeExpr (l, rt, ps) -> FuncTypeExpr (l, s rt, List.map (fun (t, x) -> (s t, x)) ps)
+    | ManifestTypeExpr _ | IdentTypeExpr _ | LiteralConstTypeExpr _ | InferredTypeExpr _ -> te
+    | _ -> raise (Self_subst_unsupported (type_expr_loc te))
+
+  and subst_self_pat self_te (p : Ast.pat) : Ast.pat =
+    let open Ast in
+    match p with
+    | LitPat e -> LitPat (subst_self_expr self_te e)
+    | VarPat _ | DummyPat | DummyVarPat -> p
+    | CtorPat (l, c, ps) -> CtorPat (l, c, List.map (subst_self_pat self_te) ps)
+    | _ -> raise (Self_subst_unsupported dummy_loc)
+
+  and subst_self_expr self_te (e : Ast.expr) : Ast.expr =
+    let open Ast in
+    let t = subst_self_type_expr self_te in
+    let x = subst_self_expr self_te in
+    let p = subst_self_pat self_te in
+    match e with
+    | True _ | False _ | Null _ | Var _ | IntLit _ | RealLit _ | StringLit _ | EmpAsn _ -> e
+    | TruncatingExpr (l, e) -> TruncatingExpr (l, x e)
+    | Operation (l, op, es) -> Operation (l, op, List.map x es)
+    | Typeid (l, e) -> Typeid (l, x e)
+    | Read (l, e, f) -> Read (l, x e, f)
+    | Select (l, e, f) -> Select (l, x e, f)
+    | ReadArray (l, a, i) -> ReadArray (l, x a, x i)
+    | Deref (l, e) -> Deref (l, x e)
+    | CallExpr (l, g, targs, indices, args, binding) -> CallExpr (l, g, List.map t targs, List.map p indices, List.map p args, binding)
+    | ExprCallExpr (l, f, args) -> ExprCallExpr (l, x f, List.map p args)
+    | IfExpr (l, c, a, b) -> IfExpr (l, x c, x a, x b)
+    | SwitchExpr (l, e, cs, d) ->
+      SwitchExpr (l, x e, List.map (fun (SwitchExprClause (lc, c, xs, body)) -> SwitchExprClause (lc, c, xs, x body)) cs, Option.map (fun (ld, e) -> (ld, x e)) d)
+    | CastExpr (l, te, e) -> CastExpr (l, t te, x e)
+    | SizeofExpr (l, e) -> SizeofExpr (l, x e)
+    | AlignofExpr (l, te) -> AlignofExpr (l, t te)
+    | TypeExpr te -> TypeExpr (t te)
+    | AddressOf (l, e) -> AddressOf (l, x e)
+    | PointsTo (l, e, k, rhs) -> PointsTo (l, x e, k, p rhs)
+    | PredAsn (l, g, targs, indices, args, binding) -> PredAsn (l, g, List.map t targs, List.map p indices, List.map p args, binding)
+    | ExprAsn (l, e) -> ExprAsn (l, x e)
+    | Sep (l, a, b) -> Sep (l, x a, x b)
+    | IfAsn (l, c, a, b) -> IfAsn (l, x c, x a, x b)
+    | CoefAsn (l, c, a) -> CoefAsn (l, p c, x a)
+    | EnsuresAsn (l, r, a) -> EnsuresAsn (l, r, x a)
+    | MatchAsn (l, e, pt) -> MatchAsn (l, x e, p pt)
+    | TypePredExpr (l, te, g) -> TypePredExpr (l, t te, g)
+    | ForallAsn (l, te, v, e) -> ForallAsn (l, t te, v, x e)
+    | _ -> raise (Self_subst_unsupported (expr_loc e))
+
   let compute_trait_impl_prototypes (adt_defs : Mir.adt_def_tr list)
       traits_and_body_decls trait_impls =
     trait_impls
-    |> Util.flatmap (fun { loc = limpl; of_trait; self_ty; items } ->
+    |> Util.flatmap (fun { loc = limpl; of_trait; self_ty; items = impl_items; gen_args; generics } ->
            let items =
-             List.map (fun ({ name } : D.trait_impl_item) -> name) items
+             List.map (fun ({ name } : D.trait_impl_item) -> name) impl_items
            in
            if of_trait = "std::ops::Drop" then (
              assert (items = [ "drop" ]);
@@ -8472,8 +8543,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              items
              |> Util.flatmap (fun item ->
                     let trait_fn_name = Printf.sprintf "%s::%s" of_trait item in
+                    (* The name of the impl's fn as its body is named (`<S as Trait<'a>>::f` when the trait has
+                       generic arguments), so that the body is checked against this prototype. *)
                     let impl_fn_name =
-                      Printf.sprintf "<%s as %s>::%s" self_ty of_trait item
+                      match List.find_opt (fun ({ name } : D.trait_impl_item) -> name = item) impl_items with
+                      | Some { def_id } -> TrName.translate_def_path def_id
+                      | None -> Printf.sprintf "<%s as %s>::%s" self_ty of_trait item
                     in
                     match
                       traits_and_body_decls
@@ -8500,29 +8575,111 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                                        (Ast.ManifestTypeExpr
                                           (lf, Ast.StructType (self_ty, []))) )
                                in
+                               (* The impl's prototype is the trait fn's contract instantiated at Self = the impl's
+                                  self type: `Self` is substituted in the parameter types, the result type and every
+                                  type expression in the contract. `Self_typeid` stays bound for code that names it. *)
+                               let self_te = Ast.ManifestTypeExpr (lf, Ast.StructType (self_ty, [])) in
+                               (* The trait fn's type parameters after `Self` are the trait's generic parameters, then the
+                                  fn's own. The former are instantiated with the impl's trait arguments; the latter are
+                                  renamed, by position, to the impl fn's own parameters (the impl body's type parameters
+                                  after the impl's generics), so that the prototype's contract and the body agree. *)
+                               let trait_args = match gen_args with _ :: args -> args | [] -> [] in
+                               let nb_trait_params = List.length trait_args in
+                               let rec split n xs = if n = 0 then ([], xs) else match xs with [] -> ([], []) | x :: xs -> let (a, b) = split (n - 1) xs in (x :: a, b) in
+                               let trait_params, fn_params = split nb_trait_params tparams in
+                               let trait_arg_te (arg : Vf_mir_decoder.generic_arg) =
+                                 match arg.kind with
+                                 | Lifetime { id } -> Ast.IdentTypeExpr (lf, None, id)
+                                 | Type ty ->
+                                   begin match translate_decoded_ty ty lf with
+                                     Ok ty_info -> ty_info.Mir.vf_ty
+                                   | Error _ -> Ast.static_error lf (Printf.sprintf "Instantiating the spec of %s for %s: a trait argument is not yet supported" trait_fn_name self_ty) None
+                                   end
+                                 | _ -> Ast.static_error lf (Printf.sprintf "Instantiating the spec of %s for %s: a const trait argument is not yet supported" trait_fn_name self_ty) None
+                               in
+                               if List.length trait_params <> nb_trait_params then
+                                 Ast.static_error lf (Printf.sprintf "Instantiating the spec of %s for %s: the trait's parameters do not match" trait_fn_name self_ty) None;
+                               let body_tparams =
+                                 traits_and_body_decls |> Util.head_flatmap_option (function
+                                   | Ast.Func (_, _, tps, _, g, _, _, _, _, _, _, _, _) when g = impl_fn_name -> Some tps
+                                   | _ -> None)
+                               in
+                               let nb_impl_generics = List.length generics in
+                               let prototype_tparams, fn_param_env =
+                                 match body_tparams with
+                                 | Some body_tparams ->
+                                   let _, body_own = split nb_impl_generics body_tparams in
+                                   if List.length body_own <> List.length fn_params then
+                                     Ast.static_error lf (Printf.sprintf "The type parameters of %s do not match those of %s" impl_fn_name trait_fn_name) None;
+                                   (body_tparams, List.map2 (fun (x, _) (y, _) -> (x, Ast.IdentTypeExpr (lf, None, y))) fn_params body_own)
+                                 | None ->
+                                   (List.map (fun (g : Vf_mir_decoder.generic_param_def) -> (g.name, { Ast.sized = false })) generics @ fn_params, [])
+                               in
+                               let self_te =
+                                 ("Self", self_te)
+                                 :: List.map2 (fun (x, _) arg -> (x, trait_arg_te arg)) trait_params trait_args
+                                 @ fn_param_env
+                               in
+                               let subst_e e =
+                                 try subst_self_expr self_te e with
+                                   Self_subst_unsupported l ->
+                                   Ast.static_error l (Printf.sprintf "Instantiating the spec of %s at Self = %s: this form is not yet supported" trait_fn_name self_ty) None
+                               in
+                               let subst_t te =
+                                 try subst_self_type_expr self_te te with
+                                   Self_subst_unsupported l ->
+                                   Ast.static_error l (Printf.sprintf "Instantiating the spec of %s at Self = %s: this type form is not yet supported" trait_fn_name self_ty) None
+                               in
+                               let rt = Option.map subst_t rt in
+                               let ps = List.map (fun (te, x) -> (subst_t te, x)) ps in
+                               (* The fn's own elided lifetimes (e.g. of `&self` / `&mut self`) cannot be named by the
+                                  trait fn's spec. As a generated contract does for every lifetime parameter, the inherited
+                                  contract requires a fraction of their lifetime tokens and gives it back (renamed to the
+                                  impl fn's lifetimes), so that the impl fn's body, checked against this prototype, has them. *)
+                               let mentions_lft_token x =
+                                 let found = ref false in
+                                 (try
+                                    Ast.expr_iter
+                                      (function
+                                        | Ast.CallExpr (_, "lifetime_token", _, _, [ LitPat (CallExpr (_, "lft_of", _, _, [ LitPat (Typeid (_, TypeExpr (IdentTypeExpr (_, None, y)))) ], _)) ], _) when y = x -> found := true
+                                        | _ -> ())
+                                      pre
+                                  with _ -> ());
+                                 !found
+                               in
+                               let elided_lfts =
+                                 fn_params |> List.filter_map (fun (x, _) ->
+                                   if String.starts_with ~prefix:"'_" x && not (mentions_lft_token x) then
+                                     Some (match subst_t (Ast.IdentTypeExpr (lf, None, x)) with Ast.IdentTypeExpr (_, None, y) -> y | _ -> x)
+                                   else None)
+                               in
+                               let lft_token q_pat x =
+                                 Ast.CoefAsn (lf, q_pat, Ast.CallExpr (lf, "lifetime_token", [], [], [ LitPat (Rust_parser.expr_of_lft_param lf x) ], Static))
+                               in
+                               let q_name x = "_q_inherited_" ^ String.map (function '\'' -> '_' | c -> c) x in
+                               let with_tokens q_pat a =
+                                 List.fold_right (fun x a -> Ast.Sep (lf, lft_token (q_pat (q_name x)) x, a)) elided_lfts a
+                               in
                                let pre =
-                                 Ast.LetTypeAsn
+                                 Ast.Sep
                                    ( lf,
-                                     "Self",
-                                     Ast.StructType (self_ty, []),
-                                     Ast.Sep
+                                     MatchAsn
                                        ( lf,
-                                         MatchAsn
-                                           ( lf,
-                                             self_ty_typeid,
-                                             VarPat (lf, "Self_typeid") ),
-                                         Ast.Sep
-                                           ( lf,
-                                             pre,
-                                             Ast.EnsuresAsn
-                                               (lf, result_var, post) ) ) )
+                                         self_ty_typeid,
+                                         VarPat (lf, "Self_typeid") ),
+                                     with_tokens (fun q -> Ast.VarPat (lf, q))
+                                       (Ast.Sep
+                                          ( lf,
+                                            subst_e pre,
+                                            Ast.EnsuresAsn
+                                              (lf, result_var, with_tokens (fun q -> Ast.LitPat (Ast.Var (lf, q))) (subst_e post)) )) )
                                in
                                let post = Ast.EmpAsn lf in
                                Some
                                  (Ast.Func
                                     ( lf,
                                       Regular,
-                                      tparams,
+                                      prototype_tparams,
                                       rt,
                                       impl_fn_name,
                                       ps,
@@ -8983,6 +9140,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          currently generate toplevel VF declarations with paths as names. However, to properly resolve names inside those declarations,
          they need to be inside appropriate `ModuleDecl`s. `modularize_decl` does this. TODO: Generate the declarations inside the right
          module declarations from the start. This will become necessary once we want to take real `use` items into account inside annotations.*)
+      (* An impl fn with an explicit spec is checked against the contract it inherits from the trait fn (its prototype
+         above) instead of against its generated contract: the inherited contract is the one callers rely on, and it was
+         itself checked against the trait fn's generated contract. So its generated-contract signature is not declared. *)
+      let inherited_names =
+        trait_impl_prototypes |> List.filter_map (function Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _) -> Some g | _ -> None)
+      in
+      let body_sigs =
+        body_sigs |> List.filter (function
+          | (_, Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _)) -> not (List.mem g inherited_names)
+          | _ -> true)
+      in
       let decls =
         List.map
           (modularize_decl module_imports_map)
