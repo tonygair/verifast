@@ -224,6 +224,9 @@ cd safe_abstraction
   cd ..
   verifast -ignore_unwind_paths -skip_specless_fns -allow_assume btree_node.rs
   # TODO: verifast -skip_specless_fns -ignore_unwind_paths -allow_assume atomic.rs
+  cd refinement_trait_default
+    refinement-checker --rustc-args "--crate-type lib" original/lib.rs verified/lib.rs
+  cd ..
   cd raw_vec
     verifast -ignore_unwind_paths -skip_specless_fns -allow_assume verified/lib.rs
     refinement-checker with-directives/lib.rs verified/lib.rs

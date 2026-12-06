@@ -2355,7 +2355,10 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
       | _ -> failwith (Printf.sprintf "The two functions have different kinds of generic parameters: %s and %s" (String.concat ", " (List.map fst generics0)) (String.concat ", " (List.map fst generics1)))
     in
     let {lifetimes=lifetimes0}, {lifetimes=lifetimes1} = iter [] [] [] [] [] [] lft_params0 lft_params1 in
-    iter lifetimes0 lifetimes1 [] [] [] [] generics0 generics1
+    (* The body of a default method of a trait mentions the trait's implicit type parameter `Self`, which is
+       neither an impl block generic nor one of the method's own generics. Both bodies belong to the same
+       trait method (they have the same def path), so `Self` is the same parameter in both. *)
+    iter lifetimes0 lifetimes1 [("Self", Param "Self")] [("Self", Param "Self")] [] [] generics0 generics1
   in
   let clauses0 = body0.clauses in
   let clauses1 = body1.clauses in
