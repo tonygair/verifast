@@ -115,8 +115,9 @@ lem to_u8s__at_lft<T>(p: *T);
     req [?f]points_to_at_lft_(?k, p, ?v);
     ens [f]array_at_lft_(k, p as *u8, std::mem::size_of::<T>(), ?bs) &*& p as usize % std::mem::align_of::<T>() == 0 &*& v == of_u8s_(bs);
 
+// SOUNDNESS (G253): as for from_u8s_ and the like in prelude_core.rsspec, an array chunk that may be empty says nothing about its address.
 lem from_u8s__at_lft<T>(p: *T);
-    req [?f]array_at_lft_(?k, p as *u8, std::mem::size_of::<T>(), ?bs) &*& p as usize % std::mem::align_of::<T>() == 0;
+    req [?f]array_at_lft_(?k, p as *u8, std::mem::size_of::<T>(), ?bs) &*& p as usize % std::mem::align_of::<T>() == 0 &*& std::mem::size_of::<T>() != 0 || p as usize != 0;
     ens [f]points_to_at_lft_(k, p, of_u8s_(bs));
 
 lem close_points_to_at_lft_token_to_close_u8s_at_lft_token<T>(p: *T);
@@ -124,12 +125,12 @@ lem close_points_to_at_lft_token_to_close_u8s_at_lft_token<T>(p: *T);
     ens close_array_at_lft_token(f, k, p as *u8, std::mem::size_of::<T>(), q);
 
 lem u8s_at_lft__to_array_at_lft_<T>(p: *T, count: usize);
-    req [?f]array_at_lft_(?k, p as *u8, count * std::mem::size_of::<T>(), ?bs) &*& p as usize % std::mem::align_of::<T>() == 0;
+    req [?f]array_at_lft_(?k, p as *u8, count * std::mem::size_of::<T>(), ?bs) &*& p as usize % std::mem::align_of::<T>() == 0 &*& count == 0 || std::mem::size_of::<T>() != 0 || p as usize != 0;
     ens [f]array_at_lft_(k, p, count, vals__of_u8s_(bs, count));
 
 lem array_at_lft__to_u8s_at_lft_<T>(p: *T, count: usize);
     req [?f]array_at_lft_(?k, p, count, ?vs);
-    ens [f]array_at_lft_(k, p as *u8, count * std::mem::size_of::<T>(), ?bs) &*& p as usize % std::mem::align_of::<T>() == 0 &*& vals__of_u8s_(bs, count) == vs;
+    ens [f]array_at_lft_(k, p as *u8, count * std::mem::size_of::<T>(), ?bs) &*& count == 0 || p as usize % std::mem::align_of::<T>() == 0 &*& vals__of_u8s_(bs, count) == vs;
 
 lem close_points_to_slice_at_lft<T>(p: *[T]);
     req [?f]array_at_lft(?k, p as *T, p.len(), ?vs);

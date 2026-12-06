@@ -810,8 +810,9 @@ mod ptr {
     //@ on_unwind_ens false;
     //@ terminates;
 
+    // Safety (std docs): "Both src and dst must be properly aligned", also if count is 0. Then the (empty) array chunks do not say so (G253).
     unsafe fn copy_nonoverlapping<T>(src: *mut T, dst: *mut T, count: usize);
-    //@ req [?f]src[..count] |-> ?vs &*& dst[..count] |-> _;
+    //@ req [?f]src[..count] |-> ?vs &*& dst[..count] |-> _ &*& count != 0 || std::mem::align_of::<T>() == 1 || src as usize % std::mem::align_of::<T>() == 0 && dst as usize % std::mem::align_of::<T>() == 0;
     //@ ens [f]src[..count] |-> vs &*& dst[..count] |-> vs;
     //@ on_unwind_ens false;
     //@ terminates;

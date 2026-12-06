@@ -459,13 +459,16 @@ lem Array_to_array<T, N>(p: *[T; N]);
     req [?f](*p |-> ?array) &*& 0 <= int_of_const(typeid(N));
     ens [f](p as *T)[..int_of_const(typeid(N))] |-> Array_elems(array);
 
-// An array that is not empty is aligned because its elements are. An empty array chunk says nothing about its address.
+// An array that is not empty is aligned, and not null, because its elements are. An empty array chunk does not say so about its address: there
+// is one at each address within its limits, also at 0. But a points_to chunk does, also one for a type of size 0. So the lemmas that make a
+// points_to chunk out of an array chunk that may be empty ask for it, and those for an array chunk that may be empty do not promise it
+// (SOUNDNESS: G225, G253).
 lem array_to_Array<T, N>(p: *[T; N]);
-    req [?f](p as *T)[..int_of_const(typeid(N))] |-> ?elems &*& int_of_const(typeid(N)) != 0 || p as usize % std::mem::align_of::<T>() == 0;
+    req [?f](p as *T)[..int_of_const(typeid(N))] |-> ?elems &*& int_of_const(typeid(N)) != 0 || p as usize != 0 && p as usize % std::mem::align_of::<T>() == 0;
     ens [f](*p |-> Array_of_elems(elems));
 
 lem from_u8s_<T>(p: *T);
-    req [?f](p as *u8)[..std::mem::size_of::<T>()] |-?-> ?bs &*& p as usize % std::mem::align_of::<T>() == 0;
+    req [?f](p as *u8)[..std::mem::size_of::<T>()] |-?-> ?bs &*& p as usize % std::mem::align_of::<T>() == 0 &*& std::mem::size_of::<T>() != 0 || p as usize != 0;
     ens [f](*p |-?-> of_u8s_(bs));
 
 lem to_u8s_<T>(p: *T);
@@ -473,12 +476,12 @@ lem to_u8s_<T>(p: *T);
     ens [f](p as *u8)[..std::mem::size_of::<T>()] |-?-> ?bs &*& p as usize % std::mem::align_of::<T>() == 0 &*& v == of_u8s_(bs);
 
 lem u8s__to_array_<T>(p: *T, size: usize);
-    req [?f](p as *u8)[..size * std::mem::size_of::<T>()] |-> _ &*& p as usize % std::mem::align_of::<T>() == 0;
+    req [?f](p as *u8)[..size * std::mem::size_of::<T>()] |-> _ &*& p as usize % std::mem::align_of::<T>() == 0 &*& size == 0 || std::mem::size_of::<T>() != 0 || p as usize != 0;
     ens [f]p[..size] |-> _;
 
 lem array__to_u8s_<T>(p: *T, size: usize);
     req [?f]p[..size] |-> _;
-    ens [f](p as *u8)[..size * std::mem::size_of::<T>()] |-> _ &*& p as usize % std::mem::align_of::<T>() == 0;
+    ens [f](p as *u8)[..size * std::mem::size_of::<T>()] |-> _ &*& size == 0 || p as usize % std::mem::align_of::<T>() == 0;
 
 fix is_utf8_tail(b: u8) -> bool {
     0x80 <= b && b <= 0xBF

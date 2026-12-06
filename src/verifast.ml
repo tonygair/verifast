@@ -994,6 +994,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         Some Rust ->
         (* Soundness: as in from_u8s_. The field chunks, and the points_to chunks in them, imply that the fields are aligned. *)
         assert_term (mk_is_aligned l env pointerTerm (StructType (sn, targs))) h env l "The address of the struct must be aligned" None;
+        assert_term (ctxt#mk_or (ctxt#mk_not (ctxt#mk_eq (struct_size l env sn targs) int_zero_term)) (mk_is_valid_address pointerTerm)) h env l "The address of a struct that may have no bytes must be within its limits, and not null" None;
         with_context (Executing (h, env, l, "Consuming u8 array")) $. fun () ->
         consume_chunk rules h env ghostenv [] [] l ((if name = "close_struct" then array__symb () else array_symb ()), true) [u8Type] real_unit dummypat (Some 2) [TermPat pointerTerm; TermPat (struct_size l env sn targs); SrcPat DummyPat] $. fun _ h coef [_; _; elems] _ _ _ _ ->
         if not (definitely_equal coef real_unit) then assert_false h env l "Closing a struct requires full permission to the u8 array." None;

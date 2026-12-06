@@ -1770,14 +1770,37 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let tp = match unfold_inferred_type tp with StaticArrayType (elemTp, _) -> elemTp | tp -> tp in
     ctxt#mk_eq (ctxt#mk_mod (mk_ptr_address addr) (alignof_core l env tp)) int_zero_term
 
+  (* In the same way, a points_to chunk implies that the address is not null and within its limits (points_to_limits), even if the value
+     has no bytes. But for a struct without fields there are no other chunks at all, and there can be an empty array chunk at address 0.
+     [address_is_open l env tp] says whether that can be so for a value of type [tp] (G253). *)
+  let rec address_is_open l env tp =
+    match unfold_inferred_type tp with
+      StaticArrayType (_, n) -> not (ctxt#query (ctxt#mk_lt int_zero_term (eval_const_type l env n)))
+    | StructType (sn, targs) when not (struct_has_explicit_align sn) ->
+      begin match try_assoc sn structmap with
+        Some (_, _, Some _, _, _) ->
+        begin match struct_real_fields sn targs with
+          [] -> true
+        | [(_, t)] -> address_is_open l env t
+        | _ -> false (* There is a padding chunk. *)
+        end
+      | _ -> false
+      end
+    | _ -> false
+
+  let mk_is_valid_address addr =
+    ctxt#mk_and (mk_pointer_within_limits addr) (ctxt#mk_not (ctxt#mk_eq (mk_ptr_address addr) int_zero_term))
+
   let rec check_alignment l h env addr tp =
-    let has_points_to_chunk () = (* There is such a chunk only at an aligned address. *)
+    let has_points_to_chunk () = (* There is such a chunk only at an aligned address that is not null. *)
       h |> List.exists begin function
         Chunk ((g, true), [tp'], _, [addr'; _], _) ->
         (g == generic_points_to_symb () || g == generic_points_to__symb ()) && unify_place_types tp tp' && definitely_equal addr' addr
       | _ -> false
       end
     in
+    if dialect = Some Rust && address_is_open l env tp && not (has_points_to_chunk ()) then
+      assert_term (mk_is_valid_address addr) h env l "The address of a value that may have no bytes must be within its limits, and not null" None;
     if dialect = Some Rust && alignment_is_open l env tp && not (has_points_to_chunk ()) then
       let is_aligned = mk_is_aligned l env addr tp in
       match unfold_inferred_type tp with
@@ -1809,6 +1832,12 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     begin fun cont ->
       if dialect = Some Rust && alignment_is_open l env tp then
         assume (mk_is_aligned l env addr tp) cont
+      else
+        cont ()
+    end $. fun () ->
+    begin fun cont ->
+      if dialect = Some Rust && address_is_open l env tp then
+        assume (mk_is_valid_address addr) cont
       else
         cont ()
     end $. fun () ->

@@ -3311,6 +3311,11 @@ impl<T, A: Allocator> Vec<T, A> {
         if index < length {
             let vl = head(drop(length - 1 - index, drop(index, vs)));
             if index < length - 1 {
+                open Vec(_t, self1, alloc_id, ptr, capacity, length - 1);
+                raw_vec::RawVec_inv();
+                close Vec(_t, self1, alloc_id, ptr, capacity, length - 1);
+                mul_mono_l(0, index, std::mem::size_of::<T>());
+                mul_mono_l(0, length - 1, std::mem::size_of::<T>());
                 from_u8s__at_lft(ptr + index);
 
                 close points_to_at_lft(alloc_id.lft, ptr + index, vl);

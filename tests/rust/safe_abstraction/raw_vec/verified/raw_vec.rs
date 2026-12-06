@@ -223,7 +223,7 @@ lem_auto RawVecInner_inv<A: ?Sized>()
     req RawVecInner::<A>(?t, ?self_, ?elemLayout, ?alloc_id, ?ptr, ?capacity);
     ens RawVecInner::<A>(t, self_, elemLayout, alloc_id, ptr, capacity) &*&
         lifetime_inclusion(lft_of_type::<A>(), alloc_id.lft) == true &*&
-        ptr != 0 &*& ptr as usize % elemLayout.align() == 0 &*&
+        ptr != 0 &*& ptr as usize != 0 &*& ptr as usize % elemLayout.align() == 0 &*&
         elemLayout.repeat(capacity) != none &*&
         0 <= capacity &*& capacity <= usize::MAX;
 {
@@ -793,7 +793,7 @@ lem RawVec_inv<T, A>()
     req RawVec::<T, A>(?t, ?self_, ?alloc_id, ?ptr, ?capacity);
     ens RawVec::<T, A>(t, self_, alloc_id, ptr, capacity) &*&
         lifetime_inclusion(lft_of_type::<A>(), alloc_id.lft) == true &*&
-        ptr != 0 &*& ptr as usize % std::mem::align_of::<T>() == 0 &*&
+        ptr != 0 &*& ptr as usize != 0 &*& ptr as usize % std::mem::align_of::<T>() == 0 &*&
         0 <= capacity &*& capacity <= usize::MAX;
 {
     open RawVec(t, self_, alloc_id, ptr, capacity);
