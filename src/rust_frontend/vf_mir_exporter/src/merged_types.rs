@@ -279,7 +279,18 @@ struct Checker<'tcx> {
 }
 
 impl<'tcx> Checker<'tcx> {
+    /// The bounds are checked without their lifetimes: these do not matter for which impl is used, or for which types VeriFast does not
+    /// tell apart. So the lifetimes in the where-clauses are erased too. Otherwise, rustc cannot choose between where-clauses that only
+    /// differ in their lifetimes. See also `env_agrees_on_assoc_tys`.
     fn new(tcx: TyCtxt<'tcx>, typing_env: ty::TypingEnv<'tcx>) -> Self {
+        let mut clauses: Vec<ty::Clause<'tcx>> = Vec::new();
+        for clause in typing_env.param_env.caller_bounds() {
+            let clause = tcx.erase_and_anonymize_regions(clause);
+            if !clauses.contains(&clause) {
+                clauses.push(clause);
+            }
+        }
+        let typing_env = ty::TypingEnv::new(ty::ParamEnv::new(tcx, clauses), typing_env.typing_mode());
         Checker { tcx, typing_env, seen_tys: HashSet::new(), seen_trait_refs: HashSet::new() }
     }
 
@@ -465,7 +476,7 @@ impl<'tcx> Checker<'tcx> {
         let Ok(source) = tcx.codegen_select_candidate(self.typing_env.as_query_input(trait_ref)) else {
             return Err(format!("VeriFast cannot check the trait bound {}: cannot find the impl that is used", bound()));
         };
-        if !assoc_tys.is_empty() && self.env_has_lookalike(trait_ref) {
+        if !assoc_tys.is_empty() && (self.env_has_lookalike(trait_ref) || !self.env_agrees_on_assoc_tys(trait_ref)) {
             return not_told_apart();
         }
         match source {
@@ -562,6 +573,26 @@ impl<'tcx> Checker<'tcx> {
                 && bound != trait_ref
                 && bound.fold_with(&mut Merger(tcx)) == trait_ref.fold_with(&mut Merger(tcx))
         })
+    }
+
+    /// Whether the body's where-clauses for `trait_ref`, which can be for different lifetimes, give each associated type only one
+    /// value, up to lifetimes. So a where-clause for `'static` does not stand in for another lifetime with other associated types.
+    fn env_agrees_on_assoc_tys(&self, trait_ref: ty::TraitRef<'tcx>) -> bool {
+        let tcx = self.tcx;
+        let mut values: Vec<(DefId, ty::Term<'tcx>)> = Vec::new();
+        for clause in self.typing_env.param_env.caller_bounds() {
+            let kind = self.erase(tcx.instantiate_bound_regions_with_erased(clause.kind()));
+            if let ty::ClauseKind::Projection(clause) = kind {
+                if clause.projection_term.trait_ref(tcx) == trait_ref {
+                    let item: DefId = clause.projection_term.expect_projection_def_id();
+                    if values.iter().any(|(other_item, value)| *other_item == item && *value != clause.term) {
+                        return false;
+                    }
+                    values.push((item, clause.term));
+                }
+            }
+        }
+        true
     }
 
     /// `parent_args`, followed by args for the own params of the associated type `item`: erased lifetimes. (VeriFast does not support
