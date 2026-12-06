@@ -1811,13 +1811,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let* elem_ty_info = translate_ty elem_ty_cpn loc in
     let elem_ty = elem_ty_info.vf_ty in
     let len_cpn = array_ty_cpn.size in
-    let* (CastExpr (_, _, IntLit (_, len, _, _, _))) =
-      translate_ty_const len_cpn loc
+    let* len_ty =
+      match len_cpn.kind with
+      (* A const generic parameter as the length (e.g. [T; N]): a const
+         parameter is a VeriFast type parameter, as in a const generic
+         argument. *)
+      | Param { name } -> Ok (Ast.IdentTypeExpr (loc, None, name))
+      | _ ->
+          let* (CastExpr (_, _, IntLit (_, len, _, _, _))) =
+            translate_ty_const len_cpn loc
+          in
+          Ok (Ast.LiteralConstTypeExpr (loc, Z.of_big_int len))
     in
-    let vf_ty =
-      Ast.StaticArrayTypeExpr
-        (loc, elem_ty, LiteralConstTypeExpr (loc, Z.of_big_int len))
-    in
+    let vf_ty = Ast.StaticArrayTypeExpr (loc, elem_ty, len_ty) in
     let size = Ast.SizeofExpr (loc, TypeExpr vf_ty) in
     let own tid vs =
       Error "Expressing ownership of an array is not yet supported"
