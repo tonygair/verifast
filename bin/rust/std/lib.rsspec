@@ -1103,6 +1103,32 @@ mod ptr {
 
     }
 
+    /*@
+
+    // TRUSTED (Ch18 S13). A place of type `*T` (T Sized) accessed as a usize. They have the same size and alignment ("Pointers
+    // ... to sized types have the same size and alignment as usize", the Reference, Type layout). Reading a pointer's bytes at an
+    // integer type gives its address; reading an integer's bytes at a pointer type gives a pointer with that address and no
+    // provenance (as `ptr::without_provenance`; std's docs on `transmute`, "Transmutation between pointers and integers").
+    lem ptr_place_to_usize<T>(p: **T);
+        req *p |-> ?v;
+        ens *(p as *usize) |-> (v as usize);
+
+    lem usize_place_to_ptr<T>(p: **T);
+        req *(p as *usize) |-> ?n;
+        ens *p |-> (n as *T);
+
+    // TRUSTED (Ch18 S14). A place of type `*T` accessed as a NonNull<T>, which is `repr(transparent)` over `*const T`. A null
+    // pointer is not a valid NonNull.
+    lem ptr_place_to_NonNull<T>(p: **T);
+        req *p |-> ?v &*& v as usize != 0;
+        ens *(p as *NonNull<T>) |-> ?nn &*& nn.as_ptr() == v;
+
+    lem NonNull_place_to_ptr<T>(p: **T);
+        req *(p as *NonNull<T>) |-> ?nn;
+        ens *p |-> nn.as_ptr();
+
+    @*/
+
     impl<T> NonNull<T> {
 
         // TRUSTED (Ch18 S7). "Adds an unsigned offset to a pointer." Safety: "The computed offset, count * size_of::<T>()
