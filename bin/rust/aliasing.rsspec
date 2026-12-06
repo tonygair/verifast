@@ -89,6 +89,14 @@ lem reborrow_ref_<T>(x: *T); // Creating a shared reference from a shared refere
     req [?f]ref_initialized(x);
     ens [f]ref_initialized(x) &*& ref_precreated_token(x, x);
 
+// TRUSTED (G96). A shared reference to an array covers its elements, as one to a struct covers its fields
+// (open_ref_initialized_S): `&r[i]` derived from `r: &[T; N]` is the same pointer, offset. The result is a dummy
+// fraction, so it only permits reborrowing the element reference. It gives no access (that needs the element's
+// points-to chunk at `p`) and cannot be used to end a reference (that needs the full chunk).
+lem ref_initialized_Array_elem<T, N>(p: *[T; N], i: usize);
+    req [?f]ref_initialized::<[T; N]>(p) &*& 0 <= i &*& i < int_of_const(typeid(N));
+    ens [f]ref_initialized::<[T; N]>(p) &*& [_]ref_initialized::<T>(p as *T + i);
+
 @*/
 
 fn create_ref<T>(x: *T) -> *T;
