@@ -361,6 +361,11 @@ lem_auto(Array_of_elems::<T, N>(Array_elems::<T, N>(array))) Array_of_elems_Arra
     req true;
     ens Array_of_elems::<T, N>(Array_elems::<T, N>(array)) == array;
 
+// TRUSTED: an array built from N elements has exactly those elements.
+lem_auto(Array_elems::<T, N>(Array_of_elems::<T, N>(elems))) Array_elems_Array_of_elems<T: ?Sized, N: ?Sized>(elems: list<T>);
+    req length(elems) == int_of_const(typeid(N));
+    ens Array_elems::<T, N>(Array_of_elems::<T, N>(elems)) == elems;
+
 fix slice_elems<T>(slice: [T]) -> list<T>;
 fix slice_of_elems<T>(elems: list<T>) -> [T];
 
