@@ -425,11 +425,16 @@ struct Clause {
         projectionTerm @0: AliasTerm;
         term @1: Term; # G
     }
+    struct ConstArgHasType { # const N: T (the type of a const generic parameter)
+        param @0: TyConst; # N
+        ty @1: Ty; # T
+    }
     union {
         outlives @0: Outlives;
         trait @2: Trait;
         projection @3: Projection;
         ignored @1: Void; # A clause that we are ignoring for now
+        constArgHasType @4: ConstArgHasType;
     }
 }
 

@@ -2308,6 +2308,9 @@ let check_clause_refines_clause genv0 clause0 genv1 clause1 =
       | Const const0, Const const1 ->
           if decode_const_expr genv0 const0 <> decode_const_expr genv1 const1 then failwith "The two projection clauses have different right-hand side constants"
       end
+  | ConstArgHasType cahty0, ConstArgHasType cahty1 ->
+      if decode_const_expr genv0 cahty0.param <> decode_const_expr genv1 cahty1.param then failwith "The two const-arg-has-type clauses are about different constants";
+      if decode_ty genv0 cahty0.ty <> decode_ty genv1 cahty1.ty then failwith "The two const-arg-has-type clauses have different types"
   | _ -> failwith "The two clauses have different kinds"
 
 let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
@@ -2362,6 +2365,10 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
   let projection_clauses1, clauses1 = List.partition (function Projection _ -> true | _ -> false) clauses1 in
   if List.length projection_clauses0 <> List.length projection_clauses1 then failwith "The two functions have a different number of projection clauses";
   List.iter2 (fun clause0 clause1 -> check_clause_refines_clause root_genv0 clause0 root_genv1 clause1) projection_clauses0 projection_clauses1;
+  let cahty_clauses0, clauses0 = List.partition (function ConstArgHasType _ -> true | _ -> false) clauses0 in
+  let cahty_clauses1, clauses1 = List.partition (function ConstArgHasType _ -> true | _ -> false) clauses1 in
+  if List.length cahty_clauses0 <> List.length cahty_clauses1 then failwith "The two functions have a different number of const-arg-has-type clauses";
+  List.iter2 (fun clause0 clause1 -> check_clause_refines_clause root_genv0 clause0 root_genv1 clause1) cahty_clauses0 cahty_clauses1;
   if clauses0 <> [] || clauses1 <> [] then failwith "Clause kind not supported";
   let inputs0 = body0.inputs in
   let inputs1 = body1.inputs in
