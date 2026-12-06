@@ -273,6 +273,9 @@ cd safe_abstraction
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume -allow_should_fail ../may_dangle_specialization.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume -allow_should_fail -allow_dead_code ../may_dangle_token.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume -allow_dead_code ../may_dangle_ok.rs
+  verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume -allow_dead_code ../may_dangle_weak.rs
+  verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume -allow_should_fail -allow_dead_code ../may_dangle_lookalike.rs
+  verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume -allow_should_fail -allow_dead_code ../may_dangle_erased.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../impl_spec_in_module.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../impl_spec_other_module.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_dead_code ../impl_spec_other_module_ok.rs
