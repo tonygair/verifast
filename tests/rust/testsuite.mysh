@@ -7,6 +7,8 @@ verifast -ignore_unwind_paths -ignore_ref_creation trait_default_override.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code trait_default_override_none.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code trait_default_override_weaker.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code trait_default_override_contra.rs
+verifast -ignore_unwind_paths -skip_specless_fns trait_spec_skip_specless.rs
+verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code trait_default_override_contra.rs
 verifast -skip_specless_fns const_generic_param.rs
 verifast -allow_should_fail -allow_dead_code const_param_array_len.rs
 verifast -allow_should_fail assoc_type_field.rs

@@ -5261,6 +5261,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           pre_post )
     in
     let fn_ret_ty, pre_post = adapt_ret_ty_and_spec pre_post in
+    (* The fn's elided lifetimes (e.g. of `&mut self`) cannot be named by an explicit spec. As the generated contract
+       does for every lifetime parameter (and as inherited impl contracts do), an explicit spec on a safe required fn
+       requires a fraction of their lifetime tokens and gives it back, unless it mentions them. *)
+    let pre_post =
+      if not has_explicit_safe_spec then pre_post else
+      match pre_post with
+      | Some (pre, (result_var, post)) ->
+        let mentions x =
+          let found = ref false in
+          (try
+             Ast.expr_iter
+               (function
+                 | Ast.CallExpr (_, "lifetime_token", _, _, [ LitPat (CallExpr (_, "lft_of", _, _, [ LitPat (Typeid (_, TypeExpr (IdentTypeExpr (_, None, y)))) ], _)) ], _) when y = x -> found := true
+                 | _ -> ())
+               pre
+           with _ -> ());
+          !found
+        in
+        let elided = lft_params |> List.filter (fun x -> String.starts_with ~prefix:"'_" x && not (mentions x)) in
+        let token q_pat x = Ast.CoefAsn (loc, q_pat, Ast.CallExpr (loc, "lifetime_token", [], [], [ LitPat (Rust_parser.expr_of_lft_param loc x) ], Static)) in
+        let q_name x = "_q_elided_" ^ String.map (function '\'' -> '_' | c -> c) x in
+        let with_tokens q_pat a = List.fold_right (fun x a -> Ast.Sep (loc, token (q_pat (q_name x)) x, a)) elided a in
+        Some (with_tokens (fun q -> Ast.VarPat (loc, q)) pre, (result_var, with_tokens (fun q -> Ast.LitPat (Ast.Var (loc, q))) post))
+      | None -> None
+    in
     let tparam_names = [ "Self" ] @ lft_params in
     let fn_name = Printf.sprintf "%s::%s" trait_name name in
     let mk_func name nonghost_callers_only fn_type_clause pre_post terminates
@@ -9054,6 +9079,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                     (List.map AnnotationRd.raw_get
                        (ContractRd.annotations_get_list (BodyRd.contract_get body_cpn))))
         |> List.map BodyRd.def_path_get;
+      let skipped_specless_body_names =
+        if not Args.skip_specless_fns then [] else
+        bodies_cpn |> List.filter_map (fun body_cpn ->
+          if Capnp.Array.is_empty (ContractRd.annotations_get (BodyRd.contract_get body_cpn))
+          then Some (TrName.translate_def_path (BodyRd.def_path_get body_cpn)) else None)
+      in
       let bodies_cpn =
         if Args.skip_specless_fns then
           List.filter
@@ -9192,6 +9223,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           | (_, Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _)) -> not (List.mem g inherited_names)
           | _ -> true)
       in
+      (* Under -skip_specless_fns, an impl fn without an explicit spec is skipped like any specless fn, also when the
+         trait fn has an explicit spec (whose declaration stays, for default bodies and generic code). Such impls are
+         not checked against the inherited contract, so they are reported, for a check that none of them matters. *)
+      let skipped_inherited = List.filter (fun g -> List.mem g inherited_names) skipped_specless_body_names in
+      if skipped_inherited <> [] then
+        Printf.printf "%d impls of specified trait fns skipped (no explicit spec; -skip_specless_fns): %s\n%!"
+          (List.length skipped_inherited) (String.concat ", " skipped_inherited);
       let decls =
         List.map
           (modularize_decl module_imports_map)
