@@ -610,11 +610,16 @@ mod ptr {
                     ens (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs
                 } else if offset > 0 {
                     // TODO: Require only read access for the part of `src` that does not overlap with `dst`
+                    // offset <= count: a larger offset is not an overlap (use `none`); without this bound the
+                    // postcondition's src[..offset] chunk would claim offset bytes from count, which proves false.
+                    offset <= count &*&
                     (src as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*& ((src + count) as *u8)[..offset * std::mem::size_of::<T>()] |-> _ &*&
                     ens (src as *u8)[..offset * std::mem::size_of::<T>()] |-?-> take(offset * std::mem::size_of::<T>(), bs) &*&
                         (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs
                 } else {
                     // TODO: Require only read access for the part of `src` that does not overlap with `dst`
+                    // -offset <= count, for the same reason as offset <= count above.
+                    -offset <= count &*&
                     (src as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*& (dst as *u8)[..-offset * std::mem::size_of::<T>()] |-> _ &*&
                     ens ((dst + count) as *u8)[..-offset * std::mem::size_of::<T>()] |-?-> drop((count + offset) * std::mem::size_of::<T>(), bs) &*&
                         (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs

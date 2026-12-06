@@ -16,9 +16,18 @@ ens result == (if n < ns { ns } else { n }) &*&
     if ns < n {
         let p = n - ns;
         
-        //@ close exists::<option<isize>>(some(p));
         //@ array_to_array_(s);
+        /*@
+        if p <= ns {
+            close exists::<option<isize>>(some(p));
+        } else {
+            // The regions do not overlap: s[..ns] and (s + p)[..ns].
+            array__split(s + ns, p - ns);
+            close exists::<option<isize>>(none);
+        }
+        @*/
         std::ptr::copy(s, s.add(p), ns);
+        //@ if p > ns { array__join(s); }
         //@ array__to_array(s + p, cs);
         //@ div_rem_nonneg(s as usize, 1);
         std::ptr::write_bytes(s, c, p);
