@@ -5346,10 +5346,33 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              false,
              [] )
     in
+    (* For each associated type that is Sized (not declared `?Sized`), the marker fixpoint
+       `Trait::AssocType_sized`, by which VeriFast knows that its projection types are Sized
+       (sizedness_of_type in verifast1.ml). *)
+    let assoc_type_sized_decls =
+      TraitRd.assoc_types_get_list trait_cpn
+      |> List.filter TraitRd.AssocType.is_sized_get
+      |> List.map @@ fun assoc_type_cpn ->
+         let loc = Ast.dummy_loc in
+         Ast.Func
+           ( loc,
+             Ast.Fixpoint,
+             [],
+             Some (Ast.ManifestTypeExpr (loc, Ast.Bool)),
+             Printf.sprintf "%s::%s_sized" name (TraitRd.AssocType.name_get assoc_type_cpn),
+             [],
+             false,
+             (None, None),
+             None,
+             false,
+             None,
+             false,
+             [] )
+    in
     let* required_fn_decls =
       ListAux.try_map (translate_trait_required_fn adt_defs name) required_fns
     in
-    Ok (assoc_type_typeid_decls @ List.flatten required_fn_decls)
+    Ok (assoc_type_typeid_decls @ assoc_type_sized_decls @ List.flatten required_fn_decls)
 
   let decode_clause (clause_cpn : D.clause) =
     match clause_cpn with

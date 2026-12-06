@@ -1,6 +1,7 @@
 begin_parallel
 verifast -allow_should_fail unsized_cast.rs
 verifast -allow_should_fail size_of_ptr_unsized.rs
+verifast -skip_specless_fns -allow_should_fail -allow_dead_code projection_field_sized.rs
 verifast -skip_specless_fns const_generic_param.rs
 verifast -allow_should_fail -allow_dead_code const_param_array_len.rs
 verifast -allow_should_fail assoc_type_field.rs

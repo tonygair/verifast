@@ -948,7 +948,7 @@ use rustc_span::RemapPathScopeComponents;
                         }
                     }
                 }
-                let assoc_types: Vec<(String, u32)> = self
+                let assoc_types: Vec<(String, u32, bool)> = self
                     .tcx
                     .associated_items(trait_def_id)
                     .in_definition_order()
@@ -959,12 +959,19 @@ use rustc_span::RemapPathScopeComponents;
                             .filter(|arg| !matches!(arg.kind(), ty::GenericArgKind::Const(_)))
                             .count()
                             - 1; // Self
-                        (item.name().to_string(), nb_args as u32)
+                        // An associated type is Sized unless it is declared `?Sized`: then its item bounds
+                        // (which include the implicit `Sized` bound) contain Sized.
+                        let sized_did = self.tcx.lang_items().sized_trait();
+                        let is_sized = self.tcx.item_bounds(item.def_id).skip_binder().iter().any(|clause| {
+                            clause.as_trait_clause().map_or(false, |tc| Some(tc.def_id()) == sized_did)
+                        });
+                        (item.name().to_string(), nb_args as u32, is_sized)
                     })
                     .collect();
-                trait_cpn.fill_assoc_types(&assoc_types, |mut assoc_type_cpn, (name, nb_args)| {
+                trait_cpn.fill_assoc_types(&assoc_types, |mut assoc_type_cpn, (name, nb_args, is_sized)| {
                     assoc_type_cpn.set_name(name.as_str());
                     assoc_type_cpn.set_nb_args(*nb_args);
+                    assoc_type_cpn.set_is_sized(*is_sized);
                 });
                 traits_cpn = traits_cons_cpn.init_t();
             }

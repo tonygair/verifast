@@ -922,6 +922,7 @@ struct Trait {
         # The number of lifetime and type arguments, other than Self, of a projection
         # <Self as Trait<..>>::AssocType<..> (the trait's and the associated type's own)
         nbArgs @1: UInt32;
+        isSized @2: Bool; # Sized unless declared `?Sized` (true iff the item bounds include Sized)
     }
 
     name @0: Text;

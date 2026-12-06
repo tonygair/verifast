@@ -2512,6 +2512,15 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     in
     iter [] structmap0 [] (List.rev structdeclmap)
 
+  (* Rust: the associated types of the crate's traits that are Sized (not declared `?Sized`); the MIR translator
+     declares a fixpoint `Trait::AssocType_sized` for each. *)
+  let sized_assoc_types =
+    ps |> List.concat_map (function
+        PackageDecl (_, pn, _, ds) ->
+        ds |> List.filter_map (function
+            Func (_, Fixpoint, [], _, g, [], _, _, None, _, None, _, _) when String.ends_with ~suffix:"_sized" g -> Some (full_name pn g)
+          | _ -> None))
+
   let struct_sizedness_map1 =
     let rec sizedness_of_type t: (bool, string) Either.t =
       match unfold_inferred_type t with
@@ -2530,10 +2539,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | BoundedGhostTypeParam (x, _) -> Right x
       | InferredType _ -> failwith "sizedness_of_type: called on unresolved inferred type"
       | ProjectionType (t, traitName, traitArgs, assocTypeName) ->
-        (* The sizedness of an associated type is not known here (an associated type is Sized unless it is
-           declared ?Sized). Conservatively treat the struct as not known to be Sized: it is then not accepted
-           where a Sized type is required, and pointers to it are not assumed to be thin. *)
-        Left false
+        (* An associated type is Sized unless it is declared ?Sized; the MIR translator marks the Sized ones
+           (sized_assoc_types). Any other projection is conservatively not known to be Sized: it is then not
+           accepted where a Sized type is required, and pointers to it are not assumed to be thin. *)
+        Left (List.mem (traitName ^ "::" ^ assocTypeName ^ "_sized") sized_assoc_types)
     and get_struct_sizedness sn =
       match try_assoc sn struct_sizedness_map1 with
         Some (l, state_ref) -> finish_struct_sizedness_checking l sn state_ref
