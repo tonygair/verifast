@@ -708,7 +708,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       and cont_variant ci pts ctorsymb =
         if cmd = "open_enum_variant" then
           with_context (Executing (h, env, l, "Consuming points_to chunk")) $. fun () ->
-          consume_points_to_chunk rules h [] ghostenv env [] l enum_tp real_unit dummypat p RegularPointsTo dummypat $. fun _ h coef v _ _ _ ->
+          consume_points_to_chunk rules h env ghostenv env [] l enum_tp real_unit dummypat p RegularPointsTo dummypat $. fun _ h coef v _ _ _ ->
           let args = pts |> List.map (fun (x, pt) -> get_unique_var_symb (x ^ "_") pt) in
           assume (ctxt#mk_eq v (mk_app ctorsymb args)) $. fun () ->
           produce_chunk h (enum_variant_symb, true) [enum_tp] coef None [p; ctxt#mk_intlit ci] None $. fun h ->
@@ -722,7 +722,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           produce_fields h 0 (List.combine pts args)
         else
           with_context (Executing (h, env, l, "Consuming enum_variant chunk")) $. fun () ->
-          consume_chunk rules h [] ghostenv env [] l (enum_variant_symb, true) [enum_tp] real_unit dummypat None [TermPat p; SrcPat DummyPat] $. fun _ h coef [_; k] _ _ _ _ ->
+          consume_chunk rules h env ghostenv env [] l (enum_variant_symb, true) [enum_tp] real_unit dummypat None [TermPat p; SrcPat DummyPat] $. fun _ h coef [_; k] _ _ _ _ ->
           assume (ctxt#mk_eq k (ctxt#mk_intlit ci)) $. fun () ->
           let rec consume_fields h j pts vs =
             match pts with
@@ -730,7 +730,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               produce_points_to_chunk l h enum_tp coef p (mk_app ctorsymb (List.rev vs)) $. fun h ->
               cont h env
             | (_, pt)::pts ->
-              consume_points_to_chunk rules h [] ghostenv env [] l pt real_unit (TermPat coef) (field_ptr ci j) RegularPointsTo dummypat $. fun _ h _ v _ _ _ ->
+              consume_points_to_chunk rules h env ghostenv env [] l pt real_unit (TermPat coef) (field_ptr ci j) RegularPointsTo dummypat $. fun _ h _ v _ _ _ ->
               consume_fields h (j + 1) pts (v::vs)
           in
           consume_fields h 0 pts []

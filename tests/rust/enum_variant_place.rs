@@ -78,6 +78,30 @@ unsafe fn variant_changes(e: &mut E2)
     //@ close_enum_variant(e);
 }
 
+// An enum field of a struct with a lifetime parameter (as StrSearcher's `searcher`).
+struct S<'a> {
+    r: &'a u8,
+    f: E,
+}
+
+impl<'a> S<'a> {
+    unsafe fn bump(&mut self)
+    //@ req (*self).f |-> E::A(?p0);
+    //@ ens (*self).f |-> E::A(P { x: 1 });
+    {
+        //@ open_enum_variant(&(*self).f);
+        match self.f {
+            E::A(ref mut p) => {
+                //@ open_points_to(p);
+                p.x = 1;
+                //@ close_points_to(p);
+            }
+            E::B => {}
+        }
+        //@ close_enum_variant(&(*self).f);
+    }
+}
+
 unsafe fn take(p: *mut u16)
 //@ req *p |-> _;
 //@ ens true;
