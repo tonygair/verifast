@@ -3340,6 +3340,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (* We ignore lifetimes *)
       if x1 <> "" && x1.[0] = '\'' || x2 <> "" && x2.[0] = '\'' then true else x1 = x2
     | (Slice t1, Slice t2) -> unify_relaxed t1 t2
+    (* As in unify_strict: type parameters inside a projection are compared by name. *)
+    | (ProjectionType (t1, tr1, targs1, a1), ProjectionType (t2, tr2, targs2, a2)) ->
+      tr1 = tr2 && a1 = a2 && unify_relaxed t1 t2 && List.length targs1 = List.length targs2 && List.for_all2 unify_relaxed targs1 targs2
     | (t1, t2) -> t1 = t2
   
   (* If [unify_strict t1 t2] returns [true], then t1 and t2 must have the same typeid.
@@ -3371,6 +3374,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | (PtrType _, InlineFuncType _) -> true
     | ((GhostTypeParam x1|BoundedGhostTypeParam (x1, _)), (GhostTypeParam x2|BoundedGhostTypeParam (x2, _))) -> x1 = x2
     | (Slice t1, Slice t2) -> unify_strict t1 t2
+    (* Type parameters inside a projection are compared by name, as elsewhere: whether one is known to be Sized is not
+       part of the type. *)
+    | (ProjectionType (t1, tr1, targs1, a1), ProjectionType (t2, tr2, targs2, a2)) ->
+      tr1 = tr2 && a1 = a2 && unify_strict t1 t2 && List.length targs1 = List.length targs2 && List.for_all2 unify_strict targs1 targs2
     | (t1, t2) -> t1 = t2
 
   let unify t1 t2 = if uppercase_type_params_carry_typeid then unify_strict t1 t2 else unify_relaxed t1 t2
@@ -7782,7 +7789,14 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (
         function
           (g, (l, tparams, ps1, ps2, inputParamCount, body, funcsym,pn,ilist)) ->
+          (* As in a predicate's body (tparams_with_default_bounds_exprs), a type parameter (which here must start with an
+             uppercase letter) is Sized. Otherwise e.g. a cast `l as *T` of `l: *S<T>` was checked as a cast between
+             pointers of unknown sizedness (`ptr_cast`) here but as a plain upcast in a lemma, and the chunks did not
+             match. *)
+          push_tparam_bounds_table ();
+          if is_rust then tparams |> List.iter (fun x -> if tparam_is_uppercase x then register_tparam_sized x);
           let (wbody, _) = check_asn (pn,ilist) tparams (ps1 @ ps2) body in
+          pop_tparam_bounds_table ();
           begin match inputParamCount with
             None -> ()
           | Some(n) -> 
