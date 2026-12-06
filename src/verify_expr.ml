@@ -3570,6 +3570,24 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       eval_h_core readonly h env e2 cont
     | AddressOf (_, WDeref (_, w, _)) ->
       eval_h_core readonly h env w cont
+    | WPureFunCall (lf, g, targs, args)
+        when dialect = Some Rust && not pure && args |> List.exists (function WVar (_, x, LocalVar) -> (match try_assoc x tenv with Some (StaticArrayType (_, _)) -> true | _ -> false) | _ -> false) ->
+      (* Rust: a local array as an argument of an enum constructor (`Some(arr)`) is the array value that its memory holds,
+         not its address; see the by-value arguments in verify_call. The values are passed as extra variables. *)
+      let rec iter i env' args' = function
+        [] -> eval_h_core readonly h env' (WPureFunCall (lf, g, targs, List.rev args')) $. fun h _ v -> cont h env v
+      | (WVar (lx, x, LocalVar) as arg)::args ->
+        begin match try_assoc x tenv with
+          Some (StaticArrayType (_, _) as atp) ->
+          eval_h_core readonly h env arg $. fun _ _ addr ->
+          consume_c_object_core lx dummypat addr atp h env false $. fun _ _ (Some value) ->
+          let x' = Printf.sprintf "#array_value_%d" i in
+          iter (i + 1) ((x', value)::env') (WVar (lx, x', LocalVar)::args') args
+        | _ -> iter (i + 1) env' (arg::args') args
+        end
+      | arg::args -> iter (i + 1) env' (arg::args') args
+      in
+      iter 0 env [] args
     | e ->
       if not pure then check_ghost_nonrec ghostenv e;
       eval_non_pure_cps (fun (h, env) e cont -> eval_h h env e (fun h env t -> cont (h, env) t)) pure (h, env) env e (fun (h, env) v -> cont h env v)
