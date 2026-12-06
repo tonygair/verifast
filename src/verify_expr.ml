@@ -2180,15 +2180,20 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | Some tpenv -> tpenv
     in
     let tpenv = tpenv_with_bounds |> List.map @@ fun ((tp, {sized}), ta) -> (tp, ta) in
-    if dialect = Some Rust then
-      List.iter begin fun (x, tp) ->
-        if String.starts_with ~prefix:"'" x then begin
-          if not (is_lifetime tp || unify tp StaticLifetime) then
-            static_error l (Printf.sprintf "Type argument for type parameter %s must be a lifetime variable" x) None
-        end else
-          if is_lifetime tp then
-             static_error l (Printf.sprintf "Type argument for type parameter %s must not be a lifetime variable" x) None
-      end tpenv;
+    (* Checked after the arguments: a lifetime argument that MIR erased is an inferred type, which the
+       argument types may resolve (e.g. `self: &mut S<'a>` for a callee on `S<'x>`); only one they leave
+       unresolved defaults to 'static. *)
+    let check_rust_type_args () =
+      if dialect = Some Rust then
+        List.iter begin fun (x, tp) ->
+          if String.starts_with ~prefix:"'" x then begin
+            if not (is_lifetime (unfold_inferred_type tp) || unify tp StaticLifetime) then
+              static_error l (Printf.sprintf "Type argument for type parameter %s must be a lifetime variable" x) None
+          end else
+            if is_lifetime (unfold_inferred_type tp) then
+               static_error l (Printf.sprintf "Type argument for type parameter %s must not be a lifetime variable" x) None
+        end tpenv
+    in
     let ys: string list = List.map (function (p, t) -> p) ps in
     begin fun cont ->
       let rec iter h env ts pats ps =
@@ -2242,6 +2247,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       in
       iter h env [] pats ps
     end $. fun h env ts ->
+    check_rust_type_args ();
     let targ_typeid_env = typeid_env_of_tpenv l env tpenv in
     let funenv = funenv @ targ_typeid_env in
     let Some env' = zip ys ts in
