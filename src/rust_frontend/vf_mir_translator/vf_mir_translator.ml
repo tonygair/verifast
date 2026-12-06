@@ -5372,10 +5372,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let _, gen_pre_post = adapt_ret_ty_and_spec (Some gen_pre_post) in
       let gen_fn_name = fn_name ^ "#generated_contract" in
       let gen_decl = mk_func gen_fn_name false None gen_pre_post false None in
-      let call =
+      let call callee =
         Ast.CallExpr
           ( loc,
-            gen_fn_name,
+            callee,
             List.map (fun x -> Ast.IdentTypeExpr (loc, None, x)) tparam_names,
             [],
             List.map
@@ -5387,9 +5387,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         mk_func
           (fn_name ^ "#spec_follows_from_generated_contract")
           false None pre_post terminates
-          (Some ([ Ast.ReturnStmt (loc, Some call) ], loc))
+          (Some ([ Ast.ReturnStmt (loc, Some (call gen_fn_name)) ], loc))
       in
-      Ok [ decl; gen_decl; check_decl ])
+      (* Conversely, the function is safe, so safe code, which may be outside this crate, can call it, and is only known to
+         satisfy the generated contract's precondition. An implementation in this crate is checked only against the explicit
+         spec that it inherits, not against its generated contract, so the latter must follow from the former. *)
+      let caller_check_decl =
+        mk_func
+          (fn_name ^ "#generated_contract_follows_from_spec")
+          false None gen_pre_post false
+          (Some ([ Ast.ReturnStmt (loc, Some (call fn_name)) ], loc))
+      in
+      Ok [ decl; gen_decl; check_decl; caller_check_decl ])
 
   let translate_ty_alias_decl (ty_alias_cpn : VfMirStub.Reader.TyAlias.t) =
     let open VfMirStub.Reader.TyAlias in
@@ -9317,15 +9326,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          they need to be inside appropriate `ModuleDecl`s. `modularize_decl` does this. TODO: Generate the declarations inside the right
          module declarations from the start. This will become necessary once we want to take real `use` items into account inside annotations.*)
       (* An impl fn with an explicit spec is checked against the contract it inherits from the trait fn (its prototype
-         above) instead of against its generated contract: the inherited contract is the one callers rely on, and it was
-         itself checked against the trait fn's generated contract. So its generated-contract signature is not declared. *)
+         above), the one that generic callers rely on. A function has only one prototype, so a safe impl fn, which safe
+         code can call directly, is checked against its generated contract by verifying a function that has that contract
+         and calls it. *)
       let inherited_names =
         trait_impl_prototypes |> List.filter_map (function Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _) -> Some g | _ -> None)
       in
       let body_sigs =
-        body_sigs |> List.filter (function
-          | (_, Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _)) -> not (List.mem g inherited_names)
-          | _ -> true)
+        body_sigs |> List.map (function
+          | ((module_name, fn_name), Ast.Func (l, k, tparams, rt, g, ps, nonghost_callers_only, _, contract, _, None, virt, overrides))
+            when List.mem g inherited_names ->
+            let full_name = if module_name = "" then g else module_name ^ "::" ^ fn_name in
+            let call =
+              Ast.CallExpr
+                ( l,
+                  full_name,
+                  List.map (fun (x, _) -> Ast.IdentTypeExpr (l, None, x)) tparams,
+                  [],
+                  List.map (fun (_, x) -> Ast.LitPat (Ast.Var (l, x))) ps,
+                  Ast.Static )
+            in
+            let suffix = "#generated_contract_follows_from_spec" in
+            ( (module_name, fn_name ^ suffix),
+              Ast.Func (l, k, tparams, rt, g ^ suffix, ps, nonghost_callers_only, (None, None), contract, false,
+                        Some ([ Ast.ReturnStmt (l, Some call) ], l), virt, overrides) )
+          | body_sig -> body_sig)
       in
       (* Under -skip_specless_fns, an impl fn without an explicit spec is skipped like any specless fn, also when the
          trait fn has an explicit spec (whose declaration stays, for default bodies and generic code). Such impls are

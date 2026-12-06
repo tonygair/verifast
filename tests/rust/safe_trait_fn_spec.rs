@@ -1,6 +1,7 @@
 // An explicit spec on a safe trait required function. Generic code calls the function through it.
 // Since any safe implementation, possibly one in another crate, is only known to satisfy the
-// generated contract, the explicit spec must follow from the generated contract; this is checked.
+// generated contract, the explicit spec must follow from the generated contract; this is checked. So is the
+// converse, since any safe code can call the function.
 
 trait Strategy {
     fn use_early_reject() -> bool;
@@ -13,9 +14,9 @@ trait Strategy {
     //@ ens thread_token(currentThread);
     //@ on_unwind_ens thread_token(currentThread);
 
-    // A stronger precondition than the generated one is fine: the explicit spec still follows
-    // from the generated contract.
-    fn shrink(a: u8) -> u8;
+    // A stronger precondition than the generated one is not accepted: safe code can call the function with any `a`
+    // (see safe_trait_fn_spec_callers.rs).
+    fn shrink(a: u8) -> u8; //~should_fail
     //@ req thread_token(currentThread) &*& a < 10;
     //@ ens thread_token(currentThread);
     //@ on_unwind_ens thread_token(currentThread);
