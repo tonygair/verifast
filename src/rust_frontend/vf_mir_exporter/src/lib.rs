@@ -570,6 +570,30 @@ use rustc_span::RemapPathScopeComponents;
         ghost_decl_batches: LinkedList<Box<GhostRange>>,
     }
 
+    /// Pushes the body spans (inner spans) of all modules nested, at any depth, in module `mod_id`.
+    fn descendant_mod_body_spans<'tcx>(
+        tcx: TyCtxt<'tcx>,
+        mod_id: rustc_span::def_id::LocalModId,
+        spans: &mut Vec<rustc_span::Span>,
+    ) {
+        struct SpanVisitor<'tcx, 'b> {
+            tcx: TyCtxt<'tcx>,
+            spans: &'b mut Vec<rustc_span::Span>,
+        }
+        impl<'tcx, 'b> rustc_hir::intravisit::Visitor<'tcx> for SpanVisitor<'tcx, 'b> {
+            fn visit_mod(
+                &mut self,
+                m: &'tcx rustc_hir::Mod<'tcx>,
+                _header_span: rustc_span::Span,
+                n: rustc_hir::def_id::LocalModId,
+            ) {
+                self.spans.push(m.spans.inner_span);
+                descendant_mod_body_spans(self.tcx, n, self.spans);
+            }
+        }
+        tcx.hir_visit_item_likes_in_module(mod_id, &mut SpanVisitor { tcx, spans });
+    }
+
     fn collect_submodules<'tcx, 'a>(
         tcx: TyCtxt<'tcx>,
         annots: &'a mut LinkedList<Box<GhostRange>>,
@@ -593,9 +617,18 @@ use rustc_span::RemapPathScopeComponents;
                     Arc::as_ptr(&self.tcx.sess.source_map().lookup_source_file(body_span.lo())) {
                     body_span = header_span.to(body_span);
                 }
+                // A module's ghost declarations are those in its body, plus those of its
+                // descendant modules, which the recursive call below hands down. A descendant
+                // declared as `mod m;` has its body in another file, outside this module's body
+                // span, so the descendants' body spans are included explicitly.
+                let mut spans = vec![body_span];
+                descendant_mod_body_spans(self.tcx, n, &mut spans);
                 let mut mod_annots: LinkedList<Box<GhostRange>> = self
                     .annots
-                    .extract_if(|annot| body_span.contains(annot.span().unwrap()))
+                    .extract_if(|annot| {
+                        let annot_span = annot.span().unwrap();
+                        spans.iter().any(|span| span.contains(annot_span))
+                    })
                     .collect();
                 let mod_submodules = collect_submodules(
                     self.tcx,
