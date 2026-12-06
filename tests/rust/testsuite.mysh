@@ -12,6 +12,7 @@ verifast parser_test.rs
 verifast -allow_should_fail shifts.rs
 verifast ghost_while.rs
 verifast -allow_should_fail bare_str.rs
+verifast -allow_dead_code -allow_should_fail loop_spec_body.rs
 verifast -allow_should_fail type_pred_defs_for_imported_structs.rs
 verifast -allow_should_fail duplicate_type_pred_defs.rs
 verifast -allow_should_fail -allow_assume preprocessor_test.rs

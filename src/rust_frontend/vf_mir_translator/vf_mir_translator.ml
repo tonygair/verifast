@@ -3837,6 +3837,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let bblocks_table = Hashtbl.create 100 in
       let explicit_block_ends = ref [] in
       let loop_spec_blocks = ref [] in
+      (* The loop spec statement of each loop spec block, by the id of the basic block it was found in *)
+      let loop_spec_stmts = Hashtbl.create 10 in
+      (* The successors of each basic block in the CFG, without the fictional successors added below *)
+      let real_successors = Hashtbl.create 100 in
       bblocks
       |> List.iter (fun (bb : Mir.basic_block) ->
              match bb.terminator_stmts with
@@ -3849,6 +3853,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                ::stmts
                ->
                  loop_spec_blocks := (startPos, endPos, bb.id)::!loop_spec_blocks;
+                 Hashtbl.replace loop_spec_stmts bb.id stmt;
                  let fixed_bb =
                    {
                      bb with
@@ -3936,6 +3941,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         (* 1. Split the basic block such that all statements and the terminator belong to the same innermost loop spec block
          * 2. Add the head of the innermost loop spec block as a (fictional) successor of the basic block
          *)
+        if not (Hashtbl.mem real_successors bb.id) then
+          Hashtbl.replace real_successors bb.id bb.successors;
         let terminator_loop_spec_block =
           match bb.terminator_stmts with
           | s::ss -> find_innermost_loop_spec_block (Ast.stmt_loc s)
@@ -3978,6 +3985,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 }
               in
               Hashtbl.add bblocks_table new_bb.id new_bb;
+              Hashtbl.replace real_successors new_bb.id
+                (Hashtbl.find real_successors bb.id);
+              Hashtbl.replace real_successors bb.id [ new_bb.id ];
               bb.statements <- stmts_in_block;
               bb.terminator_stmts <- [];
               bb.terminator <- GotoTerminator (Ast.stmt_loc stmt, new_bb.id);
@@ -4052,6 +4062,71 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                                   (bb :: path)))))))
       in
       iter [] 0 entry_id;
+      (* A loop spec at the start of the body of a `while`, `while let` or `for` loop is not at the head of the loop:
+       * the code that evaluates the condition, or that calls the iterator's `next` and matches the pattern, comes first.
+       * The loop spec block then only has fictional back edges (added above); the real back edges go to the loop's head.
+       * In that case, the loop spec is moved to the start of the loop's head, so that it applies to the whole loop.
+       * (Any point that is on every cycle is a valid place for a loop spec; the loop head is such a point.)
+       * This is done only if the loop's head has no invariant or loop spec of its own, and if the loop spec block is the
+       * loop's body, i.e. a real back edge to the loop's head (the end of the loop expression) ends where the block ends. *)
+      let rec subtree (bb : basic_block) =
+        bb :: List.concat_map subtree bb.children
+      in
+      let starts_with_loop_annotation (bb : basic_block) =
+        match bb.statements @ bb.terminator_stmts with
+        | Ast.PureStmt (_, (InvariantStmt _ | SpecStmt _)) :: _ -> true
+        | _ -> false
+      in
+      let has_real_successor (bb : basic_block) id =
+        match Hashtbl.find_opt real_successors bb.id with
+        | Some succs -> List.mem id succs
+        | None -> false
+      in
+      loop_spec_blocks
+      |> List.iter (fun (_, endPos, spec_bb_id) ->
+             let spec_stmt = Hashtbl.find loop_spec_stmts spec_bb_id in
+             match Hashtbl.find_opt bblocks_table spec_bb_id with
+             | Some f when f.is_block_head -> (
+                 let f_body = subtree f in
+                 let f_has_real_back_edge =
+                   List.exists (fun bb -> has_real_successor bb f.id) f_body
+                 in
+                 match f.parent with
+                 | Some h
+                   when (not f_has_real_back_edge) && h.is_block_head
+                        && (not (Hashtbl.mem loop_spec_stmts h.id))
+                        && not (starts_with_loop_annotation h) -> (
+                     let is_body_of_h =
+                       subtree h
+                       |> List.exists (fun (bb : basic_block) ->
+                              match bb.terminator with
+                              | GotoTerminator (Ast.Lexed (_, e), target) ->
+                                  target = h.id && e = endPos
+                                  && has_real_successor bb h.id
+                              | _ -> false)
+                     in
+                     let spec_bb =
+                       f_body
+                       |> List.find_opt (fun (bb : basic_block) ->
+                              match bb.terminator_stmts with
+                              | s :: _ -> s == spec_stmt
+                              | [] -> false)
+                     in
+                     match spec_bb with
+                     | Some spec_bb when is_body_of_h ->
+                         spec_bb.terminator_stmts <-
+                           Ast.NoopStmt (Ast.stmt_loc spec_stmt)
+                           :: List.tl spec_bb.terminator_stmts;
+                         h.statements <- spec_stmt :: h.statements;
+                         f.is_block_head <- false;
+                         List.iter
+                           (fun (bb : basic_block) -> bb.parent <- Some h)
+                           f.children;
+                         h.children <- f.children @ h.children;
+                         f.children <- []
+                     | _ -> ())
+                 | _ -> ())
+             | _ -> ());
       !toplevel_blocks
 
     let rec translate_to_vf_basic_block
