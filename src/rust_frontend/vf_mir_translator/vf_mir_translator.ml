@@ -1837,6 +1837,20 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           in
           Ok (Ast.LiteralConstTypeExpr (loc, Z.of_big_int len))
     in
+    (* The length as a ghost integer (for a const parameter N: int_of_const(typeid(N))). *)
+    let len_expr =
+      match len_ty with
+      | Ast.LiteralConstTypeExpr (_, n) ->
+          Ast.IntLit (loc, Z.to_big_int n, true, false, NoLSuffix)
+      | _ ->
+          Ast.CallExpr
+            ( loc,
+              "int_of_const",
+              [],
+              [],
+              [ LitPat (Typeid (loc, TypeExpr len_ty)) ],
+              Static )
+    in
     let vf_ty = Ast.StaticArrayTypeExpr (loc, elem_ty, len_ty) in
     let size = Ast.SizeofExpr (loc, TypeExpr vf_ty) in
     let own tid vs =
@@ -1856,10 +1870,26 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           size;
           own;
           shr =
+            (* The shared ownership of an array is that of each of its
+               elements, at the element's address (`array_share` in
+               bin/rust/prelude_core.rsspec, as for slices). *)
             (fun k t l ->
-              Error
-                "Expressing the shared ownership of an array is not yet \
-                 supported");
+              Ok
+                (Ast.CoefAsn
+                   ( loc,
+                     DummyPat,
+                     CallExpr
+                       ( loc,
+                         "array_share",
+                         [ elem_ty ],
+                         [],
+                         [
+                           LitPat k;
+                           LitPat t;
+                           LitPat (CastExpr (loc, PtrTypeExpr (loc, elem_ty), l));
+                           LitPat len_expr;
+                         ],
+                         Static ) )));
           full_bor_content;
           points_to;
           pointee_fbc = None;
