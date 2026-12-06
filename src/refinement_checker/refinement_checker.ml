@@ -212,6 +212,7 @@ let string_of_genv genv =
 
 let decode_lifetime genv: Vf_mir_decoder.region -> region = function
   {id="'<erased>"} -> Region "'<erased>"
+| {id="'static"} -> Region "'static" (* E.g. in the type of a constant; equal only to itself *)
 | {id} ->
   try List.assoc id genv.lifetimes
   with Not_found -> failwith (Printf.sprintf "No such lifetime: %s (known lifetimes: %s)" id (String.concat ", " (List.map fst genv.lifetimes)))
@@ -427,8 +428,13 @@ let eval_mir_const genv mir_const_cpn =
         Int scalar_int_cpn -> ScalarInt (decode_scalar_int ty scalar_int_cpn)
       | Ptr {provenance; offset} ->
         assert (offset = Stdint.Uint64.zero);
-        assert (provenance.immutable);
-        assert (provenance.shared_ref);
+        (* rustc does not set these flags for a byte string literal, but by its type `&[u8; N]` (no interior mutability)
+           nobody can write through it, or through any other pointer to the constant. *)
+        let is_byte_string_literal =
+          match ty, provenance.alloc with Ref (_, Array (UInt (FixedWidth 0), _), Not), Memory _ -> true | _ -> false
+        in
+        assert (provenance.immutable || is_byte_string_literal);
+        assert (provenance.shared_ref || is_byte_string_literal);
         match provenance.alloc with
           Function -> failwith "TODO: GlobalAlloc::Function"
         | VTable -> failwith "TODO: GlobalAlloc::VTable"
