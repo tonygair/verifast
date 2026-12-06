@@ -344,7 +344,8 @@ struct TraitImplInfo {
     is_unsafe: bool,
     is_negative: bool,
     of_trait: rustc_hir::def_id::DefId,
-    self_ty: rustc_hir::def_id::DefId,
+    self_ty: String,
+    self_ty_is_struct: bool,
     items: Vec<TraitImplItemInfo>,
 }
 
@@ -379,39 +380,42 @@ impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx> {
             rustc_hir::ItemKind::Impl(impl_) => {
                 if let Some(trait_impl_header) = &impl_.of_trait {
                     if let Some(of_trait) = trait_impl_header.trait_ref.trait_def_id() {
-                        if let rustc_hir::TyKind::Path(rustc_hir::QPath::Resolved(
-                            None,
-                            self_ty_path,
-                        )) = impl_.self_ty.kind
-                        {
-                            if let rustc_hir::def::Res::Def(
-                                rustc_hir::def::DefKind::Struct,
-                                self_ty,
-                            ) = self_ty_path.res
-                            {
-                                let mut items = Vec::<TraitImplItemInfo>::new();
-                                for item_id in impl_.items {
-                                    let item = self.tcx.hir_impl_item(*item_id);
-                                    items.push(
-                                        TraitImplItemInfo {
-                                            name: item.ident.to_string(),
-                                            def_id: self.tcx.def_path_str(item_id.owner_id.to_def_id())
-                                        }
-                                    );
-                                }
-                                self.trait_impls.push(TraitImplInfo {
-                                    def_id: item.owner_id.def_id,
-                                    span: item.span,
-                                    is_unsafe: trait_impl_header.safety == rustc_hir::Safety::Unsafe,
-                                    is_negative: match trait_impl_header.polarity {
-                                        rustc_hir::ImplPolarity::Negative(_) => true,
-                                        _ => false,
-                                    },
-                                    of_trait,
-                                    self_ty,
-                                    items,
-                                });
+                        // The self type itself, not the way it is written: it can be named through a type alias.
+                        let self_ty = self
+                            .tcx
+                            .impl_trait_ref(item.owner_id.def_id)
+                            .skip_binder()
+                            .self_ty();
+                        let self_struct = self_ty.ty_adt_def().filter(|adt_def| adt_def.is_struct());
+                        // The fns of an impl of a local trait are checked against the trait fns' contracts, so such an
+                        // impl must not be left out, whatever its self type is.
+                        if self_struct.is_some() || of_trait.is_local() {
+                            let mut items = Vec::<TraitImplItemInfo>::new();
+                            for item_id in impl_.items {
+                                let item = self.tcx.hir_impl_item(*item_id);
+                                items.push(
+                                    TraitImplItemInfo {
+                                        name: item.ident.to_string(),
+                                        def_id: self.tcx.def_path_str(item_id.owner_id.to_def_id())
+                                    }
+                                );
                             }
+                            self.trait_impls.push(TraitImplInfo {
+                                def_id: item.owner_id.def_id,
+                                span: item.span,
+                                is_unsafe: trait_impl_header.safety == rustc_hir::Safety::Unsafe,
+                                is_negative: match trait_impl_header.polarity {
+                                    rustc_hir::ImplPolarity::Negative(_) => true,
+                                    _ => false,
+                                },
+                                of_trait,
+                                self_ty: match self_struct {
+                                    Some(adt_def) => self.tcx.def_path_str(adt_def.did()),
+                                    None => self_ty.to_string(),
+                                },
+                                self_ty_is_struct: self_struct.is_some(),
+                                items,
+                            });
                         }
                     }
                 }
@@ -792,14 +796,17 @@ use rustc_span::RemapPathScopeComponents;
                         Self::encode_generic_param_def(generic_param, generic_param_cpn);
                     },
                 );
-                trait_impl_cpn.fill_clauses(
-                    self.tcx.clauses_of(trait_impl.def_id).clauses,
-                    |clause_cpn, clause| {
-                        Self::encode_clause(&mut enc_ctx, clause, clause_cpn);
-                    },
-                );
+                if trait_impl.self_ty_is_struct {
+                    trait_impl_cpn.fill_clauses(
+                        self.tcx.clauses_of(trait_impl.def_id).clauses,
+                        |clause_cpn, clause| {
+                            Self::encode_clause(&mut enc_ctx, clause, clause_cpn);
+                        },
+                    );
+                }
                 trait_impl_cpn.set_of_trait(&self.tcx.def_path_str(trait_impl.of_trait));
-                trait_impl_cpn.set_self_ty(&self.tcx.def_path_str(trait_impl.self_ty));
+                trait_impl_cpn.set_self_ty(&trait_impl.self_ty);
+                trait_impl_cpn.set_self_ty_is_struct(trait_impl.self_ty_is_struct);
                 trait_impl_cpn.fill_items(&trait_impl.items, |mut item_cpn, item| {
                     item_cpn.set_name(&item.name); 
                     item_cpn.set_def_id(&item.def_id);

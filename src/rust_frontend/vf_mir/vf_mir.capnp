@@ -946,7 +946,11 @@ struct TraitImplItem {
     defId @1: Text;
 }
 
+# A trait impl of the local crate: each one whose self type is a struct, and each other one of a trait of the local crate
+# (the impl's fns are checked against the contracts they inherit from the trait's, whatever the self type is).
 struct TraitImpl {
+    # Whether the self type, with type aliases expanded, is a struct. If not, `selfTy` is only for messages, and `clauses` is empty.
+    selfTyIsStruct @9: Bool;
     span @3: SpanData;
     isUnsafe @4: Bool;
     isNegative @5: Bool;

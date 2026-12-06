@@ -6922,7 +6922,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     is_negative : bool;
     of_trait : string;
     gen_args : Vf_mir_decoder.generic_arg list;
-    self_ty : string;
+    self_ty : string; (* The struct's name if self_ty_is_struct; otherwise only for messages *)
+    self_ty_is_struct : bool;
     generics : Vf_mir_decoder.generic_param_def list;
     clauses : Vf_mir_decoder.clause list;
     items : D.trait_impl_item list;
@@ -8350,6 +8351,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              @@ gen_args_get_list trait_impl_cpn
            in
            let self_ty = self_ty_get trait_impl_cpn in
+           let self_ty_is_struct = self_ty_is_struct_get trait_impl_cpn in
            let generics =
              List.map Vf_mir_decoder.decode_generic_param_def
              @@ generics_get_list trait_impl_cpn
@@ -8370,6 +8372,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 of_trait;
                 gen_args;
                 self_ty;
+                self_ty_is_struct;
                 generics;
                 clauses;
                 items;
@@ -8579,10 +8582,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | ForallAsn (l, te, v, e) -> ForallAsn (l, t te, v, x e)
     | _ -> raise (Self_subst_unsupported (expr_loc e))
 
+  (* For each impl fn (whatever the impl's self type is) of a trait fn that has a contract, the prototype with the contract that it
+     inherits. Generic code relies on the trait fn's contract, so an impl fn must never be left out silently: if its prototype
+     cannot be built, that is an error. The exception is an impl fn that is itself skipped (skipped_names; see the report of
+     these in translate_vf_mir). Also returns the skipped ones for which no prototype is built. *)
   let compute_trait_impl_prototypes (adt_defs : Mir.adt_def_tr list)
-      traits_and_body_decls trait_impls =
+      traits_and_body_decls skipped_names trait_impls =
+    let skipped_without_prototype = ref [] in
+    let prototypes =
     trait_impls
-    |> Util.flatmap (fun { loc = limpl; of_trait; self_ty; items = impl_items; gen_args; generics } ->
+    |> Util.flatmap (fun { loc = limpl; of_trait; self_ty; self_ty_is_struct; items = impl_items; gen_args; generics } ->
            let items =
              List.map (fun ({ name } : D.trait_impl_item) -> name) impl_items
            in
@@ -8609,6 +8618,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       | Some { def_id } -> TrName.translate_def_path def_id
                       | None -> Printf.sprintf "<%s as %s>::%s" self_ty of_trait item
                     in
+                    let trait_fn_has_contract =
+                      traits_and_body_decls |> List.exists (function
+                        | Ast.Func (_, _, _, _, name, _, _, _, Some _, _, _, _, _) -> name = trait_fn_name
+                        | _ -> false)
+                    in
+                    let is_skipped = List.mem impl_fn_name skipped_names in
+                    (* Calls are rerouted to an impl fn only if the self type is a struct (compute_trait_impl_fn_specialisations),
+                       so no prototype is needed for another impl fn that is skipped. *)
+                    if trait_fn_has_contract && is_skipped && not self_ty_is_struct then begin
+                      skipped_without_prototype := impl_fn_name :: !skipped_without_prototype;
+                      []
+                    end else
                     match
                       traits_and_body_decls
                       |> Util.head_flatmap_option (function
@@ -8755,7 +8776,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                            | _ -> None)
                     with
                     | Some prototype -> [ (of_trait, prototype) ]
-                    | None -> []))
+                    | None ->
+                      if trait_fn_has_contract then begin
+                        if not is_skipped then
+                          Ast.static_error limpl (Printf.sprintf "Cannot check %s against the contract of %s: this form of contract is not yet supported on a trait function that an impl defines" impl_fn_name trait_fn_name) None;
+                        skipped_without_prototype := impl_fn_name :: !skipped_without_prototype
+                      end;
+                      []))
+    in
+    (prototypes, !skipped_without_prototype)
 
   let rec translate_module (module_cpn : VfMirRd.Module.t) :
       (Ast.decl, _) result =
@@ -9022,8 +9051,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let* trait_impls =
         translate_trait_impls (VfMirRd.VfMir.trait_impls_get_list vf_mir_cpn)
       in
+      (* Impls whose self type is not a struct are only used to check their fns against the trait's contracts. *)
+      let struct_trait_impls = List.filter (fun { self_ty_is_struct } -> self_ty_is_struct) trait_impls in
       let fn_specialisations =
-        compute_trait_impl_fn_specialisations trait_impls @
+        compute_trait_impl_fn_specialisations struct_trait_impls @
         fn_specializations
       in
       let fn_specialisations_table = Hashtbl.create 10 in
@@ -9043,7 +9074,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let* adt_defs_cpn = CapnpAux.ind_list_get_list adt_defs_cpn in
       let* adt_defs =
         ListAux.try_map
-          (translate_adt_def ghost_decl_map ghost_decls trait_impls)
+          (translate_adt_def ghost_decl_map ghost_decls struct_trait_impls)
           adt_defs_cpn
       in
       let adt_defs = List.filter_map Fun.id adt_defs in
@@ -9261,8 +9292,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let body_decls = AstAux.sort_decls_lexically body_decls in
       let traits_and_body_decls = traits_decls @ List.map snd body_decls in
       let debug_infos = VF0.DbgInfoRustFe debug_infos in
-      let trait_impl_prototypes =
-        compute_trait_impl_prototypes adt_defs traits_and_body_decls trait_impls
+      let trait_impl_prototypes, skipped_without_prototype =
+        compute_trait_impl_prototypes adt_defs traits_and_body_decls skipped_specless_body_names trait_impls
       in
       let prototype_traits =
         trait_impl_prototypes |> List.filter_map (function
@@ -9299,7 +9330,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       (* Under -skip_specless_fns, an impl fn without an explicit spec is skipped like any specless fn, also when the
          trait fn has an explicit spec (whose declaration stays, for default bodies and generic code). Such impls are
          not checked against the inherited contract, so they are reported, for a check that none of them matters. *)
-      let skipped_inherited = List.filter (fun g -> List.mem g inherited_names) skipped_specless_body_names in
+      let skipped_inherited =
+        List.filter (fun g -> List.mem g inherited_names || List.mem g skipped_without_prototype) skipped_specless_body_names
+      in
       if skipped_inherited <> [] then
         Printf.printf "%d impls of specified trait fns skipped (no explicit spec; -skip_specless_fns): %s\n%!"
           (List.length skipped_inherited) (String.concat ", " skipped_inherited);

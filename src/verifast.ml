@@ -4269,6 +4269,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       record_fun_timing l g begin fun () ->
       let FuncInfo ([], fterm, l, k, tparams', rt, ps, nonghost_callers_only, pre, pre_tenv, post, terminates, (_, (prototype_opt, prototypeImplementationProof_opt)), Some (Some (const_params, (ss, closeBraceLoc))), is_virtual, overrides) = List.assoc g funcmap in
       push_tparam_bounds_table ();
+      (* An expected failure (should_fail) of the prototype check ends the verification of this function, not that of the file. *)
+      let prototype_check_failed_as_expected = ref false in
       begin match prototype_opt, prototypeImplementationProof_opt with
         None, None -> ()
       | Some (k0, tparams0_with_bounds, rt0, ps0, nonghost_callers_only0, fenv, pre0, pre_tenv0, post0, terminates0), _ ->
@@ -4344,15 +4346,18 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             dialect = Some Rust &&
             (String.ends_with ~suffix:" as std::ops::Drop>::drop" g || String.ends_with ~suffix:" as core::ops::Drop>::drop" g)
           in
+          prototype_check_failed_as_expected := check_should_fail true $. fun () ->
           check_func_header_compat_core ~allow_post_leaks l lproof_end ("Function '" ^ g ^ "'") "Function prototype implementation check" fenv
             (k, tparams', rt, ps, nonghost_callers_only, pre, post, [], terminates)
             (k0, tparams0_with_bounds, rt0, ps0, nonghost_callers_only0, [], fenv, pre0, post0, [], terminates0)
-            prolog
+            prolog;
+          false
         end
       end;
       pop_tparam_bounds_table ();
       let tparams = [] in
       let env = [] in
+      if !prototype_check_failed_as_expected then (if is_lemma k then (gs, g::lems) else (g::gs, lems)) else
       verify_func pn ilist gs lems boxes predinstmap funcmap tparams env l k tparams' rt g ps const_params nonghost_callers_only pre pre_tenv post terminates ss closeBraceLoc
       end in
       verify_funcs (pn, ilist) boxes gs' lems' ds

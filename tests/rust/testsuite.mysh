@@ -191,6 +191,11 @@ cd safe_abstraction
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../impl_spec_in_module.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../impl_spec_other_module.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_dead_code ../impl_spec_other_module_ok.rs
+  verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../impl_spec_blanket_unsafe.rs
+  verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../impl_spec_prim_unsafe.rs
+  verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../impl_spec_self_types.rs
+  verifast -ignore_unwind_paths -ignore_ref_creation ../impl_spec_self_types_ok.rs
+  verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail ../impl_spec_unsupported_contract.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../impl_spec_generic_self.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume -allow_should_fail -allow_dead_code ../generic_impl_assoc_type.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../generic_impl_assoc_type_wrong_impl.rs
