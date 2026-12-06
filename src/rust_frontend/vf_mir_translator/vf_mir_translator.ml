@@ -8534,7 +8534,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           (* A length fits in 64 bits (usize); Uint64.of_string rejects anything larger. *)
           let data : D.uint128 = { h = Stdint.Uint64.zero; l = Stdint.Uint64.of_string (Z.to_string n) } in
           let usize : D.ty = { kind = UInt USize } in
-          {kind = Type {kind=Array {elem_ty; size = { kind = Value { ty = usize; val_tree = Leaf { data; size = 8 } } }}}}
+          {kind = Type {kind=Array {elem_ty; size = { kind = Value { ty = usize; val_tree = Leaf { data; size = 8 }; fieldless_enum_index = false } }}}}
       | _ -> Ast.static_error (Ast.type_expr_loc te0) "This type expression is not supported in function specializations" None
       end
     (* A reference type; its lifetime must be a lifetime parameter of the specialization. *)
