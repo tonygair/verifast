@@ -1,22 +1,8 @@
 // verifast_options{ignore_unwind_paths}
 
-// Specs of MaybeUninit::{as_mut_ptr, assume_init*}, [T]::get_unchecked_mut and usize::from(u16).
+// Specs of MaybeUninit::{as_mut_ptr, assume_init_*}, [T]::get_unchecked_mut and usize::from(u16).
 
 use std::mem::MaybeUninit;
-
-unsafe fn by_value<T>(m: MaybeUninit<T>) -> T
-//@ req m.inner() == some(?v);
-//@ ens result == v;
-{
-    m.assume_init()
-}
-
-unsafe fn by_value_uninit<T>(m: MaybeUninit<T>) -> T
-//@ req true;
-//@ ens true;
-{
-    m.assume_init() //~should_fail
-}
 
 unsafe fn read<T>(m: &MaybeUninit<T>) -> T
 //@ req [?f](*m |-> ?u) &*& u.inner() == some(?v) &*& [?g]ref_initialized(m);

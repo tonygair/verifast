@@ -718,14 +718,9 @@ mod mem {
         //@ ens result == self as *T;
         //@ on_unwind_ens false;
 
-        // TRUSTED (G93). Safety of the four below (std docs): "It is up to the caller to guarantee that the
+        // TRUSTED (G93). Safety of the three below (std docs): "It is up to the caller to guarantee that the
         // MaybeUninit<T> really is in an initialized state." Ownership of the T (<T>.own) is not part of these
         // specs: reading twice is the caller's problem, as the docs say for assume_init_read.
-        unsafe fn assume_init(self: MaybeUninit<T>) -> T;
-        //@ req self.inner() == some(?v);
-        //@ ens result == v;
-        //@ on_unwind_ens false;
-
         unsafe fn assume_init_read<'a>(self: &'a MaybeUninit<T>) -> T;
         //@ req [?f](*self |-> ?m) &*& m.inner() == some(?v);
         //@ ens [f](*self |-> m) &*& result == v;
