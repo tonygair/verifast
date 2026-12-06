@@ -56,6 +56,7 @@ verifast -allow_should_fail -allow_assume preprocessor_test_crlf.rs
 verifast -allow_should_fail -allow_assume preprocessor_test_crlf_bom.rs
 verifast -allow_should_fail pred_arg_lft.rs
 verifast -allow_should_fail -allow_dead_code str_ref_field.rs
+verifast -allow_should_fail field_ptr_provenance.rs
 verifast -allow_should_fail -allow_dead_code erased_lifetime_call_args.rs
 verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code erased_lifetime_from_token.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code erased_lifetime_trait_param.rs
