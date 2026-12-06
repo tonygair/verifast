@@ -210,7 +210,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           | Some addr ->
             let coefpat = if isConstVar then TermPat real_half else real_unit_pat in
             match List.assoc x tenv with
-              StaticArrayType (elemTp, (LiteralConstType n as elemCount)) when dialect = Some Rust && not (heap_has_array_chunk h elemTp addr elemCount) ->
+              RefType (StaticArrayType (elemTp, (LiteralConstType n as elemCount))) when dialect = Some Rust && not (heap_has_array_chunk h elemTp addr elemCount) ->
               (* The local's `array_` chunk is not there whole: its elements were taken out of it one by one (an
                  element write auto-opens it). Free the elements one by one instead, then the empty rest of the
                  array if it is there; this consumes exactly what closing `array_` from these chunks would. *)
@@ -338,9 +338,11 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       in
       List.iter visit_expr es;
       List.iter (stmt_iter visit_stmt) ss;
+      (* The storage of an array temporary is left to the invariant, which can find its address with a pattern. *)
       (List.rev !mentioned |> List.filter_map begin fun x ->
         match try_assoc x tenv, try_assoc x env with
-          Some (RefType t), Some addr ->
+          Some (RefType (StaticArrayType (_, _))), _ -> None
+        | Some (RefType t), Some addr ->
           begin match storage_coef addr with Some coef -> Some (addr, t, coef) | None -> None end
         | _ -> None
       end) @
@@ -1313,7 +1315,9 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           in
           match t with
             StaticArrayType (elemTp, elemCount) ->
-            produce_object t
+            (* Rust: the variable stands for a place in memory, so that using it as a value reads the array's contents. (A ghost variable or a parameter
+               of type StaticArrayType holds an array value.) In C, it decays to its address. *)
+            produce_object (if is_rust then RefType t else t)
           | StructType (sn, targs) when
               !address_taken ||
               language = CLang && dialect = Some Cxx ||
@@ -2253,7 +2257,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let xs = expr_assigned_variables e @ block_assigned_variables ss @ block_assigned_variables final_ss in
       let temps = rust_loop_temporaries h tenv env [e] (ss @ final_ss) [p] in
       let e = check_condition (pn,ilist) tparams tenv e in
-      let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs in
+      (* In Rust, a local array that the loop assigns as a whole also gets a new address at the loop head. *)
+      let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType (StaticArrayType (_, _))) when is_rust -> true | Some (RefType _) -> false | _ -> true) xs in
       let (p, tenv') = check_asn (pn,ilist) tparams tenv p in
       let dec = (match dec with None -> None | Some(e) -> Some(check_expr_t_pure tenv' e intt)) in
       consume_loop_temporaries l h env temps $. fun h ->
@@ -2336,7 +2341,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let xs = (expr_assigned_variables e) @ (block_assigned_variables ss)  @ block_assigned_variables final_ss in
       let temps = rust_loop_temporaries h tenv env [e] (ss @ final_ss) [pre; post] in
       let e = check_condition (pn,ilist) tparams tenv e in
-      let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs in
+      let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType (StaticArrayType (_, _))) when is_rust -> true | Some (RefType _) -> false | _ -> true) xs in
       let (pre, tenv') = check_asn (pn,ilist) tparams tenv pre in
       let old_xs_tenv = List.map (fun x -> ("old_" ^ x, List.assoc x tenv)) xs in
       let tenv'' = old_xs_tenv @ tenv' in

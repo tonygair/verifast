@@ -813,7 +813,34 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         assert_false h0 env l ("No matching points-to chunk: " ^ (ctxt#pprint f_symb) ^ targs ^ "(" ^ (ctxt#pprint t) ^ ", _)") None
     | Some v -> v
 
+  (* SOUNDNESS (G246). Rust: the value of the array of type `tp` at address `addr`, if the heap holds it as one chunk, initialized.
+     The value of an array is determined by its elements, never by its address: with the address as the value, different contents of the same memory
+     would be equal, and equal contents in different places different. *)
+  let try_read_rust_array h env l addr tp =
+    match tp with
+      StaticArrayType (elemTp, elemCount) ->
+      let array_of_elems elems = mk_app (array_of_elems_symb ()) [typeid_of_core l env elemTp; typeid_of_core l env elemCount; elems] in
+      begin match lookup_points_to_chunk_core h (generic_points_to_symb ()) [tp] addr with
+        Some _ as result -> result
+      | None ->
+        let count = eval_const_type l env elemCount in
+        if definitely_equal count int_zero_term then
+          Some (array_of_elems (mk_nil ())) (* It has no contents, so no memory is read. *)
+        else
+          let array_symb = array_symb () in
+          h |> head_flatmap_option begin function
+            Chunk ((g, true), [elemTp'], _, [addr'; count'; elems], _)
+              when g == array_symb && unify elemTp' elemTp && definitely_equal addr' addr && definitely_equal count' count ->
+            Some (array_of_elems elems)
+          | _ -> None
+          end
+      end
+    | _ -> None
+
   let rec deref_pointer h env l pointerTerm pointeeType =
+    match if dialect = Some Rust then try_read_rust_array h env l pointerTerm (unfold_inferred_type pointeeType) else None with
+      Some v -> v
+    | None ->
     match try_pointee_pred_symb pointeeType with
       None -> lookup_integer__chunk h env l pointeeType pointerTerm
     | Some predsym ->

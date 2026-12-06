@@ -2429,19 +2429,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           | _ -> e, tp0, None
           in
           let tp = instantiate_type tpenv tp0 in
-          let w = check_expr_t (pn,ilist) tparams tenv e tp in
-          eval_h h env (SrcPat (LitPat (box w tp tp0))) $. fun h env t ->
-          begin fun cont ->
-            (* Rust: a local array lives in memory, and its variable evaluates to its address, as in C. Passing it by value
-               passes the array value that its memory holds, not its address (cf. AssignExpr). The memory is left as it
-               was. *)
-            match dialect, w, unfold_inferred_type tp with
-              Some Rust, WVar (_, x, LocalVar), (StaticArrayType (_, _) as atp)
-                when not pure && (match try_assoc x tenv with Some (StaticArrayType (_, _)) -> true | _ -> false) ->
-              consume_c_object_core l dummypat t atp h env false $. fun _ _ (Some value) ->
-              cont value
-            | _ -> cont t
-          end $. fun t ->
+          eval_h h env (SrcPat (LitPat (box (check_expr_t (pn,ilist) tparams tenv e tp) tp tp0))) $. fun h env t ->
           begin fun cont ->
             match ref_init_loc_opt with
             | Some ref_init_loc -> 
@@ -2829,6 +2817,31 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         cont h env (LValues.Deref (l, target, pointeeType))
       | _ -> static_error (expr_loc lhs) "Cannot assign to this expression." None
     in
+    (* Rust: a local array is aligned for its own type, also where the address of the array is a new symbol (at a loop head). At another type, its address is
+       checked like any other. *)
+    let check_array_alignment l h env addr tp =
+      let is_local_of_type_tp =
+        env |> List.exists begin fun (x, t) ->
+          t == addr &&
+          match try_assoc x tenv with
+            Some (RefType (StaticArrayType (_, _) as tp')) -> tp' = unfold_inferred_type tp
+          | _ -> false
+        end
+      in
+      if not is_local_of_type_tp then check_alignment l h env addr tp
+    in
+    (* SOUNDNESS (G246). Rust: reads an array in memory as a value (see try_read_rust_array). Every use of an array place (a local, a field, a dereference) as
+       a value is a WDeref and comes here, whatever the value is used for: an assignment to any kind of place, an argument of a call or constructor, a result,
+       ghost code. If the array is not in the heap as one chunk, its element chunks are auto-closed into one to get the value. The heap itself is left in its
+       original layout, so that the array can be used and freed the same way as before. *)
+    let read_rust_array l h env addr tp cont =
+      check_array_alignment l h env addr tp;
+      match try_read_rust_array h env l addr tp with
+        Some value -> cont value
+      | None ->
+        consume_c_object_core_core l dummypat addr tp h env false false $. fun _ _ (Some value) ->
+        cont value
+    in
     let rec read_lvalue h env lvalue cont =
       match lvalue with
         LValues.Var (l, x, scope) ->
@@ -2852,25 +2865,18 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | LValues.ArrayElement (l, arr, elem_tp, i) when language = CLang ->
         cont h env (read_c_array h env l arr i elem_tp)
       | LValues.Deref (l, target, pointeeType) ->
-        consume_c_object_core l dummypat target pointeeType h env false $. fun chunks h (Some value) ->
-        cont (chunks @ h) env value
+        begin match unfold_inferred_type pointeeType with
+          StaticArrayType (_, _) as tp when dialect = Some Rust ->
+          read_rust_array l h env target tp $. fun value ->
+          cont h env value
+        | _ ->
+          consume_c_object_core l dummypat target pointeeType h env false $. fun chunks h (Some value) ->
+          cont (chunks @ h) env value
+        end
     in
     let rec write_lvalue h env lvalue assignment_kind value cont =
       match lvalue with
-        LValues.Var (l, x, _) when dialect = Some Rust && List.mem_assoc x env && (match vartp l x with (StaticArrayType (_, _), None) -> true | _ -> false) ->
-        (* Rust: a local array lives in memory and its variable holds its address, as in C. Assigning it (e.g. the
-           MIR temporary in `_7 = copy _2`) writes its memory, like a write through a pointer to it; rebinding
-           the variable would make it an alias of the right-hand side's array. *)
-        check_assign l x;
-        has_heap_effects();
-        if pure then static_error l "Cannot write in a pure context" None;
-        let (tp, _) = vartp l x in
-        let addr = List.assoc x env in
-        let coefpat, coef = match assignment_kind with Mutation -> real_unit_pat, real_unit | Initialization -> TermPat real_half, real_half in
-        consume_c_object_core_core l coefpat addr tp h env true true $. fun _ h _ ->
-        produce_c_object l coef addr tp eval_h (Term value) false true h env $. fun h env ->
-        cont h env
-      | LValues.Var (l, x, _) ->
+        LValues.Var (l, x, _) ->
         check_assign l x;
         let (tpx, symb) = vartp l x in
         update_local_or_global h env tpx x symb value cont
@@ -3006,7 +3012,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         has_heap_effects();
         if pure then static_error l "Cannot write in a pure context." None;
         let coefpat, coef = match assignment_kind with Mutation -> real_unit_pat, real_unit | Initialization -> TermPat real_half, real_half in
-        check_alignment l h env target pointeeType;
+        check_array_alignment l h env target pointeeType;
         consume_c_object_core_core l coefpat target pointeeType h env true true $. fun _ h _ ->
         produce_c_object l coef target pointeeType eval_h (Term value) false true h env $. fun h env ->
         cont h env
@@ -3480,8 +3486,11 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       eval_h h env e $. fun h env t ->
       let tpenv = List.combine tparams targs in
       let frange = instantiate_type tpenv frange in
-      begin match frange with
-        StaticArrayType (elemTp, elemCount) ->
+      begin match if is_rust then unfold_inferred_type frange else frange with
+        StaticArrayType (_, _) as tp when is_rust ->
+        (* The typechecker makes this a WDeref, unless it did not know the type arguments yet. *)
+        read_lvalue h env (LValues.Deref (l, field_address l env t fparent targs fname, tp)) cont
+      | StaticArrayType (elemTp, elemCount) ->
         cont h env (field_address l env t fparent targs fname)
       | _ ->
       let (_, (_, _, _, _, f_symb, _, _)), _ = List.assoc (fparent, fname) field_pred_map in
@@ -3573,43 +3582,12 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         match (lhs, rhs) with
           (WVar (_, _, _), (WFunCall (_, _, _, _, _)|WFunPtrCall (_, _, _, _))) -> false (* Is this OK when the variable is a global? *)
         | (WVar (_, _, LocalVar), _) -> false
+        | (WDeref (_, WVar (_, _, LocalVar), StaticArrayType (_, _)), _) when is_rust -> false
         | (WRead (l, WVar (_, _, LocalVar), fparent, tparams, fname, tp, targs, false, fvalue, fghost), WFunCall (_, _, _, _, _)) -> false
         | (WDeref (l, WVar (_, _, LocalVar), _), (WFunCall (_, _, _, _, _)|WFunPtrCall (_, _, _, _))) -> false
         | _ -> true
       in
       verify_expr (true, rhsHeapReadOnly) h env varName rhs $. fun h env vrhs ->
-      begin fun cont ->
-        (* Rust: an array place in memory (a local array or an array field) evaluates to its address, as in C.
-           Assigning it to an array local or an array field copies the array: read its value from its chunk(s). The
-           source's chunks are left exactly as they were (reading may auto-close its element chunks into one array
-           chunk; that rewrite loses nothing, and keeping the original layout lets the source local be freed the same
-           way as before). *)
-        let lhs_array_type =
-          match dialect, lvalue with
-            Some Rust, LValues.Field (_, Some _, _, ftparams, _, ftp, ftargs, _, Real, _, _) ->
-            Some (instantiate_type (List.combine ftparams ftargs) ftp)
-          | Some Rust, LValues.Var (_, x, _) -> try_assoc x tenv
-          | _ -> None
-        in
-        begin
-          match lhs_array_type with
-            Some (StaticArrayType (_, _) as atp) ->
-            let rhs_is_array_place =
-              match rhs with
-                WVar (_, x, LocalVar) -> (match try_assoc x tenv with Some (StaticArrayType (_, _)) -> true | _ -> false)
-              | WRead (_, _, _, tparams, _, frange, targs, false, _, _) ->
-                (match instantiate_type (List.combine tparams targs) frange with StaticArrayType (_, _) -> true | _ -> false)
-              | _ -> false
-            in
-            if rhs_is_array_place then
-              let () = match rhs with WVar _ -> () (* A local is aligned *) | _ -> check_alignment l h env vrhs atp in
-              consume_c_object_core_core l dummypat vrhs atp h env false false $. fun _ _ (Some value) ->
-              cont h value
-            else
-              cont h vrhs
-          | _ -> cont h vrhs
-        end
-      end $. fun h vrhs ->
       write_lvalue h env lvalue kind vrhs $. fun h env ->
       cont h env vrhs
     | CommaExpr (l, e1, e2) ->
@@ -3617,24 +3595,6 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       eval_h_core readonly h env e2 cont
     | AddressOf (_, WDeref (_, w, _)) ->
       eval_h_core readonly h env w cont
-    | WPureFunCall (lf, g, targs, args)
-        when dialect = Some Rust && not pure && args |> List.exists (function WVar (_, x, LocalVar) -> (match try_assoc x tenv with Some (StaticArrayType (_, _)) -> true | _ -> false) | _ -> false) ->
-      (* Rust: a local array as an argument of an enum constructor (`Some(arr)`) is the array value that its memory holds,
-         not its address; see the by-value arguments in verify_call. The values are passed as extra variables. *)
-      let rec iter i env' args' = function
-        [] -> eval_h_core readonly h env' (WPureFunCall (lf, g, targs, List.rev args')) $. fun h _ v -> cont h env v
-      | (WVar (lx, x, LocalVar) as arg)::args ->
-        begin match try_assoc x tenv with
-          Some (StaticArrayType (_, _) as atp) ->
-          eval_h_core readonly h env arg $. fun _ _ addr ->
-          consume_c_object_core lx dummypat addr atp h env false $. fun _ _ (Some value) ->
-          let x' = Printf.sprintf "#array_value_%d" i in
-          iter (i + 1) ((x', value)::env') (WVar (lx, x', LocalVar)::args') args
-        | _ -> iter (i + 1) env' (arg::args') args
-        end
-      | arg::args -> iter (i + 1) env' (arg::args') args
-      in
-      iter 0 env [] args
     | e ->
       if not pure then check_ghost_nonrec ghostenv e;
       eval_non_pure_cps (fun (h, env) e cont -> eval_h h env e (fun h env t -> cont (h, env) t)) pure (h, env) env e (fun (h, env) v -> cont h env v)

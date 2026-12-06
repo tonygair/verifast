@@ -3516,7 +3516,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                      ( loc,
                        ReadArray
                          ( loc,
-                           lhs_place,
+                           Deref (loc, AddressOf (loc, lhs_place)) (* Puts an array parameter in memory *),
                            IntLit
                              ( loc,
                                Big_int.big_int_of_int i,
@@ -3663,7 +3663,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                        ( loc,
                          ReadArray
                            ( loc,
-                             lhs_place,
+                             Deref (loc, AddressOf (loc, lhs_place)) (* Puts an array parameter in memory *),
                              IntLit
                                ( loc,
                                  Big_int.big_int_of_int i,

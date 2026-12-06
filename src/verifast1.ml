@@ -4724,6 +4724,13 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (GhostTypeParam x | BoundedGhostTypeParam (x, _)), (GhostTypeParam y | BoundedGhostTypeParam (y, _)) -> x = y
     | _ -> false
 
+  (* Rust: the address of the array place w (typechecked). As a value, an array place is its contents (a WDeref); its elements are found through its address. *)
+  let rust_array_place_address w =
+    match w with
+      WDeref (_, w, _) -> w
+    | WRead (l, _, _, _, _, _, _, _, _, _) | WReadArray (l, _, _, _) -> AddressOf (l, w)
+    | _ -> w
+
   let rec check_expr_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv (inAnnotation: bool option) e: (expr (* typechecked expression *) * type_ (* expression type *) * big_int option (* constant integer expression => value*)) =
     let (w, t, v) = check_expr_core_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv inAnnotation e in
     let t = unfold_inferred_type t in
@@ -5612,8 +5619,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end;
       begin match arr_t with
         ArrayType tp -> (WReadArray (l, w1, tp, w2), tp, None)
+      | StaticArrayType (tp, _) when is_rust -> (WReadArray (l, rust_array_place_address w1, tp, w2), tp, None)
       | StaticArrayType (tp, _) -> (WReadArray (l, w1, tp, w2), tp, None)
-      | PtrType (StaticArrayType (tp, _)) -> (WOperation (l, Add, [w1; w2], arr_t), PtrType tp, None)
+      | PtrType (StaticArrayType (tp, _)) when not is_rust -> (WOperation (l, Add, [w1; w2], arr_t), PtrType tp, None)
       | PtrType tp -> (WReadArray (l, w1, tp, w2), tp, None)
       | _ when language = Java -> static_error l "Target of array access is not an array." None
       | _ when language = CLang -> static_error l "Target of array access is not an array or pointer." None
@@ -5985,6 +5993,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             let w =
               match t with
                 StructType _ -> WDeref (l, AddressOf (l, w), t)
+              | StaticArrayType (_, _) when is_rust -> WDeref (l, AddressOf (l, w), t) (* As a value, a Rust array is its contents; see read_rust_array. *)
               | _ -> w
             in
             (w, t, None)
@@ -7269,6 +7278,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         in
         let slices = (lslice, pstart, pend)::slices in
         let (warray, tarray) = check_expr (pn,ilist) tparams tenv (Some true) earray in
+        let warray =
+          match tarray with
+            StaticArrayType (_, _) when is_rust -> rust_array_place_address warray
+          | _ -> warray
+        in
         let (wslices, tenv) =
           let rec check_slices tenv = function
             [] -> ([], tenv)
@@ -7398,6 +7412,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         end
       | PointsTo (l, lhs, kind, v) ->
         let (wlhs, t) = check_expr (pn,ilist) tparams tenv (Some true) lhs in
+        let wlhs =
+          match wlhs, t with
+            WDeref (_, AddressOf (_, (WRead (_, _, _, _, _, _, _, _, _, _) as w)), _), StaticArrayType (_, _) when is_rust -> w (* The field's own predicate *)
+          | _ -> wlhs
+        in
         begin match wlhs with
           WRead (_, _, _, _, _, _, _, _, _, _) | WReadArray (_, _, _, _) -> ()
         | WVar (_, _, GlobalName) -> ()
@@ -8978,7 +8997,7 @@ let check_if_list_is_defined () =
         | GlobalName ->
           let Some((_, tp, symbol, init)) = try_assoc x globalmap in 
           begin match tp with
-            StaticArrayType (_, _) -> symbol
+            StaticArrayType (_, _) when not is_rust -> symbol
           | _ -> 
           begin
             match read_field with
@@ -9286,8 +9305,15 @@ let check_if_list_is_defined () =
       else
         ev state e $. fun state v ->
         begin
-          match frange with
-            StaticArrayType (elemTp, elemCount) ->
+          let range = if is_rust then unfold_inferred_type (instantiate_type (List.combine tparams targs) frange) else frange in
+          match range with
+            StaticArrayType (_, _) when is_rust ->
+            begin match read_field with
+              None -> static_error l "Cannot use field dereference in this context." None
+            | Some (read_field, read_static_field, deref_pointer, read_array) ->
+              cont state (deref_pointer l (field_address l env v fparent targs fname) range)
+            end
+          | StaticArrayType (elemTp, elemCount) ->
             cont state (check_pointer_within_limits ass_term l (field_address l env v fparent targs fname))
           | _ ->
           match read_field with
