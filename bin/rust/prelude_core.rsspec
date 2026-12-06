@@ -274,13 +274,15 @@ lem points_to_u8_to_bool(p: *u8);
     req *p |-> ?v &*& v == 0 || v == 1;
     ens *(p as *bool) |-> v == 1;
 
+// Several zero-sized places can have the same address: e.g. all elements of an array of zero-sized elements. Merging their
+// chunks gives a fraction greater than 1. So `f <= 1` is only stated for types that are not zero-sized.
 lem points_to__limits<T>(p: *T);
     req [?f]points_to_(p, ?v);
-    ens [f]points_to_(p, v) &*& f <= 1 &*& object_pointer_within_limits(p, std::mem::size_of::<T>()) == true;
+    ens [f]points_to_(p, v) &*& (f <= 1 || std::mem::size_of::<T>() == 0) &*& object_pointer_within_limits(p, std::mem::size_of::<T>()) == true;
 
 lem points_to_limits<T>(p: *T);
     req [?f]points_to(p, ?v);
-    ens [f]points_to(p, v) &*& f <= 1 &*& object_pointer_within_limits(p, std::mem::size_of::<T>()) == true;
+    ens [f]points_to(p, v) &*& (f <= 1 || std::mem::size_of::<T>() == 0) &*& object_pointer_within_limits(p, std::mem::size_of::<T>()) == true;
 
 pred array_<T>(p: *T, count: usize; values: list<option<T>>) =
     pointer_within_limits(p) == true &*&

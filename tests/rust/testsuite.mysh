@@ -44,6 +44,7 @@ verifast -skip_specless_fns -allow_should_fail -allow_dead_code freeze_share.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code ptr_wrapping_arith.rs
 verifast parser_test.rs
 verifast -allow_should_fail shifts.rs
+verifast -allow_should_fail -allow_dead_code zst_array_fraction.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code specialize_repeated_param.rs
 verifast ghost_while.rs
 verifast -allow_should_fail bare_str.rs
