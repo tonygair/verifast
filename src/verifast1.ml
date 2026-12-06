@@ -1991,6 +1991,17 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     @ List.map (fun (cn, (l, _, _, _, _, _, _, tparams)) -> (cn, (l, List.length tparams))) interfmap1
     @ List.map (fun (cn, InterfaceInfo (l, _, _, _, _, tparams)) -> (cn, (l, List.length tparams))) interfmap0
 
+  (* Rust: equalities `<T as Trait<Args>>::Assoc == U` for concrete types T (not type parameters), as
+     registered by the Rust frontend from the trait impls of the crate (the impl's associated type
+     definitions, as rustc resolves them). Scoped like tparam_bounds_table. *)
+  let concrete_projection_eqs: ((type_ * string * type_ list * string) * type_) list ref = ref []
+  let concrete_projection_eqs_stack = ref []
+
+  let normalize_concrete_projection t traitName traitArgs assocTypeName =
+    match try_assoc (t, traitName, traitArgs, assocTypeName) !concrete_projection_eqs with
+      Some t' -> t'
+    | None -> ProjectionType (t, traitName, traitArgs, assocTypeName)
+
   let rec instantiate_type tpenv t =
     if tpenv = [] then t else
     match t with
@@ -2019,7 +2030,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           Some t -> t
         | None -> ProjectionType (t, traitName, traitArgs, assocTypeName)
         end
-      | _ -> ProjectionType (t, traitName, traitArgs, assocTypeName)
+      | _ -> normalize_concrete_projection t traitName traitArgs assocTypeName
       end
     | Slice t -> Slice (instantiate_type tpenv t)
     | _ -> t
@@ -2028,12 +2039,20 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let tparam_bounds_tables_stack = ref []
 
   let push_tparam_bounds_table () =
-    tparam_bounds_tables_stack := !tparam_bounds_table :: !tparam_bounds_tables_stack
+    tparam_bounds_tables_stack := !tparam_bounds_table :: !tparam_bounds_tables_stack;
+    concrete_projection_eqs_stack := !concrete_projection_eqs :: !concrete_projection_eqs_stack
 
   let pop_tparam_bounds_table () =
     let t::ts = !tparam_bounds_tables_stack in
     tparam_bounds_table := t;
-    tparam_bounds_tables_stack := ts
+    tparam_bounds_tables_stack := ts;
+    let e::es = !concrete_projection_eqs_stack in
+    concrete_projection_eqs := e;
+    concrete_projection_eqs_stack := es
+
+  let register_concrete_projection_eq t eq_lhs rhs =
+    let (traitName, traitArgs, assocTypeName) = eq_lhs in
+    concrete_projection_eqs := ((t, traitName, traitArgs, assocTypeName), rhs) :: !concrete_projection_eqs
   
   let lookup_tparam_bounds_opt x =
     List.assoc_opt x !tparam_bounds_table
@@ -2238,7 +2257,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | ProjectionTypeExpr (l, te, traitName, traitArgs, assocTypeName) ->
       let t = check te in
       let traitArgs = List.map check traitArgs in
-      ProjectionType (t, traitName, traitArgs, assocTypeName)
+      normalize_concrete_projection t traitName traitArgs assocTypeName
     | InferredTypeExpr l ->
       let t = InferredType (object end, ref Unconstrained) in
       reportInferredType l t;

@@ -334,6 +334,17 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let rhs = check_pure_type (pn,ilist) tparams1 Ghost rhs in
         register_tparam_eq x ((traitName, traitArgs, assocTypeName), rhs);
         iter ss
+      | ExprStmt (CallExpr (_, "#register_concrete_type_projection_equality", [ProjectionTypeExpr (_, te, traitName, traitArgs, assocTypeName); rhs], _, _, _))::ss ->
+        (* If a type is not known to VeriFast (e.g. a struct of another crate without a spec), the
+           equality is not registered. *)
+        begin try
+          let t = check_pure_type (pn,ilist) tparams1 Ghost te in
+          let traitArgs = List.map (check_pure_type (pn,ilist) tparams1 Ghost) traitArgs in
+          let rhs = check_pure_type (pn,ilist) tparams1 Ghost rhs in
+          register_concrete_projection_eq t (traitName, traitArgs, assocTypeName) rhs
+        with StaticError _ -> ()
+        end;
+        iter ss
       | ss -> ()
       in
       iter ss

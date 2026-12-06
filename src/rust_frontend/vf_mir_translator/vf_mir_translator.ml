@@ -1930,6 +1930,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     adt_defs : Mir.adt_def_tr list;
     directives : Mir.annot list;
     fn_specializer : string -> D.generic_arg list -> string * D.generic_arg list;
+    concrete_projection_eq_stmts : Ast.stmt list;
   }
 
   type var_id_trs_entry = { id : string; internal_name : string }
@@ -5254,7 +5255,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             Ok
               (mk_fn_decl contract
                  (Some
-                    ( projection_clause_stmts @ vf_local_decls @ vf_bblocks,
+                    ( body_tr_defs_ctx.concrete_projection_eq_stmts
+                      @ projection_clause_stmts @ vf_local_decls @ vf_bblocks,
                       closing_cbrace_loc )))
         in
         let body_sig_opt =
@@ -8139,8 +8141,81 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             bodies_cpn
         else bodies_cpn
       in
+      (* For each associated type definition `type A = U;` in an impl of a trait of
+         this crate for a concrete type T (an impl without generic parameters):
+         `<T as Trait>::A` is U. Registered at the start of each body, so that a
+         call of a generic function returning `<S as Trait>::A`, with S = T, has
+         result type U. *)
+      let local_trait_names = traits_cpn |> List.map TraitRd.name_get in
+      let concrete_projection_eq_stmts =
+        VfMirRd.VfMir.concrete_assoc_types_get_list vf_mir_cpn
+        |> List.concat_map (fun def_cpn ->
+             (* If a type cannot be translated, the equality is not registered. *)
+             match
+               try
+               let open VfMirRd.ConcreteAssocType in
+               let of_trait = of_trait_get def_cpn in
+               if not (List.mem of_trait local_trait_names) then Ok []
+               else
+                 let* loc = translate_span_data (span_get def_cpn) in
+                 match
+                   List.map Vf_mir_decoder.decode_generic_arg
+                     (gen_args_get_list def_cpn)
+                 with
+                 | { kind = Type self_ty } :: trait_args ->
+                     let* self_ty = translate_decoded_ty self_ty loc in
+                     let* gen_args =
+                       ListAux.try_map
+                         (fun arg -> translate_generic_arg arg loc)
+                         trait_args
+                     in
+                     let targs =
+                       gen_args
+                       |> Util.flatmap (function
+                            | Mir.GenArgType arg_ty -> [ arg_ty.vf_ty ]
+                            | _ -> [])
+                     in
+                     let lft_args =
+                       gen_args
+                       |> Util.flatmap (function
+                            | Mir.GenArgLifetime name ->
+                                [ vf_ty_arg_of_region loc name ]
+                            | _ -> [])
+                     in
+                     let trait_name = canonicalize_item_name of_trait in
+                     let* rhs = translate_ty (ty_get def_cpn) loc in
+                     Ok
+                       [
+                         Ast.ExprStmt
+                           (Ast.CallExpr
+                              ( loc,
+                                "#register_concrete_type_projection_equality",
+                                [
+                                  Ast.ProjectionTypeExpr
+                                    ( loc,
+                                      self_ty.vf_ty,
+                                      trait_name,
+                                      lft_args @ targs,
+                                      name_get def_cpn );
+                                  rhs.vf_ty;
+                                ],
+                                [],
+                                [],
+                                Ast.Static ));
+                       ]
+                 | _ -> Ok []
+               with Ast.StaticError _ | Failure _ -> Ok []
+             with
+             | Ok stmts -> stmts
+             | Error _ -> [])
+      in
       let body_tr_defs_ctx =
-        { adt_defs; directives = vf_mir_translator_directives; fn_specializer }
+        {
+          adt_defs;
+          directives = vf_mir_translator_directives;
+          fn_specializer;
+          concrete_projection_eq_stmts;
+        }
       in
       let* bodies_tr_res =
         Rocq_writer.rocq_print Args.rocq_writer "Definition bodies := ";
