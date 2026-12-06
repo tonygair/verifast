@@ -3348,6 +3348,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | Ge -> Ok Ast.Ge
       | Gt -> Ok Ast.Gt
       | Offset -> failwith "Todo: BinOp::Offset"
+      (* `intrinsics::unchecked_{add,sub,mul}`: overflow is UB, so unlike for the plain operators, which wrap or panic,
+         it is checked also under -disable_overflow_check. *)
+      | AddUnchecked -> Ok (Ast.Unchecked Ast.Add)
+      | SubUnchecked -> Ok (Ast.Unchecked Ast.Sub)
+      | MulUnchecked -> Ok (Ast.Unchecked Ast.Mul)
       | Undefined _ -> Error (`TrBinOp "Unknown binary operator")
 
     let translate_un_op (un_op_cpn : UnOpRd.t) =

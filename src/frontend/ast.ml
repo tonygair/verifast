@@ -424,6 +424,7 @@ and
   operator =  (* ?operator *)
   | Add | Sub | PtrDiff | Le | Ge | Lt | Gt | Eq | Neq | And | Or | Xor | Not | Mul | Div | Mod | BitNot | BitAnd | BitXor | BitOr | ShiftLeft | ShiftRight
   | MinValue of type_ | MaxValue of type_
+  | Unchecked of operator (* Add, Sub or Mul on integers, where overflow is undefined behavior: -disable_overflow_check does not apply. In Rust: BinOp::AddUnchecked etc. *)
 and
   expr = (* ?expr *)
     True of loc

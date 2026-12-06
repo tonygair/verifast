@@ -4902,7 +4902,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (TruncatingExpr (l, w), t, None)
     | Operation (l, (MinValue tp | MaxValue tp as operator), []) ->
       (WOperation (l, operator, [], tp), tp, None)
-    | Operation (l, (Eq | Neq as operator), [e1; e2]) -> 
+    | Operation (l, Unchecked operator, es) ->
+      begin match check (Operation (l, operator, es)) with
+        (WOperation (_, (Add | Sub | Mul as operator), ws, (Int (_, _) as tw)), t, _) -> (WOperation (l, Unchecked operator, ws, tw), t, None)
+      | _ -> static_error l "Unchecked arithmetic is only supported for addition, subtraction and multiplication of integers" None
+      end
+    | Operation (l, (Eq | Neq as operator), [e1; e2]) ->
       let (w1, w2, t) = promote_numeric l e1 e2 in
       if inAnnotation = Some true then
         (WOperation (l, operator, [w1; w2], t), boolt, None)
@@ -8612,7 +8617,20 @@ let check_if_list_is_defined () =
     end;
     v
 
-  let eval_op l env truncating op e1 v1 e2 v2 t ass_term =
+  let rec eval_op l env truncating op e1 v1 e2 v2 t ass_term =
+    match op with
+      Unchecked op ->
+      let v = eval_op l env false op e1 v1 e2 v2 t None in
+      begin match ass_term with
+        Some assert_term ->
+        (* Not check_overflow: overflow is undefined behavior here, also under -disable_overflow_check *)
+        let min, max = limits_of_type t in
+        assert_term l (ctxt#mk_le min v) "Potential arithmetic underflow." (Some "potentialarithmeticunderflow");
+        assert_term l (ctxt#mk_le v max) "Potential arithmetic overflow." (Some "potentialarithmeticoverflow")
+      | None -> ()
+      end;
+      v
+    | _ ->
     let check_overflow0 v =
       begin match ass_term with
         Some assert_term ->

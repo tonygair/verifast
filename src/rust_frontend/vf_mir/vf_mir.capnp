@@ -673,6 +673,9 @@ struct Rvalue {
                 ge @14: Void;
                 gt @15: Void;
                 offset @16: Void;
+                addUnchecked @17: Void; # Overflow is undefined behavior
+                subUnchecked @18: Void;
+                mulUnchecked @19: Void;
             }
         }
         operator @0: BinOp;
