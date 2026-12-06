@@ -143,7 +143,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   let item_path_separator = if language = Java then "." else "::"
 
-  let full_name pn n = if pn = "" then n else pn ^ item_path_separator ^ n
+  (* A name that starts with the separator is a full name itself. The Rust frontend uses this to declare an impl fn's inherited
+     prototype, whose names are to be resolved in the trait's module, under the name that the fn has in the impl's module. *)
+  let full_name pn n =
+    if dialect = Some Rust && String.starts_with ~prefix:"::" n then String.sub n 2 (String.length n - 2)
+    else if pn = "" then n else pn ^ item_path_separator ^ n
 
 
   let type_info_name = "std::type_info"
@@ -3413,7 +3417,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | (InductiveType (i1, args1), InductiveType (i2, args2)) ->
       i1=i2 && List.for_all2 unify_relaxed args1 args2
     | (StructType (s1, args1), StructType (s2, args2)) ->
-      s1 = s2 && List.for_all2 unify_relaxed args1 args2
+      s1 = s2 && List.length args1 = List.length args2 && List.for_all2 unify_relaxed args1 args2
     | (PureFuncType (d1, r1), PureFuncType(d2, r2)) -> unify_relaxed d1 d2 && unify_relaxed r1 r2
     | (PredType ([], ts1, inputParamCount1, inductiveness1), PredType ([], ts2, inputParamCount2, inductiveness2)) ->
       for_all2 unify_relaxed ts1 ts2 && inputParamCount1 = inputParamCount2 && inductiveness1 = inductiveness2
@@ -3459,7 +3463,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | (InductiveType (i1, args1), InductiveType (i2, args2)) ->
       i1=i2 && List.for_all2 unify_strict args1 args2
     | (StructType (s1, args1), StructType (s2, args2)) ->
-      s1 = s2 && List.for_all2 unify_strict args1 args2
+      s1 = s2 && List.length args1 = List.length args2 && List.for_all2 unify_strict args1 args2
     | (PureFuncType (d1, r1), PureFuncType(d2, r2)) -> unify_strict d1 d2 && unify_strict r1 r2
     | (PredType ([], ts1, inputParamCount1, inductiveness1), PredType ([], ts2, inputParamCount2, inductiveness2)) ->
       for_all2 unify_strict ts1 ts2 && inputParamCount1 = inputParamCount2 && inductiveness1 = inductiveness2

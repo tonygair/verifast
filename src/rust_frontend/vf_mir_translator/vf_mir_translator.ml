@@ -2586,7 +2586,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           | Nothing -> Ok targs
           | Something ptr_cpn ->
               let ghost_generic_arg_list_cpn = VfMirRd.of_pointer ptr_cpn in
-              translate_ghost_generic_arg_list ghost_generic_arg_list_cpn
+              let* ghost_targs = translate_ghost_generic_arg_list ghost_generic_arg_list_cpn in
+              let is_placeholder = function Ast.InferredTypeExpr _ -> true | _ -> false in
+              if not (List.exists is_placeholder ghost_targs) then Ok ghost_targs
+              else if List.length ghost_targs <> List.length targs then
+                Ast.static_error call_loc (Printf.sprintf "A ghost generic argument list with `_` must have all %d arguments" (List.length targs)) None
+              else
+                (* `_`: the argument that MIR has. *)
+                Ok (List.map2 (fun targ ghost_targ -> if is_placeholder ghost_targ then targ else ghost_targ) targs ghost_targs)
         in
         let args = List.map (fun expr -> Ast.LitPat expr) args in
         let call_expr =
@@ -8620,17 +8627,20 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                                  false,
                                  [] )
                              when name = trait_fn_name ->
-                               let self_ty_typeid =
-                                 Ast.Typeid
-                                   ( lf,
-                                     Ast.TypeExpr
-                                       (Ast.ManifestTypeExpr
-                                          (lf, Ast.StructType (self_ty, []))) )
+                               (* The impl's self type, with its generic arguments (which can mention the impl's generics). *)
+                               let self_te =
+                                 match gen_args with
+                                 | ({ kind = Type ty } : Vf_mir_decoder.generic_arg) :: _ ->
+                                   begin match translate_decoded_ty ty lf with
+                                     Ok ty_info -> ty_info.Mir.vf_ty
+                                   | Error _ -> Ast.static_error lf (Printf.sprintf "Instantiating the spec of %s for %s: the self type is not yet supported" trait_fn_name self_ty) None
+                                   end
+                                 | _ -> Ast.static_error lf (Printf.sprintf "Instantiating the spec of %s for %s: self type expected" trait_fn_name self_ty) None
                                in
+                               let self_ty_typeid = Ast.Typeid (lf, Ast.TypeExpr self_te) in
                                (* The impl's prototype is the trait fn's contract instantiated at Self = the impl's
                                   self type: `Self` is substituted in the parameter types, the result type and every
                                   type expression in the contract. `Self_typeid` stays bound for code that names it. *)
-                               let self_te = Ast.ManifestTypeExpr (lf, Ast.StructType (self_ty, [])) in
                                (* The trait fn's type parameters after `Self` are the trait's generic parameters, then the
                                   fn's own. The former are instantiated with the impl's trait arguments; the latter are
                                   renamed, by position, to the impl fn's own parameters (the impl body's type parameters
@@ -8744,7 +8754,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                                       [] ))
                            | _ -> None)
                     with
-                    | Some prototype -> [ prototype ]
+                    | Some prototype -> [ (of_trait, prototype) ]
                     | None -> []))
 
   let rec translate_module (module_cpn : VfMirRd.Module.t) :
@@ -9091,6 +9101,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                     (List.map AnnotationRd.raw_get
                        (ContractRd.annotations_get_list (BodyRd.contract_get body_cpn))))
         |> List.map BodyRd.def_path_get;
+      (* The path of a trait impl's fn, `<m::A as m::S>::f`, does not start with the path of the module m that it is in, but
+         its body is declared in that module (see TrName.split_def_path). Its inherited prototype must be declared there too,
+         or the body's explicit spec is not checked against it, and calls must use the name it has there. *)
+      let impl_fn_modules =
+        bodies_cpn |> List.filter_map (fun body_cpn ->
+          let def_path = BodyRd.def_path_get body_cpn in
+          let module_path = BodyRd.module_def_path_get body_cpn in
+          if module_path <> "" && String.starts_with ~prefix:"<" def_path then Some (def_path, module_path) else None)
+      in
+      let fn_specializer trait_fn substs =
+        let g, substs = fn_specializer trait_fn substs in
+        match List.assoc_opt g impl_fn_modules with
+        | Some module_path -> (module_path ^ "::" ^ g, substs)
+        | None -> (g, substs)
+      in
       let skipped_specless_body_names =
         if not Args.skip_specless_fns then [] else
         bodies_cpn |> List.filter_map (fun body_cpn ->
@@ -9209,9 +9234,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   in
                   Ok (Some ty_info.Mir.vf_ty)
           in
+          (* `'_` in the specs and ghost code is the fn's elided lifetime, if it has exactly one. *)
+          let* elided_lifetimes =
+            if BodyRd.DefKind.get (BodyRd.def_kind_get body_cpn) = BodyRd.DefKind.Closure then Ok []
+            else
+              let* gens, _ = translate_hir_generics (BodyRd.hir_generics_get body_cpn) in
+              Ok (List.filter (String.starts_with ~prefix:"'__") (List.map fst gens))
+          in
           Rust_parser.impl_self_type_expr := impl_self_te;
+          Rust_parser.elided_lifetime := (match elided_lifetimes with [ x ] -> Some x | _ -> None);
           Fun.protect
-            ~finally:(fun () -> Rust_parser.impl_self_type_expr := None)
+            ~finally:(fun () ->
+              Rust_parser.impl_self_type_expr := None;
+              Rust_parser.elided_lifetime := None)
             (fun () -> translate_body body_tr_defs_ctx body_cpn)
       in
       Rocq_writer.rocq_print Args.rocq_writer ".\n";
@@ -9229,6 +9264,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let trait_impl_prototypes =
         compute_trait_impl_prototypes adt_defs traits_and_body_decls trait_impls
       in
+      let prototype_traits =
+        trait_impl_prototypes |> List.filter_map (function
+          | (of_trait, Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _)) -> Some (g, of_trait)
+          | _ -> None)
+      in
+      let trait_impl_prototypes = List.map snd trait_impl_prototypes in
       (* An impl can be listed more than once (seen for impls whose items come from a macro); its prototypes are then
          identical, and are declared once. *)
       let trait_impl_prototypes =
@@ -9266,8 +9307,30 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         List.map (modularize_decl module_imports_map) ty_alias_decls
         @ List.map (modularize_trait_decl module_imports_map) traits_decls
         @ List.map
+          (fun d ->
+            match d with
+            | Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _) when List.mem_assoc g prototype_traits ->
+              (* The spec is the trait fn's, so its names are resolved in the trait's module, with that module's imports: the
+                 impl's module can have other items with the same names. The fn itself is the one in the impl's module: it is
+                 declared by its full name (see full_name in verifast1.ml). *)
+              let full_name =
+                match List.assoc_opt g impl_fn_modules with
+                | Some module_path -> module_path ^ "::" ^ g
+                | None -> g
+              in
+              let trait_module =
+                match List.rev (String.split_on_char ':' (List.assoc g prototype_traits) |> List.filter (fun s -> s <> "")) with
+                | _ :: rev_module -> String.concat "::" (List.rev rev_module)
+                | [] -> ""
+              in
+              let (Some (_, _, name_setter)) = AstAux.decl_loc_name_and_name_setter d in
+              if trait_module = "" then name_setter ("::" ^ full_name)
+              else modularize_fn_decl module_imports_map ((trait_module, "::" ^ full_name), d)
+            | _ -> modularize_decl module_imports_map d)
+          trait_impl_prototypes
+        @ List.map
           (modularize_decl module_imports_map)
-          (trait_impl_prototypes @ adt_decls @ aux_decls
+          (adt_decls @ aux_decls
          @ adts_full_bor_content_preds @ adts_proof_obligs)
         @ ghost_decls
         @ List.map

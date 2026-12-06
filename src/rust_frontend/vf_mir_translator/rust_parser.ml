@@ -12,6 +12,16 @@ let expr_of_lft_param loc x = expr_of_lft_param_expr loc (match x with "'static"
    type: `Self` then denotes it, as in Rust. In a trait, `Self` stays a type parameter. *)
 let impl_self_type_expr : type_expr option ref = ref None
 
+(* While the translator parses the specs and ghost code of a fn with exactly one elided lifetime (`fn f(x: &T) -> S<'_>`),
+   VeriFast's name for it: `'_` then denotes it, as in the fn's signature. *)
+let elided_lifetime : string option ref = ref None
+
+let lifetime_name l a =
+  if a <> "_" then "'" ^ a else
+  match !elided_lifetime with
+    Some x -> x
+  | None -> raise (ParseException (l, "`'_` can be used only in a function that has exactly one elided lifetime"))
+
 let is_expr_with_block = function
   IfExpr (_, _, _, _) -> true
 | SwitchExpr (_, _, _, _) -> true
@@ -68,7 +78,7 @@ let rec parse_type = function%parser
     ]
   ] -> t
 | [ (l, PrimePrefixedIdent "static") ] -> ManifestTypeExpr (l, StaticLifetime)
-| [ (l, PrimePrefixedIdent a) ] -> IdentTypeExpr (l, None, "'" ^ a)
+| [ (l, PrimePrefixedIdent a) ] -> IdentTypeExpr (l, None, lifetime_name l a)
 | [ (l, Kwd "fix"); (_, Kwd "(");
     [%let ps = rep_comma (function%parser
        [ parse_type as tp;
@@ -104,7 +114,7 @@ let rec parse_type = function%parser
 | [ (l, Kwd "&");
     [%let lft = function%parser
        [ (_, PrimePrefixedIdent "static") ] -> ManifestTypeExpr (l, StaticLifetime)
-     | [ (_, PrimePrefixedIdent lft) ] -> IdentTypeExpr (l, None, "'" ^ lft)
+     | [ (_, PrimePrefixedIdent lft) ] -> IdentTypeExpr (l, None, lifetime_name l lft)
      | [ ] -> raise (ParseException (l, "Explicit lifetime required"))
     ];
     [%let mutability = function%parser [ (_, Kwd "mut") ] -> Mutable | [ ] -> Shared];
@@ -355,7 +365,7 @@ let rec parse_expr_funcs allowStructExprs =
   | [ (l, CharToken c) ] -> IntLit (l, big_int_of_int (Char.code c), true, false, NoLSuffix)
   | [ (l, Kwd "typeid"); (_, Kwd "("); parse_type as t; (_, Kwd ")") ] -> Typeid (l, TypeExpr t)
   | [ (_, Kwd "<"); parse_type as t; (_, Kwd ">"); (l, Kwd "."); (_, Ident x) ] -> TypePredExpr (l, t, x)
-  | [ (l, PrimePrefixedIdent a) ] -> expr_of_lft_param l ("'" ^ a)
+  | [ (l, PrimePrefixedIdent a) ] -> expr_of_lft_param l (lifetime_name l a)
   | [ (l, Kwd "ens"); parse_expr as post;
       [%let unwind_post = function%parser [ (_, Kwd "on_unwind_ens"); parse_expr as a ] -> a | [ ] -> EmpAsn l ]
     ] ->
@@ -1215,8 +1225,13 @@ let rec parse_use_tree prefix = function%parser
      | [ ] -> [Import (l, Ghost, String.concat "::" (List.rev prefix), Some x)]]
   ] -> imports
 
+(* `_` stands for the argument that the call has without the list (see translate_regular_fn_call). *)
+let parse_ghost_generic_arg = function%parser
+  [ (l, Kwd "_") ] -> InferredTypeExpr l
+| [ parse_type as t ] -> t
+
 let parse_ghost_generic_arg_list = function%parser
-  [ (_, Kwd "/*@"); (_, Kwd "::"); parse_type_args as targs; (_, Kwd "@*/") ] -> targs
+  [ (_, Kwd "/*@"); (_, Kwd "::"); (_, Kwd "<"); [%let targs = rep_comma parse_ghost_generic_arg]; parse_right_angle_bracket as dummy; (_, Kwd "@*/") ] -> targs
 
 let parse_use_decl = function%parser
   [ (l, Kwd "use"); [%let imports = parse_use_tree []]; (_, Kwd ";") ] -> imports
