@@ -8854,6 +8854,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       iter segments
     else d
 
+  (* A trait's declarations (its required fns, and the fixpoints of its associated types) are named
+     `<module>::<Trait>::<item>`. They are declared in the trait's module, like its default bodies (which are named
+     `<Trait>::<fn>` there), not in a module named after the trait: names in a required fn's spec (e.g. `<SearchStep>`)
+     are resolved relative to the trait's module and its imports, as in the trait's other code. *)
+  let modularize_trait_decl module_imports_map (d : Ast.decl) : Ast.decl =
+    match AstAux.decl_loc_name_and_name_setter d with
+    | None -> d
+    | Some (_, name, _) -> (
+        let segments = String.split_on_char ':' name |> List.filter (fun s -> s <> "") in
+        match List.rev segments with
+        | item :: trait_name :: (_ :: _ as rev_module) ->
+            modularize_fn_decl module_imports_map
+              ((String.concat "::" (List.rev rev_module), trait_name ^ "::" ^ item), d)
+        | _ -> modularize_decl module_imports_map d)
+
   let package_extract_fn_specialization_decls (Ast.PackageDecl (l, pn, ilist, ds)) =
     let ds, fn_specialization_decls =
       ds |> List.partition_map @@ fun d ->
@@ -9261,9 +9276,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         Printf.printf "%d impls of specified trait fns skipped (no explicit spec; -skip_specless_fns): %s\n%!"
           (List.length skipped_inherited) (String.concat ", " skipped_inherited);
       let decls =
-        List.map
+        List.map (modularize_decl module_imports_map) ty_alias_decls
+        @ List.map (modularize_trait_decl module_imports_map) traits_decls
+        @ List.map
           (modularize_decl module_imports_map)
-          (ty_alias_decls @ traits_decls @ trait_impl_prototypes @ adt_decls @ aux_decls
+          (trait_impl_prototypes @ adt_decls @ aux_decls
          @ adts_full_bor_content_preds @ adts_proof_obligs)
         @ ghost_decls
         @ List.map
