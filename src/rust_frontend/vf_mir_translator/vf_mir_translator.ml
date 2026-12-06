@@ -1298,7 +1298,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     in
     let size = SizeofExpr (loc, TypeExpr vf_ty) in
     let own tid vs =
-      Error "Expressing ownership of *const/mut [_] values is not yet supported"
+      Ok (True loc) (* As for other raw pointers: a raw pointer owns nothing. *)
     in
     let shr lft tid l =
       Error "Expressing shared ownership of *const/mut [_] values is not yet supported"
@@ -1307,10 +1307,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       Error
         "Expressing the full borrow content of *const/mut [_] values is not yet supported"
     in
+    (* As for `&[T]` (see `slice_ref_ty_info`): a place holding a `*mut [T]` holds a fat pointer, and its points-to is
+       the plain `*l |-> v`; it says nothing about the elements. *)
     let points_to tid l vid_op =
-      Error
-        "Expressing a points-to assertion for a *const/mut [_] object is not yet \
-         supported"
+      let* pat = RustBelt.Aux.vid_op_to_var_pat vid_op loc in
+      Ok (PointsTo (loc, l, RegularPointsTo, pat))
     in
     {
       Mir.vf_ty;
