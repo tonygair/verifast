@@ -9408,6 +9408,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             let* loc = translate_span_data span_cpn in
             Ast.static_error loc "Names that start with VeriFast_ or VF_ are reserved for VeriFast's own helper functions" None
       in
+      (* Soundness: the specs in an -extern_spec file are for the items of that crate, which are known by their paths. *)
+      let* _ =
+        VfMirRd.VfMir.root_names_get_list vf_mir_cpn |> ListAux.try_map @@ fun root_name_cpn ->
+          let name = VfMirRd.RootName.name_get root_name_cpn in
+          let is_root_of (crateName, _) = List.hd (String.split_on_char ':' crateName) = name in
+          if List.exists is_root_of extern_header_names then
+            let* loc = translate_span_data (VfMirRd.RootName.span_get root_name_cpn) in
+            Ast.static_error loc (Printf.sprintf "There is an -extern_spec file for the crate '%s'. VeriFast could take other items for that crate's, because of this use of its name." name) None
+          else Ok ()
+      in
       let* trait_impls =
         translate_trait_impls (VfMirRd.VfMir.trait_impls_get_list vf_mir_cpn)
       in

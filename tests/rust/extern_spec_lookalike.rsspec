@@ -1,0 +1,4 @@
+unsafe fn one() -> u8;
+//@ req true;
+//@ ens result == 1;
+//@ on_unwind_ens false;

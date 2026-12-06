@@ -938,6 +938,10 @@ use rustc_span::RemapPathScopeComponents;
             vf_mir_cpn.fill_reserved_names(&self.reserved_names, |span_cpn, span| {
                 Self::encode_span_data(tcx, &span.data(), span_cpn);
             });
+            vf_mir_cpn.fill_root_names(&Self::root_names(tcx), |mut root_name_cpn, (name, span)| {
+                root_name_cpn.set_name(name.as_str());
+                Self::encode_span_data(tcx, &span.data(), root_name_cpn.init_span());
+            });
             self.encode_trait_impls(&mut vf_mir_cpn);
             self.encode_concrete_assoc_types(&mut vf_mir_cpn);
             self.encode_mir(vf_mir_cpn);
@@ -991,7 +995,44 @@ use rustc_span::RemapPathScopeComponents;
             spans
         }
 
-        fn encode_trait_impls(&mut self, vf_mir_cpn: &mut vf_mir_cpn::Builder<'_>) {
+        /// Soundness: the specs in an -extern_spec file for a crate `foo` are for the paths that start with `foo::`. The names
+        /// whose paths can be those of other items than the items of the one crate that really has that name:
+        /// - the names of this crate's root items (a module, but also e.g. an enum or a fn can have items in it),
+        /// - `foo` for `extern crate x as foo`, where x is not named foo,
+        /// - the names that two or more of the loaded crates have.
+        fn root_names(tcx: TyCtxt<'tcx>) -> Vec<(rustc_span::Symbol, Span)> {
+            let mut names = Vec::new();
+            for def_id in tcx.hir_crate_items(()).definitions() {
+                let span = tcx.def_span(def_id);
+                match tcx.def_kind(def_id) {
+                    hir::def::DefKind::ExternCrate => {
+                        let name = tcx.item_name(def_id.to_def_id());
+                        if tcx.extern_mod_stmt_cnum(def_id).is_none_or(|cnum| tcx.crate_name(cnum) != name) {
+                            names.push((name, span));
+                        }
+                    }
+                    hir::def::DefKind::Use | hir::def::DefKind::Macro(..) => {}
+                    _ => {
+                        let def_id = def_id.to_def_id();
+                        if tcx.opt_parent(def_id).is_some_and(|parent| parent.is_crate_root()) {
+                            if let Some(name) = tcx.opt_item_name(def_id) {
+                                names.push((name, span));
+                            }
+                        }
+                    }
+                }
+            }
+            let mut crate_names = std::collections::HashSet::new();
+            for cnum in tcx.crates(()) {
+                let name = tcx.crate_name(*cnum);
+                if !crate_names.insert(name) {
+                    names.push((name, tcx.def_span(rustc_hir::def_id::CRATE_DEF_ID)));
+                }
+            }
+            names
+        }
+
+        fn encode_trait_impls(&mut self,vf_mir_cpn: &mut vf_mir_cpn::Builder<'_>) {
             let tcx = self.tcx;
             let freeze_impls: Vec<Span> = tcx
                 .lang_items()

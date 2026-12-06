@@ -1051,6 +1051,13 @@ struct VfMir {
     explicitFreezeImpls @12: List(SpanData); # The positive impls of the Freeze lang item in this crate, for any type
     # Items and uses of items with names that are reserved for the helpers that the preprocessor adds
     reservedNames @13: List(SpanData);
+    # The first names of paths that can be those of other items than the items of the (only) crate with that name
+    rootNames @14: List(RootName);
+}
+
+struct RootName {
+    name @0: Text;
+    span @1: SpanData;
 }
 #Todo @Nima: For Clarity write a struct fields on top and then inner type definitions
 #Todo @Nima: Use a uniform naming. def_path for Rust style definition paths and Name for their corresponding translated names.
