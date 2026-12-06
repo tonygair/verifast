@@ -9353,6 +9353,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       in
       let ghost_decls = module_decls @ ghost_decl_batches in
       let ghost_decl_map = AstAux.decl_map_of ghost_decls in
+      (* Soundness: the items of the standard library are known by their paths, e.g. in the specs in std/lib.rsspec. *)
+      let* () =
+        match VfMirRd.VfMir.std_lookalikes_get_list vf_mir_cpn with
+        | [] -> Ok ()
+        | span_cpn :: _ ->
+            let* loc = translate_span_data span_cpn in
+            Ast.static_error loc "This gives an item a path that starts with std:: or core::, though it is not from the standard library. VeriFast would take it for the standard library's." None
+      in
       let* trait_impls =
         translate_trait_impls (VfMirRd.VfMir.trait_impls_get_list vf_mir_cpn)
       in

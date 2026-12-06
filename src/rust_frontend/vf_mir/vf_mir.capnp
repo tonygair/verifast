@@ -1036,6 +1036,8 @@ struct VfMir {
     bodies @1: List(Body);
     ghostDeclBatches @2: List(Annotation);
     modules @6: List(Module);
+    # Things that give an item that is not from the standard library a path that starts with `std::` or `core::`
+    stdLookalikes @11: List(SpanData);
 }
 #Todo @Nima: For Clarity write a struct fields on top and then inner type definitions
 #Todo @Nima: Use a uniform naming. def_path for Rust style definition paths and Name for their corresponding translated names.

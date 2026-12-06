@@ -63,6 +63,12 @@ let original_vf_mir =
 let verified_vf_mir =
   decode_vf_mir @@ VfMirRd.VfMir.of_message @@ Frontend.get_vf_mir !rustc_args verified_path
 
+(* Soundness: the items of the standard library are known by their paths, here too (e.g. in fns_to_be_inlined). *)
+let () =
+  [original_path, original_vf_mir; verified_path, verified_vf_mir] |> List.iter @@ fun (path, (vf_mir: vf_mir)) ->
+    if vf_mir.std_lookalikes <> [] then
+      failwith (Printf.sprintf "%s: an item has a path that starts with std:: or core::, though it is not from the standard library" path)
+
 let ensure_unique_keys kvs =
   let keys_seen = Hashtbl.create (List.length kvs) in
   kvs |> List.map @@ fun (k, v) ->

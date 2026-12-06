@@ -55,6 +55,12 @@ verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail drop_explici
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail drop_explicit_spec_no_std.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code drop_explicit_spec_pre.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code freeze_share.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike_macro.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike_enum.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike_extern_self.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike_ok.rs
+!refinement-checker std_lookalike.rs std_lookalike.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value_loop.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value_loop_enum.rs
