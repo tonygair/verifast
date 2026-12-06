@@ -37,6 +37,13 @@ pred ref_padding_end_token<T>(p: *T; x: *T, frac: real);
 pred ref_initialized<T>(p: *T;);
 pred ref_padding_initialized<T>(p: *T;);
 
+// SOUNDNESS (G258). A reference is never null or misaligned. Mostly, this follows from the memory that is needed to make ref_initialized(p). But
+// the lemma close_ref_initialized_S, for a struct S, does not ask for the memory of the fields that are an UnsafeCell. If S has such fields, the
+// lemma asks for this.
+fix is_valid_ref_address<T>(p: *T) -> bool {
+    p as usize != 0 && p as usize % std::mem::align_of::<T>() == 0 && pointer_within_limits(p)
+}
+
 pred_ctor ref_initialized_<T>(p: *T)(;) = ref_initialized(p);
 pred_ctor ref_padding_initialized_<T>(p: *T)(;) = ref_padding_initialized(p);
 

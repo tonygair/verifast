@@ -8670,12 +8670,24 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                                      Static ) );
                            ])
               in
+              (* SOUNDNESS (G258): nothing is asked for the UnsafeCell fields, so the rest may be nothing at all. But a reference is never
+                 null or misaligned. *)
+              let has_unsafe_cell_field =
+                List.exists (function `Adt ("std::cell::UnsafeCell", _, _) -> true | _ -> false) field_types_no_zst
+              in
+              let valid_address_asn =
+                if has_unsafe_cell_field then
+                  Ast.ExprAsn
+                    ( def_loc,
+                      CallExpr (def_loc, "is_valid_ref_address", [], [], [ LitPat (Var (def_loc, "p")) ], Static) )
+                else EmpAsn def_loc
+              in
               Ast.Sep
                 ( def_loc,
                   ref_padding_initialized_asn,
                   List.fold_right
                     (fun a asn -> Ast.Sep (def_loc, a, asn))
-                    fd_ref_initialized_asns (EmpAsn def_loc) )
+                    fd_ref_initialized_asns valid_address_asn )
             in
             let post =
               Ast.CoefAsn
