@@ -283,7 +283,14 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        precondition and postcondition of a loop specification) contained `t |-?-> _`: its storage is consumed
        wherever the invariant is consumed and produced again, with unknown contents, wherever it is produced. This
        is sound for any choice of temporaries, since it only adds such conjuncts. *)
-    let rust_loop_temporaries tenv env es ss =
+    let rust_loop_temporaries h tenv env es ss =
+      (* Each temporary's storage is claimed with the fraction it has at the loop head: a temporary that MIR assigns
+         only once is a constant local, whose storage VeriFast holds at fraction 1/2 (G44: claiming the whole storage
+         failed there). A temporary without storage at the loop head is not claimed; by the argument above, any
+         choice is sound. *)
+      let storage_coef addr =
+        h |> List.find_map (function Chunk (_, _, coef, t0::_, _) when definitely_equal t0 addr -> Some coef | _ -> None)
+      in
       if dialect <> Some Rust then [] else
       let mentioned = ref [] in
       let visit_expr e =
@@ -308,7 +315,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       List.iter (stmt_iter visit_stmt) ss;
       List.rev !mentioned |> List.filter_map begin fun x ->
         match try_assoc x tenv, try_assoc x env with
-          Some (RefType t), Some addr -> Some (addr, t)
+          Some (RefType t), Some addr ->
+          begin match storage_coef addr with Some coef -> Some (addr, t, coef) | None -> None end
         | _ -> None
       end
     in
@@ -316,8 +324,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let rec iter h temps =
         match temps with
           [] -> cont h
-        | (addr, t)::temps ->
-          consume_c_object_core_core l real_unit_pat addr t h env true true $. fun _ h _ ->
+        | (addr, t, coef)::temps ->
+          consume_c_object_core_core l (TermPat coef) addr t h env true true $. fun _ h _ ->
           iter h temps
       in
       iter h temps
@@ -326,8 +334,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let rec iter h temps =
         match temps with
           [] -> cont h
-        | (addr, t)::temps ->
-          produce_c_object l real_unit addr t eval_h Uninitialized true true h env $. fun h _ ->
+        | (addr, t, coef)::temps ->
+          produce_c_object l coef addr t eval_h Uninitialized true true h env $. fun h _ ->
           iter h temps
       in
       iter h temps
@@ -2172,7 +2180,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let break h env = cont h (List.filter (fun (x, _) -> List.mem_assoc x tenv) env) in
       let lblenv = (break_label (), fun blocks_done sizemap tenv ghostenv h env -> break h env)::lblenv in
       let xs = expr_assigned_variables e @ block_assigned_variables ss @ block_assigned_variables final_ss in
-      let temps = rust_loop_temporaries tenv env [e] (ss @ final_ss) in
+      let temps = rust_loop_temporaries h tenv env [e] (ss @ final_ss) in
       let e = check_condition (pn,ilist) tparams tenv e in
       let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs in
       let (p, tenv') = check_asn (pn,ilist) tparams tenv p in
@@ -2255,7 +2263,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | _ -> (ss, ref [])
       in
       let xs = (expr_assigned_variables e) @ (block_assigned_variables ss)  @ block_assigned_variables final_ss in
-      let temps = rust_loop_temporaries tenv env [e] (ss @ final_ss) in
+      let temps = rust_loop_temporaries h tenv env [e] (ss @ final_ss) in
       let e = check_condition (pn,ilist) tparams tenv e in
       let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs in
       let (pre, tenv') = check_asn (pn,ilist) tparams tenv pre in

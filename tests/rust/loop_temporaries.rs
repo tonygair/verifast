@@ -93,6 +93,51 @@ fn given_away_spec(n: usize)
     }
 }
 
+unsafe fn read(p: *const &u8) -> u8
+//@ req [?f](*p) |-> ?q &*& [?g](*q) |-> ?v;
+//@ ens [f](*p) |-> q &*& [g](*q) |-> v &*& result == v;
+{
+    **p
+}
+
+unsafe fn keep(p: *const &u8)
+//@ req [?f](*p) |-> ?q;
+//@ ens true;
+{
+    //@ leak [f](*p) |-> q;
+}
+
+// A temporary that MIR assigns once (here the `&v` behind `&&v`) is a constant local, whose storage is held
+// at fraction 1/2; it is claimed at that fraction (G44).
+unsafe fn half_owned_temp(n: usize)
+//@ req true;
+//@ ens true;
+{
+    let mut i = 0;
+    let v = 7u8;
+    loop {
+        //@ inv 0 <= i &*& [1/2](v) |-> 7;
+        if i >= n { break; }
+        read(&&v);
+        i += 1;
+    }
+}
+
+// Its storage (at that fraction) must still be there again at the end of each iteration.
+unsafe fn half_owned_temp_given_away(n: usize)
+//@ req true;
+//@ ens true;
+{
+    let mut i = 0;
+    let v = 7u8;
+    loop {
+        //@ inv 0 <= i &*& [1/2](v) |-> 7; //~should_fail
+        if i >= n { break; }
+        keep(&&v);
+        i += 1;
+    }
+}
+
 // The user's invariant is still checked.
 fn wrong_inv(n: usize)
 //@ req true;
