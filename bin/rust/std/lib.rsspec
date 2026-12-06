@@ -710,7 +710,41 @@ mod mem {
         //@ req *self |-> _;
         //@ ens *self |-> MaybeUninit::new(value);
         //@ on_unwind_ens false;
-        
+
+        // TRUSTED (G93). "Gets a mutable pointer to the contained value." No access: the body is the cast
+        // `self as *mut _ as *mut T`. Reading or dereferencing the result needs its own permission.
+        fn as_mut_ptr<'a>(self: &'a mut MaybeUninit<T>) -> *mut T;
+        //@ req true;
+        //@ ens result == self as *T;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (G93). Safety of the four below (std docs): "It is up to the caller to guarantee that the
+        // MaybeUninit<T> really is in an initialized state." Ownership of the T (<T>.own) is not part of these
+        // specs: reading twice is the caller's problem, as the docs say for assume_init_read.
+        unsafe fn assume_init(self: MaybeUninit<T>) -> T;
+        //@ req self.inner() == some(?v);
+        //@ ens result == v;
+        //@ on_unwind_ens false;
+
+        unsafe fn assume_init_read<'a>(self: &'a MaybeUninit<T>) -> T;
+        //@ req [?f](*self |-> ?m) &*& m.inner() == some(?v);
+        //@ ens [f](*self |-> m) &*& result == v;
+        //@ on_unwind_ens false;
+
+        // A shared reference made from a shared reference is the same pointer (see reborrow_ref in aliasing.rsspec).
+        // It covers the same bytes, so it can be reborrowed like `self`; the dummy fraction permits nothing else.
+        unsafe fn assume_init_ref<'a>(self: &'a MaybeUninit<T>) -> &'a T;
+        //@ req [?f](*self |-> ?m) &*& m.inner() == some(?v) &*& [_]ref_initialized(self);
+        //@ ens [f](*self |-> m) &*& result == self as *T &*& [_]ref_initialized(result);
+        //@ on_unwind_ens false;
+
+        // The result is the same pointer, as for every `&mut` expression: the MIR translator does not track the
+        // creation of mutable references ("ignore &mut E for now"). Full permission is required all the same.
+        unsafe fn assume_init_mut<'a>(self: &'a mut MaybeUninit<T>) -> &'a mut T;
+        //@ req *self |-> ?m &*& m.inner() == some(?v);
+        //@ ens *self |-> m &*& result == self as *T;
+        //@ on_unwind_ens false;
+
     }
     
     struct Alignment;
@@ -1218,6 +1252,12 @@ mod slice {
         // Safety (std docs): "Calling this method with an out-of-bounds index is undefined behavior even if
         // the resulting reference is not used."
         unsafe fn get_unchecked<I, 'a>(self: &'a [T], index: I) -> &'a T;
+        //@ req slice_index_usize::<I>(index) == some(?i) &*& i < self.len();
+        //@ ens result as *T == self as *T + i;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (G93). Safety and result as for get_unchecked.
+        unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: I) -> &'a mut T;
         //@ req slice_index_usize::<I>(index) == some(?i) &*& i < self.len();
         //@ ens result as *T == self as *T + i;
         //@ on_unwind_ens false;
@@ -2964,6 +3004,16 @@ mod convert {
         fn into(self: Self) -> T;
         //@ req thread_token(currentThread) &*& <Self>.own(currentThread, self);
         //@ ens thread_token(currentThread) &*& <T>.own(currentThread, result);
+
+    }
+
+    // TRUSTED (G93). `impl From<u16> for usize`: "Converts `u16` to `usize` losslessly."
+    impl std::convert::From<u16> for usize {
+
+        fn from(value: u16) -> usize;
+        //@ req true;
+        //@ ens result == value;
+        //@ on_unwind_ens false;
 
     }
 
