@@ -4715,8 +4715,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         true
     (* An array has drop glue only if its element type has drop glue. *)
     | Ast.StaticArrayTypeExpr (_, elem_ty, _) -> type_is_trivially_droppable elem_ty
+    (* `str::Chars` and `str::CharIndices` have no drop glue: their fields are a `slice::Iter<u8>` (two pointers) and,
+       for `CharIndices`, a `usize`. The prelude declares them opaque, so their fields are not visible here. *)
     | Ast.StructTypeExpr
-        (_, Some ("std::ptr::NonNull" | "std::marker::PhantomData"), _, _, _) ->
+        ( _,
+          Some
+            ( "std::ptr::NonNull" | "std::marker::PhantomData" | "std::str::Chars"
+            | "std::str::CharIndices" ),
+          _,
+          _,
+          _ ) ->
         true
     | Ast.ConstructedTypeExpr (_, "std::option::Option", [ arg ]) ->
         type_is_trivially_droppable arg
