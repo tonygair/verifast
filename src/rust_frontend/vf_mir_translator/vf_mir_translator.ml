@@ -3501,6 +3501,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | RawPtr -> failwith "Todo: AggregateKind::RawPtr"
       | Undefined _ -> Error (`TrAggregateKind "Unknown AggregateKind")
 
+    (* Soundness (G225): `P = []` writes no elements, but P has to be aligned. A read of P, which is empty, checks just that. *)
+    let write_empty_array (loc : Ast.loc) (lhs_place : Ast.expr) =
+      [ Ast.ExprStmt lhs_place ]
+
     let translate_aggregate (agg_data_cpn : AggregateDataRd.t) (loc : Ast.loc) =
       let open AggregateDataRd in
       let operands_cpn = operands_get_list agg_data_cpn in
@@ -3513,6 +3517,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       match agg_kind with
       | AggKindArray elem_ty ->
           let init_stmts_builder (lhs_place, lhs_place_is_mutable) =
+            if operand_exprs = [] then write_empty_array loc lhs_place else
             List.mapi
               (fun i operand_expr ->
                 let open Ast in
@@ -3661,6 +3666,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let operand_expr = List.hd operand_exprs in
           let init_stmts_builder (lhs_place, lhs_place_is_mutable) =
             tmp_rvalue_binders
+            @ (if count = 0 then write_empty_array loc lhs_place else [])
             @ List.init count (fun i ->
                   let open Ast in
                   ExprStmt
