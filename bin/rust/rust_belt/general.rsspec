@@ -365,6 +365,41 @@ lem Sync::sync<T>(k: lifetime_t, t0: thread_id_t, t1: thread_id_t, l: *T);
     req type_interp::<T>() &*& is_Sync(typeid(T)) == true &*& [_](<T>.share)(k, t0, l);
     ens type_interp::<T>() &*& [_](<T>.share)(k, t1, l);
 
+// Freeze sharing.
+//
+// `is_Freeze(typeid(T)) == true` means: rustc's `T: Freeze` holds (T has no `UnsafeCell` in its inline bytes,
+// outside indirection), and T's share predicate is not one defined by the verified crate.
+//
+// No fact about any concrete type is given, on purpose:
+// - VeriFast erases `UnsafeCell<U>` (and `ManuallyDrop<U>`) to `U`, so `typeid(UnsafeCell<u8>) == typeid(u8)`; a
+//   fact for u8 would also hold for the non-Freeze `UnsafeCell<u8>`.
+// - A user-defined type's crate may define a share predicate that writes the bytes (e.g. a Cell-like nonatomic
+//   borrow), so no fact is given for user-defined types either.
+// The fact can therefore only come from a precondition. It is ultimately discharged by a rustc-checked `Freeze`
+// bound on the type parameter of a function, which rustc never lets `UnsafeCell<_>` satisfy.
+fix is_Freeze(type_id: *_) -> bool;
+
+pred share_Freeze_end_token<T>(k: lifetime_t, t: thread_id_t, l: *T, v: T);
+
+// TRUSTED (T8). For T with is_Freeze(typeid(T)), owning `*l |-> v` and `T.own(t, v)` can be split for lifetime k
+// into a share of l and a fractional borrow of the bytes themselves, and the same value comes back when k ends.
+// Why this holds: T's share is not crate-defined, so it is VeriFast's default interpretation, which writes T's
+// inline bytes only through an `UnsafeCell`; and T: Freeze means T has none inline. So during k nobody can write
+// `*l`, a fractional read of it can coexist with the share, and `*l` still holds v when k ends. (This is what
+// share_full_borrow plus borrow_end gives, keeping v and adding the read.) A crate that defines its own share
+// predicate for a type is verified and must itself prove is_Freeze for it, which it cannot (no facts exist).
+// Residual assumption: rustc's Freeze means no inline UnsafeCell, which is Rust's own guarantee.
+lem share_Freeze_begin<T>(k: lifetime_t, t: thread_id_t, l: *T);
+    nonghost_callers_only
+    req type_interp::<T>() &*& is_Freeze(typeid(T)) == true &*& [?q]lifetime_token(k) &*& *l |-> ?v &*& (<T>.own)(t, v);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*& [_](<T>.share)(k, t, l) &*& [_]frac_borrow(k, mk_points_to(l, v)) &*&
+        share_Freeze_end_token(k, t, l, v);
+
+lem share_Freeze_end<T>(k: lifetime_t, t: thread_id_t, l: *T);
+    nonghost_callers_only
+    req [_]lifetime_dead_token(k) &*& share_Freeze_end_token::<T>(k, t, l, ?v);
+    ens *l |-> v &*& (<T>.own)(t, v);
+
 fix typeid_of_lft(k: lifetime_t) -> *_;
 fix lft_of(type_id: *_) -> lifetime_t; // Lifetime value of a lifetime generic parameter
 
