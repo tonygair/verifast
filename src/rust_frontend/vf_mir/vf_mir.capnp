@@ -935,6 +935,16 @@ struct TraitImpl {
     items @2: List(TraitImplItem);
 }
 
+# An associated type definition `type Name = Ty;` in a trait impl of the local crate that has no generic
+# parameters, for an associated type that has no generic parameters.
+struct ConcreteAssocType {
+    span @0: SpanData;
+    ofTrait @1: Text;
+    genArgs @2: List(GenericArg); # The first argument is the self type
+    name @3: Text;
+    ty @4: Ty;
+}
+
 struct Module {
     name @0: Text;
     headerSpan @4: SpanData;
@@ -954,6 +964,7 @@ struct VfMir {
     tyAliases @9: List(TyAlias);
     traits @5: IndList(Trait);
     traitImpls @3: List(TraitImpl);
+    concreteAssocTypes @10: List(ConcreteAssocType);
     bodies @1: List(Body);
     ghostDeclBatches @2: List(Annotation);
     modules @6: List(Module);

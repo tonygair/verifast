@@ -4,6 +4,7 @@ verifast -allow_should_fail size_of_ptr_unsized.rs
 verifast -skip_specless_fns const_generic_param.rs
 verifast -allow_should_fail -allow_dead_code const_param_array_len.rs
 verifast -allow_should_fail assoc_type_field.rs
+verifast -skip_specless_fns -allow_should_fail -allow_dead_code assoc_type_concrete.rs
 verifast -allow_dead_code -allow_should_fail struct_layout.rs
 verifast ghost_cmd_inj.rs
 verifast -allow_should_fail -allow_dead_code alias_type_own.rs

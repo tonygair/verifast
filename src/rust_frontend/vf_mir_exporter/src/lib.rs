@@ -728,6 +728,7 @@ use rustc_span::RemapPathScopeComponents;
             vf_mir_cpn.set_target_triple(&compiler.sess.target.llvm_target);
             vf_mir_cpn.set_pointer_width(compiler.sess.target.pointer_width.try_into().unwrap());
             self.encode_trait_impls(&mut vf_mir_cpn);
+            self.encode_concrete_assoc_types(&mut vf_mir_cpn);
             self.encode_mir(vf_mir_cpn);
             msg_cpn
         }
@@ -768,6 +769,43 @@ use rustc_span::RemapPathScopeComponents;
                     item_cpn.set_name(&item.name); 
                     item_cpn.set_def_id(&item.def_id);
                 });
+            });
+        }
+
+        /// The associated type definitions of the local crate's trait impls that have no generic
+        /// parameters, for associated types that have no generic parameters.
+        fn encode_concrete_assoc_types(&mut self, vf_mir_cpn: &mut vf_mir_cpn::Builder<'_>) {
+            let mut enc_ctx = EncCtx::new(self.tcx, EncKind::Other, LinkedList::new(), Vec::new());
+            let mut defs = Vec::new();
+            for (_trait_def_id, impls) in self.tcx.all_local_trait_impls(()).iter() {
+                for impl_def_id in impls {
+                    let impl_def_id = impl_def_id.to_def_id();
+                    if !self.tcx.generics_of(impl_def_id).own_params.is_empty() {
+                        continue;
+                    }
+                    for item in self.tcx.associated_items(impl_def_id).in_definition_order() {
+                        if item.kind.as_def_kind() == rustc_hir::def::DefKind::AssocTy
+                            && self.tcx.generics_of(item.def_id).own_params.is_empty()
+                        {
+                            defs.push((impl_def_id, item.def_id, item.name().to_string()));
+                        }
+                    }
+                }
+            }
+            vf_mir_cpn.fill_concrete_assoc_types(&defs, |mut def_cpn, (impl_def_id, item_def_id, name)| {
+                Self::encode_span_data(
+                    self.tcx,
+                    &self.tcx.def_span(*item_def_id).data(),
+                    def_cpn.reborrow().init_span(),
+                );
+                let trait_ref = self.tcx.impl_trait_ref(*impl_def_id).skip_binder();
+                def_cpn.set_of_trait(&self.tcx.def_path_str(trait_ref.def_id));
+                def_cpn.fill_gen_args(trait_ref.args, |gen_arg_cpn, gen_arg| {
+                    Self::encode_gen_arg(enc_ctx.tcx, &mut enc_ctx, gen_arg, gen_arg_cpn);
+                });
+                def_cpn.set_name(name.as_str());
+                let ty = self.tcx.type_of(*item_def_id).instantiate_identity().skip_normalization();
+                Self::encode_ty(enc_ctx.tcx, &mut enc_ctx, ty, def_cpn.init_ty());
             });
         }
 
