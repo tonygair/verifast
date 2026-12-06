@@ -9,6 +9,8 @@ let rec string_of_type_expr = function
 | RustRefTypeExpr (l, lft, mut, tp) -> Printf.sprintf "&%s%s %s" (string_of_type_expr lft) (match mut with Mutable -> " mut" | Shared -> "") (string_of_type_expr tp)
 | PtrTypeExpr (l, tp) -> Printf.sprintf "*%s" (string_of_type_expr tp)
 | SliceTypeExpr (l, tp) -> Printf.sprintf "[%s]" (string_of_type_expr tp)
+| ProjectionTypeExpr (l, tp, trait_name, trait_targs, assoc_name) ->
+    Printf.sprintf "<%s as %s%s>::%s" (string_of_type_expr tp) trait_name (string_of_type_targs trait_targs) assoc_name
 | te -> failwith (Printf.sprintf "string_of_type_expr: %s" (Ocaml_expr_formatter.string_of_ocaml_expr true (Ocaml_expr_of_ast.of_type_expr te)))
 and string_of_type_targs = function
   [] -> ""

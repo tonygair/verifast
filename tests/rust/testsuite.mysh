@@ -12,6 +12,7 @@ verifast -allow_should_fail -allow_dead_code atomic_rmw_cxchg.rs
 !verifast enum_const_generic_arg_bad_struct.rs
 !verifast enum_const_generic_arg_bad_tuple.rs
 !verifast enum_const_generic_arg_bad_discr.rs
+verifast projection_field_own.rs
 verifast -allow_dead_code -allow_should_fail struct_layout.rs
 verifast ghost_cmd_inj.rs
 verifast -allow_should_fail -allow_dead_code alias_type_own.rs
