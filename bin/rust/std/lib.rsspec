@@ -3130,6 +3130,42 @@ mod iter {
     
 }
 
+mod array {
+
+    // TRUSTED. By-value iteration over a [usize; 2] (`for x in [a, b]`). std docs, `impl IntoIterator for [T; N]`: "Creates a
+    // consuming iterator, that is, one that moves each value out of the array (from start to end)." `IntoIter` is a
+    // FusedIterator: after the last element, `next` keeps returning None. The iterator's `own` is what its drop needs.
+    // Only for this element type and length: a parameter N here would be a type parameter.
+    struct IntoIter<T, N>;
+
+    //@ fix IntoIter_rest<T, N>(it: IntoIter<T, N>) -> list<T>; // The elements still to come
+
+    impl std::iter::IntoIterator for [usize; 2] {
+
+        fn into_iter(self: [usize; 2]) -> std::array::IntoIter<usize, 2>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::array::IntoIter<usize, 2>>.own(t, result) &*& IntoIter_rest(result) == Array_elems(self);
+        //@ on_unwind_ens false;
+
+    }
+
+    impl std::iter::Iterator for std::array::IntoIter<usize, 2> {
+
+        fn next<'a>(self: &'a mut std::array::IntoIter<usize, 2>) -> std::option::Option<usize>;
+        //@ req thread_token(?t) &*& *self |-> ?it0 &*& <std::array::IntoIter<usize, 2>>.own(t, it0);
+        /*@
+        ens thread_token(t) &*& *self |-> ?it1 &*& <std::array::IntoIter<usize, 2>>.own(t, it1) &*&
+            match IntoIter_rest(it0) {
+                nil => IntoIter_rest(it1) == nil &*& result == std::option::Option::None,
+                cons(x, xs) => IntoIter_rest(it1) == xs &*& result == std::option::Option::Some(x)
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
+}
+
 mod fmt {
 
     struct Arguments<'a>;
