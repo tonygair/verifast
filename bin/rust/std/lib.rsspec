@@ -1152,6 +1152,12 @@ mod ptr {
         //@ ens result.as_ptr() == r as *T;
         //@ on_unwind_ens false;
 
+        // TRUSTED (Ch18 S12). "Converts a mutable reference to a NonNull pointer." As from_ref.
+        fn from_mut<'a>(r: &'a mut T) -> NonNull<T>;
+        //@ req r as *T as usize != 0;
+        //@ ens result.as_ptr() == r as *T;
+        //@ on_unwind_ens false;
+
         unsafe fn new_unchecked(ptr: *mut T) -> NonNull<T>;
         //@ req ptr as usize != 0;
         //@ ens result.as_ptr() == ptr;
