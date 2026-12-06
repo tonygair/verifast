@@ -964,12 +964,13 @@ and of_decl = function
     S un;
     of_option (of_list of_field) fds
   ])
-| Inductive (l, i, tparams, ctors) ->
+| Inductive (l, i, tparams, ctors, origin) ->
   C ("Inductive", [
     of_loc l;
     S i;
     of_list s tparams;
-    of_list of_ctor ctors
+    of_list of_ctor ctors;
+    (match origin with GhostInductive -> c "GhostInductive" | RustEnum -> c "RustEnum")
   ])
 | AbstractTypeDecl (l, x) -> C ("AbstractTypeDecl", [of_loc l; S x])
 | PredFamilyDecl (l, p, tparams, nbIndices, paramTypes, inputParamCount, inductiveness) ->

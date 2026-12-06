@@ -787,9 +787,14 @@ mod ptr {
     //@ on_unwind_ens thread_token(t) &*& *to_drop |-> _;
 
     struct NonNull<T>;
-    
+
     /*@
-    
+
+    // TRUSTED. std docs: `NonNull<T>` is guaranteed to have the same layout as `*mut T` (a fat pointer if T is unsized).
+    lem_auto(std::mem::size_of::<NonNull<T>>()) size_of_NonNull<T: ?Sized>();
+        req true;
+        ens std::mem::size_of::<NonNull<T>>() == std::mem::size_of::<*T>();
+
     fix NonNull::without_provenance<T>(addr: std::num::NonZero<usize>) -> NonNull<T>;
     
     lem_auto(NonNull::without_provenance::<T>(addr).as_ptr()) NonNull_as_ptr_NonNull_without_provenance<T: ?Sized>(addr: std::num::NonZero<usize>);

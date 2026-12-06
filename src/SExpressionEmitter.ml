@@ -1017,7 +1017,7 @@ and sexpr_of_decl (decl : decl) : sexpression =
     | ImportModuleDecl (loc, name) ->
       List [ Symbol "declare-import-module"
             ; Symbol name ]
-    | Inductive (_, name, tparams, cons) ->
+    | Inductive (_, name, tparams, cons, _) ->
       build_list [ Symbol "declare-inductive"
                  ; Symbol name]
                  [ "tparams", List (List.map symbol tparams)

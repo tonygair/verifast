@@ -946,7 +946,8 @@ and
       loc *
       string *
       string list * (*tparams*)
-      ctor list
+      ctor list *
+      inductive_origin
   | AbstractTypeDecl of loc * string
   | Class of
       loc *
@@ -1120,6 +1121,10 @@ and
   struct_attr =
   | Packed
   | ReprC
+and
+  inductive_origin =
+  | GhostInductive (* An `inductive` declaration: a mathematical datatype, without a memory layout *)
+  | RustEnum (* A Rust `enum`, translated from MIR or declared in an .rsspec file: it has a size *)
 and constant_value = (* ?constant_value *)
   IntConst of big_int
 | BoolConst of bool

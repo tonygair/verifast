@@ -15,6 +15,9 @@ verifast -ignore_unwind_paths -allow_dead_code atomic_release_acquire.rs
 verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail atomic_release_acquire_neg.rs
 verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail atomic_ra_dealloc.rs
 verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail atomic_init_ref_ra_cell.rs
+verifast -allow_should_fail -allow_dead_code zst_struct_size.rs
+verifast -allow_should_fail -allow_dead_code enum_size.rs
+verifast -allow_should_fail ghost_inductive_no_size.rs
 verifast -skip_specless_fns const_generic_param.rs
 verifast -allow_should_fail -allow_dead_code const_param_array_len.rs
 verifast -allow_should_fail assoc_type_field.rs

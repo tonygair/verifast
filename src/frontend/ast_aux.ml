@@ -11,8 +11,8 @@ let list_to_sep_conj asns init =
 
 let decl_loc_name_and_name_setter (d : decl) =
   match d with
-  | Inductive (loc, name, tparams, ctors) ->
-      Some (loc, name, fun name -> Inductive (loc, name, tparams, ctors))
+  | Inductive (loc, name, tparams, ctors, origin) ->
+      Some (loc, name, fun name -> Inductive (loc, name, tparams, ctors, origin))
   | Struct (loc, name, tparams, definition_opt, attrs) ->
       Some
         ( loc,

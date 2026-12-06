@@ -826,7 +826,7 @@ and parse_ghost_decl = function%parser
      | [ parse_ctors_suffix as cs ] -> cs
     ];
     (_, Kwd ";")
-  ] -> [Inductive (l, i, tparams, cs)]
+  ] -> [Inductive (l, i, tparams, cs, GhostInductive)]
 | [ (l, Kwd "pred");
     [%let ds = function%parser
        [ parse_type_args as targs;
@@ -1191,7 +1191,7 @@ and parse_decl = function%parser
        ] -> ctor)];
     (_, Kwd "}")
   ] ->
-  [Inductive (l, en, tparams, ctors)] @ own_pred_decls_for_enum l en ctors tparams
+  [Inductive (l, en, tparams, ctors, RustEnum)] @ own_pred_decls_for_enum l en ctors tparams
 | [ parse_ghost_decl_block as ds ] -> ds
 in
 function%parser

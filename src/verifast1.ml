@@ -223,6 +223,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     * and the first symbol ('foo0') generated for 'foo0'. *)
   let used_ids = Hashtbl.create 10000
 
+  (** The full names of the inductive types that are Rust enums (see Ast.inductive_origin). Only these have a size. *)
+  let rust_enum_names: (string, unit) Hashtbl.t = Hashtbl.create 100
+
   (** Contains all ref cells from used_ids that need to be decremented at the next pop(). *)
   let used_ids_undo_stack = ref []
 
@@ -1728,11 +1731,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let rec iter pn idm ds =
       match ds with
         [] -> idm
-      | (Inductive (l, i, tparams, ctors))::ds -> let n=full_name pn i in
+      | (Inductive (l, i, tparams, ctors, origin))::ds -> let n=full_name pn i in
         if n = "bool" || n = "boolean" || n = "int" || List.mem_assoc n idm || List.mem_assoc n inductivemap0 then
           static_error l "Duplicate datatype name." None
         else
           let subtype = InductiveSubtype.alloc () in
+          if origin = RustEnum then Hashtbl.replace rust_enum_names n () else Hashtbl.remove rust_enum_names n;
           iter pn ((n, (l, tparams, ctors, subtype))::idm) ds
       | _::ds -> iter pn idm ds
     in
@@ -2938,7 +2942,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let rec iter (pn,ilist) imap pfm pfprm fpm ds =
       match ds with
         [] -> (imap, pfm, pfprm, fpm)
-      | Inductive (l, i, tparams, ctors)::ds -> let i=full_name pn i in
+      | Inductive (l, i, tparams, ctors, _)::ds -> let i=full_name pn i in
         check_tparams l [] tparams;
         (* Type parameters of inductive types never carry typeids. Rename any uppercase type parameters X to _X. *)
         let tparams' = tparams |> List.map @@ fun x -> if tparam_carries_typeid x then "_" ^ x else x in
@@ -6709,6 +6713,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | PtrType _ when not is_rust (* fat pointers *) -> width_size_term ptr_width
     | PtrType _ | RustRefType _ -> mk_sizeof (typeid_of_core l env t)
     | StructType (sn, targs) -> mk_sizeof (typeid_of_core l env t)
+    | InductiveType (i, _) when Hashtbl.mem rust_enum_names i -> mk_sizeof (typeid_of_core l env t)
     | UnionType un -> union_size_partial unionmap l un
     | StaticArrayType (elemTp, elemCount) -> ctxt#mk_mul (sizeof_core l env elemTp) (eval_const_type l env elemCount)
     | GhostTypeParam x | BoundedGhostTypeParam (x, _) -> mk_sizeof (typeid_of_core l env t)
@@ -6720,27 +6725,72 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   let alignof_core l env t = mk_alignof (typeid_of_core l env t)
 
-  let () = List.combine structmap1 structdeclmap |> List.iter begin fun ((sn, (l, tparams, body_opt, padding_predsym_opt, type_info_func)), (_, (_, _, _, attrs))) ->
-    let assume_axiom axiom =
-      if tparams = [] then
-        let type_info = ctxt#mk_app type_info_func [] in
-        let s = mk_sizeof type_info in
-        let (name, trigger, fact) = axiom [] [] s in
-        ctxt#assert_term fact
-      else begin
-        ctxt#begin_formal;
-        let targs_env = List.mapi (fun i x -> (x ^ "_typeid", ctxt#mk_bound i ctxt#type_inductive)) tparams in
-        let targs = List.map snd targs_env in
-        let type_info = ctxt#mk_app type_info_func targs in
-        let s = mk_sizeof type_info in
-        let (name, trigger, fact) = axiom targs_env targs s in
-        ctxt#end_formal;
-        ctxt#assume_forall name [trigger] (List.map (fun x -> ctxt#type_inductive) tparams) fact
-      end
+  (* Assume an axiom about the size [s] of every instance of the struct or enum with the given type parameters and typeid function *)
+  let assume_type_axiom tparams type_info_func axiom =
+    if tparams = [] then
+      let type_info = ctxt#mk_app type_info_func [] in
+      let s = mk_sizeof type_info in
+      let (name, trigger, fact) = axiom [] [] s in
+      ctxt#assert_term fact
+    else begin
+      ctxt#begin_formal;
+      let targs_env = List.mapi (fun i x -> (tparam_typeid_varname x, ctxt#mk_bound i ctxt#type_inductive)) tparams in
+      let targs = List.map snd targs_env in
+      let type_info = ctxt#mk_app type_info_func targs in
+      let s = mk_sizeof type_info in
+      let (name, trigger, fact) = axiom targs_env targs s in
+      ctxt#end_formal;
+      ctxt#assume_forall name [trigger] (List.map (fun x -> ctxt#type_inductive) tparams) fact
+    end
+
+  (* TRUSTED. The limits on the size [s] of a Rust struct or enum. [fields] are its (real) fields, for an enum those of all variants.
+     - A Rust type can be zero-sized: `struct E;`, `struct P(PhantomData<T>);`, or `struct W<T> { x: T }` at T = (). Assuming
+       `0 < s` there let VeriFast treat reachable code as dead.
+     - What does hold: every field lies inside the value, so `s` is at least the size of each field. (For an enum: of each field of
+       each variant. Nothing is said about the tag; there might be none.)
+     Ghost code can mention types that rustc refuses to lay out: types that are too big, and types that contain themselves through
+     an associated type (`struct S { x: <u8 as Tr>::A, y: u8 }` with `impl Tr for u8 { type A = S; }`). The axioms must be consistent
+     for those too, also with the lemma `is_valid_layout_size_of_align_of` in lib.rsspec, which says that the size of EVERY type
+     is at most isize::MAX. They are: give each type that rustc can lay out its real size, and every other type size isize::MAX and
+     alignment 1. For this it is crucial that:
+     - the field sizes are not added up (the sum could exceed isize::MAX, or be `s + 1` for a type that contains itself);
+     - the size of an array field is not used, since VeriFast equates it to the product of its length and its element size, which
+       could exceed isize::MAX. An array of known, positive length is at least as big as one element. *)
+  let mk_rust_size_limits targs_env fields s =
+    let rec field_size_bound lf t =
+      match t with
+        StaticArrayType (t, LiteralConstType n) when sign_big_int (Z.to_big_int n) > 0 -> field_size_bound lf t
+      | StaticArrayType _ -> None
+      | _ -> match sizeof_core lf targs_env t with size -> Some size | exception StaticError _ -> None
     in
+    List.fold_left
+      (fun acc (lf, t) ->
+         match field_size_bound lf t with
+           Some size -> ctxt#mk_and acc (ctxt#mk_le size s)
+         | None -> acc)
+      (ctxt#mk_and (ctxt#mk_le (ctxt#mk_intlit 0) s) (ctxt#mk_le s max_uintptr_term))
+      fields
+
+  let () = inductivemap1 |> List.iter begin function
+      (i, (_, tparams, ctormap, _, _, _, _, _, Some type_info_func)) when Hashtbl.mem rust_enum_names i ->
+      let fields = ctormap |> flatmap (fun (_, (_, (lc, _, _, ps, _))) -> List.map (fun (_, t) -> (lc, t)) ps) in
+      assume_type_axiom tparams type_info_func (fun targs_env _ s -> (i ^ "_size_limits", s, mk_rust_size_limits targs_env fields s))
+    | _ -> ()
+  end
+
+  let () = List.combine structmap1 structdeclmap |> List.iter begin fun ((sn, (l, tparams, body_opt, padding_predsym_opt, type_info_func)), (_, (_, _, _, attrs))) ->
+    let assume_axiom axiom =assume_type_axiom tparams type_info_func axiom in
     let packed = List.mem Packed attrs in
     let repr_c = dialect <> Some Rust || List.mem ReprC attrs in
-    assume_axiom (fun _ _ s -> (sn ^ "_size_limits", s, ctxt#mk_and (ctxt#mk_lt (ctxt#mk_intlit 0) s) (ctxt#mk_le s max_uintptr_term)));
+    if is_rust then
+      let fields =
+        match body_opt with
+          Some (_, fmap, _) -> fmap |> flatmap (fun (_, (lf, gh, t, _, _)) -> if gh = Real then [(lf, t)] else [])
+        | None -> []
+      in
+      assume_axiom (fun targs_env _ s -> (sn ^ "_size_limits", s, mk_rust_size_limits targs_env fields s))
+    else (* In C every complete struct type has a positive size. *)
+      assume_axiom (fun _ _ s -> (sn ^ "_size_limits", s, ctxt#mk_and (ctxt#mk_lt (ctxt#mk_intlit 0) s) (ctxt#mk_le s max_uintptr_term)));
     match body_opt with
     | Some (_, fmap, _) ->
       let rec offset_iter fields current is_first =

@@ -7122,7 +7122,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                    in
                    Ast.Ctor (loc, simple_name ^ "::" ^ variant_name, ps)
             in
-            let decl = Ast.Inductive (def_loc, name, vf_tparams, ctors) in
+            let decl = Ast.Inductive (def_loc, name, vf_tparams, ctors, RustEnum) in
             (* PROTOTYPE (enum variant places). For an enum whose layout keeps the tag apart from every
                variant field (see the exporter), declare, for each field j of variant i, the uninterpreted
                function `E#variant_i_field_ptr_j(l: *E) -> *T` that gives the field's address. Its existence
