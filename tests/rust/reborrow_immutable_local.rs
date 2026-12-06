@@ -37,4 +37,17 @@ unsafe fn reborrow_mutable_local() -> u8
     *s
 }
 
+struct NeedsDrop(u8);
+impl Drop for NeedsDrop { fn drop(&mut self) {} }
+
+unsafe fn borrow_needs_drop_local()
+//@ req true;
+//@ ens true;
+{
+    let x = NeedsDrop(7);
+    let r = &x; //~should_fail
+    let s = &*r;
+    std::mem::forget(x);
+}
+
 fn main() {}
