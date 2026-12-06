@@ -136,6 +136,8 @@ cd safe_abstraction
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume cell.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume tree.rs
   verifast -allow_should_fail -allow_dead_code drop_test.rs
+  verifast -allow_should_fail array_field_drop.rs
+  verifast -allow_should_fail array_field_drop_glue.rs
   verifast -ignore_unwind_paths -ignore_ref_creation tparam_own.rs
   verifast -ignore_unwind_paths -ignore_ref_creation generic_pair.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -extern ../unverified/sys -allow_assume mutex_u32.rs

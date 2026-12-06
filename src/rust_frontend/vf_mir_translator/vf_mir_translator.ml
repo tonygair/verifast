@@ -4427,10 +4427,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | Ast.ManifestTypeExpr
         ( _,
           ( Int (_, _)
+          | RustChar
           | RustRefType _ | PtrType _ | Bool | Float | Double | LongDouble ) )
     | Ast.PtrTypeExpr (_, _)
     | Ast.RustRefTypeExpr (_, _, _, _) ->
         true
+    (* An array has drop glue only if its element type has drop glue. *)
+    | Ast.StaticArrayTypeExpr (_, elem_ty, _) -> type_is_trivially_droppable elem_ty
     | Ast.StructTypeExpr
         (_, Some ("std::ptr::NonNull" | "std::marker::PhantomData"), _, _, _) ->
         true
