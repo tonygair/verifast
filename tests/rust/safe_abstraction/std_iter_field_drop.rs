@@ -1,7 +1,9 @@
 // verifast_options{ignore_unwind_paths}
 
-// `str::Chars` (and `str::CharIndices`, where the prelude declares it) have no drop glue, so a struct whose
-// other fields are trivially droppable needs no `_drop` lemma when it has a user-defined `.own`.
+// G69: `str::Chars` (and `str::CharIndices`, where the prelude declares it) have no drop glue: `core::mem::needs_drop`
+// is false for both (a `slice::Iter<u8>`, two pointers, plus a `usize` for CharIndices; neither implements `Drop`).
+// So a struct whose other fields are trivially droppable needs no `_drop` lemma when it has a user-defined `.own`.
+// std_iter_field_drop_fail.rs shows a field with drop glue still needs one.
 
 pub struct Searcher<'a> {
     chars: core::str::Chars<'a>,
