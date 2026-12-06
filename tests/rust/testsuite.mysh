@@ -18,6 +18,7 @@ verifast hidden_locals.rs
 verifast -allow_should_fail -allow_dead_code this_pred.rs
 verifast use_decls_in_modules.rs
 verifast -allow_should_fail -allow_dead_code slice_get.rs
+verifast -ignore_unwind_paths -allow_should_fail slice_range_index.rs
 begin_sequential
 cd unverified
   cd platform

@@ -990,6 +990,7 @@ let rec string_of_type_expr = function
   IdentTypeExpr (_, None, x) -> x
 | ConstructedTypeExpr (_, x, targs) -> Printf.sprintf "%s<%s>" x (String.concat ", " (List.map string_of_type_expr targs))
 | ManifestTypeExpr (_, tp) -> Verifast0.rust_string_of_type tp
+| SliceTypeExpr (_, tp) -> Printf.sprintf "[%s]" (string_of_type_expr tp)
 | tp -> static_error (type_expr_loc tp) "This form of type is not supported here" None
 
 let own_pred_decls_for_enum l en ctors tparams =

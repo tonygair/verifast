@@ -87,6 +87,14 @@ mod ops {
         //@ on_unwind_ens false;
         
     }
+
+    struct RangeTo<Idx> {
+        end: Idx,
+    }
+
+    struct RangeFrom<Idx> {
+        start: Idx,
+    }
     
     enum ControlFlow<B, C> {
         Continue(C),
@@ -831,6 +839,36 @@ mod slice {
         //@ req true;
         //@ ens true;
         //@ on_unwind_ens false;
+
+    }
+
+    // Range indexing (`&s[..end]`, `&s[start..]`, `&s[start..end]`) panics unless the range is within
+    // bounds; if it returns, the result is the subslice.
+
+    impl<T> std::ops::Index<std::ops::RangeTo<usize>> for [T] {
+
+        fn index<'a>(self: &'a [T], index: std::ops::RangeTo<usize>) -> &'a [T];
+        //@ req true;
+        //@ ens index.end <= self.len() &*& result as *T == self as *T &*& result.len() == index.end;
+        //@ on_unwind_ens true;
+
+    }
+
+    impl<T> std::ops::Index<std::ops::RangeFrom<usize>> for [T] {
+
+        fn index<'a>(self: &'a [T], index: std::ops::RangeFrom<usize>) -> &'a [T];
+        //@ req true;
+        //@ ens index.start <= self.len() &*& result as *T == self as *T + index.start &*& result.len() == self.len() - index.start;
+        //@ on_unwind_ens true;
+
+    }
+
+    impl<T> std::ops::Index<std::ops::Range<usize>> for [T] {
+
+        fn index<'a>(self: &'a [T], index: std::ops::Range<usize>) -> &'a [T];
+        //@ req true;
+        //@ ens index.start <= index.end &*& index.end <= self.len() &*& result as *T == self as *T + index.start &*& result.len() == index.end - index.start;
+        //@ on_unwind_ens true;
 
     }
 
