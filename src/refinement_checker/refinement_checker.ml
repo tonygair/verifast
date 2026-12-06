@@ -451,6 +451,10 @@ let eval_mir_const genv mir_const_cpn =
     end
   | Unevaluated {def; args} ->
     (* Such a const is compared by its path. That is only right if its text is compared too, as it is outside the fns. *)
+    (* Soundness: a promoted const is an expression in the fn's own body, such as `X::A` in `&X::A`, with a body of its own that is
+       not available here. Two of them can have the same number and type, and differ. *)
+    if try ignore (Str.search_forward (Str.regexp_string "::{promoted#") def 0); true with Not_found -> false then
+      failwith (Printf.sprintf "The value of the promoted constant %s depends on a type or const parameter; comparing such constants is not supported" def);
     if Hashtbl.mem nested_consts def then
       failwith (Printf.sprintf "The value of %s is not known here, and it is declared inside a function; comparing such consts is not supported" def);
     UnevaluatedConstTerm (def, List.map (decode_gen_arg genv) args)

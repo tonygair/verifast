@@ -3821,7 +3821,12 @@ use rustc_span::RemapPathScopeComponents;
                         Self::encode_ty(tcx, enc_ctx, *ty, val_cpn.init_ty());
                     } else {
                         let mut unevaluated_cpn = const_cpn.init_unevaluated();
-                        unevaluated_cpn.set_def(tcx.def_path_str(unevaluated_const.def).as_str());
+                        let mut def = tcx.def_path_str(unevaluated_const.def);
+                        if let Some(promoted) = unevaluated_const.promoted {
+                            // A part of the fn `def` that is a const, such as `X::A` in `&X::A`. It has no path of its own.
+                            def = format!("{def}::{{promoted#{}}}", promoted.as_usize());
+                        }
+                        unevaluated_cpn.set_def(def.as_str());
                         unevaluated_cpn.fill_args(unevaluated_const.args, |arg_cpn, arg| {
                             Self::encode_gen_arg(tcx, enc_ctx, arg, arg_cpn);
                         });
