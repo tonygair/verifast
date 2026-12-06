@@ -187,6 +187,14 @@ begin_parallel
   !refinement-checker promoted-generic_orig.rs promoted-generic_verified_bad.rs
   !refinement-checker promoted-two_orig.rs promoted-two_verified_bad.rs
   !refinement-checker promoted-in-array_orig.rs promoted-in-array_verified_bad.rs
+  refinement-checker text_orig.rs text_verified.rs
+  !refinement-checker text-string_orig.rs text-string_verified_bad.rs
+  !refinement-checker text-code-after-slashes_orig.rs text-code-after-slashes_verified_bad.rs
+  !refinement-checker text-spaces-in-string_orig.rs text-spaces-in-string_verified_bad.rs
+  !refinement-checker text-doc-comment_orig.rs text-doc-comment_verified_bad.rs
+  !refinement-checker text-non-ascii_orig.rs text-non-ascii_verified_bad.rs
+  refinement-checker include_orig/lib.rs include_verified/lib.rs
+  !refinement-checker include_orig/lib.rs include_verified_bad/lib.rs
   !refinement-checker nested-static-in-static-closure_orig.rs nested-static-in-static-closure_verified_bad.rs
   !refinement-checker nested-impl-in-static-closure_orig.rs nested-impl-in-static-closure_verified_bad.rs
   !refinement-checker nested-fn-in-const-closure_orig.rs nested-fn-in-const-closure_verified_bad.rs

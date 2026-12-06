@@ -1090,6 +1090,15 @@ struct VfMir {
     # The structs and enums of this crate of which the initializer of a constant or static makes or changes a value by its fields
     initializerAdts @17: List(RootName);
     nestedItems @18: List(NestedItem);
+    readFiles @19: List(ReadFile);
+}
+
+# A file that rustc read for this crate: the crate root, the file of a module, or a file that is included. For the refinement checker.
+struct ReadFile {
+    readPath @0: Text;
+    # If it was read as Rust code: the first byte of each token and the byte after it, as "start end start end ...". Whitespace and
+    # comments are left out, but doc comments are tokens, as they are for rustc. Otherwise empty. (Without tokens: a space.)
+    tokenBounds @1: Text;
 }
 
 struct RewriteError {

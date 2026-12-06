@@ -133,12 +133,25 @@ let load_file_core path =
 let load_file = memoize load_file_core
 let decode_body_span (body: body) = decode_span body.span
 
-let load_span_snippet span =
-  let (path, start_line, start_col), (_, end_line, end_col) = span in
+(* The offset, in bytes, of a location. A column is a number of characters; a character is one byte and then its UTF-8 continuation
+   bytes. rustc does not count a byte order mark. *)
+let offset_of_loc (path, line, col) =
   let contents, line_offsets = load_file path in
-  let start_offset = line_offsets.(start_line - 1) + start_col in
-  let end_offset = line_offsets.(end_line - 1) + end_col in
-  String.sub contents start_offset (end_offset - start_offset)
+  let rec skip_chars offset n =
+    if n = 0 then offset else
+    let rec skip_continuation_bytes offset =
+      if offset < String.length contents && Char.code contents.[offset] land 0xC0 = 0x80 then skip_continuation_bytes (offset + 1) else offset
+    in
+    skip_chars (skip_continuation_bytes (offset + 1)) (n - 1)
+  in
+  let line_offset = line_offsets.(line - 1) in
+  let line_offset = if line = 1 && String.starts_with ~prefix:"\xEF\xBB\xBF" contents then line_offset + 3 else line_offset in
+  skip_chars line_offset col
+
+let load_span_snippet (((path, _, _) as start), end_) =
+  let contents, _ = load_file path in
+  let start_offset = offset_of_loc start in
+  String.sub contents start_offset (offset_of_loc end_ - start_offset)
 
 let closure_parent_def_path def_path =
   (* Find the final : in the def_path *)
@@ -252,8 +265,8 @@ let private_trait_unsafe_keyword_spans =
         match List.find_opt (fun (fn0: trait_required_fn) -> fn0.name = fn1.name) fns0 with
         | Some fn0 when fn0.unsafety = Safe && fn1.unsafety = Unsafe ->
           let (path, line, col) as start, _ = decode_span fn1.span in
-          let contents, line_offsets = load_file path in
-          let offset = line_offsets.(line - 1) + col in
+          let contents, _ = load_file path in
+          let offset = offset_of_loc start in
           let keyword = "unsafe" in
           let n = String.length keyword in
           if offset + n < String.length contents && String.sub contents offset n = keyword &&
@@ -318,131 +331,64 @@ let check_body_refines_body def_path body verified_body =
     push original_checked_spans (decode_body_span body);
     push verified_checked_spans (decode_body_span verified_body))
 
-let skip_whitespace contents offset =
-  let rec skip_whitespace' offset =
-    if offset = String.length contents then offset
-    else
-      match contents.[offset] with
-      | ' ' | '\t' | '\n' | '\r' -> skip_whitespace' (offset + 1)
-      | '/' ->
-          if offset + 1 < String.length contents then
-            match contents.[offset + 1] with
-            | '/' ->
-                let rec skip_comment offset =
-                  if offset = String.length contents then offset
-                  else
-                    match contents.[offset] with
-                    | '\n' -> skip_whitespace' (offset + 1)
-                    | _ -> skip_comment (offset + 1)
-                in
-                skip_comment (offset + 2)
-            | '*' ->
-                let rec skip_comment offset nesting_depth =
-                  if offset = String.length contents then
-                    failwith "Unexpected EOF in comment"
-                  else
-                    match contents.[offset] with
-                    | '*' ->
-                        if offset + 1 < String.length contents then
-                          match contents.[offset + 1] with
-                          | '/' ->
-                              if nesting_depth = 1 then
-                                skip_whitespace' (offset + 2)
-                              else skip_comment (offset + 2) (nesting_depth - 1)
-                          | _ -> skip_comment (offset + 1) nesting_depth
-                        else failwith "Unexpected EOF in comment"
-                    | '/' ->
-                        (* Handle nested comments *)
-                        if offset + 1 < String.length contents then
-                          match contents.[offset + 1] with
-                          | '*' -> skip_comment (offset + 2) (nesting_depth + 1)
-                          | _ -> skip_comment (offset + 1) nesting_depth
-                        else failwith "Unexpected EOF in comment"
-                    | _ -> skip_comment (offset + 1) nesting_depth
-                in
-                skip_comment (offset + 2) 1
-            | _ -> offset
-          else offset
-      | _ -> offset
+(* The tokens of a file, as rustc's lexer gives them, outside the given spans: their text, offset, and whether something (whitespace,
+   a comment, or such a span) separates them from the token before. Doc comments are tokens: a macro can see them. *)
+let tokens_outside_spans vf_mir path spans =
+  let contents, _ = load_file path in
+  let bounds =
+    match List.find_opt (fun (file: read_file) -> file.read_path = path && file.token_bounds <> "") vf_mir.read_files with
+      Some file -> file.token_bounds |> String.split_on_char ' ' |> List.filter (fun s -> s <> "") |> List.map int_of_string
+    | None -> failwith (Printf.sprintf "Internal error: the tokens of %s are not known" path)
   in
-  skip_whitespace' offset
+  let ranges =
+    spans
+    |> List.filter (fun ((span_path, _, _), _) -> span_path = path)
+    |> List.map (fun (start, end_) -> (offset_of_loc start, offset_of_loc end_))
+    |> List.sort compare
+  in
+  let rec iter prev_end ranges acc = function
+    | start :: end_ :: bounds ->
+      let rec skip_ranges = function
+        | (_, range_end) :: ranges when range_end <= start -> skip_ranges ranges
+        | ranges -> ranges
+      in
+      (* Of two ranges, one can be inside the other. They are sorted, so the outer one comes first. *)
+      begin match skip_ranges ranges with
+      | (range_start, range_end) :: _ as ranges when range_start <= start ->
+        if range_end < end_ then failwith (Printf.sprintf "%s: the end of a checked function is inside a token, at offset %d" path range_end);
+        iter prev_end ranges acc bounds
+      | ranges ->
+        begin match ranges with
+        | (range_start, _) :: _ when range_start < end_ ->
+          failwith (Printf.sprintf "%s: the start of a checked function is inside a token, at offset %d" path range_start)
+        | _ -> ()
+        end;
+        iter end_ ranges ((String.sub contents start (end_ - start), start, prev_end < start) :: acc) bounds
+      end
+    | _ -> List.rev acc
+  in
+  iter 0 ranges [] bounds
 
-let rec skip_whitespace_and_checked_ranges contents offset checked_ranges =
-  let offset = skip_whitespace contents offset in
-  match checked_ranges with
-  | (start, end_) :: checked_ranges when start <= offset ->
-    skip_whitespace_and_checked_ranges contents (max offset end_) checked_ranges
-  | _ -> offset, checked_ranges
-
-(* Checks that the two files are identical, after collapsing whitespace and spans checked by the refinement checker *)
+(* Checks that the two files have the same tokens, apart from the functions checked by the refinement checker *)
 let check_files_match (path0, path1) =
   if !verbosity >= verbosity_body then
     Printf.printf "Checking that, apart from checked functions and comments, %s and %s are identical\n" path0 path1;
-  let contents0, line_offsets0 = load_file path0 in
-  let contents1, line_offsets1 = load_file path1 in
-  let checked_ranges0 =
-    List.filter
-      (fun ((path, start_line, start_col), (_, end_line, end_col)) ->
-        path = path0)
-      !original_checked_spans
+  let tokens0 = tokens_outside_spans original_vf_mir path0 !original_checked_spans in
+  let tokens1 = tokens_outside_spans verified_vf_mir path1 !verified_checked_spans in
+  let rec iter is_first tokens0 tokens1 =
+    match tokens0, tokens1 with
+    | [], [] -> ()
+    | (text, offset, _) :: _, [] -> failwith (Printf.sprintf "Comparing %s to %s: only the former has %s at offset %d" path0 path1 text offset)
+    | [], (text, offset, _) :: _ -> failwith (Printf.sprintf "Comparing %s to %s: only the latter has %s at offset %d" path0 path1 text offset)
+    | (text0, offset0, is_separate0) :: tokens0, (text1, offset1, is_separate1) :: tokens1 ->
+      if text0 <> text1 then
+        failwith (Printf.sprintf "Comparing %s to %s: Mismatch at offset %d/%d: %s vs %s" path0 path1 offset0 offset1 text0 text1);
+      (* `> >` is not `>>` *)
+      if not is_first && is_separate0 <> is_separate1 then
+        failwith (Printf.sprintf "Comparing %s to %s: Whitespace mismatch at offset %d/%d" path0 path1 offset0 offset1);
+      iter false tokens0 tokens1
   in
-  let checked_ranges1 =
-    List.filter
-      (fun ((path, start_line, start_col), (_, end_line, end_col)) ->
-        path = path1)
-      !verified_checked_spans
-  in
-  let checked_ranges0 =
-    List.map
-      (fun ((_, start_line, start_col), (_, end_line, end_col)) ->
-        ( line_offsets0.(start_line - 1) + start_col,
-          line_offsets0.(end_line - 1) + end_col ))
-      checked_ranges0
-  in
-  let checked_ranges1 =
-    List.map
-      (fun ((_, start_line, start_col), (_, end_line, end_col)) ->
-        ( line_offsets1.(start_line - 1) + start_col,
-          line_offsets1.(end_line - 1) + end_col ))
-      checked_ranges1
-  in
-  let checked_ranges0 = List.sort compare checked_ranges0 in
-  let checked_ranges1 = List.sort compare checked_ranges1 in
-  let rec iter offset0 offset1 checked_ranges0 checked_ranges1 =
-    let offset0', checked_ranges0 = skip_whitespace_and_checked_ranges contents0 offset0 checked_ranges0 in
-    let offset1', checked_ranges1 = skip_whitespace_and_checked_ranges contents1 offset1 checked_ranges1 in
-    if offset0' = offset0 <> (offset1' = offset1) then
-      failwith
-        (Printf.sprintf
-           "Comparing %s to %s: Whitespace mismatch at offset %d/%d" path0 path1
-           offset0 offset1);
-    let offset0, offset1 = (offset0', offset1') in
-    if offset0 = String.length contents0 then
-      if offset1 = String.length contents1 then (
-        if checked_ranges0 <> [] || checked_ranges1 <> [] then
-          failwith
-            (Printf.sprintf "Comparing %s to %s: Unused checked ranges remain: %s vs %s"
-               path0 path1 (String.concat ", " (List.map (fun (start, end_) -> Printf.sprintf "(%d, %d)" start end_) checked_ranges0))
-               (String.concat ", " (List.map (fun (start, end_) -> Printf.sprintf "(%d, %d)" start end_) checked_ranges1)));
-        ())
-      else
-        failwith
-          (Printf.sprintf "Comparing %s to %s: Unexpected EOF in %s"
-              path0 path1 path1)
-    else if offset1 = String.length contents1 then
-      failwith
-        (Printf.sprintf "Comparing %s to %s: Unexpected EOF in %s" path0
-            path1 path0)
-    else (
-      if contents0.[offset0] <> contents1.[offset1] then
-        failwith
-          (Printf.sprintf
-              "Comparing %s to %s: Mismatch at offset %d/%d: %c vs %c"
-              path0 path1 offset0 offset1 contents0.[offset0]
-              contents1.[offset1]);
-      iter (offset0 + 1) (offset1 + 1) checked_ranges0 checked_ranges1)
-  in
-  iter 0 0 checked_ranges0 checked_ranges1
+  iter true tokens0 tokens1
 
 let check_files_match = memoize check_files_match
 
@@ -474,10 +420,38 @@ let check_modules () =
   let modules1 = verified_vf_mir.modules in
   List.iter2 check_module modules0 modules1
 
+(* The files that are not those of a module, such as that of an include! or include_str!, must be the same, byte for byte. *)
+let check_other_files () =
+  let other_files vf_mir root_path =
+    let rec module_paths module_ =
+      let (path, _, _), _ = decode_span module_.body_span in
+      path :: List.concat_map module_paths module_.submodules
+    in
+    let module_paths = root_path :: List.concat_map module_paths vf_mir.modules in
+    let root_dir = Filename.concat (Filename.dirname root_path) "" in
+    vf_mir.read_files |> List.filter_map (fun (file: read_file) ->
+      if List.mem file.read_path module_paths then None else
+      let n = String.length root_dir in
+      let relative_path =
+        if String.starts_with ~prefix:root_dir file.read_path then String.sub file.read_path n (String.length file.read_path - n) else file.read_path
+      in
+      Some (relative_path, file.read_path))
+  in
+  let files0 = other_files original_vf_mir original_path in
+  let files1 = other_files verified_vf_mir verified_path in
+  files0 |> List.iter (fun (name, path0) ->
+    match List.assoc_opt name files1 with
+      None -> failwith (Printf.sprintf "Only the original crate includes the file %s" name)
+    | Some path1 ->
+      if fst (load_file path0) <> fst (load_file path1) then failwith (Printf.sprintf "The included files %s and %s differ" path0 path1));
+  files1 |> List.iter (fun (name, _) ->
+    if not (List.mem_assoc name files0) then failwith (Printf.sprintf "Only the verified crate includes the file %s" name))
+
 let () =
   try
     check_bodies ();
     check_modules ();
+    check_other_files ();
     Printf.printf "No refinement errors found\n"
   with RefinementCheckFailure msg ->
     print_endline msg;

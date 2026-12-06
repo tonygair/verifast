@@ -268,6 +268,69 @@ impl SourceFiles {
     }
 }
 
+/// The files that rustc has read for this crate, and whether as text (Rust code).
+static READ_FILES: std::sync::Mutex<Vec<(std::path::PathBuf, bool)>> = std::sync::Mutex::new(Vec::new());
+
+fn record_read_file(path: &std::path::Path, is_text: bool) {
+    // See the remark on dependencies' source files in `FileLoader::read_file`.
+    if !path.to_string_lossy().contains("toolchains") {
+        let mut read_files = READ_FILES.lock().unwrap();
+        let file = (path.to_path_buf(), is_text);
+        if !read_files.contains(&file) {
+            read_files.push(file);
+        }
+    }
+}
+
+/// Reads the files as they are.
+struct RecordingFileLoader;
+
+impl rustc_span::source_map::FileLoader for RecordingFileLoader {
+    fn current_directory(&self) -> std::io::Result<std::path::PathBuf> {
+        std::env::current_dir()
+    }
+
+    fn file_exists(&self, path: &std::path::Path) -> bool {
+        path.exists()
+    }
+
+    fn read_file(&self, path: &std::path::Path) -> std::io::Result<String> {
+        let contents = std::fs::read_to_string(path)?;
+        record_read_file(path, true);
+        Ok(contents)
+    }
+
+    fn read_binary_file(&self, path: &std::path::Path) -> std::io::Result<std::sync::Arc<[u8]>> {
+        let contents = std::fs::read(path)?;
+        record_read_file(path, false);
+        Ok(std::sync::Arc::from(contents))
+    }
+}
+
+/// See `ReadFile.tokenBounds`.
+fn token_bounds(contents: &str) -> String {
+    use rustc_lexer::TokenKind;
+    use std::fmt::Write;
+    // rustc leaves out a byte order mark.
+    let mut pos = if contents.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
+    pos += rustc_lexer::strip_shebang(&contents[pos..]).unwrap_or(0);
+    let mut result = String::from(" "); // Not empty, also if there are no tokens
+    for token in rustc_lexer::tokenize(&contents[pos..], rustc_lexer::FrontmatterAllowed::No) {
+        let end = pos + token.len as usize;
+        let is_trivia = matches!(
+            token.kind,
+            TokenKind::Whitespace
+                | TokenKind::LineComment { doc_style: None }
+                | TokenKind::BlockComment { doc_style: None, .. }
+        );
+        if !is_trivia && end > pos {
+            write!(result, "{pos} {end} ").unwrap();
+        }
+        pos = end;
+    }
+    result
+}
+
 struct FileLoader {
     read_only: bool,
     source_files: &'static std::sync::Mutex<SourceFiles>,
@@ -285,6 +348,7 @@ impl rustc_span::source_map::FileLoader for FileLoader {
     fn read_file(&self, path: &std::path::Path) -> std::io::Result<String> {
         trace!("FileLoader::read_file({:?})", path);
         let contents = std::fs::read_to_string(&path)?;
+        record_read_file(path, true);
         // Apparently, if the Rust library sources are installed, rustc reads them.
         // For now, this nasty hack skips those files. TODO: Find a way to keep rustc from reading dependencies' source files.
         if path.to_string_lossy().contains("toolchains") {
@@ -316,6 +380,7 @@ impl rustc_span::source_map::FileLoader for FileLoader {
     fn read_binary_file(&self, path: &std::path::Path) -> std::io::Result<std::sync::Arc<[u8]>> {
         trace!("FileLoader::read_binary_file({:?})", path);
         let contents = std::fs::read(path)?;
+        record_read_file(path, false);
         Ok(std::sync::Arc::from(contents))
     }
 }
@@ -337,6 +402,8 @@ impl rustc_driver::Callbacks for CompilerCalls {
                 read_only: self.preprocess_mode == PreprocessMode::PreprocessReadOnly,
                 source_files: self.source_files,
             }));
+        } else {
+            config.file_loader = Some(Box::from(RecordingFileLoader));
         }
 
         // assert!(config.override_queries.is_none());
@@ -1006,6 +1073,15 @@ use rustc_span::RemapPathScopeComponents;
             self.encode_trait_impls(&mut vf_mir_cpn);
             self.encode_concrete_assoc_types(&mut vf_mir_cpn);
             self.encode_nested_items(&mut vf_mir_cpn);
+            let read_files = super::READ_FILES.lock().unwrap();
+            vf_mir_cpn.fill_read_files(&*read_files, |mut read_file_cpn, (path, is_text)| {
+                read_file_cpn.set_read_path(&*path.to_string_lossy());
+                if *is_text {
+                    let contents = std::fs::read_to_string(path).expect("a file that has been read before");
+                    read_file_cpn.set_token_bounds(&super::token_bounds(&contents));
+                }
+            });
+            drop(read_files);
             self.encode_mir(vf_mir_cpn);
             msg_cpn
         }
