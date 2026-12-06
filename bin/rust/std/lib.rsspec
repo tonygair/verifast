@@ -86,6 +86,11 @@ mod ops {
         @*/
         //@ on_unwind_ens false;
         
+        fn rev(self: std::ops::Range<usize>) -> std::iter::Rev<std::ops::Range<usize>>;
+        //@ req true;
+        //@ ens result == std::iter::Rev::<std::ops::Range<usize>> { iter: self };
+        //@ on_unwind_ens false;
+
     }
 
     struct RangeTo<Idx> {
@@ -101,6 +106,40 @@ mod ops {
         Break(B)
     }
     
+}
+
+mod iter {
+
+    struct Rev<I> {
+        iter: I,
+    }
+
+    impl std::iter::IntoIterator for std::iter::Rev<std::ops::Range<usize>> {
+
+        fn into_iter(self: std::iter::Rev<std::ops::Range<usize>>) -> std::iter::Rev<std::ops::Range<usize>>;
+        //@ req true;
+        //@ ens result == self;
+        //@ on_unwind_ens false;
+
+    }
+
+    impl std::iter::Iterator for std::iter::Rev<std::ops::Range<usize>> {
+
+        // `Rev::next` is `Range::next_back`: the last element, if any.
+        fn next<'a>(self: &'a mut std::iter::Rev<std::ops::Range<usize>>) -> std::option::Option<usize>;
+        //@ req (*self).iter |-> ?iter0;
+        /*@
+        ens if iter0.start < iter0.end {
+                (*self).iter |-> std::ops::Range::<usize> { start: iter0.start, end: iter0.end - 1 } &*&
+                result == std::option::Option::Some(iter0.end - 1)
+            } else {
+                (*self).iter |-> iter0 &*& result == std::option::Option::None
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
 }
 
 mod rt {
@@ -125,6 +164,11 @@ mod cmp {
         fn max<T>(self: usize, other: usize) -> usize;
         //@ req true;
         //@ ens result == if self < other { other } else { self };
+        //@ on_unwind_ens false;
+
+        fn min<T>(self: usize, other: usize) -> usize;
+        //@ req true;
+        //@ ens result == if self < other { self } else { other };
         //@ on_unwind_ens false;
 
     }        
@@ -872,6 +916,42 @@ mod slice {
 
     }
 
+    impl std::cmp::PartialEq<[u8]> for [u8] {
+
+        fn eq<'a, 'b>(self: &'a [u8], other: &'b [u8]) -> bool;
+        //@ req [?f1](self as *u8)[..self.len()] |-> ?bs1 &*& [?f2](other as *u8)[..other.len()] |-> ?bs2;
+        //@ ens [f1](self as *u8)[..self.len()] |-> bs1 &*& [f2](other as *u8)[..other.len()] |-> bs2 &*& result == (bs1 == bs2);
+        //@ on_unwind_ens false;
+
+    }
+
+    mod memchr {
+
+        // Only bounds and equality are said: a returned index is in bounds and holds `x`.
+        fn memchr<'a>(x: u8, text: &'a [u8]) -> std::option::Option<usize>;
+        //@ req [?f](text as *u8)[..text.len()] |-> ?bs;
+        /*@
+        ens [f](text as *u8)[..text.len()] |-> bs &*&
+            match result {
+                Option::None => true,
+                Option::Some(i) => i < text.len() &*& nth(i, bs) == x
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+        fn memrchr<'a>(x: u8, text: &'a [u8]) -> std::option::Option<usize>;
+        //@ req [?f](text as *u8)[..text.len()] |-> ?bs;
+        /*@
+        ens [f](text as *u8)[..text.len()] |-> bs &*&
+            match result {
+                Option::None => true,
+                Option::Some(i) => i < text.len() &*& nth(i, bs) == x
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
 }
 
 mod str {
@@ -880,6 +960,8 @@ mod str {
 
     struct Chars<'a>;
     
+    struct CharIndices<'a>;
+
     struct Utf8Error;
 
     /*@
@@ -939,6 +1021,51 @@ mod str {
         //@ ens result.as_str() as *u8 == self as *u8 &*& result.as_str().len() == self.len();
         //@ on_unwind_ens false;
 
+        fn is_empty<'a>(self: &'a str) -> bool;
+        //@ req true;
+        //@ ens result == (self.len() == 0);
+        //@ on_unwind_ens false;
+
+        fn as_bytes<'a>(self: &'a str) -> &'a [u8];
+        //@ req true;
+        //@ ens result as *u8 == self as *u8 &*& result.len() == self.len();
+        //@ on_unwind_ens false;
+
+        // "Finds the closest x not below index where is_char_boundary(x) is true. If index is greater than
+        // the length of the string, this returns the length of the string." Only the bounds are said.
+        fn ceil_char_boundary<'a>(self: &'a str, index: usize) -> usize;
+        //@ req true;
+        //@ ens result <= self.len() &*& if index <= self.len() { index <= result } else { result == self.len() };
+        //@ on_unwind_ens false;
+
+        // "Finds the closest x not exceeding index where is_char_boundary(x) is true. If index is greater
+        // than the length of the string, this returns the length of the string." Only the bounds are said.
+        fn floor_char_boundary<'a>(self: &'a str, index: usize) -> usize;
+        //@ req true;
+        //@ ens result <= self.len() &*& if index <= self.len() { result <= index } else { result == self.len() };
+        //@ on_unwind_ens false;
+
+    }
+
+    // Range indexing (`&s[start..]`, `&s[..end]`) panics unless the range is within bounds (and on char
+    // boundaries); if it returns, the result is the substring.
+
+    impl std::ops::Index<std::ops::RangeFrom<usize>> for str {
+
+        fn index<'a>(self: &'a str, index: std::ops::RangeFrom<usize>) -> &'a str;
+        //@ req true;
+        //@ ens index.start <= self.len() &*& result as *u8 == self as *u8 + index.start &*& result.len() == self.len() - index.start;
+        //@ on_unwind_ens true;
+
+    }
+
+    impl std::ops::Index<std::ops::RangeTo<usize>> for str {
+
+        fn index<'a>(self: &'a str, index: std::ops::RangeTo<usize>) -> &'a str;
+        //@ req true;
+        //@ ens index.end <= self.len() &*& result as *u8 == self as *u8 &*& result.len() == index.end;
+        //@ on_unwind_ens true;
+
     }
 
     impl<'a> std::iter::Iterator for std::str::Chars<'a> {
@@ -958,6 +1085,26 @@ mod str {
                     is_unicode_scalar_value(c) == true &*&
                     chars1.as_str() as *u8 == chars0.as_str() as *u8 + utf8_seq_len(head(bs)) &*&
                     chars1.as_str().len() == chars0.as_str().len() - utf8_seq_len(head(bs))
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
+    impl<'a> std::iter::DoubleEndedIterator for std::str::Chars<'a> {
+
+        // Decodes the last UTF-8 sequence of the remaining bytes, which must be valid UTF-8. Only says that
+        // the remaining string shrinks at the end by the char's length.
+        fn next_back<'b>(self: &'b mut std::str::Chars<'a>) -> std::option::Option<char>;
+        //@ req *self |-> ?chars0 &*& [?f](chars0.as_str() as *u8)[..chars0.as_str().len()] |-> ?bs &*& is_valid_utf8(bs) == true;
+        /*@
+        ens [f](chars0.as_str() as *u8)[..chars0.as_str().len()] |-> bs &*& *self |-> ?chars1 &*&
+            match result {
+                Option::None => bs == [],
+                Option::Some(c) =>
+                    bs != [] &*&
+                    chars1.as_str() as *u8 == chars0.as_str() as *u8 &*&
+                    chars1.as_str().len() == chars0.as_str().len() - char_len_utf8(c)
             };
         @*/
         //@ on_unwind_ens false;
