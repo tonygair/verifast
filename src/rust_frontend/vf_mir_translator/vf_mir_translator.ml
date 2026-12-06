@@ -3471,10 +3471,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let place_does_not_need_drop = place_does_not_need_drop_get ref_data_cpn in
           let* place_expr, place_is_mutable = translate_place place_cpn loc in
           let (path, line, _), _ = Ast.lexed_loc loc in
+          (* A shared borrow of a place that is never mutated and needs no drop is not tracked: the reference is the
+             place's own address. It still gets a (dummy) fraction of ref_initialized, so that reborrows of it
+             (`&*r`, e.g. through `ManuallyDrop::deref`) verify. *)
+          let immutable_no_drop_place =
+            bor_kind <> Mut && not place_is_mutable && place_does_not_need_drop
+          in
           let ignore_ref_creation =
             bor_kind = Mut
-            ||
-            not place_is_mutable && place_does_not_need_drop
             ||
             (* ignore &mut E for now *)
             if TranslatorArgs.ignore_ref_creation then true
@@ -3501,12 +3505,32 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   true
               | [] -> false
           in
+          let place_ty =
+            decode_ty (D.decode_ty (place_ty_get ref_data_cpn))
+          in
           if ignore_ref_creation then
             Ok (`TrRvalueExpr (Ast.AddressOf (loc, place_expr)))
+          else if immutable_no_drop_place then
+            match place_ty with
+            | `Str | `Slice _ -> Ok (`TrRvalueExpr (Ast.AddressOf (loc, place_expr)))
+            | _ ->
+              let expr =
+                Ast.CallExpr
+                  ( loc,
+                    "create_ref_immutable_no_drop",
+                    [],
+                    [],
+                    [ LitPat (AddressOf (loc, place_expr)) ],
+                    Static )
+              in
+              let expr =
+                if TranslatorArgs.ignore_unwind_paths then expr
+                else
+                  Ast.CallExpr
+                    (loc, "fn_outcome_result", [], [], [ LitPat expr ], Static)
+              in
+              Ok (`TrRvalueExpr expr)
           else
-            let place_ty =
-              decode_ty (D.decode_ty (place_ty_get ref_data_cpn))
-            in
             let is_implicit = is_implicit_get ref_data_cpn in
             let place_kind =
               VfMirRd.PlaceKind.get (VfMirRd.Place.kind_get place_cpn)

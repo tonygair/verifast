@@ -89,6 +89,14 @@ fn create_ref<T>(x: *T) -> *T;
 //@ ens [f]ref_initialized(p) &*& result == p &*& ref_origin(result) == ref_origin(x);
 //@ on_unwind_ens false;
 
+// A shared borrow of a place that is never mutated and needs no drop (e.g. an immutable `ManuallyDrop` or
+// integer local) is not tracked: the reference is the place's own address. The dummy fraction of
+// ref_initialized lets reborrows of it verify; it cannot end a reference (that needs the full chunk).
+fn create_ref_immutable_no_drop<T>(x: *T) -> *T;
+//@ req true;
+//@ ens [_]ref_initialized(x) &*& result == x;
+//@ on_unwind_ens false;
+
 fn reborrow_ref<T>(x: *T) -> *T;
 //@ req [?f]ref_initialized(x);
 //@ ens [f]ref_initialized(x) &*& result == x;
