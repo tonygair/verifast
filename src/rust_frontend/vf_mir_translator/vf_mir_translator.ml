@@ -8539,7 +8539,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
   let compute_trait_impl_fn_specialisations trait_impls =
     trait_impls
     |> Util.flatmap
-         (fun { of_trait; gen_args; self_ty; generics; clauses; items } ->
+         (fun { trait_impl_cpn; of_trait; gen_args; self_ty; generics; clauses; items } ->
+           (* Matching the impl's header is not enough: another impl may apply to the same type, and this one may not,
+              because of its where-clauses (G141). Then the call is not routed, and the trait fn's own spec is used. *)
+           if not (TraitImplRd.is_only_candidate_get trait_impl_cpn) then []
+           else
            items
            |> List.map
                 (fun
@@ -8588,11 +8592,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                                          Const (List.assoc name env.const_env);
                                      })
                         in
-                        clauses
-                        |> List.iter (fun clause ->
-                               Printf.printf
-                                 "WARNING: fn_specializer: rerouting call of %s to %s: ignoring clause %s\n"
-                                 trait_fn_name item_def_id (string_of_clause @@ decode_clause clause));
+                        (* The impl's where-clauses hold: this is the only impl that can make the call well-typed. *)
                         Some (item_def_id, substs' @ fn_substs)
                   in
                   (canonicalize_item_name trait_fn_name, specializer)))

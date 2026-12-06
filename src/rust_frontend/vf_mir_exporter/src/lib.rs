@@ -790,6 +790,7 @@ use rustc_span::RemapPathScopeComponents;
                 );
                 trait_impl_cpn.set_is_unsafe(trait_impl.is_unsafe);
                 trait_impl_cpn.set_is_negative(trait_impl.is_negative);
+                trait_impl_cpn.set_is_only_candidate(Self::impl_is_only_candidate(self.tcx, trait_impl.def_id.to_def_id()));
                 trait_impl_cpn.fill_generics(
                     &self.tcx.generics_of(trait_impl.def_id).own_params,
                     |generic_param_cpn, generic_param| {
@@ -851,6 +852,32 @@ use rustc_span::RemapPathScopeComponents;
                         ))
                     })
             })
+        }
+
+        /// Whether `impl_def_id` is the impl that applies to every instance of its header that implements the trait (G141).
+        /// rustc has checked that the trait is implemented at each call, so some impl applies. It must be this one if
+        /// - no other impl in this crate or its dependencies might apply to any instance of the header, and
+        /// - no crate that depends on this one can add such an impl. The orphan rule ensures that if the trait has no type
+        ///   or const params and the self type is an ADT that is not `#[fundamental]` (as `Box` is), because then neither
+        ///   the trait nor the self type can be local to that crate. Otherwise, coherence ensures it only if the impl has no
+        ///   where-clauses other than `Sized` and no `default` items (which could be specialized).
+        fn impl_is_only_candidate(tcx: TyCtxt<'tcx>, impl_def_id: rustc_hir::def_id::DefId) -> bool {
+            let trait_ref = tcx.impl_trait_ref(impl_def_id).skip_binder();
+            let orphan_rule_applies = trait_ref.args.iter().skip(1).all(|arg| arg.as_region().is_some())
+                && match trait_ref.self_ty().kind() {
+                    ty::TyKind::Adt(adt, _) => !adt.is_fundamental(),
+                    _ => false,
+                };
+            let coherence_applies = || {
+                tcx.clauses_of(impl_def_id).clauses.iter().all(|(clause, _)| match clause.kind().skip_binder() {
+                    ty::ClauseKind::Trait(t) => tcx.lang_items().sized_trait() == Some(t.def_id()),
+                    _ => false,
+                }) && tcx
+                    .associated_items(impl_def_id)
+                    .in_definition_order()
+                    .all(|item| !tcx.defaultness(item.def_id).is_default())
+            };
+            (orphan_rule_applies || coherence_applies()) && !Self::another_impl_might_apply(tcx, impl_def_id)
         }
 
         /// Whether the associated types of a GENERIC impl `impl<C..> Trait for T` (G75) can be exported as rules

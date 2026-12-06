@@ -970,6 +970,9 @@ struct TraitImpl {
     generics @6: List(GenericParamDef);
     clauses @7: List(Clause);
     items @2: List(TraitImplItem);
+    # True only if, for every instance of the impl's header for which the trait is implemented, it is implemented by this
+    # impl, whatever its where-clauses are. Only then may a call of a trait fn be routed to it by matching the header (G141).
+    isOnlyCandidate @10: Bool;
 }
 
 # An associated type definition `type Name<'p..> = Ty;` in a trait impl of the local crate, for an associated type whose
