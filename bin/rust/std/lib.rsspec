@@ -1426,7 +1426,11 @@ mod char {
             ens (dst as *u8)[..char_len_utf8(self)] |-> char_utf8(self) &*&
                 (dst as *u8 + char_len_utf8(self))[..dst.len() - char_len_utf8(self)] |-> drop(char_len_utf8(self), bs0) &*&
                 result as *u8 == dst as *u8 &*& result.len() == char_len_utf8(self) &*&
-                if is_unicode_scalar_value(self) { is_valid_utf8(char_utf8(self)) == true } else { true };
+                if is_unicode_scalar_value(self) {
+                    is_valid_utf8(char_utf8(self)) == true &*&
+                    // TRUSTED: the encoding is ONE UTF-8 sequence; its lead byte encodes its length.
+                    utf8_seq_len(head(char_utf8(self))) == char_len_utf8(self)
+                } else { true };
             @*/
             //@ on_unwind_ens false;
 

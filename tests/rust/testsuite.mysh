@@ -56,6 +56,7 @@ verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_
 verifast -ignore_unwind_paths -ignore_ref_creation -disable_overflow_check -skip_specless_fns -allow_should_fail -allow_dead_code loop_call_pointee_lifetime.rs
 verifast -allow_should_fail -allow_dead_code lemma_without_body.rs
 verifast -allow_should_fail -allow_dead_code assume_stmt.rs
+verifast -allow_should_fail -allow_dead_code encode_utf8_single_seq.rs
 verifast hidden_locals.rs
 verifast -allow_should_fail -allow_dead_code this_pred.rs
 verifast use_decls_in_modules.rs
