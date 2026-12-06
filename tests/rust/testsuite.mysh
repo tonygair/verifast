@@ -81,6 +81,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code loop_temporari
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_char_boundary_specs.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code trait_fn_spec_module.rs
 verifast -allow_should_fail pred_ctor_cast.rs
+verifast -allow_should_fail projection_unify_names.rs
 begin_sequential
 cd unverified
   cd platform
