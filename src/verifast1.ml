@@ -80,6 +80,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   let disable_overflow_check = Vfbindings.get Vfparam_disable_overflow_check vfbindings
   let fwrapv = Vfbindings.get Vfparam_fwrapv vfbindings
+  let wrapping_arithmetic = Vfbindings.get Vfparam_wrapping_arithmetic vfbindings
   let fno_strict_aliasing = Vfbindings.get Vfparam_fno_strict_aliasing vfbindings || dialect = Some Rust
   let assume_left_to_right_evaluation = Vfbindings.get Vfparam_assume_left_to_right_evaluation vfbindings
   let assume_no_provenance = Vfbindings.get Vfparam_assume_no_provenance vfbindings
@@ -5345,6 +5346,14 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         None -> (WFunCall (l, "#inductive_discriminant", [t], w::discrExprs, Static), discrTp, None)
       | Some w_addr -> (WFunCall (l, "#inductive_discriminant_at", [t], w_addr::w::discrExprs, Static), discrTp, None)
       end
+    | CallExpr (l, "#rust_neg", [], [], [LitPat e], Static) when is_rust ->
+      (* Emitted by the Rust frontend for `-e` under -wrapping_arithmetic. Rust has no integer promotion: -e has e's type. *)
+      let (w, t, _) = check e in
+      begin match unfold_inferred_type t with
+        Int (Signed, _) -> ()
+      | _ -> static_error l "The operand of a negation must be of a signed integer type" None
+      end;
+      (WOperation (l, Sub, [WIntLit (l, zero_big_int); w], t), t, None)
     | CallExpr (l, "#inductive_projection", [], [], [LitPat e; LitPat (WIntLit (_, ctor_index) as i1); LitPat (WIntLit (_, arg_index) as i2)], Static) ->
       let w, t, _ = check e in
       let InductiveType (i, targs) = t in
@@ -9212,6 +9221,34 @@ let check_if_list_is_defined () =
       | _ -> ()
       end;
       cont state v
+    | TruncatingExpr (l, WOperation (lo, (ShiftLeft|ShiftRight as op), ([e1; e2] as es), (Int (signedness, k) as t))) when is_rust && wrapping_arithmetic && ass_term <> None ->
+      (* Rust masks a shift amount that is negative or too large. Nothing is said about the value then (nor for a negative
+         left operand), only that it is a value of the type. *)
+      evs state es $. fun state [v1; v2] ->
+      let width = ctxt#mk_mul (ctxt#mk_intlit 8) (rank_size_term k) in
+      let width = if signedness = Signed then ctxt#mk_sub width (ctxt#mk_intlit 1) else width in
+      if ctxt#query (ctxt#mk_and (ctxt#mk_le (ctxt#mk_intlit 0) v1) (ctxt#mk_and (ctxt#mk_le (ctxt#mk_intlit 0) v2) (ctxt#mk_lt v2 width))) then
+        match op with
+          ShiftLeft -> cont state (eval_op l env true op e1 v1 e2 v2 t ass_term)
+        | _ -> ev state (WOperation (lo, op, es, t)) cont
+      else begin
+        let v = get_unique_var_symb "shift_result" t in
+        assume_bounds v t;
+        cont state v
+      end
+    | TruncatingExpr (l, WOperation (lo, (Add|Sub|Mul as op), ([e1; e2] as es), (Int (_, _) as t))) when is_rust && wrapping_arithmetic && ass_term <> None ->
+      (* If the result is provably in range, it is exact. Otherwise it is some value of the type: the wrapped value is
+         one. (The exact term is an if-then-else, which makes the prover split cases at every use.) *)
+      evs state es $. fun state [v1; v2] ->
+      let v = eval_op l env false op e1 v1 e2 v2 t None in
+      let min, max = limits_of_type t in
+      if ctxt#query (ctxt#mk_and (ctxt#mk_le min v) (ctxt#mk_le v max)) then
+        cont state v
+      else begin
+        let v = get_unique_var_symb "wrapped_result" t in
+        assume_bounds v t;
+        cont state v
+      end
     | TruncatingExpr (l, WOperation (lo, op, ([e1; e2] as es), t)) ->
       evs state es $. fun state [v1; v2] -> cont state (eval_op l env true op e1 v1 e2 v2 t ass_term)
     | WOperation (l, op, ([e1; e2] as es), t) ->

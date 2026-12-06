@@ -335,6 +335,7 @@ type _ vfparam =
 | Vfparam_skip_specless_fns: bool vfparam (* Skip verification of functions for which the user did not provide a precondition and postcondition. This is the default behavior for C, C++ and Java but not for Rust. *)
 | Vfparam_ignore_ref_creation: bool vfparam
 | Vfparam_ignore_unwind_paths: bool vfparam (* In Rust, ignore control flow paths due to stack unwinding after a panic. *)
+| Vfparam_wrapping_arithmetic: bool vfparam (* In Rust, +, -, * and shifts on integers wrap around (as in a build without overflow checks) instead of being required not to overflow. *)
 
 let cast_vfarg: type t1 t2. t1 vfparam -> t1 -> t2 vfparam -> t2 option = fun p0 a0 p ->
   (* if Obj.magic p0 = Obj.magic p then Some (Obj.magic a0) else None *)
@@ -358,6 +359,7 @@ let cast_vfarg: type t1 t2. t1 vfparam -> t1 -> t2 vfparam -> t2 option = fun p0
   | Vfparam_skip_specless_fns, Vfparam_skip_specless_fns -> Some a0
   | Vfparam_ignore_ref_creation, Vfparam_ignore_ref_creation -> Some a0
   | Vfparam_ignore_unwind_paths, Vfparam_ignore_unwind_paths -> Some a0
+  | Vfparam_wrapping_arithmetic, Vfparam_wrapping_arithmetic -> Some a0
   | _ -> None
 
 type _ vfparam_info =
@@ -390,6 +392,7 @@ let vfparam_info_of: type a. a vfparam -> a vfparam_info = function
 | Vfparam_skip_specless_fns -> BoolParam
 | Vfparam_ignore_ref_creation -> BoolParam
 | Vfparam_ignore_unwind_paths -> BoolParam
+| Vfparam_wrapping_arithmetic -> BoolParam
 
 let default_vfarg: type ta. ta vfparam -> ta = fun p ->
   match vfparam_info_of p with
@@ -423,6 +426,7 @@ let vfparams = [
   "skip_specless_fns", (Vfparam Vfparam_skip_specless_fns, "Skip verification of functions for which the user did not provide a precondition and postcondition. This is the default behavior for C, C++ and Java but not for Rust.");
   "ignore_ref_creation", (Vfparam Vfparam_ignore_ref_creation, "In Rust, treat &E or &mut E like &raw E. This is unsound!");
   "ignore_unwind_paths", (Vfparam Vfparam_ignore_unwind_paths, "In Rust, ignore control flow paths due to stack unwinding after a panic. This is sound only when compiling with -C panic=abort.");
+  "wrapping_arithmetic", (Vfparam Vfparam_wrapping_arithmetic, "In Rust, let +, -, * and shifts on integers wrap around, as rustc defines for builds without overflow checks, instead of requiring a proof that they do not overflow. (With overflow checks they panic, which is safe too.) Unchecked operations are not affected.");
 ]
 
 type vfbinding = Vfbinding: 'a vfparam * 'a -> vfbinding

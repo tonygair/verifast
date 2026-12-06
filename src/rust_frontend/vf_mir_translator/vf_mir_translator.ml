@@ -357,6 +357,7 @@ module type VF_MIR_TRANSLATOR_ARGS = sig
   val allow_ignore_ref_creation : bool
   val ignore_ref_creation : bool
   val ignore_unwind_paths : bool
+  val wrapping_arithmetic : bool
   val rocq_writer : Rocq_writer.rocq_writer
 end
 
@@ -4036,6 +4037,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                        lhs_place,
                        (if lhs_place_is_mutable then Mutation
                         else Initialization),
+                       if operator = Ast.Sub && TranslatorArgs.wrapping_arithmetic then
+                         (* `0 - expr`, with 0 of the operand's type (see verifast1.ml) *)
+                         TruncatingExpr (loc, CallExpr (loc, "#rust_neg", [], [], [ LitPat expr ], Static))
+                       else
                        Ast.Operation
                          ( loc,
                            operator,
@@ -4111,6 +4116,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                           to be less than the bit width (rustc checks this
                           as overflow; MIR's Shl/Shr would mask it). *)
                        | Ast.ShiftLeft -> Ast.TruncatingExpr (loc, e)
+                       (* -wrapping_arithmetic: MIR's Add, Sub, Mul, Shl and Shr wrap around (or mask the shift
+                          amount); a build with overflow checks panics instead, which is safe. The Unchecked
+                          operators are UB on overflow and keep their checks. *)
+                       | Ast.Add | Sub | Mul | ShiftRight when TranslatorArgs.wrapping_arithmetic -> Ast.TruncatingExpr (loc, e)
                        | _ -> e ))
               in
               match rvalue_binder_stmts with

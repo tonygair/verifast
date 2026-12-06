@@ -8,6 +8,7 @@ module type RUST_FE_ARGS = sig
   val allow_ignore_ref_creation : bool
   val ignore_ref_creation : bool
   val ignore_unwind_paths : bool
+  val wrapping_arithmetic : bool
   val rocq_writer : Rocq_writer.rocq_writer
 end
 
@@ -233,7 +234,9 @@ module Make (Args : RUST_FE_ARGS) = struct
       let data_model_name = Ast.string_of_data_model data_model in
       if pointerWidth <> 8 * (1 lsl data_model.ptr_width) then
         raise (Parser.CompilationError (Printf.sprintf "C target %s does not match rustc target %s; specify a matching C target using the -target command-line option" data_model_name targetTriple));
-      (!Stats.stats)#set_success_qualifier (Printf.sprintf "target: %s (%s)" targetTriple data_model_name);
+      (* This changes what a successful run claims, so it is part of the success message. *)
+      let arithmetic = if Args.wrapping_arithmetic then "; -wrapping_arithmetic: overflow of + - * << >> and negation is allowed, not excluded" else "" in
+      (!Stats.stats)#set_success_qualifier (Printf.sprintf "target: %s (%s)%s" targetTriple data_model_name arithmetic);
       VfMirTr.translate_vf_mir extern_specs vf_mir_rd
     | Error einfo ->
         let gen_emsg = "Rust frontend failed to generate VF MIR: " in

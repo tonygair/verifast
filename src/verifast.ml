@@ -4665,6 +4665,7 @@ Qed.
             let allow_ignore_ref_creation = allow_ignore_ref_creation
             let ignore_ref_creation = Vfbindings.get Vfparam_ignore_ref_creation vfbindings
             let ignore_unwind_paths = Vfbindings.get Vfparam_ignore_unwind_paths vfbindings
+            let wrapping_arithmetic = Vfbindings.get Vfparam_wrapping_arithmetic vfbindings
             let rocq_writer = rocq_writer
           end
         )
