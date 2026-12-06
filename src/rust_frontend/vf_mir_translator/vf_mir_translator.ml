@@ -5600,8 +5600,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      - the closure is not inside a generic item (its type arguments are exactly rustc's three synthetic
        closure arguments: kind, signature, upvars), so it has no type parameters.
      And only closures whose parent item (function or closure) is verified in this run: a closure whose
-     parent is skipped is not verified either, so it cannot be passed. *)
+     parent is skipped, or whose parent function's body is not verified because its contract says
+     `assume_correct`, is not verified either, so it cannot be passed. (The parent's body, the only code
+     that names the closure, is then not translated, so nothing passes it.) *)
   let closure_bodies_to_verify (fn_bodies_cpn : BodyRd.t list) (closure_bodies_cpn : BodyRd.t list) =
+    let body_is_verified body_cpn =
+      (* A contract that does not parse is reported when the body itself is translated. *)
+      match translate_contract (BodyRd.contract_get body_cpn) with
+      | Ok (_, Some (_, assume_correct)) -> not assume_correct
+      | _ -> true
+      | exception _ -> true
+    in
+    let fn_bodies_cpn = List.filter body_is_verified fn_bodies_cpn in
     let closure_suffix = "::{closure#" in
     let parent_def_path def_path =
       let n = String.length closure_suffix in

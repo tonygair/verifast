@@ -54,4 +54,27 @@ unsafe fn count_bytes_generic<'a, T>(it: std::slice::Iter<'a, u8>, _v: T) -> u64
     it.fold(0, |acc, _x| acc | 1) //~should_fail
 }
 
+// A closure inside a function whose body is assumed correct is not verified either: the body that
+// contains it is not translated, so nothing passes it. (This closure's read through `&u8` needs a ghost
+// step that a closure has no place for.)
+unsafe fn or_bits_assumed<'a>(it: std::slice::Iter<'a, u8>) -> u64
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+//@ assume_correct
+{
+    it.fold(0, |acc, &b| acc | (b as u64))
+}
+
+// The same closure in a verified function is verified, and the read fails.
+unsafe fn or_bits<'a>(it: std::slice::Iter<'a, u8>) -> u64
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+{
+    //@ close_tuple_0_own(t);
+    //@ close u64_own(t, 0);
+    it.fold/*@::<'a, u8, u64, ()>@*/(0, |acc, &b| acc | (b as u64)) //~should_fail
+}
+
 fn main() {}
