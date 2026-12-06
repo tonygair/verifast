@@ -1116,6 +1116,18 @@ mod str {
 
     }
 
+    impl<'a> Chars<'a> {
+
+        // "Views the underlying data as a subslice of the original data." The result is the string slice that
+        // remains to be iterated over, which the ghost function `Chars::as_str` names. Reading it does not
+        // change the iterator. (A shared reference to a local `Chars` can be made with `init_ref_readonly`.)
+        fn as_str<'b>(self: &'b Chars<'a>) -> &'a str;
+        //@ req [?f](*self |-> ?chars);
+        //@ ens [f](*self |-> chars) &*& result == chars.as_str();
+        //@ on_unwind_ens false;
+
+    }
+
     impl<'a> std::iter::DoubleEndedIterator for std::str::Chars<'a> {
 
         // Decodes the last UTF-8 sequence of the remaining bytes, which must be valid UTF-8. Only says that
