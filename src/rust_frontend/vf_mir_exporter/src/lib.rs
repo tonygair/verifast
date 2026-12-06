@@ -1353,6 +1353,41 @@ use rustc_span::RemapPathScopeComponents;
                                     required_fn_cpn.fill_lifetime_params(
                                         trait_lifetime_params.iter().chain(fn_lifetime_params.iter()).map(|s| s.as_str()).collect::<Vec<_>>().into_iter(),
                                     );
+                                    let generic_params: Vec<String> = self
+                                        .tcx
+                                        .generics_of(trait_def_id)
+                                        .own_params
+                                        .iter()
+                                        .filter(|p| p.index != 0) // `Self`
+                                        .chain(self.tcx.generics_of(item.def_id).own_params.iter())
+                                        .map(|p| {
+                                            if p.name.as_str() == "'_" {
+                                                Self::anonymous_early_bound_lifetime_name(p.index)
+                                            } else {
+                                                p.name.to_string()
+                                            }
+                                        })
+                                        .chain(fn_lifetime_params.iter().cloned())
+                                        .collect();
+                                    required_fn_cpn.fill_generic_params(generic_params.iter().map(|s| s.as_str()));
+                                    let sized_did = self.tcx.lang_items().sized_trait();
+                                    let sized_params: Vec<String> = self
+                                        .tcx
+                                        .clauses_of(trait_def_id)
+                                        .clauses
+                                        .iter()
+                                        .chain(self.tcx.clauses_of(item.def_id).clauses.iter())
+                                        .filter_map(|(clause, _)| {
+                                            let trait_clause = clause.as_trait_clause()?.no_bound_vars()?;
+                                            match trait_clause.self_ty().kind() {
+                                                ty::Param(p) if p.index != 0 && Some(trait_clause.def_id()) == sized_did => {
+                                                    Some(p.name.to_string())
+                                                }
+                                                _ => None,
+                                            }
+                                        })
+                                        .collect();
+                                    required_fn_cpn.fill_sized_params(sized_params.iter().map(|s| s.as_str()));
                                     required_fn_cpn.fill_inputs(
                                         sig.inputs(),
                                         |input_cpn, input| {

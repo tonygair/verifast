@@ -5440,14 +5440,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         Some (with_tokens (fun q -> Ast.VarPat (loc, q)) pre, (result_var, with_tokens (fun q -> Ast.LitPat (Ast.Var (loc, q))) post))
       | None -> None
     in
-    let tparam_names = [ "Self" ] @ lft_params in
+    let tparam_names = "Self" :: generic_params_get_list required_fn_cpn in
+    let sized_params = sized_params_get_list required_fn_cpn in
+    let tparams_with_bounds =
+      tparam_names |> List.map (fun x -> (x, { Ast.sized = List.mem x sized_params }))
+    in
     let fn_name = Printf.sprintf "%s::%s" trait_name name in
     let mk_func name nonghost_callers_only fn_type_clause pre_post terminates
         body =
       Ast.Func
         ( loc,
           Ast.Regular,
-          (*type params*) Ast.unbounded_tparams tparam_names,
+          (*type params*) tparams_with_bounds,
           Some fn_ret_ty,
           name,
           vf_param_decls,

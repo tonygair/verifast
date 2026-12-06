@@ -938,6 +938,10 @@ struct Trait {
         nameSpan @6: SpanData;
         unsafety @4: Unsafety;
         lifetimeParams @7: List(Text);
+        # All generic parameters after `Self`, in the order of the generic arguments of a call: the trait's, the fn's own
+        # early-bound ones (type and const parameters, and some lifetimes), and the fn's late-bound lifetimes.
+        genericParams @9: List(Text);
+        sizedParams @10: List(Text); # Those that are Sized type parameters
         inputs @1: List(Ty);
         output @2: Ty;
         argNames @3: List(Text);
