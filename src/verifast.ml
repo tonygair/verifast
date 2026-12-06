@@ -238,6 +238,62 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let eval_h_pure h env e cont =
       eval_h_core true true h env e cont
     in
+    (* Rust: the MIR temporaries (locals named `$_N`, which annotations cannot name) whose storage is in memory
+       and that a loop mentions. VeriFast ignores StorageLive/StorageDead, so such a temporary exists for the whole
+       function, including at the loop head; an invariant that cannot name it would frame it out, and the loop
+       could not write it (verifast#1044, #947). Instead, each of them is treated as if the loop invariant (or the
+       precondition and postcondition of a loop specification) contained `t |-?-> _`: its storage is consumed
+       wherever the invariant is consumed and produced again, with unknown contents, wherever it is produced. This
+       is sound for any choice of temporaries, since it only adds such conjuncts. *)
+    let rust_loop_temporaries tenv env es ss =
+      if dialect <> Some Rust then [] else
+      let mentioned = ref [] in
+      let visit_expr e =
+        try
+          expr_iter
+            begin function
+              Var (_, x) | WVar (_, x, _) when String.length x > 0 && x.[0] = '$' && not (List.mem x !mentioned) ->
+              mentioned := x::!mentioned
+            | _ -> ()
+            end
+            e
+        with _ -> ()
+      in
+      let visit_stmt s =
+        match s with
+          ExprStmt e -> visit_expr e
+        | DeclStmt (_, ds) -> List.iter (fun (_, _, _, init, _) -> match init with None -> () | Some e -> visit_expr e) ds
+        | IfStmt (_, e, _, _) | SwitchStmt (_, e, _) | WhileStmt (_, e, _, _, _, _) | ReturnStmt (_, Some e) -> visit_expr e
+        | _ -> ()
+      in
+      List.iter visit_expr es;
+      List.iter (stmt_iter visit_stmt) ss;
+      List.rev !mentioned |> List.filter_map begin fun x ->
+        match try_assoc x tenv, try_assoc x env with
+          Some (RefType t), Some addr -> Some (addr, t)
+        | _ -> None
+      end
+    in
+    let consume_loop_temporaries l h env temps cont =
+      let rec iter h temps =
+        match temps with
+          [] -> cont h
+        | (addr, t)::temps ->
+          consume_c_object_core_core l real_unit_pat addr t h env true true $. fun _ h _ ->
+          iter h temps
+      in
+      iter h temps
+    in
+    let produce_loop_temporaries l h env temps cont =
+      let rec iter h temps =
+        match temps with
+          [] -> cont h
+        | (addr, t)::temps ->
+          produce_c_object l real_unit addr t eval_h Uninitialized true true h env $. fun h _ ->
+          iter h temps
+      in
+      iter h temps
+    in
     let ev e = eval env e in
     let cont = tcont sizemap tenv ghostenv in
     let verify_expr readonly h env xo e cont =
@@ -2075,10 +2131,12 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let break h env = cont h (List.filter (fun (x, _) -> List.mem_assoc x tenv) env) in
       let lblenv = (break_label (), fun blocks_done sizemap tenv ghostenv h env -> break h env)::lblenv in
       let xs = expr_assigned_variables e @ block_assigned_variables ss @ block_assigned_variables final_ss in
+      let temps = rust_loop_temporaries tenv env [e] (ss @ final_ss) in
       let e = check_condition (pn,ilist) tparams tenv e in
       let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs in
       let (p, tenv') = check_asn (pn,ilist) tparams tenv p in
       let dec = (match dec with None -> None | Some(e) -> Some(check_expr_t_pure tenv' e intt)) in
+      consume_loop_temporaries l h env temps $. fun h ->
       consume_asn rules [] h env ghostenv env p true real_unit $. fun _ h _ _ _ ->
       let lblenv =
         List.map
@@ -2091,6 +2149,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let bs = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) (List.filter (fun x -> List.mem_assoc x env) xs) in
       let env = bs @ env in
       produce_asn env [] [] ghostenv env p real_unit None None $. fun h' ghostenv' env' ->
+      produce_loop_temporaries l h' env' temps $. fun h' ->
       begin fun cont ->
         match dec with
           None -> cont None
@@ -2125,6 +2184,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           econt
       end $. fun h' env ->
       let env = List.filter (fun (x, _) -> List.mem_assoc x tenv) env in
+      consume_loop_temporaries endBodyLoc h' env temps $. fun h' ->
       consume_asn rules [] h' env ghostenv env p true real_unit $. fun _ h''' _ env''' _ ->
       begin fun cont ->
       match (t_dec, dec) with
@@ -2154,6 +2214,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | _ -> (ss, ref [])
       in
       let xs = (expr_assigned_variables e) @ (block_assigned_variables ss)  @ block_assigned_variables final_ss in
+      let temps = rust_loop_temporaries tenv env [e] (ss @ final_ss) in
       let e = check_condition (pn,ilist) tparams tenv e in
       let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs in
       let (pre, tenv') = check_asn (pn,ilist) tparams tenv pre in
@@ -2163,11 +2224,13 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let dec = match dec with None -> None | Some e -> Some (check_expr_t_pure tenv' e intt) in
       let ghostenv' = ghostenv in
       let env' = env in
+      consume_loop_temporaries l h env temps $. fun h ->
       consume_asn rules [] h env ghostenv env pre true real_unit $. fun _ h ghostenv env _ ->
       let bs = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) (List.filter (fun x -> List.mem_assoc x env') xs) in
       let old_xs_env = List.map (fun (x, t) -> ("old_" ^ x, t)) bs in
       let env' = bs @ env' in
       produce_asn env [] [] ghostenv' env' pre real_unit None None $. fun h' ghostenv' env' ->
+      produce_loop_temporaries l h' env' temps $. fun h' ->
       begin fun cont ->
         match dec with
           None -> cont None
@@ -2178,6 +2241,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let env' = old_xs_env @ env' in
       let ghostenv' = List.map (fun (x, _) -> x) old_xs_env @ ghostenv' in
       let check_post h' env' =
+        consume_loop_temporaries endBodyLoc h' env' temps $. fun h' ->
         consume_asn rules [] h' env ghostenv' env' post true real_unit $. fun _ h' _ _ _ ->
         check_leaks h' env' endBodyLoc "Loop leaks heap chunks"
       in
@@ -2210,6 +2274,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         in
         let ghostenv = List.map (fun (x, _) -> x) old_xs_tenv @ ghostenv in
         produce_asn env [] h ghostenv env post real_unit None None $. fun h ghostenv env ->
+        produce_loop_temporaries l h env temps $. fun h ->
         cont tenv''' ghostenv h env
       in
       let lblenv = List.map (fun (lbl, cont) -> (lbl, fun blocks_done sizemap ttenv _ h' env' -> free_locals endBodyLoc h' ttenv env' !locals_to_free (fun h' _ -> exit_loop h' env' (cont blocks_done sizemap)))) lblenv in
@@ -2240,6 +2305,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end $. fun h' tenv''' env' ->
       begin match recursiveCallLoc with Some l -> reportStmtExec l | None -> () end;
       let env'' = List.filter (fun (x, _) -> List.mem_assoc x tenv) env' in
+      consume_loop_temporaries endBodyLoc h' env'' temps $. fun h' ->
       consume_asn rules [] h' env ghostenv env'' pre true real_unit $. fun _ h' ghostenv'' env'' _ ->
       execute_branch begin fun () -> match (t_dec, dec) with
         (None, None) -> success()
@@ -2272,6 +2338,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           env'')
       in
       produce_asn env [] h' ghostenv'' env'' post real_unit None None $. fun h' _ _ ->
+      produce_loop_temporaries endBodyLoc h' env'' temps $. fun h' ->
       let env' = bs' @ env' in
       if not pure then
         List.iter (function PureStmt _ -> () | s -> static_error (stmt_loc s) "Only pure statements are allowed after the recursive call." None) ss_after;
