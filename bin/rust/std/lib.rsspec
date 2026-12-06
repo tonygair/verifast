@@ -1421,6 +1421,16 @@ mod slice {
     //@ ens data[..len] |-> vs &*& result as *T == data &*& result.len() == len;
     //@ on_unwind_ens false;
 
+    // TRUSTED, pending a ruling (Ch18 S18). Safety (std docs): `data` must be non-null, aligned and valid for reads of `len` consecutive
+    // initialized values of type T, which must not be mutated for 'a (except inside an UnsafeCell), of at most isize::MAX bytes in all.
+    // Here: the elements are shared for some lifetime k, and then so is the slice. k need not be the 'a in the type of the result: nothing is
+    // claimed about the result after k. (slice::IterMut::make_slice relies on this: its result type says 'a, but it may only be used for
+    // the borrow of the iterator.) The creation of the reference is not tracked, as for from_raw_parts_mut.
+    unsafe fn from_raw_parts<'a, T>(data: *const T, len: usize) -> &'a [T];
+    //@ req slice_ptr_valid::<T>(data, len) == true &*& [_]array_share::<T>(?k, ?t, data, len);
+    //@ ens result as *T == data &*& result.len() == len &*& [_](<[T]>.share)(k, t, result);
+    //@ on_unwind_ens false;
+
     /*@
 
     @*/
