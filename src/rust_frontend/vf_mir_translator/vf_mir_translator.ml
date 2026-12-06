@@ -4930,37 +4930,33 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let contract = contract_get_list required_fn_cpn in
     let* annots = ListAux.try_map translate_annotation contract in
     let annots = List.map translate_annot_to_vf_parser_inp annots in
+    let lft_params = lifetime_params_get_list required_fn_cpn in
+    let gen_contract () =
+      let params =
+        List.combine arg_names input_infos
+        |> List.map (fun (arg_name, ty_info) -> (loc, arg_name, ty_info))
+      in
+      let result = (loc, output) in
+      gen_contract adt_defs loc
+        (List.map TrName.lft_name_without_apostrophe lft_params)
+        [] [] [] params result
+    in
+    let has_explicit_safe_spec = (not unsafe) && contract <> [] in
     let* ( ( (nonghost_callers_only : bool),
              ((fn_type_clause : _ option), safetyProof),
              (pre_post : _ option),
              (terminates : bool) ),
            (assume_correct : bool) ) =
-      if unsafe then Ok (VfMirAnnotParser.parse_func_contract loc annots)
-      else (
-        if contract <> [] then
-          raise
-            (Ast.StaticError
-               ( loc,
-                 "An explicit spec on a safe trait required function is not \
-                  yet supported",
-                 None ));
-        let params =
-          List.combine arg_names input_infos
-          |> List.map (fun (arg_name, ty_info) -> (loc, arg_name, ty_info))
-        in
-        let result = (loc, output) in
-        let* contract =
-          gen_contract adt_defs loc
-            (List.map TrName.lft_name_without_apostrophe
-               (lifetime_params_get_list required_fn_cpn))
-            [] [] [] params result
-        in
-        Ok ((false, (None, None), Some contract, false), false))
+      if unsafe || has_explicit_safe_spec then
+        Ok (VfMirAnnotParser.parse_func_contract loc annots)
+      else
+        let* contract = gen_contract () in
+        Ok ((false, (None, None), Some contract, false), false)
     in
     if assume_correct then
       Ast.static_error loc
         "assume_correct does not make sense on trait required functions" None;
-    let ret_ty, pre_post =
+    let adapt_ret_ty_and_spec pre_post =
       if Args.ignore_unwind_paths then
         (ret_ty, Option.map Rust_parser.result_spec_of_outcome_spec pre_post)
       else
@@ -4968,23 +4964,68 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             (Ast.type_expr_loc ret_ty, "fn_outcome", [ ret_ty ]),
           pre_post )
     in
-    let decl =
+    let fn_ret_ty, pre_post = adapt_ret_ty_and_spec pre_post in
+    let tparam_names = [ "Self" ] @ lft_params in
+    let fn_name = Printf.sprintf "%s::%s" trait_name name in
+    let mk_func name nonghost_callers_only fn_type_clause pre_post terminates
+        body =
       Ast.Func
         ( loc,
           Ast.Regular,
-          (*type params*) (Ast.unbounded_tparams ([ "Self" ] @ lifetime_params_get_list required_fn_cpn)),
-          Some ret_ty,
-          Printf.sprintf "%s::%s" trait_name name,
+          (*type params*) Ast.unbounded_tparams tparam_names,
+          Some fn_ret_ty,
+          name,
           vf_param_decls,
           nonghost_callers_only,
           (fn_type_clause, None),
           pre_post,
           terminates,
-          None,
+          body,
           (*virtual*) false,
           (*overrides*) [] )
     in
-    Ok decl
+    let decl =
+      mk_func fn_name nonghost_callers_only fn_type_clause pre_post terminates
+        None
+    in
+    if not has_explicit_safe_spec then Ok [ decl ]
+    else (
+      (* An explicit spec on a safe required function. Callers rely on it, but
+         a safe implementation, which may be outside this crate, is only known
+         to satisfy the generated contract (semantic well-typedness). So the
+         explicit spec must follow from the generated contract. We check this by
+         verifying a function that has the explicit spec and whose body only
+         calls a function that has the generated contract. Implementations in
+         this crate are, in addition, checked against the explicit spec, as for
+         unsafe required functions. *)
+      if nonghost_callers_only || fn_type_clause <> None || safetyProof <> None
+      then
+        Ast.static_error loc
+          "Only a precondition, a postcondition and a terminates clause are \
+           supported on a safe trait required function"
+          None;
+      let* gen_pre_post = gen_contract () in
+      let _, gen_pre_post = adapt_ret_ty_and_spec (Some gen_pre_post) in
+      let gen_fn_name = fn_name ^ "#generated_contract" in
+      let gen_decl = mk_func gen_fn_name false None gen_pre_post false None in
+      let call =
+        Ast.CallExpr
+          ( loc,
+            gen_fn_name,
+            List.map (fun x -> Ast.IdentTypeExpr (loc, None, x)) tparam_names,
+            [],
+            List.map
+              (fun (_, x) -> Ast.LitPat (Ast.Var (loc, x)))
+              vf_param_decls,
+            Ast.Static )
+      in
+      let check_decl =
+        mk_func
+          (fn_name ^ "#spec_follows_from_generated_contract")
+          false None pre_post terminates
+          (Some ([ Ast.ReturnStmt (loc, Some call) ], loc))
+      in
+      Ok [ decl; gen_decl; check_decl ])
 
   let translate_ty_alias_decl (ty_alias_cpn : VfMirStub.Reader.TyAlias.t) =
     let open VfMirStub.Reader.TyAlias in
@@ -5042,7 +5083,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let* required_fn_decls =
       ListAux.try_map (translate_trait_required_fn adt_defs name) required_fns
     in
-    Ok (assoc_type_typeid_decls @ required_fn_decls)
+    Ok (assoc_type_typeid_decls @ List.flatten required_fn_decls)
 
   let decode_clause (clause_cpn : D.clause) =
     match clause_cpn with
