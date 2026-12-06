@@ -1841,7 +1841,17 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let resolve2' ghost (pn, imports) l name map0 map1 =
     match resolve ghost (pn, imports) l name map0 with 
     | Some f -> Some f 
-    | None -> resolve ghost (pn, imports) l name map1 
+    | None -> resolve ghost (pn, imports) l name map1
+
+  (* Rust: the typeid functions `Trait::AssocType_typeid` of associated types (declared by the MIR translator for
+     the crate's traits, and by `type AssocType;` in .rsspec traits), by full name; used to resolve trait names in
+     projection types. *)
+  let assoc_type_typeid_funcs =
+    ps |> List.concat_map (function
+        PackageDecl (_, pn, _, ds) ->
+        ds |> List.filter_map (function
+            Func (l, Fixpoint, _, _, g, [], _, _, _, _, _, _, _) when String.ends_with ~suffix:"_typeid" g -> Some (full_name pn g, l)
+          | _ -> None))
 
   let search2' ghost x (pn,imports) xys1 xys2 =
     match search' ghost x (pn,imports) xys1 with
@@ -2277,6 +2287,15 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | ProjectionTypeExpr (l, te, traitName, traitArgs, assocTypeName) ->
       let t = check te in
       let traitArgs = List.map check traitArgs in
+      (* Resolve the trait name like other paths in ghost code: relative to the current module and its imports. A
+         trait with this associated type is known by its declared typeid function `Trait::AssocType_typeid`. An
+         unknown name is kept as written (and is reported where the projection's typeid is needed). *)
+      let suffix = "::" ^ assocTypeName ^ "_typeid" in
+      let traitName =
+        match resolve Ghost (pn, ilist) l (traitName ^ suffix) assoc_type_typeid_funcs with
+          Some (g, _) -> String.sub g 0 (String.length g - String.length suffix)
+        | None -> traitName
+      in
       normalize_concrete_projection t traitName traitArgs assocTypeName
     | InferredTypeExpr l ->
       let t = InferredType (object end, ref Unconstrained) in
