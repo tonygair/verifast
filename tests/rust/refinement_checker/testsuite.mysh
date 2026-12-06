@@ -141,4 +141,11 @@ begin_parallel
   !refinement-checker type-closure-generic_orig.rs type-closure-generic_verified_bad.rs
   refinement-checker type-transmute-ref_orig.rs type-transmute-ref_verified.rs
   !refinement-checker type-transmute-ref_orig.rs type-transmute-ref_verified_bad.rs
+  refinement-checker const-pointers_orig.rs const-pointers_verified.rs
+  !refinement-checker const-ref-ref_orig.rs const-ref-ref_verified_bad.rs
+  !refinement-checker const-strs_orig.rs const-strs_verified_bad.rs
+  !refinement-checker const-deep_orig.rs const-deep_verified_bad.rs
+  !refinement-checker const-fn-table_orig.rs const-fn-table_verified_bad.rs
+  !refinement-checker const-dyn-table_orig.rs const-dyn-table_verified_bad.rs
+  !refinement-checker const-uninit_orig.rs const-uninit_verified_bad.rs
 end_parallel

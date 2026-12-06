@@ -503,7 +503,15 @@ struct Place {
 }
 
 struct Allocation {
-    bytes @0: Data;
+    struct InnerPointer {
+        offset @0: UInt64; # Where the pointer is in the allocation. The bytes there hold its offset in the allocation it points to.
+        provenance @1: CtfeProvenance;
+    }
+
+    bytes @0: Data; # Uninitialized bytes are 0 here
+    initialized @1: Data; # For each byte, 1 if it is initialized and 0 if not
+    pointers @2: List(InnerPointer);
+    hasPartialPointers @3: Bool; # Some bytes are part of a pointer that is not in `pointers`
 }
 
 struct GlobalAlloc {

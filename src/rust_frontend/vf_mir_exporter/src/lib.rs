@@ -3389,7 +3389,26 @@ use rustc_span::RemapPathScopeComponents;
                         start: rustc_abi::Size::ZERO,
                         size: allocation.inner().size(),
                     });
-                    allocation_cpn.set_bytes(alloc_bytes);
+                    // get_bytes_unchecked does not promise anything about uninitialized bytes.
+                    let size = alloc_bytes.len();
+                    let initialized: Vec<u8> = (0..size)
+                        .map(|i| allocation.inner().init_mask().get(rustc_abi::Size::from_bytes(i)) as u8)
+                        .collect();
+                    let bytes: Vec<u8> = alloc_bytes.iter().zip(&initialized).map(|(byte, init)| byte * init).collect();
+                    allocation_cpn.set_bytes(&bytes);
+                    allocation_cpn.set_initialized(&initialized);
+                    let provenance = allocation.inner().provenance();
+                    let pointers: Vec<_> = provenance.ptrs().iter().collect();
+                    let pointer_size = tcx.data_layout.pointer_size().bytes_usize();
+                    let is_in_pointer =
+                        |i: usize| pointers.iter().any(|(offset, _)| (offset.bytes_usize()..offset.bytes_usize() + pointer_size).contains(&i));
+                    let has_partial_pointers = (0..size)
+                        .any(|i| provenance.get_byte(rustc_abi::Size::from_bytes(i), &tcx).is_some() && !is_in_pointer(i));
+                    allocation_cpn.set_has_partial_pointers(has_partial_pointers);
+                    allocation_cpn.fill_pointers(&pointers, |mut pointer_cpn, (offset, provenance)| {
+                        pointer_cpn.set_offset(offset.bytes());
+                        Self::encode_provenance(tcx, *provenance, pointer_cpn.init_provenance());
+                    });
                 }
                 rustc_middle::mir::interpret::GlobalAlloc::TypeId{..} => global_alloc_cpn.set_type_id(()),
             }

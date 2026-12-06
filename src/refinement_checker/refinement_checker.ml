@@ -342,7 +342,7 @@ type term =
 | FnDef of string * gen_arg list
 | ScalarInt of literal_const_expr
 | StaticPtr of string
-| ConstPtr of ty * string (* The type of the constant pointer and the bytes it points to *)
+| ConstPtr of ty * allocation (* The type of the constant pointer and the memory it points to, with that which the pointers in it point to *)
 | SliceConstant of ty * string
 | AddressOfNonMutLocal of < > * local_variable_path (* The object serves to ensure two AddressOfNonMutLocal values do not compare equal even if their variable names happen to match. *)
 | FieldTerm of term * int
@@ -357,7 +357,7 @@ let rec string_of_term = function
 | EnumValue (ty, variant, ts) -> Printf.sprintf "EnumValue (%s) %s %s" (string_of_ty ty) variant (string_of_terms ts)
 | FnDef (fn, genArgs) -> Printf.sprintf "FnDef %s [%s]" fn (String.concat "; " (List.map string_of_gen_arg genArgs))
 | ScalarInt literal -> Printf.sprintf "ScalarInt %s" (string_of_literal_const_expr literal)
-| ConstPtr (ty, bytes) -> Printf.sprintf "ConstPtr (%s) %s" (string_of_ty ty) bytes
+| ConstPtr (ty, {bytes; pointers}) -> Printf.sprintf "ConstPtr (%s) %s with %d pointers inside" (string_of_ty ty) bytes (List.length pointers)
 | StaticPtr def_id -> Printf.sprintf "StaticPtr %s" def_id
 | SliceConstant (ty, bytes) -> Printf.sprintf "SliceConstant %s %s" (string_of_ty ty) bytes
 | Closure (id, args, ts) -> Printf.sprintf "Closure %s [%s] %s" id (String.concat "; " (List.map string_of_gen_arg args)) (string_of_terms ts)
@@ -390,6 +390,18 @@ let canonicalize_item_name name =
   else
     name
 
+(* Two allocations are compared with `=`: their bytes, which of those are initialized, and recursively what the pointers in
+   them point to. That is only right if the MIR exporter exports all of it, so refuse the rest. *)
+let rec check_allocation_is_comparable ({has_partial_pointers; pointers}: allocation) =
+  if has_partial_pointers then failwith "Constants that contain parts of pointers are not supported";
+  pointers |> List.iter @@ fun ({provenance={alloc}}: allocation_inner_pointer) ->
+    match alloc with
+      Memory alloc -> check_allocation_is_comparable alloc
+    | Static _ -> ()
+    | Function -> failwith "Constants that contain function pointers are not supported"
+    | VTable -> failwith "Constants that contain trait object pointers are not supported"
+    | TypeId -> failwith "Constants that contain type IDs are not supported"
+
 let eval_mir_const genv mir_const_cpn =
   match mir_const_cpn with
     Ty {const} ->
@@ -413,7 +425,7 @@ let eval_mir_const genv mir_const_cpn =
           Function -> failwith "TODO: GlobalAlloc::Function"
         | VTable -> failwith "TODO: GlobalAlloc::VTable"
         | Static def_id -> StaticPtr def_id
-        | Memory alloc -> ConstPtr (ty, alloc.bytes)
+        | Memory alloc -> check_allocation_is_comparable alloc; ConstPtr (ty, alloc)
         | TypeId -> failwith "TODO: GlobalAlloc::TypeId"
       end
     | ZeroSized ->
