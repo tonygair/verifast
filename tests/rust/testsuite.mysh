@@ -390,6 +390,7 @@ verifast -ignore_ref_creation -ignore_unwind_paths -allow_should_fail -allow_dea
 verifast -ignore_ref_creation -ignore_unwind_paths -allow_should_fail -allow_dead_code enum_variant_shared.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code maybe_uninit_specs.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_specs.rs
+verifast -allow_should_fail -allow_dead_code ownership_lemmas.rs
 verifast -allow_should_fail -allow_dead_code slice_ptr_field_facts.rs
 verifast -allow_should_fail -allow_dead_code transmute_nonnull_null.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code own_mono_generic_slice_fields2.rs

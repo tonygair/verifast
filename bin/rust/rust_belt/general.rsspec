@@ -225,7 +225,7 @@ type_pred_def <u64>.share = u64_share;
 type_pred_def <u128>.share = u128_share;
 type_pred_def <usize>.share = usize_share;
 
-lem close_ref_mut_own<'a, T>(t: thread_id_t, l: &'a mut T);
+lem close_ref_mut_own<'a, T: ?Sized>(t: thread_id_t, l: &'a mut T);
     req full_borrow('a, <T>.full_borrow_content(t, l));
     ens <&'a mut T>.own(t, l);
 

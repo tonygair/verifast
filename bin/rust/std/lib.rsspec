@@ -222,6 +222,16 @@ mod cmp {
         Greater,
     }
     
+    /*@
+
+    // TRUSTED (definition). A fieldless enum is plain data: like the integer types, it is shared by sharing its bytes.
+    pred_ctor Ordering_full_borrow_content(t: thread_id_t, l: *Ordering)(;) = *l |-> ?_;
+    type_pred_def <Ordering>.full_borrow_content = Ordering_full_borrow_content;
+    pred Ordering_share(k: lifetime_t, t: thread_id_t, l: *Ordering) = [_]frac_borrow(k, Ordering_full_borrow_content(t, l));
+    type_pred_def <Ordering>.share = Ordering_share;
+
+    @*/
+
     impl<T> for T = usize {
     
         fn max<T>(self: usize, other: usize) -> usize;
