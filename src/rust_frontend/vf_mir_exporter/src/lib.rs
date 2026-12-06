@@ -892,8 +892,8 @@ use rustc_span::RemapPathScopeComponents;
                                     let contract: Vec<Box<GhostRange>> = self
                                         .annots
                                         .extract_if(|annot| {
-                                            annot.end_of_preceding_token.byte_pos
-                                                == hir_item.span.hi().0
+                                            annot.end_of_preceding_token_pos()
+                                                == Some(hir_item.span.hi())
                                         })
                                         .collect();
                                     required_fn_cpn.fill_contract(&contract, |annot_cpn, annot| {

@@ -109,6 +109,14 @@ impl GhostRange {
             None,
         )
     }
+    /// The position of the end of the token that precedes this ghost range, in the source map
+    /// (`end_of_preceding_token` is relative to the start of the source file). None for a dummy range.
+    pub fn end_of_preceding_token_pos(&self) -> Option<rustc_span::BytePos> {
+        use rustc_span::BytePos;
+        let start_span = self.span?;
+        let source_file_start_pos = start_span.lo() - BytePos(self.start.byte_pos);
+        Some(source_file_start_pos + BytePos(self.end_of_preceding_token.byte_pos))
+    }
     pub fn span(&self) -> Option<rustc_span::Span> {
         self.span
     }
