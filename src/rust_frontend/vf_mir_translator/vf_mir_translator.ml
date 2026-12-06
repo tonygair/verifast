@@ -6463,9 +6463,25 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let tp1 =
       StructTypeExpr (adt_def_loc, Some name, None, [], tparams_targs1)
     in
-    let init_for_fd ({ name = f; ty; vis; loc = l } : Mir.field_def_tr) =
+    (* The name in the second instantiation of each type parameter of the ADT. *)
+    let tparam_renaming =
+      List.map2 (fun (x, _) (_, x1) -> (x, x1)) tparams tparams01
+    in
+    let init_for_fd ({ name = f; ty; loc = l; _ } : Mir.field_def_tr) =
       let e =
         match ty.vf_ty with
+        | PtrTypeExpr (_, SliceTypeExpr (_, IdentTypeExpr (_, None, x)))
+        | RustRefTypeExpr (_, _, _, SliceTypeExpr (_, IdentTypeExpr (_, None, x)))
+          when List.mem_assoc x tparam_renaming ->
+            (* A pointer to `[T]` with T a type parameter of the ADT: cast to the second instantiation's `*[T1]`,
+               which keeps the metadata (the length), unlike a cast to `*void`. *)
+            CastExpr
+              ( l,
+                PtrTypeExpr
+                  ( l,
+                    SliceTypeExpr
+                      (l, IdentTypeExpr (l, None, List.assoc x tparam_renaming)) ),
+                Select (l, Var (l, "v"), f) )
         | PtrTypeExpr (_, (ManifestTypeExpr (_, Str) | SliceTypeExpr (_, ManifestTypeExpr _)))
         | RustRefTypeExpr (_, _, _, (ManifestTypeExpr (_, Str) | SliceTypeExpr (_, ManifestTypeExpr _))) ->
             (* A pointer to `str`, or to a slice whose element type mentions no type parameter, has the same

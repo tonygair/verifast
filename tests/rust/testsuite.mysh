@@ -10,6 +10,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code trait_default_
 verifast -ignore_unwind_paths -skip_specless_fns trait_spec_skip_specless.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code trait_default_override_contra.rs
 verifast -allow_should_fail -allow_dead_code nonnull_unsized.rs
+verifast -allow_should_fail -allow_dead_code own_mono_generic_slice_field.rs
 verifast -allow_should_fail -allow_dead_code fn_item_operand.rs
 verifast -ignore_unwind_paths -allow_dead_code atomic_release_acquire.rs
 verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail atomic_release_acquire_neg.rs
