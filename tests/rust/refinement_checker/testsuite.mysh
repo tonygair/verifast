@@ -331,6 +331,9 @@ begin_parallel
   !refinement-checker shared-reborrow-mut_orig.rs shared-reborrow-mut_verified_bad.rs
   !refinement-checker shared-reborrow-dead_orig.rs shared-reborrow-dead_verified_bad.rs
   !refinement-checker shared-reborrow-twice_orig.rs shared-reborrow-twice_verified_bad.rs
+  refinement-checker inline-const-arg_orig.rs inline-const-arg_verified.rs
+  !refinement-checker inline-const-arg_orig.rs inline-const-arg_verified_bad1.rs
+  !refinement-checker inline-const-arg_orig.rs inline-const-arg_verified_bad2.rs
 end_parallel
 begin_sequential
   cd crate-versions

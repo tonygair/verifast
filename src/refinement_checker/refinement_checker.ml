@@ -2324,7 +2324,10 @@ let rec process_commands is_call_not_to_inline has_mapped_fn bodies (local_tys: 
   in
   let inline_call0 funcName generic_params substs call (body: body) =
     let {args; destination; target; unwind_action} = call in
-    let args = args |> List.map @@ fun arg ->
+    let args = args |> List.map @@ fun (arg: operand) ->
+      match arg with
+        Constant constant -> eval_const_operand i_bb#genv constant
+      | _ ->
       eval_operand arg (fun msg -> failwith (msg ^ " are not yet supported as arguments of inlined calls")) (fun v -> v)
     in
     let caller = Some i_bb#id in
@@ -2632,6 +2635,13 @@ let check_operand_refines_operand i genv0 env0 span0 caller0 operand0 genv1 env1
     let term0 = eval_const_operand genv0 const_operand_cpn0 in
     let term1 = eval_const_operand genv1 const_operand_cpn1 in
     if term0 <> term1 then failwith (Printf.sprintf "The constants %s at %s and %s at %s are not equal" (string_of_term term0) (string_of_span span0) (string_of_term term1) (string_of_span span1))
+  | Constant const_operand_cpn0, (Move {local={name=x1}; projection=[]}|Copy {local={name=x1}; projection=[]}) ->
+    (* E.g. a parameter of an inlined function whose argument is a constant: the local must hold that constant. *)
+    let term0 = eval_const_operand genv0 const_operand_cpn0 in
+    begin match List.assoc_opt {lv_caller=caller1; lv_name=x1} env1 with
+      Some (Value term1) when term0 = term1 -> ()
+    | _ -> failwith (Printf.sprintf "The constant %s at %s and the operand at %s are not equal" (string_of_term term0) (string_of_span span0) (string_of_span span1))
+    end
   | RuntimeChecks checks0, RuntimeChecks checks1 ->
     begin match checks0, checks1 with
     | UbChecks, UbChecks -> ()
