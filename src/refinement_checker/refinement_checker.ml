@@ -346,6 +346,7 @@ type term =
 | StaticPtr of string
 | ConstPtr of ty * allocation (* The type of the constant pointer and the memory it points to, with that which the pointers in it point to *)
 | SliceConstant of ty * string
+| IndirectConstant of ty * string (* A value of the type, as bytes (no pointers) *)
 | AddressOfNonMutLocal of < > * local_variable_path (* The object serves to ensure two AddressOfNonMutLocal values do not compare equal even if their variable names happen to match. *)
 | FieldTerm of term * int
 | DowncastTerm of term * int (* The variant with the given index of the given enum value *)
@@ -364,6 +365,7 @@ let rec string_of_term = function
 | ConstPtr (ty, {bytes; pointers}) -> Printf.sprintf "ConstPtr (%s) %s with %d pointers inside" (string_of_ty ty) bytes (List.length pointers)
 | StaticPtr def_id -> Printf.sprintf "StaticPtr %s" def_id
 | SliceConstant (ty, bytes) -> Printf.sprintf "SliceConstant %s %s" (string_of_ty ty) bytes
+| IndirectConstant (ty, bytes) -> Printf.sprintf "IndirectConstant %s %s" (string_of_ty ty) (String.escaped bytes)
 | Closure (id, args, ts) -> Printf.sprintf "Closure %s [%s] %s" id (String.concat "; " (List.map string_of_gen_arg args)) (string_of_terms ts)
 | AddressOfNonMutLocal (_, lv_path) -> Printf.sprintf "AddressOfNonMutLocal %s" (string_of_lv_path lv_path)
 | FieldTerm (term, i) -> Printf.sprintf "FieldTerm %s %d" (string_of_term term) i
@@ -457,6 +459,8 @@ let eval_mir_const genv mir_const_cpn =
       | _ -> failwith (Printf.sprintf "Zero-sized constants of type %s are not yet supported" (string_of_ty ty))
       end
     | Slice bytes -> SliceConstant (ty, bytes)
+    | IndirectBytes bytes -> IndirectConstant (ty, bytes)
+    | Indirect -> failwith "Indirect constants with pointers or uninitialized bytes are not yet supported"
     end
   | Unevaluated {def; args; ty} when (try ignore (Str.search_forward (Str.regexp_string "::{promoted#") def 0); true with Not_found -> false) ->
     (* Soundness: a promoted const is an expression in the fn's own body, such as `X::A` in `&X::A`, with a body of its own that is

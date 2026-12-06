@@ -4627,7 +4627,23 @@ use rustc_span::RemapPathScopeComponents;
                     });
                     const_value_cpn.set_slice(bytes);
                 }
-                CV::Indirect { alloc_id, offset } => const_value_cpn.set_indirect(()),
+                CV::Indirect { alloc_id, offset } => {
+                    // Only an allocation that holds exactly this value, has no pointers in it, and has no
+                    // uninitialized bytes is represented by its bytes.
+                    let allocation = tcx.global_alloc(*alloc_id).unwrap_memory().inner();
+                    let whole = AllocRange {
+                        start: rustc_abi::Size::ZERO,
+                        size: allocation.size(),
+                    };
+                    if *offset == rustc_abi::Size::ZERO
+                        && allocation.provenance().ptrs().is_empty()
+                        && allocation.init_mask().is_range_initialized(whole).is_ok()
+                    {
+                        const_value_cpn.set_indirect_bytes(allocation.get_bytes_unchecked(whole));
+                    } else {
+                        const_value_cpn.set_indirect(());
+                    }
+                }
             }
         }
 

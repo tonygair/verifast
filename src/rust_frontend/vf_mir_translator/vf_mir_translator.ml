@@ -2483,6 +2483,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               Ok (`TrTypedConstantScalar (Ast.CastExpr (loc, ty, InitializerList (loc, []))))
           | _ -> failwith "Todo: ConstValue::ZeroSized")
       | Slice _ -> failwith "Todo: ConstValue::Slice"
+      | Indirect | IndirectBytes _ ->
+          (* As for an unevaluated constant: some value of the type *)
+          let expr = Ast.CallExpr (loc, "std::verifast::unevaluated_constant", [ty], [], [], Static) in
+          Ok (`TrTypedConstantScalar (result_of_outcome loc expr))
 
     let translate_mir_ty_const (ty_const_cpn : VfMirRd.MirConst.TyData.t)
         (loc : Ast.loc) =

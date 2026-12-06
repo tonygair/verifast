@@ -337,6 +337,8 @@ begin_parallel
   refinement-checker byte-string_orig.rs byte-string_verified.rs
   !refinement-checker byte-string_orig.rs byte-string_verified_bad1.rs
   !refinement-checker byte-string_orig.rs byte-string_verified_bad2.rs
+  refinement-checker indirect-const_orig.rs indirect-const_verified.rs
+  !refinement-checker indirect-const_orig.rs indirect-const_verified_bad1.rs
 end_parallel
 begin_sequential
   cd crate-versions

@@ -567,6 +567,7 @@ struct ConstValue {
         zeroSized @2: Void;
         slice @1: Data;
         indirect @3: Void; # TODO: Elaborate
+        indirectBytes @4: Data; # An indirect constant of statically known size, without pointers and with all bytes initialized: its bytes
     }
 }
 
