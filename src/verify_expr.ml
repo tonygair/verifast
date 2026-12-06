@@ -2192,6 +2192,23 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | Some tpenv -> tpenv
     in
     let tpenv = tpenv_with_bounds |> List.map @@ fun ((tp, {sized}), ta) -> (tp, ta) in
+    (* Soundness: a trait fn's named lifetime parameters may include the trait's own parameters (see
+       check_rust_type_args below). Such a parameter that MIR erased, and that the translator did not pass explicitly
+       (it does for calls on Self in a default body of the same trait), is fixed to 'static before the arguments are
+       checked, as before erased lifetimes were resolved from the arguments: unifying it with an argument's lifetime
+       could pick a lifetime other than the real trait argument (e.g. `'x` for a call through `T: Tr<'b>` with an
+       argument of type `W<'x>`, `'x: 'b`). Elided lifetimes ('__N) are always the fn's own. *)
+    if dialect = Some Rust then begin
+      match callee_tparams_with_bounds with
+        ("Self", _)::_ ->
+        tpenv |> List.iter begin fun (x, tp) ->
+          if String.starts_with ~prefix:"'" x && not (String.starts_with ~prefix:"'__" x) then
+            match unfold_inferred_type tp with
+              InferredType _ -> ignore (unify tp StaticLifetime)
+            | _ -> ()
+        end
+      | _ -> ()
+    end;
     (* Checked after the arguments: a lifetime argument that MIR erased is an inferred type, which the
        argument types may resolve (e.g. `self: &mut S<'a>` for a callee on `S<'x>`); only one they leave
        unresolved defaults to 'static. *)

@@ -591,6 +591,26 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
   (* The late-bound lifetimes of the where-clause being translated (see translate_projection_clause). *)
   let bound_regions_in_scope : string list ref = ref []
 
+  (* While a default body of a trait is translated: the trait's path and its generic parameters (without Self), in
+     order. A call in that body of a fn of the same trait on Self, `<Self as Trait<P..>>::f`, has the trait's own
+     parameters as its trait arguments; MIR erases its lifetime arguments, so the translator passes them explicitly
+     (VeriFast does not instantiate an erased trait-level lifetime parameter otherwise; see verify_call). *)
+  let trait_default_body_ctx : (string * (string * Hir.generic_param) list) option ref = ref None
+
+  (* The explicit lifetime argument at position i of the generic arguments of a call of fn_name, if it is a trait
+     lifetime parameter of a call on Self in a default body of the same trait (see trait_default_body_ctx). *)
+  let trait_identity_lifetime_arg fn_name (substs : Mir.generic_arg list) i =
+    match !trait_default_body_ctx, substs with
+    | Some (trait_path, params), Mir.GenArgType { vf_ty = Ast.IdentTypeExpr (_, None, "Self"); _ } :: _
+      when 1 <= i && i <= List.length params
+           && String.starts_with ~prefix:(trait_path ^ "::") fn_name
+           && not (String.contains (String.sub fn_name (String.length trait_path + 2) (String.length fn_name - String.length trait_path - 2)) ':') ->
+        begin match List.nth params (i - 1) with
+        | (name, Hir.GenParamLifetime) -> Some name
+        | _ -> None
+        end
+    | _ -> None
+
   let vf_ty_arg_of_region loc (reg : string) =
     match reg with
     | "'static" -> Ast.ManifestTypeExpr (loc, StaticLifetime)
@@ -2534,11 +2554,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let translate_regular_fn_call substs fn_name =
         let targs =
           substs
+          |> List.mapi (fun i arg -> (i, arg))
           |> Util.flatmap @@ function
-             | Mir.GenArgType ty -> [ ty.vf_ty ]
-             | Mir.GenArgLifetime region ->
-                 [ Ast.InferredTypeExpr call_loc ]
-             | Mir.GenArgConst ty -> [ ty ]
+             | _, Mir.GenArgType ty -> [ ty.vf_ty ]
+             | i, Mir.GenArgLifetime region ->
+                 begin match trait_identity_lifetime_arg fn_name substs i with
+                 | Some x -> [ Ast.IdentTypeExpr (call_loc, None, x) ]
+                 | None -> [ Ast.InferredTypeExpr call_loc ]
+                 end
+             | _, Mir.GenArgConst ty -> [ ty ]
         in
         let* targs =
           match OptionRd.get ghost_generic_arg_list_opt_cpn with
@@ -5692,6 +5716,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         let vf_tparams =
           if is_trait_fn_get body_cpn then "Self" :: vf_tparams else vf_tparams
         in
+        trait_default_body_ctx :=
+          (if is_trait_fn_get body_cpn && not is_closure then
+             match String.rindex_opt name ':' with
+             | Some k when k > 0 -> Some (String.sub name 0 (k - 1), impl_block_gens)
+             | _ -> None
+           else None);
         let clauses =
           impl_block_clauses_get_list body_cpn @ clauses_get_list body_cpn
           |> List.map D.decode_clause

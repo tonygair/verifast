@@ -12,9 +12,7 @@ pub unsafe trait Searcher<'a> {
     //@ req thread_token(?t) &*& t == currentThread &*& [?qa]lifetime_token('a) &*& *self |-> ?s0 &*& <Self>.own(t, s0);
     //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& *self |-> ?s1 &*& <Self>.own(t, s1);
     {
-        // For now the call's erased trait lifetime 'a stays 'static (a trait-level lifetime parameter is not
-        // instantiated with a held lifetime; see erased_lifetime_trait_param.rs), so the call fails.
-        self.next(); //~should_fail
+        self.next();
         self.next()
     }
 
