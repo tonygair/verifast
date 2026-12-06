@@ -4770,6 +4770,15 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let (w1, w2, t) = promote l e1 e2 in
       begin match t with PtrType _ -> static_error l "Operands should be arithmetic expressions, not pointer expressions" None | _ -> () end;
       (operation_expr funcmap l t operator w1 w2, t, None)
+    | Operation (l, (ShiftLeft | ShiftRight as op), [e1; e2]) when is_rust ->
+      (* Rust has no integer promotion: the result has the type of the left operand. *)
+      let (w1, t1, _) = check e1 in
+      let (w2, t2, _) = check e2 in
+      begin match unfold_inferred_type t1, unfold_inferred_type t2 with
+        Int (_, _), Int (_, _) -> ()
+      | _ -> static_error l "Operands of a shift must be of integral type" None
+      end;
+      (WOperation (l, op, [w1; w2], t1), t1, None)
     | Operation (l, (ShiftLeft | ShiftRight as op), [e1; e2]) ->
       let w1, t1 = perform_integral_promotion e1 in
       let w2, _ = perform_integral_promotion e2 in
@@ -8341,7 +8350,13 @@ let check_if_list_is_defined () =
     in
     let check_overflow v =
       match truncating, t with
-        true, Int (Signed, _) when language <> Java && not fwrapv -> static_error l "Signed integer arithmetic overflow is undefined behavior unless the -fwrapv flag is specified" None
+        true, Int (_, _) when is_rust ->
+        (* Emitted by the Rust frontend for `<<`, which drops the bits shifted out (for signed types too).
+           A value within the type's range is unchanged. *)
+        let tp = woperation_type_result_type op t in
+        let min, max = limits_of_type tp in
+        ctxt#mk_ifthenelse (ctxt#mk_and (ctxt#mk_le min v) (ctxt#mk_le v max)) v (mk_truncate_term tp v)
+      | true, Int (Signed, _) when language <> Java && not fwrapv -> static_error l "Signed integer arithmetic overflow is undefined behavior unless the -fwrapv flag is specified" None
       | true, _ -> mk_truncate_term (woperation_type_result_type op t) v
       | false, _ -> check_overflow0 v
     in
@@ -8447,12 +8462,17 @@ let check_if_list_is_defined () =
       end;
       check_shift_amount ass_term l t v2;
       let v = ctxt#mk_app shiftleft_symbol [v1;v2] in
-      begin match e2 with
-        WIntLit (_, n) | Upcast (WIntLit (_, n), _, _) when le_big_int zero_big_int n && le_big_int n (big_int_of_int 64) ->
+      (* An integer literal, possibly cast or promoted (a literal in [0, 64] is in range of every integer type) *)
+      let rec strip_casts e = match e with Upcast (e, _, _) | CastExpr (_, _, e) -> strip_casts e | _ -> e in
+      begin match strip_casts e2 with
+        WIntLit (_, n) when le_big_int zero_big_int n && le_big_int n (big_int_of_int 64) ->
         ctxt#assert_term (ctxt#mk_eq v (ctxt#mk_mul v1 (ctxt#mk_intlit_of_string (string_of_big_int (power_int_positive_big_int 2 n)))))
       | _ -> ()
       end;
-      check_overflow v
+      let v = check_overflow v in
+      (* In Rust, the (truncated) result is a value of the type *)
+      if is_rust && truncating && ass_term <> None then assume_bounds v (woperation_type_result_type op t);
+      v
     | _ -> static_error l "This operator is not supported in this position." None
     end
 
