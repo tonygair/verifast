@@ -4254,25 +4254,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                        lhs_place,
                        (if lhs_place_is_mutable then Mutation
                         else Initialization),
-                       if operator = Ast.Sub && TranslatorArgs.wrapping_arithmetic then
-                         (* `0 - expr`, with 0 of the operand's type (see verifast1.ml) *)
-                         TruncatingExpr (loc, CallExpr (loc, "#rust_neg", [], [], [ LitPat expr ], Static))
-                       else
-                       Ast.Operation
-                         ( loc,
-                           operator,
-                           match operator with
-                           | Sub ->
-                               [
-                                 IntLit
-                                   ( loc,
-                                     Big_int.zero_big_int,
-                                     true,
-                                     false,
-                                     NoLSuffix );
-                                 expr;
-                               ]
-                           | _ -> [ expr ] ) ))
+                       match operator with
+                       | Ast.Sub ->
+                           (* `0 - expr`, with 0 of the operand's type (see verifast1.ml) *)
+                           let e = Ast.CallExpr (loc, "#rust_neg", [], [], [ LitPat expr ], Static) in
+                           if TranslatorArgs.wrapping_arithmetic then TruncatingExpr (loc, e) else e
+                       | _ -> Ast.Operation (loc, operator, [ expr ]) ))
               in
               match rvalue_binder_stmts with
               | [] -> Ok [ assign_stmt ]

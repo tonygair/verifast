@@ -5718,7 +5718,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let (w, t, _) = check e in
       (WFunCall (l, "#rust_write_empty_array", [], [w], Static), t, None)
     | CallExpr (l, "#rust_neg", [], [], [LitPat e], Static) when is_rust ->
-      (* Emitted by the Rust frontend for `-e` under -wrapping_arithmetic. Rust has no integer promotion: -e has e's type. *)
+      (* Emitted by the Rust frontend for `-e`. Rust has no integer promotion: -e has e's type. *)
       let (w, t, _) = check e in
       begin match unfold_inferred_type t with
         Int (Signed, _) -> ()
