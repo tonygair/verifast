@@ -9,6 +9,7 @@ module type RUST_FE_ARGS = sig
   val ignore_ref_creation : bool
   val ignore_unwind_paths : bool
   val wrapping_arithmetic : bool
+  val trusted_fns : string list
   val rocq_writer : Rocq_writer.rocq_writer
 end
 
@@ -239,7 +240,8 @@ module Make (Args : RUST_FE_ARGS) = struct
         raise (Parser.CompilationError (Printf.sprintf "C target %s does not match rustc target %s; specify a matching C target using the -target command-line option" data_model_name targetTriple));
       (* This changes what a successful run claims, so it is part of the success message. *)
       let arithmetic = if Args.wrapping_arithmetic then "; -wrapping_arithmetic: overflow of + - * << >> and negation is allowed, not excluded; for builds without overflow checks or with panic=abort" else "" in
-      (!Stats.stats)#set_success_qualifier (Printf.sprintf "target: %s (%s)%s" targetTriple data_model_name arithmetic);
+      let trusted = match List.length (List.sort_uniq compare Args.trusted_fns) with 0 -> "" | n -> Printf.sprintf "; %d functions NOT VERIFIED (-trust_fn)" n in
+      (!Stats.stats)#set_success_qualifier (Printf.sprintf "target: %s (%s)%s%s" targetTriple data_model_name arithmetic trusted);
       VfMirTr.translate_vf_mir extern_specs vf_mir_rd
     | Error einfo ->
         let gen_emsg = "Rust frontend failed to generate VF MIR: " in

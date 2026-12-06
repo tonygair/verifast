@@ -361,6 +361,7 @@ module type VF_MIR_TRANSLATOR_ARGS = sig
   val ignore_ref_creation : bool
   val ignore_unwind_paths : bool
   val wrapping_arithmetic : bool
+  val trusted_fns : string list
   val rocq_writer : Rocq_writer.rocq_writer
 end
 
@@ -5967,7 +5968,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let output = rename false output in
     (inputs, output, !names)
 
-  let translate_body (body_tr_defs_ctx : body_tr_defs_ctx) (body_cpn : BodyRd.t)
+  (* If `sig_only`, the function's declaration has no body: it is declared, with its generated contract, but not
+     verified (see -trust_fn). *)
+  let translate_body ?(sig_only = false) (body_tr_defs_ctx : body_tr_defs_ctx) (body_cpn : BodyRd.t)
       =
     let open BodyRd in
     let var_id_trs_map_ref = ref [] in
@@ -6278,7 +6281,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         in
         let contract, assume_false = contract in
         let* body =
-          if assume_false then
+          if sig_only then Ok (mk_fn_decl contract None)
+          else if assume_false then
             Ok
               (mk_fn_decl contract
                  (Some
@@ -6430,6 +6434,75 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       else newly_verified @ iter (List.map BodyRd.def_path_get newly_verified @ verified_paths) rest
     in
     iter (List.map BodyRd.def_path_get fn_bodies_cpn) (List.filter is_supported closure_bodies_cpn)
+
+  (* All ADTs in a type; None if the type has a part this function does not look into. *)
+  let rec adts_of_ty (ty : D.ty) : string list option =
+    let of_tys tys =
+      List.fold_left
+        (fun acc ty ->
+          match (acc, adts_of_ty ty) with
+          | Some xs, Some ys -> Some (xs @ ys)
+          | _ -> None)
+        (Some []) tys
+    in
+    let of_args (args : D.generic_arg list) =
+      of_tys (args |> List.filter_map (fun ({ kind } : D.generic_arg) -> match kind with Type ty -> Some ty | _ -> None))
+    in
+    match ty.kind with
+    | Bool | Int _ | UInt _ | Char | Str | Never | Param _ | Float _ -> Some []
+    | Adt { id; substs; _ } -> Option.map (fun xs -> translate_adt_def_id id :: xs) (of_args substs)
+    | RawPtr { ty; _ } -> adts_of_ty ty
+    | Ref { ty; _ } -> adts_of_ty ty
+    | Tuple tys -> of_tys tys
+    | Slice ty -> adts_of_ty ty
+    | Array { elem_ty; _ } -> adts_of_ty elem_ty
+    | _ -> None
+
+  (* For -trust_fn. A struct of this crate without public fields and without a user-defined .own gets a placeholder,
+     `.own = false`, which is not its interpretation: the generated contract of a fn that returns one gives `false` to the
+     caller. This looks for such a struct in the types, also inside the fields of the types in them. *)
+  let check_no_placeholders (adt_defs_cpn : AdtDefRd.t list) (ghost_decls : Ast.decl list) (tys : D.ty list) =
+    let local_adts =
+      adt_defs_cpn
+      |> List.filter AdtDefRd.is_local_get
+      |> List.map (fun adt_def_cpn ->
+             let name = translate_adt_def_id (D.decode_adt_def_id (AdtDefRd.id_get adt_def_cpn)) in
+             let fields =
+               AdtDefRd.variants_get_list adt_def_cpn
+               |> List.map D.decode_variant_def
+               |> List.concat_map (fun ({ fields } : D.variant_def) -> fields)
+             in
+             (name, (AdtKindRd.get (AdtDefRd.kind_get adt_def_cpn), fields)))
+    in
+    let has_user_own name =
+      let rec iter modulePath decls =
+        String.starts_with ~prefix:modulePath name
+        && decls
+           |> List.exists (function
+                | Ast.TypePredDef (_, _, (IdentTypeExpr (_, None, sn) | ConstructedTypeExpr (_, sn, _)), "own", _) ->
+                    (if modulePath = "" then sn else modulePath ^ "::" ^ sn) = name
+                | Ast.ModuleDecl (_, moduleName, _, decls') ->
+                    iter (if modulePath = "" then moduleName else modulePath ^ "::" ^ moduleName) decls'
+                | _ -> false)
+      in
+      iter "" ghost_decls
+    in
+    let rec check_ty visited ty =
+      match adts_of_ty ty with
+      | None -> Some "its signature has a type that is not supported here"
+      | Some names -> List.find_map (check_adt visited) names
+    and check_adt visited name =
+      if List.mem name visited then None
+      else
+        match List.assoc_opt name local_adts with
+        | None -> None (* Not in this crate *)
+        | Some (kind, (fields : D.variant_def_field_def list)) ->
+            if has_user_own name then None
+            else if kind <> AdtKindRd.EnumKind && not (List.exists (fun (fd : D.variant_def_field_def) -> fd.vis = Public) fields)
+            then Some (Printf.sprintf "its signature mentions the struct %s, which needs a definition of <%s>.own" name name)
+            else List.find_map (fun (fd : D.variant_def_field_def) -> check_ty (name :: visited) fd.ty) fields
+    in
+    List.find_map (check_ty []) tys
 
   let translate_visibility (vis : D.visibility) =
     match vis with
@@ -10109,6 +10182,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           | trait_fn ->
             Some (TrName.translate_def_path (BodyRd.def_path_get body_cpn), trait_fn, BodyRd.is_drop_fn_get body_cpn, BodyRd.is_derived_get body_cpn))
       in
+      (* -trust_fn: the fns that the user names, one by one, are not verified, but they can be called by the contract that is
+         generated for their signature. TRUSTED: that they satisfy it is the user's claim. *)
+      let trusted_bodies_cpn =
+        Args.trusted_fns |> List.sort_uniq compare |> List.map @@ fun name ->
+          let fail msg = raise (Parser.CompilationError (Printf.sprintf "-trust_fn %s: %s" name msg)) in
+          if not Args.skip_specless_fns then fail "requires -skip_specless_fns; otherwise the function is verified";
+          match List.filter (fun body_cpn -> TrName.translate_def_path (BodyRd.def_path_get body_cpn) = name) bodies_cpn with
+          | [ body_cpn ] ->
+              if not (Capnp.Array.is_empty (ContractRd.annotations_get (BodyRd.contract_get body_cpn))) then
+                fail "the function has an explicit spec, so it is verified";
+              if BodyRd.is_trait_fn_get body_cpn || BodyRd.is_drop_fn_get body_cpn then
+                fail "not supported for default methods of traits and for drop";
+              begin match translate_unsafety (BodyRd.unsafety_get body_cpn) with
+              | Ok false -> ()
+              | _ -> fail "only a safe function has a generated contract"
+              end;
+              let tys = D.decode_ty (BodyRd.output_get body_cpn) :: List.map D.decode_ty (BodyRd.inputs_get_list body_cpn) in
+              Option.iter fail (check_no_placeholders adt_defs_cpn ghost_decls tys);
+              body_cpn
+          | [] -> fail "there is no such function in this crate"
+          | _ -> fail "there are several such functions in this crate"
+      in
       let bodies_cpn =
         if Args.skip_specless_fns then
           List.filter
@@ -10321,6 +10416,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         ListAux.split3 bodies_tr_res
       in
       let body_sigs = List.filter_map Fun.id body_sig_opts in
+      let* trusted_sigs =
+        trusted_bodies_cpn |> ListAux.try_map @@ fun body_cpn ->
+          Rocq_writer.rocq_suppress_output Args.rocq_writer @@ fun () ->
+          let* impl_self_te =
+            match OptionRd.get (BodyRd.impl_self_ty_get body_cpn) with
+            | Nothing -> Ok None
+            | Something ty_cpn ->
+                let* loc = translate_span_data (BodyRd.fn_sig_span_get body_cpn) in
+                let* ty_info = translate_ty (VfMirRd.of_pointer ty_cpn) loc in
+                Ok (Some ty_info.Mir.vf_ty)
+          in
+          Rust_parser.impl_self_type_expr := impl_self_te;
+          let* _, decl, _ =
+            Fun.protect
+              ~finally:(fun () -> Rust_parser.impl_self_type_expr := None)
+              (fun () -> translate_body ~sig_only:true body_tr_defs_ctx body_cpn)
+          in
+          Ok decl
+      in
+      if trusted_bodies_cpn <> [] then
+        Printf.printf "NOT VERIFIED: %d functions, trusted to satisfy their generated contracts (-trust_fn):\n%s\n%!" (List.length trusted_bodies_cpn)
+          (String.concat "\n" (List.map (fun body_cpn -> "  " ^ TrName.translate_def_path (BodyRd.def_path_get body_cpn)) trusted_bodies_cpn));
       (* `vfide` relies on the similarity of the order of function declarations
          over several calls to `verifast` hence we are sorting them since `rustc` does not keep that order the same.
       *)
@@ -10461,6 +10578,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                         Some ([ Ast.ReturnStmt (l, Some call) ], l), virt, overrides) )
           | body_sig -> body_sig)
       in
+      let trusted_sigs =
+        AstAux.sort_decls_lexically trusted_sigs |> List.filter (function
+          | (_, Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _)) -> not (List.mem g inherited_names)
+          | _ -> true)
+      in
       (* Under -skip_specless_fns, an impl fn without an explicit spec is skipped like any specless fn, also when the
          trait fn has an explicit spec (whose declaration stays, for default bodies and generic code). Such impls are
          not checked against the inherited contract, so they are reported, for a check that none of them matters. *)
@@ -10529,7 +10651,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         @ ghost_decls
         @ List.map
             (modularize_fn_decl module_imports_map)
-            (body_sigs @ default_fn_checks @ body_decls)
+            (body_sigs @ trusted_sigs @ default_fn_checks @ body_decls)
       in
       Ok
         ( headers,
