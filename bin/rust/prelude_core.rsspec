@@ -251,15 +251,30 @@ lem_auto(ptr_wrapping_sub(p, 0)) ptr_wrapping_sub_zero<T: ?Sized>(p: *T);
     req true;
     ens ptr_wrapping_sub(p, 0) == p;
 
-// Adding back what was subtracted gives the original pointer (both are modulo 2^bits).
-// (These facts are also satisfied by unbounded, non-wrapping arithmetic, so they are consistent.)
-lem_auto(ptr_wrapping_add(ptr_wrapping_sub(p, n), n)) ptr_wrapping_add_sub<T: ?Sized>(p: *T, n: usize);
+// Adding back what was subtracted gives the original address (both are modulo 2^bits), and the original pointer, unless the pointer in
+// between had address 0.
+// In Rust, also in that case the result is the original pointer, with its provenance. But VeriFast assumes two things about each real
+// pointer, which a pointer made by wrapping arithmetic can violate: that it is within the limits of its provenance (`produce_limits`;
+// function parameters), and that if its address is 0, it is the null pointer (`ptr_provenance_min_addr_zero`; comparisons of pointers in
+// verify_expr.ml). So we have to read the VeriFast value of a real pointer as follows:
+// - if it is in bounds, it has its own provenance;
+// - if it is out of bounds and its address is not 0, it has a separate provenance for each original provenance and address, whose limits
+//   are just that address;
+// - if its address is 0, it is the null pointer. The original provenance is then lost, so it cannot be recovered by adding. If it could,
+//   two pointers with the same address into different allocations would be equal: subtract that address from both, and add it again.
+lem_auto(ptr_wrapping_add(ptr_wrapping_sub(p, n), n)) ptr_wrapping_add_sub_address<T: ?Sized>(p: *T, n: usize);
     req true;
+    ens ptr_wrapping_add(ptr_wrapping_sub(p, n), n) as usize == p as usize;
+
+lem_auto(ptr_wrapping_add(ptr_wrapping_sub(p, n), n)) ptr_wrapping_add_sub<T: ?Sized>(p: *T, n: usize);
+    req ptr_wrapping_sub(p, n) as usize != 0;
     ens ptr_wrapping_add(ptr_wrapping_sub(p, n), n) == p;
 
-// When the result is within limits, no wrapping happened: it is ordinary pointer arithmetic.
+// When the result is within limits, no wrapping happened: it is ordinary pointer arithmetic. (For addition, not if the address of p is
+// 0: the original provenance is then lost, as explained above, and the limits of the null provenance, which cover all addresses, say
+// nothing about it. Subtracting from address 0 never gives a result within limits, unless the offset is 0 bytes.)
 lem ptr_wrapping_add_in_limits<T>(p: *T, n: usize);
-    req pointer_within_limits(p + n) == true;
+    req p as usize != 0 &*& pointer_within_limits(p + n) == true;
     ens ptr_wrapping_add(p, n) == p + n;
 
 lem ptr_wrapping_sub_in_limits<T>(p: *T, n: usize);
