@@ -2486,14 +2486,38 @@ mod sync {
         //   (Release). The last weak owner takes the weak payload (fence(Acquire)) and so holds both cells' whole access.
         pred ra_access(p: *AtomicUsize;);
 
+        // Cells (and access) are keyed by `ref_origin` (as Ch7 keys its `Atomic_slot`s): a shared reference created to
+        // the location (`&(*inner).strong`) is a different pointer value with the same origin, and the methods receive
+        // it as `self`. `ra_loc(o, x)`: persistent marker that the location with origin o is an `ra_cell` location, made
+        // from the place x (where R10 gives the memory back).
+        pred ra_loc(o: *AtomicUsize; x: *usize);
+
         lem usize_to_ra_cell(p: *usize);
             nonghost_callers_only
             req *p |-> ?v &*& (p as usize) % std::mem::size_of::<usize>() == 0;
-            ens ra_cell(p as *AtomicUsize, v, nil) &*& ra_access(p as *AtomicUsize);
+            ens ra_cell(ref_origin(p as *AtomicUsize), v, nil) &*& ra_access(ref_origin(p as *AtomicUsize)) &*&
+                [_]ra_loc(ref_origin(p as *AtomicUsize), p);
 
-        lem ra_cell_to_usize(p: *AtomicUsize);                             // R10
-            req ra_cell(p, ?v, nil) &*& ra_access(p);
-            ens *(p as *usize) |-> v;
+        lem ra_cell_to_usize(o: *AtomicUsize);                             // R10
+            req ra_cell(o, ?v, nil) &*& ra_access(o) &*& [_]ra_loc(o, ?x);
+            ens *x |-> v;
+
+        // S1, option B (TRUSTED; Tony 2026-12-06 15:55 "approve init_ref_ra_cell"): initialise a shared reference p to an
+        // `ra_cell` location, for any lifetime k. Sound because nothing can reach the location through p except the
+        // `ra_cell` specs above:
+        // - ptr::read / ptr::write and every other plain access need a points-to chunk at the location;
+        // - the atomic intrinsics need `atomic_points_to`;
+        // - the SeqCst `Atomic<usize>` methods need `AtomicUsize(p, _)`, i.e. a points-to;
+        // - every other `Atomic<usize>` method needs an `ra_*` ghost op, i.e. the location's `ra_cell` (and, by R10, a
+        //   fraction of its `ra_access`);
+        // and an `ra_cell` is abstract: only R10's `ra_cell_to_usize` turns it back into a points-to, and that needs the
+        // whole cell and the whole access. (Test atomic_init_ref_ra_cell.rs, N10-style: the SeqCst load is refused on
+        // such a reference.) The reference never needs ending: `ref_initialized(p)` is only ever given as a fraction.
+        // Consistent with Ch7: an `ra_cell` is made from a plain `*p |-> v`, so it never yields Ch7's
+        // `<Atomic<T>>.share` for the same location.
+        lem init_ref_ra_cell(k: lifetime_t, p: *AtomicUsize);
+            req ref_init_perm(p, ?x) &*& [_]ra_loc(ref_origin(x), ?y);
+            ens [_]frac_borrow(k, ref_initialized_(p)) &*& [_]ra_loc(ref_origin(p), y);
 
         lem ra_deposit(p: *AtomicUsize, P: pred());                        // R1
             req ra_step(p, ?a, true) &*& ra_cell(p, ?v, ?ps) &*& P();
@@ -2516,40 +2540,40 @@ mod sync {
             ens acq_pending(sep(P, Q));
 
         // Physical steps: each is performed by the hardware operation; the client's ghost op calls it exactly once.
-        // (R10: each op needs a fraction of `ra_access(self)` at the instant of its step.)
+        // (R10: each op needs a fraction of `ra_access(ref_origin(self))` at the instant of its step.)
         lem_type ra_fetch_add_op(self: *AtomicUsize, val: usize, P: pred(), Q: pred(usize)) = lem();
-            req [?fa]ra_access(self) &*& ra_cell(self, ?v0, ?ps) &*& P();
-            ens [fa]ra_access(self) &*& ra_cell(self, (v0 + val) % (usize::MAX + 1), ps) &*& Q(v0);   // R5
+            req [?fa]ra_access(ref_origin(self)) &*& ra_cell(ref_origin(self), ?v0, ?ps) &*& P();
+            ens [fa]ra_access(ref_origin(self)) &*& ra_cell(ref_origin(self), (v0 + val) % (usize::MAX + 1), ps) &*& Q(v0);   // R5
 
         lem_type ra_fetch_sub_op(self: *AtomicUsize, val: usize, P: pred(), Q: pred(usize)) = lem();
-            req [?fa]ra_access(self) &*& ra_cell(self, ?v0, ?ps) &*& P();
-            ens [fa]ra_access(self) &*& ra_cell(self, (v0 - val + usize::MAX + 1) % (usize::MAX + 1), ps) &*& Q(v0); // R5
+            req [?fa]ra_access(ref_origin(self)) &*& ra_cell(ref_origin(self), ?v0, ?ps) &*& P();
+            ens [fa]ra_access(ref_origin(self)) &*& ra_cell(ref_origin(self), (v0 - val + usize::MAX + 1) % (usize::MAX + 1), ps) &*& Q(v0); // R5
 
         lem_type ra_store_op(self: *AtomicUsize, val: usize, P: pred(), Q: pred()) = lem();
-            req [?fa]ra_access(self) &*& ra_cell(self, _, _) &*& P();
-            ens [fa]ra_access(self) &*& ra_cell(self, val, nil) &*& Q();                               // R6
+            req [?fa]ra_access(ref_origin(self)) &*& ra_cell(ref_origin(self), _, _) &*& P();
+            ens [fa]ra_access(ref_origin(self)) &*& ra_cell(ref_origin(self), val, nil) &*& Q();                               // R6
 
         // The CAS op turns the pending-outcome token into the step token for the actual outcome (R8). With
         // `weak`, a failure is possible even when the values match (R7).
         lem_type ra_cas_op(self: *AtomicUsize, current: usize, new: usize, weak: bool, P: pred(), Q: pred(std::result::Result<usize, usize>)) = lem();
-            req [?fa]ra_access(self) &*& ra_cell(self, ?v0, ?ps) &*& ra_cas_step(self, ?acq_s, ?rel_s, ?acq_f) &*& P();
-            ens [fa]ra_access(self) &*& Q(?r) &*&
+            req [?fa]ra_access(ref_origin(self)) &*& ra_cell(ref_origin(self), ?v0, ?ps) &*& ra_cas_step(ref_origin(self), ?acq_s, ?rel_s, ?acq_f) &*& P();
+            ens [fa]ra_access(ref_origin(self)) &*& Q(?r) &*&
                 if v0 != current {
-                    ra_cell(self, v0, ps) &*& r == std::result::Result::Err(v0) &*& ra_step(self, acq_f, false)
+                    ra_cell(ref_origin(self), v0, ps) &*& r == std::result::Result::Err(v0) &*& ra_step(ref_origin(self), acq_f, false)
                 } else if !weak {
-                    ra_cell(self, new, ps) &*& r == std::result::Result::Ok(v0) &*& ra_step(self, acq_s, rel_s)
+                    ra_cell(ref_origin(self), new, ps) &*& r == std::result::Result::Ok(v0) &*& ra_step(ref_origin(self), acq_s, rel_s)
                 } else if r == std::result::Result::Ok(v0) {
-                    ra_cell(self, new, ps) &*& ra_step(self, acq_s, rel_s)
+                    ra_cell(ref_origin(self), new, ps) &*& ra_step(ref_origin(self), acq_s, rel_s)
                 } else {
-                    ra_cell(self, v0, ps) &*& r == std::result::Result::Err(v0) &*& ra_step(self, acq_f, false)
+                    ra_cell(ref_origin(self), v0, ps) &*& r == std::result::Result::Err(v0) &*& ra_step(ref_origin(self), acq_f, false)
                 };
 
         // Stage 1 loads: the step touches the cell (so the location is shown to be an atomic `ra_cell` location, never
         // plain memory accessed non-atomically elsewhere) but gets no step token and no value: it learns nothing and
         // moves nothing. Stage 2 (R9) adds a lower bound on the value and the payload rights.
         lem_type ra_load_op(self: *AtomicUsize, P: pred(), Q: pred()) = lem();
-            req [?fa]ra_access(self) &*& [?f]ra_cell(self, ?v, ?ps) &*& P();
-            ens [fa]ra_access(self) &*& [f]ra_cell(self, v, ps) &*& Q();
+            req [?fa]ra_access(ref_origin(self)) &*& [?f]ra_cell(ref_origin(self), ?v, ?ps) &*& P();
+            ens [fa]ra_access(ref_origin(self)) &*& [f]ra_cell(ref_origin(self), v, ps) &*& Q();
 
         lem_type ra_load_ghop(self: *AtomicUsize, pre: pred(), post: pred()) = lem();
             req atomic_mask(MaskTop) &*& is_ra_load_op(?op, self, ?P, ?Q) &*& P() &*& pre();
@@ -2557,20 +2581,20 @@ mod sync {
 
         // Ghost-op wrappers: the step token is handed in and must come back.
         lem_type ra_fetch_add_ghop(self: *AtomicUsize, val: usize, acq: bool, rel: bool, pre: pred(), post: pred(usize)) = lem();
-            req atomic_mask(MaskTop) &*& is_ra_fetch_add_op(?op, self, val, ?P, ?Q) &*& P() &*& ra_step(self, acq, rel) &*& pre();
-            ens atomic_mask(MaskTop) &*& is_ra_fetch_add_op(op, self, val, P, Q) &*& Q(?r) &*& ra_step(self, acq, rel) &*& post(r);
+            req atomic_mask(MaskTop) &*& is_ra_fetch_add_op(?op, self, val, ?P, ?Q) &*& P() &*& ra_step(ref_origin(self), acq, rel) &*& pre();
+            ens atomic_mask(MaskTop) &*& is_ra_fetch_add_op(op, self, val, P, Q) &*& Q(?r) &*& ra_step(ref_origin(self), acq, rel) &*& post(r);
 
         lem_type ra_fetch_sub_ghop(self: *AtomicUsize, val: usize, acq: bool, rel: bool, pre: pred(), post: pred(usize)) = lem();
-            req atomic_mask(MaskTop) &*& is_ra_fetch_sub_op(?op, self, val, ?P, ?Q) &*& P() &*& ra_step(self, acq, rel) &*& pre();
-            ens atomic_mask(MaskTop) &*& is_ra_fetch_sub_op(op, self, val, P, Q) &*& Q(?r) &*& ra_step(self, acq, rel) &*& post(r);
+            req atomic_mask(MaskTop) &*& is_ra_fetch_sub_op(?op, self, val, ?P, ?Q) &*& P() &*& ra_step(ref_origin(self), acq, rel) &*& pre();
+            ens atomic_mask(MaskTop) &*& is_ra_fetch_sub_op(op, self, val, P, Q) &*& Q(?r) &*& ra_step(ref_origin(self), acq, rel) &*& post(r);
 
         lem_type ra_store_ghop(self: *AtomicUsize, val: usize, rel: bool, pre: pred(), post: pred()) = lem();
-            req atomic_mask(MaskTop) &*& is_ra_store_op(?op, self, val, ?P, ?Q) &*& P() &*& ra_step(self, false, rel) &*& pre();
-            ens atomic_mask(MaskTop) &*& is_ra_store_op(op, self, val, P, Q) &*& Q() &*& ra_step(self, false, rel) &*& post();
+            req atomic_mask(MaskTop) &*& is_ra_store_op(?op, self, val, ?P, ?Q) &*& P() &*& ra_step(ref_origin(self), false, rel) &*& pre();
+            ens atomic_mask(MaskTop) &*& is_ra_store_op(op, self, val, P, Q) &*& Q() &*& ra_step(ref_origin(self), false, rel) &*& post();
 
         lem_type ra_cas_ghop(self: *AtomicUsize, current: usize, new: usize, weak: bool, acq_s: bool, rel_s: bool, acq_f: bool, pre: pred(), post: pred(std::result::Result<usize, usize>)) = lem();
-            req atomic_mask(MaskTop) &*& is_ra_cas_op(?op, self, current, new, weak, ?P, ?Q) &*& P() &*& ra_cas_step(self, acq_s, rel_s, acq_f) &*& pre();
-            ens atomic_mask(MaskTop) &*& is_ra_cas_op(op, self, current, new, weak, P, Q) &*& Q(?r) &*& ra_step(self, _, _) &*& post(r);
+            req atomic_mask(MaskTop) &*& is_ra_cas_op(?op, self, current, new, weak, ?P, ?Q) &*& P() &*& ra_cas_step(ref_origin(self), acq_s, rel_s, acq_f) &*& pre();
+            ens atomic_mask(MaskTop) &*& is_ra_cas_op(op, self, current, new, weak, P, Q) &*& Q(?r) &*& ra_step(ref_origin(self), _, _) &*& post(r);
 
         @*/
 

@@ -21,8 +21,8 @@ lem ghost_full_and_half(g: i32)
 }
 
 pred_ctor Inv(c: *std::sync::atomic::AtomicUsize, d: *u32, g: i32)() =
-    [_]std::sync::atomic::ra_access(c) &*& // a dummy fraction: access forever, no conversion back (R10)
-    std::sync::atomic::ra_cell(c, ?n, ?ps) &*&
+    [_]std::sync::atomic::ra_access(ref_origin(c)) &*& // a dummy fraction: access forever, no conversion back (R10)
+    std::sync::atomic::ra_cell(ref_origin(c), ?n, ?ps) &*&
     if n == 1 {
         [1/2]ghost_cell::<bool>(g, false) &*& ps == nil
     } else if n == 0 {
@@ -47,10 +47,10 @@ unsafe fn send(c: &AtomicUsize, d: *mut u32)
             open Pre();
             open_atomic_space(Mh, Inv(c, d, g));
             open Inv(c, d, g)();
-            assert std::sync::atomic::ra_cell(c, ?n, _);
+            assert std::sync::atomic::ra_cell(ref_origin(c), ?n, _);
             if n != 1 { ghost_full_and_half(g); }
             close data_(d)();
-            std::sync::atomic::ra_deposit(c, data_(d));
+            std::sync::atomic::ra_deposit(ref_origin(c), data_(d));
             assert std::sync::atomic::is_ra_fetch_sub_op(?op, _, _, _, ?Q);
             op();
             assert Q(?v0);
@@ -87,7 +87,7 @@ unsafe fn receive_acquire(c: &AtomicUsize, d: *mut u32) -> bool
             op();
             assert Q(?res);
             if res == std::result::Result::Ok(0) {
-                std::sync::atomic::ra_take(c);
+                std::sync::atomic::ra_take(ref_origin(c));
                 open data_(d)();
             }
             close Inv(c, d, g)();
@@ -126,7 +126,7 @@ unsafe fn receive_relaxed_fence(c: &AtomicUsize, d: *mut u32) -> bool
             op();
             assert Q(?res);
             if res == std::result::Result::Ok(0) {
-                std::sync::atomic::ra_take_pending(c);
+                std::sync::atomic::ra_take_pending(ref_origin(c));
             }
             close Inv(c, d, g)();
             close_atomic_space(Mh);

@@ -18,8 +18,8 @@ lem ghost_full_and_half(g: i32)
 }
 
 pred_ctor Inv(c: *std::sync::atomic::AtomicUsize, d: *u32, g: i32)() =
-    [_]std::sync::atomic::ra_access(c) &*& // a dummy fraction: access forever, no conversion back (R10)
-    std::sync::atomic::ra_cell(c, ?n, ?ps) &*&
+    [_]std::sync::atomic::ra_access(ref_origin(c)) &*& // a dummy fraction: access forever, no conversion back (R10)
+    std::sync::atomic::ra_cell(ref_origin(c), ?n, ?ps) &*&
     if n == 1 {
         [1/2]ghost_cell::<bool>(g, false) &*& ps == nil
     } else if n == 0 {
@@ -45,10 +45,10 @@ unsafe fn n1_send_relaxed(c: &AtomicUsize, d: *mut u32)
             open Pre();
             open_atomic_space(Mh, Inv(c, d, g));
             open Inv(c, d, g)();
-            assert std::sync::atomic::ra_cell(c, ?n, _);
+            assert std::sync::atomic::ra_cell(ref_origin(c), ?n, _);
             if n != 1 { ghost_full_and_half(g); }
             close data_(d)();
-            std::sync::atomic::ra_deposit(c, data_(d)); //~should_fail
+            std::sync::atomic::ra_deposit(ref_origin(c), data_(d)); //~should_fail
             assert std::sync::atomic::is_ra_fetch_add_op(?op, _, _, _, ?Q);
             op();
             assert Q(?v0);
@@ -85,7 +85,7 @@ unsafe fn n2_receive_no_fence(c: &AtomicUsize, d: *mut u32) -> bool
             op();
             assert Q(?res);
             if res == std::result::Result::Ok(0) {
-                std::sync::atomic::ra_take_pending(c);
+                std::sync::atomic::ra_take_pending(ref_origin(c));
             }
             close Inv(c, d, g)();
             close_atomic_space(Mh);
@@ -120,13 +120,13 @@ unsafe fn n3_relaxed_take(c: &AtomicUsize, d: *mut u32) -> bool
             open Pre();
             open_atomic_space(Mh, Inv(c, d, g));
             open Inv(c, d, g)();
-            assert std::sync::atomic::ra_cell(c, ?n, _);
+            assert std::sync::atomic::ra_cell(ref_origin(c), ?n, _);
             if n == 0 {
-                std::sync::atomic::ra_take(c); //~should_fail
+                std::sync::atomic::ra_take(ref_origin(c)); //~should_fail
                 open data_(d)();
                 leak *d |-> _;
                 close data_(d)();
-                std::sync::atomic::ra_take_pending(c);
+                std::sync::atomic::ra_take_pending(ref_origin(c));
                 leak std::sync::atomic::acq_pending(_);
             }
             assert std::sync::atomic::is_ra_fetch_add_op(?op, _, _, _, ?Q);
@@ -146,12 +146,12 @@ unsafe fn n3_relaxed_take(c: &AtomicUsize, d: *mut u32) -> bool
 
 // N4 (R2, same cell only): an Acquire CAS on `e` used to take the payload released into `c`.
 unsafe fn n4_acquire_other_cell(c: &AtomicUsize, e: &AtomicUsize, d: *mut u32)
-//@ req [_]exists::<i32>(?g) &*& [_]atomic_space(Mh, Inv(c, d, g)) &*& std::sync::atomic::ra_cell(e, _, _) &*& [_]std::sync::atomic::ra_access(e) &*& [_]frac_borrow(?k, ref_initialized_(e)) &*& [?q]lifetime_token(k);
+//@ req [_]exists::<i32>(?g) &*& [_]atomic_space(Mh, Inv(c, d, g)) &*& std::sync::atomic::ra_cell(ref_origin(e), _, _) &*& [_]std::sync::atomic::ra_access(ref_origin(e)) &*& [_]frac_borrow(?k, ref_initialized_(e)) &*& [?q]lifetime_token(k);
 //@ ens [q]lifetime_token(k);
 {
     {
         /*@
-        pred Pre() = [_]atomic_space(Mh, Inv(c, d, g)) &*& std::sync::atomic::ra_cell(e, _, _) &*& [_]std::sync::atomic::ra_access(e);
+        pred Pre() = [_]atomic_space(Mh, Inv(c, d, g)) &*& std::sync::atomic::ra_cell(ref_origin(e), _, _) &*& [_]std::sync::atomic::ra_access(ref_origin(e));
         pred Post(res: std::result::Result<usize, usize>) = true;
         @*/
         /*@
@@ -162,13 +162,13 @@ unsafe fn n4_acquire_other_cell(c: &AtomicUsize, e: &AtomicUsize, d: *mut u32)
             assert Q(?res);
             open_atomic_space(Mh, Inv(c, d, g));
             open Inv(c, d, g)();
-            assert std::sync::atomic::ra_cell(c, ?n, _);
+            assert std::sync::atomic::ra_cell(ref_origin(c), ?n, _);
             if n == 0 {
-                std::sync::atomic::ra_take(c); //~should_fail
+                std::sync::atomic::ra_take(ref_origin(c)); //~should_fail
             }
             close Inv(c, d, g)();
             close_atomic_space(Mh);
-            leak std::sync::atomic::ra_cell(e, _, _);
+            leak std::sync::atomic::ra_cell(ref_origin(e), _, _);
             close Post(res);
         };
         @*/
@@ -180,11 +180,11 @@ unsafe fn n4_acquire_other_cell(c: &AtomicUsize, e: &AtomicUsize, d: *mut u32)
 
 // N6 (§3.1): putting a resource in outside an atomic step (no step token).
 unsafe fn n6_no_step(c: &AtomicUsize, d: *mut u32)
-//@ req std::sync::atomic::ra_cell(c, ?n, ?ps) &*& *d |-> _;
-//@ ens std::sync::atomic::ra_cell(c, n, cons(data_(d), ps));
+//@ req std::sync::atomic::ra_cell(ref_origin(c), ?n, ?ps) &*& *d |-> _;
+//@ ens std::sync::atomic::ra_cell(ref_origin(c), n, cons(data_(d), ps));
 {
     //@ close data_(d)();
-    //@ std::sync::atomic::ra_deposit(c, data_(d)); //~should_fail
+    //@ std::sync::atomic::ra_deposit(ref_origin(c), data_(d)); //~should_fail
 }
 
 // N7 (R7): a weak CAS that "succeeds whenever the values match": the spurious failure gives nothing.
@@ -202,12 +202,12 @@ unsafe fn n7_weak_cas_assumed(c: &AtomicUsize, d: *mut u32) -> bool
             open Pre();
             open_atomic_space(Mh, Inv(c, d, g));
             open Inv(c, d, g)();
-            assert std::sync::atomic::ra_cell(c, ?n, _);
+            assert std::sync::atomic::ra_cell(ref_origin(c), ?n, _);
             assert std::sync::atomic::is_ra_cas_op(?op, _, _, _, _, ?P, ?Q);
             op();
             assert Q(?res);
             if n == 0 {
-                std::sync::atomic::ra_take(c); //~should_fail
+                std::sync::atomic::ra_take(ref_origin(c)); //~should_fail
                 open data_(d)();
                 leak *d |-> _;
             }
