@@ -29,6 +29,31 @@ pub mod m {
     }
 }
 
+// As trait_default_override.rs had it until G155. Its precondition does not give an override what `&self` does, and its postcondition
+// promises more than the type.
+pub trait Plain {
+    fn keep(&self) -> usize //~should_fail
+    //@ req thread_token(?t) &*& t == currentThread;
+    //@ ens thread_token(t) &*& result == 0;
+    { 0 }
+}
+
+pub struct D { x: usize }
+
+impl Plain for D {
+    fn keep(&self) -> usize
+    //@ req thread_token(?t) &*& t == currentThread;
+    //@ ens thread_token(t) &*& result == 0;
+    { 0 }
+}
+
+fn plain_caller<S: Plain>(s: &S) -> usize
+//@ req thread_token(?t) &*& t == currentThread;
+//@ ens thread_token(t) &*& result == 0;
+{
+    s.keep()
+}
+
 // What the type says.
 pub trait Good {
     fn next(&mut self) -> usize;
