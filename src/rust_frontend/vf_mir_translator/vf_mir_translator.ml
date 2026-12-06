@@ -9415,6 +9415,38 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             let* loc = translate_span_data (VfMirRd.RewriteError.span_get error_cpn) in
             Ast.static_error loc (VfMirRd.RewriteError.message_get error_cpn) None
       in
+      (* Soundness: VeriFast does not verify the initializers of constants and statics, nor entry points as such. Under
+         -skip_specless_fns, they are skipped like fns without a spec, and reported. *)
+      let skipped_code = ref [] in
+      let refuse_unverified_code loc msg =
+        if Args.skip_specless_fns then skipped_code := Ast.string_of_loc loc :: !skipped_code
+        else Ast.static_error loc msg None
+      in
+      let* _ =
+        VfMirRd.VfMir.unverified_code_get_list vf_mir_cpn |> ListAux.try_map @@ fun error_cpn ->
+          let* loc = translate_span_data (VfMirRd.RewriteError.span_get error_cpn) in
+          Ok (refuse_unverified_code loc (VfMirRd.RewriteError.message_get error_cpn))
+      in
+      let* _ =
+        (* The types with explicit type predicates, e.g. `<S>.own`: a value of such a type must be made by verified code. *)
+        let rec types_with_preds modulePath decls =
+          decls |> Util.flatmap @@ function
+            | Ast.TypePredDef (_, _, (IdentTypeExpr (_, None, sn) | ConstructedTypeExpr (_, sn, _) | StructTypeExpr (_, Some sn, _, _, _)), _, _) ->
+              [ sn; modulePath ^ sn ]
+            | ModuleDecl (_, moduleName, _, decls') -> types_with_preds (modulePath ^ moduleName ^ "::") decls'
+            | _ -> []
+        in
+        let types_with_preds = types_with_preds "" ghost_decls in
+        VfMirRd.VfMir.initializer_adts_get_list vf_mir_cpn |> ListAux.try_map @@ fun adt_cpn ->
+          let name = VfMirRd.RootName.name_get adt_cpn in
+          if List.mem name types_with_preds then
+            let* loc = translate_span_data (VfMirRd.RootName.span_get adt_cpn) in
+            Ok (refuse_unverified_code loc (Printf.sprintf "The initializer of a constant or static cannot access the fields of '%s', which has explicit type predicates: VeriFast does not verify it. Use a const fn." name))
+          else Ok ()
+      in
+      if !skipped_code <> [] then
+        Printf.printf "%d initializers, entry points or foreign items not verified (-skip_specless_fns): %s\n%!"
+          (List.length !skipped_code) (String.concat ", " (List.rev !skipped_code));
       (* Soundness: the specs in an -extern_spec file are for the items of that crate, which are known by their paths. *)
       let* _ =
         VfMirRd.VfMir.root_names_get_list vf_mir_cpn |> ListAux.try_map @@ fun root_name_cpn ->

@@ -47,6 +47,7 @@ mod may_dangle;
 mod preprocessor;
 mod rewrite_check;
 mod trait_args;
+mod unverified_code;
 
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
 use rustc_driver::Compilation;
@@ -404,6 +405,7 @@ impl rustc_driver::Callbacks for CompilerCalls {
         let mut vf_mir_capnp_builder = vf_mir_builder::VfMirCapnpBuilder::new(tcx);
         vf_mir_capnp_builder.set_reserved_names(helpers.reserved_names(tcx, &bodies));
         vf_mir_capnp_builder.set_rewrite_errors(helpers.rewrite_errors(tcx));
+        vf_mir_capnp_builder.set_unverified_code(unverified_code::find_unverified_code(tcx, |span| helpers.is_item(span)));
 
         trace!("Ghost Ranges:\n{:#?}", ghost_ranges);
         for gr in &ghost_ranges {
@@ -910,6 +912,7 @@ use rustc_span::RemapPathScopeComponents;
         annots: LinkedList<Box<GhostRange>>,
         reserved_names: Vec<Span>,
         rewrite_errors: Vec<(Span, &'static str)>,
+        unverified_code: crate::unverified_code::UnverifiedCode,
     }
 
     impl<'tcx: 'a, 'a> VfMirCapnpBuilder<'tcx> {
@@ -924,7 +927,12 @@ use rustc_span::RemapPathScopeComponents;
                 annots: LinkedList::new(),
                 reserved_names: Vec::new(),
                 rewrite_errors: Vec::new(),
+                unverified_code: Default::default(),
             }
+        }
+
+        pub(super) fn set_unverified_code(&mut self, unverified_code: crate::unverified_code::UnverifiedCode) {
+            self.unverified_code = unverified_code;
         }
 
         pub(super) fn set_rewrite_errors(&mut self, rewrite_errors: Vec<(Span, &'static str)>) {
@@ -977,6 +985,14 @@ use rustc_span::RemapPathScopeComponents;
             });
             vf_mir_cpn.fill_reserved_names(&self.reserved_names, |span_cpn, span| {
                 Self::encode_span_data(tcx, &span.data(), span_cpn);
+            });
+            vf_mir_cpn.fill_unverified_code(&self.unverified_code.errors, |mut error_cpn, (span, message)| {
+                error_cpn.set_message(message);
+                Self::encode_span_data(tcx, &span.data(), error_cpn.init_span());
+            });
+            vf_mir_cpn.fill_initializer_adts(&self.unverified_code.adts, |mut adt_cpn, (adt_did, span)| {
+                adt_cpn.set_name(&tcx.def_path_str(*adt_did));
+                Self::encode_span_data(tcx, &span.data(), adt_cpn.init_span());
             });
             vf_mir_cpn.fill_rewrite_errors(&self.rewrite_errors, |mut error_cpn, (span, message)| {
                 error_cpn.set_message(message);

@@ -1066,6 +1066,10 @@ struct VfMir {
     rootNames @14: List(RootName);
     # Changes by the preprocessor that do not have the meaning that VeriFast gives them
     rewriteErrors @15: List(RewriteError);
+    # Code that VeriFast does not verify, but that other code relies on
+    unverifiedCode @16: List(RewriteError);
+    # The structs and enums of this crate of which the initializer of a constant or static makes or changes a value by its fields
+    initializerAdts @17: List(RootName);
 }
 
 struct RewriteError {

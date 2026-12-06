@@ -99,6 +99,15 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_macro.
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_return.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_attribute.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_ok.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_unsafe.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_unsafe_assoc.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_closure.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_own.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_own_transmute.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code symbol_export_name.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code symbol_link_section.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code foreign_safe.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value_loop.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value_loop_enum.rs
