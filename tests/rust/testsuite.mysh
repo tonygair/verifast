@@ -2,6 +2,9 @@ begin_parallel
 verifast -allow_should_fail unsized_cast.rs
 verifast -allow_should_fail size_of_ptr_unsized.rs
 verifast -allow_should_fail -allow_dead_code leaked_fraction_merge.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/match_other_type.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/match_lifetime.rs
+verifast spec_names/match_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/pred_root.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/pred_module.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/pred_std.rs
