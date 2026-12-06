@@ -1129,6 +1129,7 @@ and
   | Packed
   | ReprC
   | RustReprCLayout of int (* Rust: laid out by the plain repr(C) algorithm (not packed). The argument is the N of align(N), or 1. *)
+  | RustExplicitAlign (* Rust: has repr(align(N)), so its alignment and size need not follow from its fields *)
 and
   inductive_origin =
   | GhostInductive (* An `inductive` declaration: a mathematical datatype, without a memory layout *)

@@ -2723,6 +2723,13 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     end
   
   let structmap = structmap1 @ structmap0
+
+  (* Rust: the alignment and the size of such a struct need not follow from its fields. So its padding chunk always counts, also
+     if it has only one field. (.rsspec files cannot declare such structs.) *)
+  let struct_has_explicit_align sn =
+    match try_assoc sn structdeclmap with
+      Some (_, _, _, attrs) -> List.mem RustExplicitAlign attrs
+    | None -> false
   let struct_sizedness_map = struct_sizedness_map1 @ struct_sizedness_map0
 
   (* The Rust frontend starts every MIR fn body with the same statements for the crate's associated type definitions. They are
@@ -7863,7 +7870,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           (sn, (lsn, tparams, Some (_, fmap, _), padding_symb_opt, _)) ->
           let targs = tparams_as_targs tparams in
           begin match padding_symb_opt, fmap with
-          | Some symb, [_] ->
+          | Some symb, [_] when not (struct_has_explicit_align sn) ->
             (* Single-field structs have no padding *)
             [(padding_pred_name sn, []),
              ([], lsn, tparams, [sn, PtrType (StructType (sn, targs))], symb, Some 1,

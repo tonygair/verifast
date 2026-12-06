@@ -19,12 +19,6 @@ struct InnerRust<T> {
     data: T,
 }
 
-#[repr(C, packed)]
-struct InnerPacked {
-    b: u8,
-    n: AtomicUsize,
-}
-
 #[repr(C)]
 struct Mixed {
     b: u8,
@@ -166,22 +160,6 @@ lem rust_no_layout()
     ens true;
 {
     c_struct_layout::<InnerRust<()>>(); //~should_fail
-}
-
-// A packed struct does not get the unpacked layout.
-lem packed_no_offset(p: *InnerPacked)
-    req true;
-    ens true;
-{
-    align_up_unique(1, 8, 1);
-    assert &(*p).n as usize == p as usize + 8; //~should_fail
-}
-
-lem packed_no_layout()
-    req true;
-    ens true;
-{
-    c_struct_layout::<InnerPacked>(); //~should_fail
 }
 
 // Consistency for types that are too big. The size of HasHuge<T> is at least isize::MAX here, since it has a field of that size. If its

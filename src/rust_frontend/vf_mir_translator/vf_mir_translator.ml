@@ -7321,6 +7321,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let* kind, fds, fds_no_zst, def, aux_decls =
         match AdtKindRd.get kind_cpn with
         | StructKind ->
+            (* Soundness: VeriFast takes each field to be aligned. *)
+            if is_packed_get adt_def_cpn then
+              Ast.static_error def_loc "Structs with repr(packed) are not supported" None;
             let [ variant_def ] = variants in
             let fds = variant_def.fields in
             let [ variant_def_no_zst ] = variants_no_zst in
@@ -7338,6 +7341,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       (*is polymorphic*) false ),
                   (*struct_attr list*)
                   (if is_repr_c_get adt_def_cpn then [ Ast.ReprC ] else [])
+                  @ (if has_explicit_align_get adt_def_cpn then [ Ast.RustExplicitAlign ] else [])
                   @
                   (* The translator drops only PhantomData fields (see above), which have size 0 and alignment 1, so they
                      do not affect the repr(C) layout of the other fields. *)

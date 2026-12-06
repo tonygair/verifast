@@ -1721,11 +1721,63 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     Bool | Int _ | Float | Double | LongDouble | PtrType _ | RustRefType _ -> true
   | _ -> false
 
+  (* Rust, soundness: each value in memory is at an aligned address, even if it has no bytes. Mostly this follows from the
+     chunks for the value: there is a points_to chunk only at an aligned address. But
+     - an array in memory is held as an array chunk, which says nothing about its address if the array is empty;
+     - the alignment of a struct with repr(align(N)) does not follow from its fields. (Nor does its size, so for such a struct
+       the padding chunk always counts.)
+     So where such chunks are turned into a value, or a value is written, `check_alignment` checks the address. Conversely, where
+     `produce_c_object` makes the chunks for a value or variable of such a type, the address is aligned. *)
+  let struct_real_fields sn targs =
+    match try_assoc sn structmap with
+      Some (_, tparams, Some (_, fields, _), _, _) ->
+      let tpenv = List.combine tparams targs in
+      fields |> flatmap (fun (f, (_, gh, t, _, _)) -> if gh = Real then [(f, instantiate_type tpenv t)] else [])
+    | _ -> [] (* Its value is held as a points_to chunk. *)
+
+  (* Whether the chunks for a value of type [tp] do not imply that its address is aligned *)
+  let rec alignment_is_open l env tp =
+    match unfold_inferred_type tp with
+      StaticArrayType ((Bool | Int (_, FixedWidthRank 0)), _) -> false (* Alignment 1 *)
+    | StaticArrayType (_, n) -> not (ctxt#query (ctxt#mk_lt int_zero_term (eval_const_type l env n)))
+    | StructType (sn, targs) ->
+      struct_has_explicit_align sn || List.exists (fun (_, t) -> alignment_is_open l env t) (struct_real_fields sn targs)
+    | _ -> false
+
+  let mk_is_aligned l env addr tp =
+    let tp = match unfold_inferred_type tp with StaticArrayType (elemTp, _) -> elemTp | tp -> tp in
+    ctxt#mk_eq (ctxt#mk_mod (mk_ptr_address addr) (alignof_core l env tp)) int_zero_term
+
+  let rec check_alignment l h env addr tp =
+    let has_points_to_chunk () = (* There is such a chunk only at an aligned address. *)
+      h |> List.exists begin function
+        Chunk ((g, true), [tp'], _, [addr'; _], _) ->
+        (g == generic_points_to_symb () || g == generic_points_to__symb ()) && unify tp tp' && definitely_equal addr' addr
+      | _ -> false
+      end
+    in
+    if dialect = Some Rust && alignment_is_open l env tp && not (has_points_to_chunk ()) then
+      let is_aligned = mk_is_aligned l env addr tp in
+      match unfold_inferred_type tp with
+        StructType (sn, targs) when not (struct_has_explicit_align sn) ->
+        if not (ctxt#query is_aligned) then
+          struct_real_fields sn targs |> List.iter (fun (f, t) -> check_alignment l h env (field_address l env addr sn targs f) t)
+      | StructType _ ->
+        assert_term is_aligned h env l "The address of a struct with repr(align) must be aligned" None
+      | _ ->
+        assert_term is_aligned h env l "The address of an array that may be empty must be aligned" None
+
   (** Used to produce malloc'ed, global, local, or nested C variables/objects.
     * If [tp] is a struct type, [producePaddingChunk] says whether the padding chunk for the outermost struct should be produced.
     * (A padding chunk is always produced for nested structs.)
     *)
   let rec produce_c_object l coef addr tp eval_h init allowGhostFields producePaddingChunk h env cont =
+    begin fun cont ->
+      if dialect = Some Rust && alignment_is_open l env tp then
+        assume (mk_is_aligned l env addr tp) cont
+      else
+        cont ()
+    end $. fun () ->
     let produce_char_array_chunk h env addr length =
       let pred_symb, elem_type = if init = Default then chars_pred_symb (), charType else chars__pred_symb (), option_type charType in
       let elems = get_unique_var_symb "elems" (list_type elem_type) in
@@ -1868,7 +1920,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | _ -> produce_points_to ()
       end @@ fun (tparams, fields, padding_predsymb_opt) ->
       let tpenv = List.combine tparams targs in
-      let producePaddingChunk = match language, dialect, fields with CLang, Some Rust, ([]|[_]) -> false | _ -> producePaddingChunk in
+      let producePaddingChunk = match language, dialect, fields with CLang, Some Rust, ([]|[_]) when not (struct_has_explicit_align sn) -> false | _ -> producePaddingChunk in
       let field_values_of_struct_as_value v =
         let (_, csym, getters, _, _) = List.assoc sn struct_accessor_map in
         if getters = [] then ctxt#assert_term (ctxt#mk_eq v (ctxt#mk_app csym []));
@@ -2025,7 +2077,12 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | _ -> consume_points_to_chunk ()
       end @@ fun tparams fields padding_predsymb_opt ->
       let tpenv = List.combine tparams targs in
-      let consumePaddingChunk = match language, dialect, fields with CLang, Some Rust, ([]|[_]) -> false | _ -> consumePaddingChunk in
+      let consumePaddingChunk =
+        match language, dialect, fields with
+          CLang, Some Rust, _ when struct_has_explicit_align sn -> consumePaddingChunk || not consumeUninitChunk
+        | CLang, Some Rust, ([]|[_]) -> false
+        | _ -> consumePaddingChunk
+      in
       begin fun cont ->
         match consumePaddingChunk, padding_predsymb_opt with
           true, Some padding_predsymb ->
@@ -2070,6 +2127,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       consume_points_to_chunk ()
   
   let consume_c_object_core l coefpat addr tp h env consumePaddingChunk cont =
+    check_alignment l h env addr tp;
     consume_c_object_core_core l coefpat addr tp h env consumePaddingChunk false cont
 
   let consume_c_object l addr tp h env consumePaddingChunk cont =
@@ -2771,16 +2829,6 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         cont h env (LValues.Deref (l, target, pointeeType))
       | _ -> static_error (expr_loc lhs) "Cannot assign to this expression." None
     in
-    (* Rust, soundness: an array in memory is held as an array chunk, which says nothing about its address if the array is
-       empty. A read or write of a [T; 0] needs an aligned address too, though it accesses no bytes. *)
-    let check_empty_array_alignment l h env addr tp =
-      if dialect = Some Rust && not pure then
-        match unfold_inferred_type tp with
-          StaticArrayType (elemTp, n) when not (ctxt#query (ctxt#mk_lt int_zero_term (eval_const_type l env n))) ->
-          assert_term (ctxt#mk_eq (ctxt#mk_mod (mk_ptr_address addr) (alignof_core l env elemTp)) int_zero_term) h env l
-            "The address of an array that may be empty must be aligned" None
-        | _ -> ()
-    in
     let rec read_lvalue h env lvalue cont =
       match lvalue with
         LValues.Var (l, x, scope) ->
@@ -2804,7 +2852,6 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | LValues.ArrayElement (l, arr, elem_tp, i) when language = CLang ->
         cont h env (read_c_array h env l arr i elem_tp)
       | LValues.Deref (l, target, pointeeType) ->
-        check_empty_array_alignment l h env target pointeeType;
         consume_c_object_core l dummypat target pointeeType h env false $. fun chunks h (Some value) ->
         cont (chunks @ h) env value
     in
@@ -2837,7 +2884,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let tp = instantiate_type (List.combine tparams targs) tp in
         let addr = field_address l env target fparent targs fname in
         let coefpat, coef = match assignment_kind with Mutation -> real_unit_pat, real_unit | Initialization -> TermPat real_half, real_half in
-        check_empty_array_alignment l h env addr tp;
+        check_alignment l h env addr tp;
         consume_c_object_core_core l coefpat addr tp h env true true $. fun _ h _ ->
         produce_c_object l coef addr tp eval_h (Term value) false true h env $. fun h env ->
         cont h env
@@ -2959,7 +3006,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         has_heap_effects();
         if pure then static_error l "Cannot write in a pure context." None;
         let coefpat, coef = match assignment_kind with Mutation -> real_unit_pat, real_unit | Initialization -> TermPat real_half, real_half in
-        check_empty_array_alignment l h env target pointeeType;
+        check_alignment l h env target pointeeType;
         consume_c_object_core_core l coefpat target pointeeType h env true true $. fun _ h _ ->
         produce_c_object l coef target pointeeType eval_h (Term value) false true h env $. fun h env ->
         cont h env
@@ -3555,8 +3602,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               | _ -> false
             in
             if rhs_is_array_place then
-              let () = match rhs with WVar _ -> () (* A local is aligned *) | _ -> check_empty_array_alignment l h env vrhs atp in
-              consume_c_object_core l dummypat vrhs atp h env false $. fun _ _ (Some value) ->
+              let () = match rhs with WVar _ -> () (* A local is aligned *) | _ -> check_alignment l h env vrhs atp in
+              consume_c_object_core_core l dummypat vrhs atp h env false false $. fun _ _ (Some value) ->
               cont h value
             else
               cont h vrhs

@@ -2339,7 +2339,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           (_, tparams, Some (_, fmap, _), Some padding_predsymb, structTypeidFunc) ->
           let [structPointerTerm] = wanted_indices_and_input_ts in
           begin match fmap with
-            [(fn, (_, Real, ft, _, _))] ->
+            [(fn, (_, Real, ft, _, _))] when not (struct_has_explicit_align sn) ->
             let ((_, (_, _, _, _, symb, _, _)), Some (_, (_, _, _, _, symb_, _, _))) = List.assoc (sn, fn) field_pred_map in
             begin match extract
               begin function
@@ -2387,7 +2387,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           (_, tparams, Some (_, fmap, _), Some padding_predsymb, structTypeidFunc) ->
           let [structPointerTerm] = wanted_indices_and_input_ts in
           begin match fmap with
-            [(fn, (_, Real, ft, _, _))] ->
+            [(fn, (_, Real, ft, _, _))] when not (struct_has_explicit_align sn) ->
             let ((_, (_, _, _, _, symb, _, _)), _) = List.assoc (sn, fn) field_pred_map in
             begin match extract
               begin function

@@ -291,6 +291,9 @@ struct AdtDef {
     # For a struct that rustc lays out by the plain repr(C) algorithm (repr(C), possibly with align(N); not packed):
     # N, or 1 if there is no align(N). Otherwise 0.
     cLayoutMinAlign @13: UInt64;
+    # Whether the alignment can be more than that of the fields: repr(align(N)) or repr(simd)
+    hasExplicitAlign @14: Bool;
+    isPacked @15: Bool;
 }
 
 enum AliasTyKind {

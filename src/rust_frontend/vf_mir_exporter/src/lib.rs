@@ -1879,6 +1879,9 @@ use rustc_span::RemapPathScopeComponents;
             adt_def_cpn.set_is_repr_c(adt_def.repr().c());
             adt_def_cpn.set_tag_apart_from_fields(Self::enum_tag_apart_from_fields(tcx, adt_def));
             adt_def_cpn.set_c_layout_min_align(Self::struct_c_layout_min_align(adt_def));
+            let repr = adt_def.repr();
+            adt_def_cpn.set_has_explicit_align(repr.align.is_some() || repr.simd() || repr.scalable());
+            adt_def_cpn.set_is_packed(repr.packed());
         }
 
         /// For a struct that rustc lays out by the plain `repr(C)` algorithm: the `N` of `repr(C, align(N))`,
