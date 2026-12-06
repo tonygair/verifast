@@ -1499,9 +1499,15 @@ use rustc_span::RemapPathScopeComponents;
                 );
 
                 let impl_clauses = tcx.clauses_of(impl_did).clauses;
-                body_cpn.fill_impl_block_clauses(impl_clauses, |clause_cpn, clause| {
+                body_cpn.reborrow().fill_impl_block_clauses(impl_clauses, |clause_cpn, clause| {
                     Self::encode_clause(enc_ctx, clause, clause_cpn);
                 });
+
+                // The impl's self type, which `Self` names in the fn's specs and ghost code.
+                // In terms of the impl's own generic params (as `type_of(..).skip_binder()` for closures below).
+                let impl_self_ty = tcx.type_of(impl_did).skip_binder();
+                let impl_self_ty_cpn = body_cpn.reborrow().init_impl_self_ty().init_something();
+                Self::encode_ty(tcx, enc_ctx, impl_self_ty, impl_self_ty_cpn);
             } else if let Some(trait_did) = tcx.trait_of_assoc(def_id) {
                 // A default method body in a trait: the trait's generic parameters (e.g. `'a` in `Searcher<'a>`) are
                 // in scope in its spec, as an impl's are in an impl method's. `Self` is added by the translator

@@ -9240,7 +9240,24 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         Rocq_writer.rocq_print_big_list Args.rocq_writer @@ fun () ->
         bodies_cpn |> ListAux.try_map @@ fun body_cpn ->
           Rocq_writer.rocq_print_big_list_element Args.rocq_writer @@ fun () ->
-          translate_body body_tr_defs_ctx body_cpn
+          (* In a fn of an impl block (not a trait fn), `Self` in the specs and ghost code is the impl's self type. *)
+          let* impl_self_te =
+            if BodyRd.is_trait_fn_get body_cpn then Ok None
+            else
+              match OptionRd.get (BodyRd.impl_self_ty_get body_cpn) with
+              | Nothing -> Ok None
+              | Something ty_cpn ->
+                  let* loc = translate_span_data (BodyRd.fn_sig_span_get body_cpn) in
+                  let* ty_info =
+                    Rocq_writer.rocq_suppress_output Args.rocq_writer @@ fun () ->
+                    translate_ty (VfMirRd.of_pointer ty_cpn) loc
+                  in
+                  Ok (Some ty_info.Mir.vf_ty)
+          in
+          Rust_parser.impl_self_type_expr := impl_self_te;
+          Fun.protect
+            ~finally:(fun () -> Rust_parser.impl_self_type_expr := None)
+            (fun () -> translate_body body_tr_defs_ctx body_cpn)
       in
       Rocq_writer.rocq_print Args.rocq_writer ".\n";
       let body_sig_opts, body_decls, debug_infos =

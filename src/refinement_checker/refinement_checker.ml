@@ -616,7 +616,7 @@ let fns_to_be_inlined: (string * body) list =
       ghost_decl_blocks=[];
       loop_spec_blocks=[];
       unsafety=Safe;
-      impl_block_hir_generics=Nothing;
+      impl_block_hir_generics=Nothing; impl_self_ty=Nothing;
       impl_block_generics=[];
       impl_block_clauses=[];
       hir_generics={
@@ -714,7 +714,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing;
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing;
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -949,7 +949,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing;
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing;
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1187,7 +1187,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing;
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing;
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1405,7 +1405,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing;
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing;
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1587,7 +1587,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing;
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing;
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={

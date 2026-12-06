@@ -896,6 +896,7 @@ struct Body {
     implBlockHirGenerics @14: Option(Hir.Generics);
     implBlockGenerics @23: List(GenericParamDef);
     implBlockClauses @19: List(Clause);
+    implSelfTy @26: Option(Ty); # The impl block's self type (`Self` in the fn's specs); nothing if not in an impl block
     hirGenerics @11: Hir.Generics;
     generics @20: List(GenericParamDef); # Has only the early-bound generic params
     clauses @17: List(Clause);

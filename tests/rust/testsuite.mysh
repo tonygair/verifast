@@ -182,6 +182,8 @@ cd safe_abstraction
   verifast fbc_precise.rs
   verifast -ignore_unwind_paths std_iter_field_drop.rs
   verifast -ignore_unwind_paths -allow_should_fail std_iter_field_drop_fail.rs
+  verifast -ignore_unwind_paths impl_self_in_specs.rs
+  verifast -ignore_unwind_paths -allow_should_fail impl_self_in_specs_fail.rs
   verifast -allow_should_fail public_fields.rs
   verifast -allow_assume -ignore_unwind_paths box.rs
   verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code elided_lifetime_mut_ref_result.rs

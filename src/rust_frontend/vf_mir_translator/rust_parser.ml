@@ -8,6 +8,10 @@ open Verifast0
 let expr_of_lft_param_expr loc e = CallExpr (loc, "lft_of", [], [], [LitPat (Typeid (loc, TypeExpr e))], Static)
 let expr_of_lft_param loc x = expr_of_lft_param_expr loc (match x with "'static" -> ManifestTypeExpr (loc, StaticLifetime) | _ -> IdentTypeExpr (loc, None, x))
 
+(* While the translator parses the specs and ghost code of a fn in an impl block (not a trait fn), the impl's self
+   type: `Self` then denotes it, as in Rust. In a trait, `Self` stays a type parameter. *)
+let impl_self_type_expr : type_expr option ref = ref None
+
 let is_expr_with_block = function
   IfExpr (_, _, _, _) -> true
 | SwitchExpr (_, _, _, _) -> true
@@ -108,7 +112,11 @@ let rec parse_type = function%parser
   ] -> RustRefTypeExpr (l, lft, mutability, tp)
 | [ (l, Kwd "any") ] -> ManifestTypeExpr (l, AnyType)
 | [ (l, Kwd "!") ] -> ManifestTypeExpr (l, UnionType "std_empty_")
-| [ (l, Kwd "Self") ] -> IdentTypeExpr (l, None, "Self")
+| [ (l, Kwd "Self") ] ->
+  begin match !impl_self_type_expr with
+    Some te -> te
+  | None -> IdentTypeExpr (l, None, "Self")
+  end
 | [ (l, Kwd "(");
     [%let tp = function%parser
        [ (_, Kwd ")") ] -> StructTypeExpr (l, Some "std_tuple_0_", None, [], [])
