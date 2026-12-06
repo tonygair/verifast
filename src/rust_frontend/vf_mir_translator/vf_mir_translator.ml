@@ -9686,6 +9686,66 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let inherited_names =
         trait_impl_prototypes |> List.filter_map (function Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _) -> Some g | _ -> None)
       in
+      (* A safe default method of a safe trait, with an explicit spec. Its body is checked against the spec, but safe code, possibly in
+         another crate, can override it, and is only known to satisfy the generated contract. So, as for a required fn (see
+         translate_trait_required_fn), the explicit spec must follow from the generated contract (G155). We check this by verifying
+         a function that has the explicit spec and calls one that has the generated contract. A spec that does not mention the token
+         of an elided lifetime (that of `&self`) gets it: the lifetime is alive. An override of a method of an unsafe trait is an
+         `unsafe impl`, so it is not checked here. *)
+      let default_fn_checks =
+        let trait_of_fn g =
+          traits_cpn |> List.find_opt (fun trait_cpn ->
+            let prefix = TraitRd.name_get trait_cpn ^ "::" in
+            let n = String.length prefix in
+            String.starts_with ~prefix g && not (String.contains (String.sub g n (String.length g - n)) ':'))
+        in
+        body_decls |> Util.flatmap (function
+          | ((module_name, fn_name), Ast.Func (l, k, tparams, rt, g, ps, nonghost_callers_only, _, Some (pre, (result_var, post)), terminates, Some _, virt, overrides))
+            when (match trait_of_fn g with Some trait_cpn -> not (TraitRd.is_unsafe_get trait_cpn) | None -> false) ->
+            body_sigs |> Util.flatmap (function
+              | (_, Ast.Func (l0, k0, tparams0, rt0, g0, ps0, ngco0, _, gen_contract, _, None, virt0, overrides0)) when g0 = g ->
+                let gen_suffix = "#generated_contract" in
+                let callee = (if module_name = "" then g else module_name ^ "::" ^ fn_name) ^ gen_suffix in
+                let call =
+                  Ast.CallExpr
+                    ( l,
+                      callee,
+                      List.map (fun (x, _) -> Ast.IdentTypeExpr (l, None, x)) tparams,
+                      [],
+                      List.map (fun (_, x) -> Ast.LitPat (Ast.Var (l, x))) ps,
+                      Ast.Static )
+                in
+                let mentions x =
+                  let found = ref false in
+                  (try
+                     Ast.expr_iter
+                       (function
+                         | Ast.CallExpr (_, "lifetime_token", _, _, [ LitPat (CallExpr (_, "lft_of", _, _, [ LitPat (Typeid (_, TypeExpr (IdentTypeExpr (_, None, y)))) ], _)) ], _) when y = x -> found := true
+                         | _ -> ())
+                       pre
+                   with _ -> ());
+                  !found
+                in
+                let elided = List.map fst tparams |> List.filter (fun x -> String.starts_with ~prefix:"'_" x && not (mentions x)) in
+                let token q_pat x = Ast.CoefAsn (l, q_pat, Ast.CallExpr (l, "lifetime_token", [], [], [ LitPat (Rust_parser.expr_of_lft_param l x) ], Static)) in
+                let q_name x = "_q_elided_" ^ String.map (function '\'' -> '_' | c -> c) x in
+                let with_tokens q_pat a = List.fold_right (fun x a -> Ast.Sep (l, token (q_pat (q_name x)) x, a)) elided a in
+                let contract =
+                  Some
+                    ( with_tokens (fun q -> Ast.VarPat (l, q)) pre,
+                      (result_var, with_tokens (fun q -> Ast.LitPat (Ast.Var (l, q))) post) )
+                in
+                let suffix = "#spec_follows_from_generated_contract" in
+                [
+                  ( (module_name, fn_name ^ gen_suffix),
+                    Ast.Func (l0, k0, tparams0, rt0, g ^ gen_suffix, ps0, ngco0, (None, None), gen_contract, false, None, virt0, overrides0) );
+                  ( (module_name, fn_name ^ suffix),
+                    Ast.Func (l, k, tparams, rt, g ^ suffix, ps, nonghost_callers_only, (None, None), contract, terminates,
+                              Some ([ Ast.ReturnStmt (l, Some call) ], l), virt, overrides) );
+                ]
+              | _ -> [])
+          | _ -> [])
+      in
       let body_sigs =
         body_sigs |> List.map (function
           | ((module_name, fn_name), Ast.Func (l, k, tparams, rt, g, ps, nonghost_callers_only, _, contract, _, None, virt, overrides))
@@ -9747,7 +9807,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         @ ghost_decls
         @ List.map
             (modularize_fn_decl module_imports_map)
-            (body_sigs @ body_decls)
+            (body_sigs @ default_fn_checks @ body_decls)
       in
       Ok
         ( headers,

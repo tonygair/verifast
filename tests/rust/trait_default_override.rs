@@ -35,8 +35,9 @@ unsafe impl<'a> Searcher<'a> for B {
     }
 }
 
-pub trait Plain {
-    fn keep(&self) -> usize
+// Unsafe, because its spec promises more than the fn's type (see safe_trait_default_fn_promise.rs).
+pub unsafe trait Plain {
+    fn keep() -> usize
     //@ req thread_token(?t) &*& t == currentThread;
     //@ ens thread_token(t) &*& result == 0;
     {
@@ -46,8 +47,8 @@ pub trait Plain {
 
 pub struct D { x: usize }
 
-impl Plain for D {
-    fn keep(&self) -> usize
+unsafe impl Plain for D {
+    fn keep() -> usize
     //@ req thread_token(?t) &*& t == currentThread;
     //@ ens thread_token(t) &*& result == 0;
     {
@@ -60,7 +61,7 @@ fn generic_caller<S: Plain>(s: &S) -> usize
 //@ req thread_token(?t) &*& t == currentThread;
 //@ ens thread_token(t) &*& result == 0;
 {
-    s.keep()
+    S::keep()
 }
 
 fn main() {}

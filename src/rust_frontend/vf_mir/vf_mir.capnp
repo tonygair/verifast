@@ -953,6 +953,8 @@ struct Trait {
     # The trait's declared visibility. Its items take it too, so if it is restricted, no other crate can
     # name the trait, implement it, or call its fns (also not through a bound or a trait object: E0624).
     visibility @3: Visibility;
+    # Whether the trait itself is declared `unsafe` (not whether a supertrait is).
+    isUnsafe @4: Bool;
 }
 
 struct TyAlias {

@@ -1159,6 +1159,7 @@ use rustc_span::RemapPathScopeComponents;
                 let mut trait_cpn = traits_cons_cpn.reborrow().init_h();
                 let name = self.tcx.def_path_str(trait_def_id);
                 trait_cpn.set_name(&name);
+                trait_cpn.set_is_unsafe(self.tcx.trait_def(trait_def_id).safety == hir::Safety::Unsafe);
                 Self::encode_visibility(
                     self.tcx.visibility(trait_def_id),
                     trait_cpn.reborrow().init_visibility(),
