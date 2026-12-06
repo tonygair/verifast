@@ -1815,50 +1815,45 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              (extract_implicit_outlives_clauses_from_generic_arg regions)
     | _ -> []
 
-  and translate_param_ty (name : string) (loc : Ast.loc) =
+  (* The interpretation of a type of which nothing is known but its type predicates *)
+  and type_pred_ty_interp (vf_ty : Ast.type_expr) (loc : Ast.loc) : RustBelt.ty_interp =
     let open Ast in
-    let vf_ty = IdentTypeExpr (loc, None, name) in
-    let interp : RustBelt.ty_interp =
-      {
-        size = SizeofExpr (loc, TypeExpr vf_ty);
-        own =
-          (fun t v ->
-            Ok
-              (Ast.ExprCallExpr
-                 ( loc,
-                   TypePredExpr (loc, IdentTypeExpr (loc, None, name), "own"),
-                   [ LitPat t; LitPat v ] )));
-        shr =
-          (fun k t l ->
-            Ok
-              (CoefAsn
-                 ( loc,
-                   DummyPat,
-                   ExprCallExpr
-                     ( loc,
-                       TypePredExpr
-                         (loc, IdentTypeExpr (loc, None, name), "share"),
-                       [ LitPat k; LitPat t; LitPat l ] ) )));
-        full_bor_content =
-          (fun tid l ->
-            Ok
-              (ExprCallExpr
-                 ( loc,
-                   TypePredExpr
-                     ( loc,
-                       IdentTypeExpr (loc, None, name),
-                       "full_borrow_content" ),
-                   [ LitPat tid; LitPat l ] )));
-        points_to =
-          (fun t l vid ->
-            let rhs =
-              match vid with None -> DummyPat | Some vid -> VarPat (loc, vid)
-            in
-            Ok (Ast.PointsTo (loc, l, RegularPointsTo, rhs)));
-        pointee_fbc = None;
-      }
-    in
-    Ok { Mir.vf_ty; interp }
+    {
+      size = SizeofExpr (loc, TypeExpr vf_ty);
+      own =
+        (fun t v ->
+          Ok
+            (Ast.ExprCallExpr
+               (loc, TypePredExpr (loc, vf_ty, "own"), [ LitPat t; LitPat v ])));
+      shr =
+        (fun k t l ->
+          Ok
+            (CoefAsn
+               ( loc,
+                 DummyPat,
+                 ExprCallExpr
+                   ( loc,
+                     TypePredExpr (loc, vf_ty, "share"),
+                     [ LitPat k; LitPat t; LitPat l ] ) )));
+      full_bor_content =
+        (fun tid l ->
+          Ok
+            (ExprCallExpr
+               ( loc,
+                 TypePredExpr (loc, vf_ty, "full_borrow_content"),
+                 [ LitPat tid; LitPat l ] )));
+      points_to =
+        (fun t l vid ->
+          let rhs =
+            match vid with None -> DummyPat | Some vid -> VarPat (loc, vid)
+          in
+          Ok (Ast.PointsTo (loc, l, RegularPointsTo, rhs)));
+      pointee_fbc = None;
+    }
+
+  and translate_param_ty (name : string) (loc : Ast.loc) =
+    let vf_ty = Ast.IdentTypeExpr (loc, None, name) in
+    Ok { Mir.vf_ty; interp = type_pred_ty_interp vf_ty loc }
 
   and translate_ty_const_kind (ck_cpn : D.const_kind) (loc : Ast.loc) =
     let open VfMirRd.ConstKind in
@@ -2041,18 +2036,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | FnDef fn_def_ty_cpn -> translate_fn_def_ty fn_def_ty_cpn loc
     | FnPtr fn_ptr_ty_cpn -> translate_fn_ptr_ty fn_ptr_ty_cpn loc
     | Dynamic _ -> Ast.static_error loc "Dynamic types are not yet supported" None
-    | Closure { substs = [ _kind; _sig; { kind = Type { kind = Tuple [] } } ] } ->
-        (* A closure that captures nothing and is not inside a generic item (its type arguments are only rustc's
-           synthetic kind, signature and (empty) upvars arguments) is a zero-sized value with trivial ownership,
-           like `()`; sharing it (`&{closure}`, the environment of an `Fn` closure) gives nothing to read, so its
-           sharing predicate is `True`. Calls that pass it are accepted only if its body is verified (see
-           `closure_bodies_to_verify`). *)
-        let* tuple0 = translate_tuple_ty [] loc in
-        Ok { tuple0 with interp = { tuple0.interp with shr = (fun _ _ _ -> Ok (True loc)) } }
-    | Closure closure_ty_cpn ->
-        (* This translation is sound provided that closures are consumed only by calls and such calls are rejected by VeriFast. *)
-        let vf_ty = Ast.ManifestTypeExpr (loc, Ast.StructType (TrTyTuple.tuple0_name, [])) in
-        Ok { Mir.vf_ty; interp = RustBelt.emp_ty_interp loc }
+    | Closure { def_id; substs } -> (
+        (* Each closure has a type of its own: if two closures, or a closure and `()`, had the same type, then so would
+           e.g. `<F as FnOnce<()>>::Output`, for both (G230). *)
+        let vf_ty =
+          Ast.StructTypeExpr (loc, Some "std_closure_", None, [], [ Rust_parser.closure_id_type_expr loc def_id ])
+        in
+        match substs with
+        | [ _kind; _sig; { kind = Type { kind = Tuple [] } } ] ->
+            (* A closure that captures nothing and is not inside a generic item (its type arguments are only rustc's
+               synthetic kind, signature and (empty) upvars arguments) is a zero-sized value with trivial ownership,
+               like `()`; sharing it (`&{closure}`, the environment of an `Fn` closure) gives nothing to read, so its
+               sharing predicate is `True`. Calls that pass it are accepted only if its body is verified (see
+               `closure_bodies_to_verify`). *)
+            let interp = type_pred_ty_interp vf_ty loc in
+            Ok
+              {
+                Mir.vf_ty;
+                interp = { interp with own = (fun _ _ -> Ok (True loc)); shr = (fun _ _ _ -> Ok (True loc)) };
+              }
+        | _ ->
+            (* This translation is sound provided that closures are consumed only by calls and such calls are rejected by VeriFast. *)
+            Ok { Mir.vf_ty; interp = RustBelt.emp_ty_interp loc })
     | CoroutineClosure ->
         Ast.static_error loc "Coroutine closure types are not yet supported"
           None
@@ -2382,6 +2387,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           | Ast.ManifestTypeExpr (_, Ast.StructType (sn, _))
             when sn = TrTyTuple.tuple0_name ->
               translate_unit_constant loc
+          | Ast.StructTypeExpr (_, Some "std_closure_", _, _, _) ->
+              Ok (`TrTypedConstantScalar (Ast.CastExpr (loc, ty, InitializerList (loc, []))))
           | _ -> failwith "Todo: ConstValue::ZeroSized")
       | Slice _ -> failwith "Todo: ConstValue::Slice"
 
@@ -9777,8 +9784,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           in
           Rust_parser.impl_self_type_expr := impl_self_te;
           Rust_parser.elided_lifetime := (match elided_lifetimes with [ x ] -> Some x | _ -> None);
+          Rust_parser.enclosing_fn_path := Some (BodyRd.def_path_get body_cpn);
           Fun.protect
             ~finally:(fun () ->
+              Rust_parser.enclosing_fn_path := None;
               Rust_parser.impl_self_type_expr := None;
               Rust_parser.elided_lifetime := None)
             (fun () -> translate_body body_tr_defs_ctx body_cpn)

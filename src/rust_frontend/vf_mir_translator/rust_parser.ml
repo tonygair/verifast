@@ -16,6 +16,23 @@ let impl_self_type_expr : type_expr option ref = ref None
    VeriFast's name for it: `'_` then denotes it, as in the fn's signature. *)
 let elided_lifetime : string option ref = ref None
 
+(* Each closure has its own VeriFast type, `std_closure_<N>`, where N is a number that identifies the closure by its path (G230). *)
+let closure_ids : (string, int) Hashtbl.t = Hashtbl.create 10
+
+let closure_id def_path =
+  match Hashtbl.find_opt closure_ids def_path with
+    Some n -> n
+  | None ->
+    let n = Hashtbl.length closure_ids in
+    Hashtbl.add closure_ids def_path n;
+    n
+
+let closure_id_type_expr l def_path = LiteralConstTypeExpr (l, Z.of_int (closure_id def_path))
+
+(* While the translator parses the specs and ghost code of a fn: the fn's path. `{closure i}` then denotes the number of the
+   i'th closure of the fn's body, which rustc calls `{closure#i}`. *)
+let enclosing_fn_path : string option ref = ref None
+
 let lifetime_name l a =
   if a <> "_" then "'" ^ a else
   match !elided_lifetime with
@@ -152,6 +169,11 @@ let rec parse_type = function%parser
     (_, Kwd "]")
   ] -> tp
 | [ (l, Int (n, _, _, _, _)) ] -> LiteralConstTypeExpr (l, Z.of_big_int n)
+| [ (l, Kwd "{"); (_, Ident "closure"); (_, Int (n, _, _, _, _)); (_, Kwd "}") ] ->
+  begin match !enclosing_fn_path with
+    Some path -> closure_id_type_expr l (Printf.sprintf "%s::{closure#%s}" path (string_of_big_int n))
+  | None -> raise (ParseException (l, "A closure can be named only in the body of the function that contains it"))
+  end
 | [ (l, Kwd "<"); parse_type as t; (_, Kwd "as"); parse_type as trait; (_, Kwd ">"); (l, Kwd "::"); (_, Ident x) ] ->
   begin match trait with
     IdentTypeExpr (ltrait, None, trait_name) ->

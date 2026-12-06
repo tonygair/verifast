@@ -16,6 +16,9 @@ struct std_tuple_2_<T1, T2>(T1, T2)
 struct std_tuple_3_<T1, T2, T3>(T1, T2, T3)
 struct std_tuple_4_<T1, T2, T3, T4>(T1, T2, T3, T4)
 
+// The type of a closure that captures nothing. Id is a number that identifies the closure (G230). In ghost code of the function that
+// contains the closure, `{closure i}` denotes the number of its i'th closure (counting from 0).
+struct std_closure_<Id> {}
 
 /*@
 
@@ -30,6 +33,12 @@ lem open_tuple_0_own(t: thread_id_t);
 lem close_tuple_0_own(t: thread_id_t);
     req true;
     ens <()>.own(t, std_tuple_0_ {});
+
+// TRUSTED. A closure that captures nothing owns nothing. (A call may pass a closure only if its body is verified.)
+// Use as `close_closure_own::<{closure 0}>(t)`.
+lem close_closure_own<Id>(t: thread_id_t);
+    req true;
+    ens <std_closure_<Id>>.own(t, std_closure_::<Id> {});
 
 pred<T1, T2> <(T1, T2)>.share(k, t, l) = <T1>.share(k, t, &(*l).0) &*& <T2>.share(k, t, &(*l).1);
 

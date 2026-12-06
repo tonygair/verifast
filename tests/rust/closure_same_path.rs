@@ -14,9 +14,9 @@ impl<T> Tr for T {
     //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
     //@ ens thread_token(t) &*& [q]lifetime_token('a);
     {
-        //@ close_tuple_0_own(t);
+        //@ close_closure_own::<{closure 0}>(t);
         //@ close u64_own(t, 0);
-        it.fold/*@::<'a, u8, u64, ()>@*/(0, |acc, _x| { unsafe { *(8 as *mut u8) = 1; } acc }) //~should_fail
+        it.fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |acc, _x| { unsafe { *(8 as *mut u8) = 1; } acc }) //~should_fail
     }
 }
 
