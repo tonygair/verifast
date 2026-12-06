@@ -1172,6 +1172,12 @@ mod str {
     fix CharIndices::as_str<'a>(ci: CharIndices<'a>) -> *str;
     fix CharIndices::offset<'a>(ci: CharIndices<'a>) -> usize;
 
+    // Subtyping (a shorter 'a) does not change the remaining string or the offset.
+    lem CharIndices_upcast<'a0, 'a1>(ci: CharIndices<'a0>);
+        req true;
+        ens upcast::<CharIndices<'a0>, CharIndices<'a1>>(ci).as_str() == ci.as_str() &*&
+            upcast::<CharIndices<'a0>, CharIndices<'a1>>(ci).offset() == ci.offset();
+
     // The byte range `[start, end)` that index `i` selects in `str::get_unchecked`. Only defined for
     // `Range<usize>`; for other index types it is unspecified, so their calls cannot be verified.
     fix str_slice_index_range<I>(i: I) -> pair<usize, usize>;
@@ -1324,6 +1330,17 @@ mod str {
 
     }
 
+    impl<'a> CharIndices<'a> {
+
+        // "Returns the underlying data as a subslice of the original data." As `Chars::as_str`: the string
+        // slice that remains to be iterated over, which the ghost function `CharIndices::as_str` names.
+        fn as_str<'b>(self: &'b CharIndices<'a>) -> &'a str;
+        //@ req [?f](*self |-> ?ci);
+        //@ ens [f](*self |-> ci) &*& result == ci.as_str();
+        //@ on_unwind_ens false;
+
+    }
+
     impl<'a> std::iter::DoubleEndedIterator for std::str::Chars<'a> {
 
         // Decodes the last UTF-8 sequence of the remaining bytes, which must be valid UTF-8
@@ -1364,7 +1381,7 @@ mod str {
         /*@
         ens [f](ci0.as_str() as *u8)[..ci0.as_str().len()] |-> bs &*& *self |-> ?ci1 &*&
             match result {
-                Option::None => bs == [],
+                Option::None => bs == [] &*& ci1.as_str() == ci0.as_str() &*& ci1.offset() == ci0.offset(),
                 Option::Some(r) =>
                     bs != [] &*&
                     r.0 == ci0.offset() &*&
@@ -1389,7 +1406,7 @@ mod str {
         /*@
         ens [f](ci0.as_str() as *u8)[..ci0.as_str().len()] |-> bs &*& *self |-> ?ci1 &*&
             match result {
-                Option::None => bs == [],
+                Option::None => bs == [] &*& ci1.as_str() == ci0.as_str() &*& ci1.offset() == ci0.offset(),
                 Option::Some(r) =>
                     bs != [] &*&
                     ci1.as_str() as *u8 == ci0.as_str() as *u8 &*&
