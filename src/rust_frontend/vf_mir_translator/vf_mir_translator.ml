@@ -2713,6 +2713,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                          ( fn_loc,
                            PtrTypeExpr (fn_loc, gen_arg_ty_info.vf_ty),
                            arg )) )
+            (* `p.addr()`: the address of p, as for `p as usize` (which also exposes the provenance; VeriFast does not
+               model that). *)
+            | "std::ptr::const_ptr::<impl *const T>::addr"
+            | "std::ptr::mut_ptr::<impl *mut T>::addr" ->
+                let [ arg ] = args in
+                Ok
+                  ( tmp_rvalue_binders,
+                    FnCallResult
+                      (Ast.CastExpr
+                         ( fn_loc,
+                           ManifestTypeExpr (fn_loc, Int (Unsigned, PtrRank)),
+                           arg )) )
             (* `p.cast_slice(n)` is defined as `slice_from_raw_parts_mut(p, n)`. *)
             | "std::ptr::const_ptr::<impl *const T>::cast_slice"
             | "std::ptr::mut_ptr::<impl *mut T>::cast_slice" ->
@@ -3788,6 +3800,36 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                           LitPat (Ast.IntLit (loc, len, true, false, Ast.NoLSuffix));
                         ],
                         Static )))
+          | _ ->
+          (* `transmute::<*const T, NonNull<T>>(p)` (and `*mut T`): NonNull<T> is `repr(transparent)` over `*const T`, and
+             null is its only invalid value. So the result is NonNull::new_unchecked(p), and producing it is undefined
+             behavior exactly if p is null, which is new_unchecked's precondition. *)
+          let transmute_to_nonnull =
+            match cast_data.kind, cast_data.operand_ty.kind, cast_data.ty.kind with
+            | Transmute, RawPtr { ty = pointee_ty },
+              Adt { id = { name = "std::ptr::NonNull" | "core::ptr::NonNull" }; substs = [ { kind = Type arg_ty } ] }
+              when decode_ty pointee_ty = decode_ty arg_ty -> Some arg_ty
+            | _ -> None
+          in
+          match transmute_to_nonnull, operand with
+          | Some arg_ty, (`TrOperandCopy expr | `TrOperandMove (expr, _)) ->
+              let* arg_ty_info = translate_decoded_ty arg_ty loc in
+              let expr =
+                Ast.CallExpr
+                  ( loc,
+                    "std::ptr::NonNull::<T>::new_unchecked",
+                    [ arg_ty_info.vf_ty ],
+                    [],
+                    [ LitPat expr ],
+                    Static )
+              in
+              let expr =
+                if TranslatorArgs.ignore_unwind_paths then expr
+                else
+                  Ast.CallExpr
+                    (loc, "fn_outcome_result", [], [], [ LitPat expr ], Static)
+              in
+              Ok (`TrRvalueExpr expr)
           | _ ->
           let* ty_info = translate_decoded_ty cast_data.ty loc in
           let ty = ty_info.vf_ty in
