@@ -20,6 +20,16 @@ struct std_tuple_4_<T1, T2, T3, T4>(T1, T2, T3, T4)
 // contains the closure, `{closure i}` denotes the number of its i'th closure (counting from 0).
 struct std_closure_<Id> {}
 
+// The type of a closure whose body is not verified, e.g. because it captures something. Nothing is known of it, and its ownership
+// cannot be made (G231).
+struct std_opaque_closure_<Id>;
+
+// The MIR translator translates the creation of such a closure into a call of this function.
+fn std_opaque_closure_value_<T>() -> T;
+//@ req true;
+//@ ens true;
+//@ on_unwind_ens false;
+
 /*@
 
 lem tuple_0_eq(x: std_tuple_0_);

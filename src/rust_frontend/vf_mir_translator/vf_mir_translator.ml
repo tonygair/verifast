@@ -18,6 +18,9 @@ let is_ghost_tail_fn_name (name : string) =
    translated as direct calls of `drop`; other drops keep std::ptr::drop_in_place. *)
 let explicit_drop_fn_paths : string list ref = ref []
 
+(* Def paths of the closures whose bodies are verified in this run (see `closure_bodies_to_verify`) *)
+let verified_closure_paths : string list ref = ref []
+
 let string_contains (s : string) (sub : string) =
   let n = String.length s and m = String.length sub in
   let rec go i = i + m <= n && (String.sub s i m = sub || go (i + 1)) in
@@ -240,7 +243,7 @@ module Mir = struct
         fields : D.aggregate_kind_adt_data_field_info list;
       }
     | AggKindTuple
-    | AggKindClosure
+    | AggKindClosure of Ast.type_expr
 
   type field_def_tr = {
     name : string;
@@ -1815,6 +1818,24 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              (extract_implicit_outlives_clauses_from_generic_arg regions)
     | _ -> []
 
+  (* Whether a closure whose body is not verified, or a function item, occurs in a type *)
+  and ty_has_unverified_fn ({ kind } : D.ty) =
+    match kind with
+    | Closure { def_id } -> not (List.mem def_id !verified_closure_paths)
+    | FnDef _ -> true
+    | Adt { substs } -> List.exists generic_arg_has_unverified_fn substs
+    | Alias { args } -> List.exists generic_arg_has_unverified_fn args
+    | RawPtr { ty } -> ty_has_unverified_fn ty
+    | Ref { ty } -> ty_has_unverified_fn ty
+    | Slice ty -> ty_has_unverified_fn ty
+    | Array { elem_ty } -> ty_has_unverified_fn elem_ty
+    | Tuple tys -> List.exists ty_has_unverified_fn tys
+    | FnPtr { output; erased_inputs_and_output } -> List.exists ty_has_unverified_fn (output :: erased_inputs_and_output)
+    | _ -> false
+
+  and generic_arg_has_unverified_fn (arg : D.generic_arg) =
+    match arg.kind with Type ty -> ty_has_unverified_fn ty | Lifetime _ | Const _ -> false
+
   (* The interpretation of a type of which nothing is known but its type predicates *)
   and type_pred_ty_interp (vf_ty : Ast.type_expr) (loc : Ast.loc) : RustBelt.ty_interp =
     let open Ast in
@@ -2036,28 +2057,29 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | FnDef fn_def_ty_cpn -> translate_fn_def_ty fn_def_ty_cpn loc
     | FnPtr fn_ptr_ty_cpn -> translate_fn_ptr_ty fn_ptr_ty_cpn loc
     | Dynamic _ -> Ast.static_error loc "Dynamic types are not yet supported" None
-    | Closure { def_id; substs } -> (
+    | Closure { def_id } ->
         (* Each closure has a type of its own: if two closures, or a closure and `()`, had the same type, then so would
            e.g. `<F as FnOnce<()>>::Output`, for both (G230). *)
-        let vf_ty =
-          Ast.StructTypeExpr (loc, Some "std_closure_", None, [], [ Rust_parser.closure_id_type_expr loc def_id ])
+        let closure_ty name =
+          Ast.StructTypeExpr (loc, Some name, None, [], [ Rust_parser.closure_id_type_expr loc def_id ])
         in
-        match substs with
-        | [ _kind; _sig; { kind = Type { kind = Tuple [] } } ] ->
-            (* A closure that captures nothing and is not inside a generic item (its type arguments are only rustc's
-               synthetic kind, signature and (empty) upvars arguments) is a zero-sized value with trivial ownership,
-               like `()`; sharing it (`&{closure}`, the environment of an `Fn` closure) gives nothing to read, so its
-               sharing predicate is `True`. Calls that pass it are accepted only if its body is verified (see
-               `closure_bodies_to_verify`). *)
-            let interp = type_pred_ty_interp vf_ty loc in
-            Ok
-              {
-                Mir.vf_ty;
-                interp = { interp with own = (fun _ _ -> Ok (True loc)); shr = (fun _ _ _ -> Ok (True loc)) };
-              }
-        | _ ->
-            (* This translation is sound provided that closures are consumed only by calls and such calls are rejected by VeriFast. *)
-            Ok { Mir.vf_ty; interp = RustBelt.emp_ty_interp loc })
+        if List.mem def_id !verified_closure_paths then
+          (* The closure captures nothing and is not inside a generic item (see `closure_bodies_to_verify`), so it is a
+             zero-sized value with trivial ownership, like `()`; sharing it (`&{closure}`, the environment of an `Fn`
+             closure) gives nothing to read, so its sharing predicate is `True`. *)
+          let vf_ty = closure_ty "std_closure_" in
+          let interp = type_pred_ty_interp vf_ty loc in
+          Ok
+            {
+              Mir.vf_ty;
+              interp = { interp with own = (fun _ _ -> Ok (True loc)); shr = (fun _ _ _ -> Ok (True loc)) };
+            }
+        else
+          (* The body is not verified, so the closure is not known to be a well-typed value: an opaque type, whose
+             ownership cannot be made (G231). So it cannot be passed on in a way that lets the callee call it, and it
+             cannot be dropped if its captures need drop (G232). *)
+          let vf_ty = closure_ty "std_opaque_closure_" in
+          Ok { Mir.vf_ty; interp = type_pred_ty_interp vf_ty loc }
     | CoroutineClosure ->
         Ast.static_error loc "Coroutine closure types are not yet supported"
           None
@@ -2091,8 +2113,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     fn_specializer : string -> D.generic_arg list -> string * D.generic_arg list;
     concrete_projection_eq_stmts : Ast.stmt list;
     trait_fns_with_contract : string list; (* The required fns of this crate's traits that have a contract in this run *)
-    verified_closures : string list;
-        (* Def paths of the closures whose bodies are verified in this run (see `closure_bodies_to_verify`) *)
   }
 
   type var_id_trs_entry = { id : string; internal_name : string }
@@ -2556,14 +2576,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                as its spec allows.
                A function item (a zero-sized value of its own `FnDef` type) passed for a generic parameter is
                treated like an unverified closure: the callee may call it through `Fn*`, which VeriFast does not
-               yet support, so the call is rejected. *)
-            List.exists
-              (fun arg -> match (arg : D.generic_arg) with
-                 { kind = Type { kind = Closure { def_id } } } ->
-                   not (List.mem def_id Args.body_tr_defs_ctx.verified_closures)
-               | { kind = Type { kind = FnDef _ } } -> true
-               | _ -> false)
-              substs
+               yet support, so the call is rejected.
+               The same goes for a closure or function item inside a type argument, as in `({closure},)` or
+               `&mut {closure}`: the callee can get it out (G231). *)
+            List.exists generic_arg_has_unverified_fn substs
         | _ -> false
       in
       if has_closure_substs then
@@ -3471,8 +3487,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let substs_cpn = gen_args_get_list adt_data_cpn in
           let fields = fields_get_list adt_data_cpn |> List.map D.decode_aggregate_kind_adt_data_field_info in
           Ok Mir.(AggKindAdt { adt_kind; adt_name; variant_name; fields })
-      | Closure _ ->
-          Ok Mir.(AggKindClosure)
+      | Closure closure_data_cpn ->
+          let def_id = VfMirRd.AggregateKind.ClosureData.closure_id_get closure_data_cpn in
+          let* { Mir.vf_ty } = translate_decoded_ty { kind = Closure { def_id; substs = [] } } loc in
+          Ok (Mir.AggKindClosure vf_ty)
       | Coroutine -> failwith "Todo: AggregateKind::Coroutine"
       | CoroutineClosure -> failwith "Todo: AggregateKind::CoroutineClosure"
       | RawPtr -> failwith "Todo: AggregateKind::RawPtr"
@@ -3532,9 +3550,20 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             tmp_rvalue_binders @ field_init_stmts
           in
           Ok (`TrRvalueAggregate init_stmts_builder)
-      | AggKindClosure ->
-          let init_stmts_builder (_lhs_place, _lhs_place_is_mutable) =
+      | AggKindClosure closure_ty ->
+          (* The captures are not modelled. The value of a verified closure, which has none, is the only one of its type;
+             that of another closure is unknown. *)
+          let init_stmts_builder (lhs_place, lhs_place_is_mutable) =
+            let value =
+              match closure_ty with
+              | Ast.StructTypeExpr (_, Some "std_closure_", _, _, _) -> Ast.CastExpr (loc, closure_ty, InitializerList (loc, []))
+              | _ -> result_of_outcome loc (Ast.CallExpr (loc, "std_opaque_closure_value_", [ closure_ty ], [], [], Static))
+            in
             tmp_rvalue_binders
+            @ [
+                Ast.ExprStmt
+                  (AssignExpr (loc, lhs_place, (if lhs_place_is_mutable then Mutation else Initialization), value));
+              ]
           in
           Ok (`TrRvalueAggregate init_stmts_builder)
       | AggKindAdt { adt_kind; adt_name; variant_name; fields } -> (
@@ -9726,7 +9755,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       in
       let closure_bodies_cpn = closure_bodies_to_verify bodies_cpn closure_bodies_cpn in
       let bodies_cpn = bodies_cpn @ closure_bodies_cpn in
-      let verified_closures = List.map BodyRd.def_path_get closure_bodies_cpn in
+      verified_closure_paths := List.map BodyRd.def_path_get closure_bodies_cpn;
       let body_tr_defs_ctx =
         {
           adt_defs;
@@ -9737,7 +9766,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             traits_decls |> List.filter_map (function
               | Ast.Func (_, Ast.Regular, _, _, g, _, _, _, _, _, _, _, _) -> Some g
               | _ -> None);
-          verified_closures;
         }
       in
       let* bodies_tr_res =
