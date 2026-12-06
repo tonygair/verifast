@@ -115,4 +115,28 @@ unsafe fn no_init_refused<'a>(inner: *mut Inner)
     //@ leak (*inner).strong |-> _;
 }
 
+// Two ra_cells can never share an origin: `usize_to_ra_cell` consumes the whole points-to, so a second cell at the
+// same place cannot be made.
+unsafe fn second_cell_refused(inner: *mut Inner)
+//@ req (*inner).strong |-> ?s;
+//@ ens true;
+{
+    //@ std::sync::atomic::AtomicUsize_to_usize(&(*inner).strong);
+    //@ std::sync::atomic::usize_to_ra_cell(&(*inner).strong as *usize);
+    //@ std::sync::atomic::usize_to_ra_cell(&(*inner).strong as *usize); //~should_fail
+    //@ leak std::sync::atomic::ra_cell(_, _, _);
+    //@ leak std::sync::atomic::ra_access(_);
+}
+
+// `ra_loc` cannot be forged or borrowed from another location: it is produced only by `usize_to_ra_cell`, and an
+// `ra_loc` for a different origin does not initialise a reference to this field.
+unsafe fn foreign_loc_refused<'a>(inner: *mut Inner, other: *mut Inner)
+//@ req [_]std::sync::atomic::ra_loc(ref_origin(&(*other).strong), ?y) &*& [?q]lifetime_token('a) &*& pointer_within_limits(&(*inner).strong) == true;
+//@ ens [q]lifetime_token('a);
+{
+    //@ let p = precreate_ref(&(*inner).strong);
+    //@ std::sync::atomic::init_ref_ra_cell('a, p); //~should_fail
+    //@ leak ref_precreated_token(_, _);
+}
+
 fn main() {}
