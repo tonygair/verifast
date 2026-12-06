@@ -900,6 +900,7 @@ struct Trait {
         output @2: Ty;
         argNames @3: List(Text);
         contract @5: List(Annotation);
+        span @8: SpanData; # The whole declaration, from its first keyword to its `;`
     }
 
     struct AssocType {
@@ -912,6 +913,9 @@ struct Trait {
     name @0: Text;
     requiredFns @1: IndList(RequiredFn);
     assocTypes @2: List(AssocType);
+    # The trait's declared visibility. Its items take it too, so if it is restricted, no other crate can
+    # name the trait, implement it, or call its fns (also not through a bound or a trait object: E0624).
+    visibility @3: Visibility;
 }
 
 struct TyAlias {

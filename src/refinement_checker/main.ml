@@ -132,8 +132,45 @@ let wrapper_fn_spans =
       [decode_body_span body]
     else []) |> List.flatten
 
+let rec list_of_ind_list = function
+  | Nil -> []
+  | Cons {h; t} -> h :: list_of_ind_list t
+
+(* A required fn of a private trait may be declared `unsafe` in the verified crate while it is safe in the
+   original crate, for the reason private functions may differ in unsafety (see check_body_refines_body).
+   The trait's items take its visibility, so if it is restricted, no other crate can name the trait,
+   implement it, or call its fns (rustc refuses calls through a bound or a trait object too: E0624).
+   Then every impl of the fn and every call of it is in the crate, where it is checked against the fn's
+   explicit spec, and no one relies on its generated (safe) contract. The trait must be restricted in both
+   crates. The verified declaration must be the original one with `unsafe` in front; only that keyword is
+   skipped by check_files_match below. Impl fns take their visibility from their trait, so
+   check_body_refines_body already lets them differ in unsafety, and rustc requires them to match the
+   trait's declaration. *)
+let private_trait_unsafe_keyword_spans =
+  let traits0 = list_of_ind_list original_vf_mir.traits in
+  let traits1 = list_of_ind_list verified_vf_mir.traits in
+  traits1 |> List.concat_map @@ fun (trait1: trait) ->
+    match List.find_opt (fun (trait0: trait) -> trait0.name = trait1.name) traits0 with
+    | Some trait0 when trait0.visibility = Restricted && trait1.visibility = Restricted ->
+      let fns0 = list_of_ind_list trait0.required_fns in
+      list_of_ind_list trait1.required_fns |> List.filter_map (fun (fn1: trait_required_fn) ->
+        match List.find_opt (fun (fn0: trait_required_fn) -> fn0.name = fn1.name) fns0 with
+        | Some fn0 when fn0.unsafety = Safe && fn1.unsafety = Unsafe ->
+          let (path, line, col) as start, _ = decode_span fn1.span in
+          let contents, line_offsets = load_file path in
+          let offset = line_offsets.(line - 1) + col in
+          let keyword = "unsafe" in
+          let n = String.length keyword in
+          if offset + n < String.length contents && String.sub contents offset n = keyword &&
+             List.mem contents.[offset + n] [' '; '\t'; '\n'; '\r'] then
+            Some (start, (path, line, col + n))
+          else
+            None
+        | _ -> None)
+    | _ -> []
+
 let original_checked_spans = ref []
-let verified_checked_spans = ref wrapper_fn_spans
+let verified_checked_spans = ref (private_trait_unsafe_keyword_spans @ wrapper_fn_spans)
 
 let check_body_refines_body def_path body verified_body =
   if bodies_are_identical def_path body verified_body then begin
@@ -285,7 +322,7 @@ let rec check_module module0 module1 =
 
 let check_bodies () =
   original_bodies
-  |> List.iter @@ fun (def_path, body) ->
+  |> List.iter @@ fun (def_path, (body: body)) ->
      match List.assoc_opt def_path verified_bodies with
      | None ->
         if body.visibility = Restricted then

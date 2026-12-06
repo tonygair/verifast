@@ -857,6 +857,10 @@ use rustc_span::RemapPathScopeComponents;
                 let mut trait_cpn = traits_cons_cpn.reborrow().init_h();
                 let name = self.tcx.def_path_str(trait_def_id);
                 trait_cpn.set_name(&name);
+                Self::encode_visibility(
+                    self.tcx.visibility(trait_def_id),
+                    trait_cpn.reborrow().init_visibility(),
+                );
                 let mut required_fns_cpn = trait_cpn.reborrow().init_required_fns();
                 for item in self
                     .tcx
@@ -879,6 +883,11 @@ use rustc_span::RemapPathScopeComponents;
                                         self.tcx,
                                         &hir_item.ident.span.data(),
                                         required_fn_cpn.reborrow().init_name_span(),
+                                    );
+                                    Self::encode_span_data(
+                                        self.tcx,
+                                        &hir_item.span.data(),
+                                        required_fn_cpn.reborrow().init_span(),
                                     );
                                     Self::encode_unsafety(
                                         match fn_sig.header.safety {

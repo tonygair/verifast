@@ -19,6 +19,12 @@ begin_parallel
   refinement-checker enums_orig.rs enums_verified.rs
   !refinement-checker enums_orig.rs enums_verified_bad.rs
   !refinement-checker unsafety_orig.rs unsafety_verified_bad.rs
+  refinement-checker private_trait_unsafety_orig.rs private_trait_unsafety_verified.rs
+  !refinement-checker private_trait_unsafety_orig.rs private_trait_unsafety_verified_bad.rs
+  refinement-checker private_trait_leaked_orig.rs private_trait_leaked_verified.rs
+  refinement-checker crate_trait_unsafety_orig.rs crate_trait_unsafety_verified.rs
+  !refinement-checker pub_trait_unsafety_orig.rs pub_trait_unsafety_verified_bad.rs
+  !refinement-checker hidden_pub_trait_unsafety_orig.rs hidden_pub_trait_unsafety_verified_bad.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified0.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified2.rs
