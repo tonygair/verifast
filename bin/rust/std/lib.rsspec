@@ -444,6 +444,101 @@ mod intrinsics {
     @*/
     //@ ens [f]atomic_points_to(src, frac, inv_) &*& inv_(result) == true;
     //@ on_unwind_ens false;
+
+    // TRUSTED (continued): exchange and read-modify-write intrinsics. Each is a write, so each needs
+    // the full backing fraction. All five orderings are legal for them.
+    // - xchg writes the given value: it must satisfy the slot invariant.
+    // - The read-modify-write intrinsics (xadd, xsub, and, nand, or, xor, max, min, umax, umin) write a
+    //   value computed from the old one. These specs make no claim about that value, so they require
+    //   a slot whose invariant holds for every value (`atomic_inv_true`), as for integers and raw
+    //   pointers, where every bit pattern is valid.
+
+    /*@
+
+    fix atomic_inv_true<T>(v: T) -> bool { true }
+
+    @*/
+
+    unsafe fn atomic_xchg<T, ORD: ?Sized>(dst: *mut T, src: T) -> T;
+    /*@
+    req [?f]atomic_points_to(dst, 1, ?inv_) &*& inv_(src) == true &*&
+        0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
+    @*/
+    //@ ens [f]atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
+    //@ on_unwind_ens false;
+
+    unsafe fn atomic_xadd<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
+    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
+    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
+    //@ on_unwind_ens false;
+
+    unsafe fn atomic_xsub<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
+    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
+    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
+    //@ on_unwind_ens false;
+
+    unsafe fn atomic_and<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
+    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
+    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
+    //@ on_unwind_ens false;
+
+    unsafe fn atomic_nand<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
+    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
+    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
+    //@ on_unwind_ens false;
+
+    unsafe fn atomic_or<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
+    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
+    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
+    //@ on_unwind_ens false;
+
+    unsafe fn atomic_xor<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
+    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
+    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
+    //@ on_unwind_ens false;
+
+    unsafe fn atomic_max<T, ORD: ?Sized>(dst: *mut T, src: T) -> T;
+    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
+    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
+    //@ on_unwind_ens false;
+
+    unsafe fn atomic_min<T, ORD: ?Sized>(dst: *mut T, src: T) -> T;
+    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
+    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
+    //@ on_unwind_ens false;
+
+    unsafe fn atomic_umax<T, ORD: ?Sized>(dst: *mut T, src: T) -> T;
+    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
+    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
+    //@ on_unwind_ens false;
+
+    unsafe fn atomic_umin<T, ORD: ?Sized>(dst: *mut T, src: T) -> T;
+    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
+    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
+    //@ on_unwind_ens false;
+
+    // TRUSTED (continued): compare-exchange. On success it writes `new`, so it needs the full backing
+    // fraction and `new` must satisfy the invariant; the returned value is the old one. The failure
+    // ordering may not be Release (1) or AcqRel (3); any success ordering is legal (15 pairs). The weak
+    // form may fail spuriously; the spec says nothing about the flag either way.
+
+    unsafe fn atomic_cxchg<T, ORD_SUCC: ?Sized, ORD_FAIL: ?Sized>(dst: *mut T, old: T, src: T) -> (T, bool);
+    /*@
+    req [?f]atomic_points_to(dst, 1, ?inv_) &*& inv_(src) == true &*&
+        0 <= int_of_const(typeid(ORD_SUCC)) &*& int_of_const(typeid(ORD_SUCC)) <= 4 &*&
+        (int_of_const(typeid(ORD_FAIL)) == 0 || int_of_const(typeid(ORD_FAIL)) == 2 || int_of_const(typeid(ORD_FAIL)) == 4);
+    @*/
+    //@ ens [f]atomic_points_to(dst, 1, inv_) &*& inv_(result.0) == true;
+    //@ on_unwind_ens false;
+
+    unsafe fn atomic_cxchgweak<T, ORD_SUCC: ?Sized, ORD_FAIL: ?Sized>(dst: *mut T, old: T, src: T) -> (T, bool);
+    /*@
+    req [?f]atomic_points_to(dst, 1, ?inv_) &*& inv_(src) == true &*&
+        0 <= int_of_const(typeid(ORD_SUCC)) &*& int_of_const(typeid(ORD_SUCC)) <= 4 &*&
+        (int_of_const(typeid(ORD_FAIL)) == 0 || int_of_const(typeid(ORD_FAIL)) == 2 || int_of_const(typeid(ORD_FAIL)) == 4);
+    @*/
+    //@ ens [f]atomic_points_to(dst, 1, inv_) &*& inv_(result.0) == true;
+    //@ on_unwind_ens false;
     
 }
 
