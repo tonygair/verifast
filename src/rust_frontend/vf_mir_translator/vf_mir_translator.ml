@@ -2642,8 +2642,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         translate_operand callee_cpn call_loc
       in
       match callee with
-      | `TrOperandMove (Var (_, fn_name), place_is_mutable) ->
-          translate_regular_fn_call [] fn_name
+      | `TrOperandMove ((Var _ as fn_ptr), place_is_mutable) ->
+          (* Not a CallExpr, which is a call of the fn with that name *)
+          Ok
+            ( tmp_rvalue_binders,
+              FnCallOutcome
+                (Ast.ExprCallExpr
+                   (call_loc, fn_ptr, List.map (fun arg -> Ast.LitPat arg) args)) )
       | `TrTypedConstantFn fn_def_ty_cpn
         when is_ghost_tail_fn_name fn_def_ty_cpn.id.name -> (
           (* The preprocessor's tag for a ghost command after a tail expression: an identity method
@@ -3935,7 +3940,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               (*Todo @Nima: We need a better design (refactor) for passing different results of operand translation*)
           | `TrTypedConstantFn fn_def_ty_cpn ->
               let fn_name = fn_def_ty_cpn.id.name in
-              Ok (`TrRvalueExpr (Ast.CastExpr (loc, ty, Var (loc, fn_name)))))
+              (* The prefix keeps a local variable with the same name from being taken for the fn. *)
+              Ok (`TrRvalueExpr (Ast.CastExpr (loc, ty, Var (loc, Verifast0.rust_fn_item_prefix ^ fn_name)))))
       | BinaryOp bin_op_data_cpn ->
           let* operator, operandl, operandr =
             translate_binary_operation bin_op_data_cpn loc

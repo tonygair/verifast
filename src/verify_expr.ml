@@ -542,6 +542,17 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | Func (l, k, tparams_with_bounds, rt, fn, xs, nonghost_callers_only, (functype_opt, prototypeImplementationProof_opt), contract_opt, terminates, body, is_virtual, overrides)::ds when k <> Fixpoint ->
         let tparams = List.map fst tparams_with_bounds in
         let fn = full_name pn fn in
+        (* SOUNDNESS (G248). The MIR translator adds uses of functions of the spec files, such as create_ref for `&x`, to the code of fn bodies. A function of the
+           program with the same name would count as the implementation of the prototype, and its contract would be used instead of the trusted one, though
+           the code does not call it. In C, the same thing is how a module implements the functions of its header. *)
+        if is_rust && filepath = path then begin
+          match try_assoc fn funcmap0 with
+            Some (FuncInfo (_, _, l0, _, _, _, _, _, _, _, _, _, _, _, _, _)) ->
+            static_error l (Printf.sprintf "Function %s is declared in a spec file, at %s, so it cannot be declared or defined here." fn (string_of_loc l0)) None
+          | None ->
+            if List.mem fn rust_translator_pure_funcs then
+              static_error l (Printf.sprintf "The name %s is reserved: VeriFast uses its own function %s in the code of function bodies." fn fn) None
+        end;
         let fterm = List.assoc fn funcnameterms in
         if body <> None then
           ctxt#assert_term (ctxt#mk_eq (ctxt#mk_app func_rank [fterm]) (ctxt#mk_reallit !func_counter));

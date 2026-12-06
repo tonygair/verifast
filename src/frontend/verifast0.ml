@@ -14,6 +14,9 @@ let string_of_env env = String.concat "; " (List.map (function (x, t) -> x ^ " =
 
 let is_lemma k = match k with Lemma(_) -> true | _ -> false
 
+(* Rust: how the MIR translator writes a fn item that is used as a value, e.g. `f as fn()`, as a Var expression: this prefix and the fn's absolute name. *)
+let rust_fn_item_prefix = "#fn "
+
 let printff format = kfprintf (fun _ -> flush stdout) stdout format
 
 (** Internal pattern. Either a pattern from the source code, or a term pattern. A term pattern (TermPat t) matches a term t' if t and t' are definitely_equal. *)

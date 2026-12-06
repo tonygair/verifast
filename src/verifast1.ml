@@ -1607,6 +1607,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           match earlier_decl with
             Some (ldecl, tparams0, has_body) ->
             if has_body then static_error l "Duplicate struct name." None;
+            (* SOUNDNESS (G248). E.g. the type of unverified closures, std_opaque_closure_. In C, the same thing is how a module defines the structs of its header. *)
+            if is_rust && filepath = path && List.mem_assoc sn structmap0 then
+              static_error l (Printf.sprintf "Struct %s is declared in a spec file, at %s, so it cannot be declared or defined here." sn (string_of_loc ldecl)) None;
             begin match body_opt with Right _ -> static_error l "Duplicate struct declaration." None | _ -> () end;
             if List.length tparams0 <> List.length tparams then
               static_error l ("The number of type parameters does not match the earlier declaration of this struct at " ^ string_of_loc ldecl) None;
@@ -3005,6 +3008,15 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     ctxt#assume_forall desc [trigger] [tt1; tp1] (ctxt#mk_eq lhs x);
     set
 
+  (* SOUNDNESS (G248). Rust: the contracts that VeriFast generates use predicates of the spec files as values, e.g. char_share. There, a pure function comes first,
+     also one of the current module or of an import. So a program cannot give a pure function the name of such a predicate, in any module. *)
+  let check_not_name_of_spec_predicate l g =
+    if is_rust && filepath = path then
+      match try_assoc g predfammap0 with
+        None -> ()
+      | Some (l0, _, _, _, _, _, _) ->
+        static_error l (Printf.sprintf "%s is the name of a predicate that is declared in a spec file, at %s, so it cannot be the name of a pure function." g (string_of_loc l0)) None
+
   let (inductivemap1, purefuncmap1, purefuncparamrequiresmap1, fixpointmap1) =
     let rec iter (pn,ilist) imap pfm pfprm fpm ds =
       match ds with
@@ -3021,6 +3033,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             [] -> ((pn,ilist), ctormap, pfm)
           | Ctor (lc, cn, name_and_type_exprs)::ctors ->
             let (argument_names, argument_type_expressions) = List.split(name_and_type_exprs) in
+            check_not_name_of_spec_predicate lc cn;
             let full_cn = full_name pn cn in
             if List.mem_assoc full_cn pfm || List.mem_assoc full_cn purefuncmap0 then
               static_error lc ("Duplicate pure function name: " ^ full_cn) None
@@ -3061,6 +3074,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
            if sized then register_tparam_sized x;
            x
         in
+        check_not_name_of_spec_predicate l g;
         let g = full_name pn g in
         if List.mem_assoc g pfm || List.mem_assoc g purefuncmap0 then static_error l ("Duplicate pure function name: "^g) None;
         check_tparams l [] tparams;
@@ -4248,7 +4262,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let (predctormap1, purefuncmap1) =
     let rec iter (pn,ilist) pcm pfm ds =
       match ds with
-        PredCtorDecl (l, p, tparams, ps1, ps2, inputParamCount, body)::ds -> let p=full_name pn p in
+        PredCtorDecl (l, p, tparams, ps1, ps2, inputParamCount, body)::ds ->
+        check_not_name_of_spec_predicate l p;
+        let p=full_name pn p in
         begin
           match try_assoc2' Ghost (pn,ilist) p pfm purefuncmap0 with
             Some _ -> static_error l "Predicate constructor name clashes with existing pure function name." None
@@ -4724,6 +4740,14 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (GhostTypeParam x | BoundedGhostTypeParam (x, _)), (GhostTypeParam y | BoundedGhostTypeParam (y, _)) -> x = y
     | _ -> false
 
+  (* SOUNDNESS (G248). Rust: the pure functions and constructors of the spec files that the MIR translator uses in the code of fn bodies, e.g. `returning` for
+     each return. A fn at the root of the crate with such a name would take its place there, so it is refused (see funcmap1). Code of fn bodies that uses a pure
+     function that is not listed here is refused as well, so that this list stays complete. *)
+  let rust_translator_pure_funcs = [
+    "returning"; "unwinding"; "fn_outcome_result"; "transmute_uint";
+    "ptr_len"; "ptr_unsize_array"; "ptr_wrapping_add"; "ptr_wrapping_sub"; "ref_origin"
+  ]
+
   (* Rust: the address of the array place w (typechecked). As a value, an array place is its contents (a WDeref); its elements are found through its address. *)
   let rust_array_place_address w =
     match w with
@@ -4866,6 +4890,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       True l -> (e, boolt, None)
     | False l -> (e, boolt, None)
     | Null l -> (e, ObjType ("null", []), None)
+    | Var (l, x) when is_rust && String.starts_with ~prefix:rust_fn_item_prefix x ->
+      let n = String.length rust_fn_item_prefix in
+      let g = String.sub x n (String.length x - n) in
+      if not (List.mem_assoc g all_funcnameterms) then static_error l ("No such function: " ^ g) None;
+      (WVar (l, g, FuncName), PtrType Void, None)
     | Var (l, x) ->
       begin
       match try_assoc x tenv with
@@ -5224,7 +5253,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | TypedExpr (w, t) ->
       (w, t, None)
     | Read (l, e, f) ->
-      check_deref_core functypemap funcmap classmap interfmap (pn,ilist) l tparams tenv e f
+      check_deref_core functypemap funcmap classmap interfmap (pn,ilist) l tparams tenv inAnnotation e f
     | ActivatingRead (l, e, f) ->
       let (w, t, _) = check e in
       begin match t with
@@ -5239,12 +5268,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         which is why we have to take the address of the expression because it gets dereferenced by default.
       *)
       let e = make_addr_of le e in
-      check_deref_core functypemap funcmap classmap interfmap (pn,ilist) l tparams tenv e f
+      check_deref_core functypemap funcmap classmap interfmap (pn,ilist) l tparams tenv inAnnotation e f
     | Select (l, e, f) ->
       let (w, t, _) = check e in
       begin match w with
       | WVar (_, _, GlobalName) | WDeref (_, _, _) | WReadArray (_, _, _, _) ->
-        check_deref_core functypemap funcmap classmap interfmap (pn,ilist) l tparams tenv (AddressOf (l, e)) f
+        check_deref_core functypemap funcmap classmap interfmap (pn,ilist) l tparams tenv inAnnotation (AddressOf (l, e)) f
       | _ ->
         begin match t with
         | StructType (sn, targs) ->
@@ -5276,7 +5305,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             | _ -> static_error l ("For field access of inductive data type values, the inductive data type must have exactly one constructor, found " ^ (string_of_int (List.length constructors)) ^ ".") None
           end
         | UnionType _ | RefType _ ->
-          check_deref_core functypemap funcmap classmap interfmap (pn,ilist) l tparams tenv (AddressOf (l, e)) f
+          check_deref_core functypemap funcmap classmap interfmap (pn,ilist) l tparams tenv inAnnotation (AddressOf (l, e)) f
         | _ -> static_error l ("Invalid dereference.") None
         end
       end
@@ -5394,6 +5423,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         in
         let rt = match rt with None -> Void | Some rt -> rt in (* This depends on the fact that the return type does not mention type parameters. *)
         (WFunPtrCall (l, w, Some ftn, es), rt, None)
+      | InlineFuncType rt, _ when is_rust ->
+        (WFunPtrCall (l, w, None, es), rt, None)
       | _ -> static_error l "The callee of a call of this form must be a pure function value." None
       end
     | CallExpr (l, g, targes, [], LitPat e::pats, Instance) when is_rust ->
@@ -5423,8 +5454,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           in
           (targs, tpenv)
       in
+      (* SOUNDNESS (G248). Rust: the calls in the code of a fn body (so not in annotations) come from the MIR translator, which uses absolute names. So neither a
+         local variable nor an item of the current module or of an import is meant. (A call of a function pointer is an ExprCallExpr.) *)
+      let is_rust_code = is_rust && inAnnotation <> Some true in
+      let (callee_pn, callee_ilist) = if is_rust_code then ("", []) else (pn, ilist) in
       let func_call () =
-        match try_assoc g tenv |> Option.map unfold_inferred_type with
+        match if is_rust_code then None else try_assoc g tenv |> Option.map unfold_inferred_type with
           Some (PtrType (FuncType ftn)) ->
           let (_, gh, tparams, rt, ftxmap, xmap, pre, post, terminates, ft_predfammap, ft_typeid) =
             match try_assoc ftn functypemap with
@@ -5446,7 +5481,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | ("std::alloc::VeriFast_dealloc", [ptr]) ->
           (WFunCall (l, g, [], es, Static), StructType ("std_tuple_0_", []), None)
         | _ ->
-        match resolve2 (pn,ilist) l g funcmap with
+        match resolve2 (callee_pn,callee_ilist) l g funcmap with
           Some (g, FuncInfo (funenv, fterm, lg, k, callee_tparams_with_bounds, tr, ps, nonghost_callers_only, pre, pre_tenv, post, terminates, functype_opt, body, virt, overrides)) when match k, inAnnotation with Regular, Some true -> false | _ -> true ->
           let callee_tparams = List.map fst callee_tparams_with_bounds in
           let declKind =
@@ -5464,8 +5499,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           | Some rt -> wcall, instantiate_type tpenv rt, None
           end
         | _ ->
-        match resolve Ghost (pn,ilist) l g purefuncmap with
+        match resolve Ghost (callee_pn,callee_ilist) l g purefuncmap with
           Some (g, (lg, callee_tparams, t0, param_names_types, _)) ->
+          if is_rust_code && not (String.contains g ':') && not (List.mem g rust_translator_pure_funcs) then
+            static_error l (Printf.sprintf "Pure function %s cannot be used in the code of a function body." g) None;
           reportUseSite DeclKind_PureFunction lg l;
           let (_, ts) = List.split param_names_types in
           let (targs, tpenv) = process_targes callee_tparams in
@@ -5958,8 +5995,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | Some (i, (_, tp)) -> (WDeref (l, AddressOf (l, WReadUnionMember (l, w, un, i, f, tp, isActivating)), tp), tp, None)
       end
     | _ -> static_error l ("Invalid dereference; union type '" ^ un ^ "' has not been defined.") None
-  and check_deref_core functypemap funcmap classmap interfmap (pn,ilist) l tparams tenv e f =
-    let (w, t, _) = check_expr_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv None e in
+  and check_deref_core functypemap funcmap classmap interfmap (pn,ilist) l tparams tenv inAnnotation e f =
+    let (w, t, _) = check_expr_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv (if is_rust then inAnnotation else None) e in
     begin
     match unfold_inferred_type_deep t with
     | InductiveType(inductive_name, targs) -> begin

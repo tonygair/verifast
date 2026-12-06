@@ -16,6 +16,19 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/pre
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/pred_std_type_own.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/pred_path.rs
 verifast -ignore_unwind_paths spec_names/pred_ok.rs
+verifast -allow_should_fail -allow_dead_code spec_names/fn_create_ref.rs
+verifast -allow_should_fail -allow_dead_code spec_names/fn_returning.rs
+verifast -allow_should_fail -allow_dead_code spec_names/fn_module.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/fn_module_ptr_len.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/local_create_ref.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/local_fn_item.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/lemma.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/pure_func_pred_name.rs
+verifast -ignore_unwind_paths spec_names/fn_ok.rs
+verifast -allow_should_fail -allow_dead_code spec_names/fn_closure_value.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/struct_opaque_closure.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/own_opaque_closure.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/lemma_closure_own.rs
 verifast -allow_should_fail -allow_dead_code offset_from.rs
 verifast -allow_should_fail -allow_dead_code ptr_cast_byte_sub.rs
 verifast -allow_should_fail -allow_dead_code ptr_cast_unsized_tail.rs
