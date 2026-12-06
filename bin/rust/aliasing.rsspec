@@ -102,9 +102,16 @@ fn reborrow_ref<T>(x: *T) -> *T;
 //@ ens [f]ref_initialized(x) &*& result == x;
 //@ on_unwind_ens false;
 
+// A shared borrow of an UnsafeCell that is reached through a reference (`&self.v`) or is a local variable (or part of one). The compiler guarantees that it is there.
 fn create_ref_UnsafeCell(x: *_) -> *_;
 //@ req true;
 //@ ens ref_origin(result) == ref_origin(x);
+//@ on_unwind_ens false;
+
+// SOUNDNESS (G233). One that is reached through a raw pointer (`&*p`, `&(*p).v`). The caller has to show that the memory is there, with a fraction of it.
+fn create_ref_UnsafeCell_raw<T>(x: *T) -> *T;
+//@ req [?f](*x |-?-> ?v);
+//@ ens [f](*x |-?-> v) &*& ref_origin(result) == ref_origin(x);
 //@ on_unwind_ens false;
 
 fn create_slice_ref<T>(x: &'static [T]) -> &'static [T];

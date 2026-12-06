@@ -724,6 +724,8 @@ struct Rvalue {
         place @2: Place;
         isImplicit @4: Bool;
         placeDoesNotNeedDrop @5: Bool;
+        # The last dereference on the way to the place, if any, is of a raw pointer. So the compiler does not guarantee that the place is there.
+        placeThroughRawPtr @6: Bool;
     }
 
     struct CastData {

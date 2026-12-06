@@ -3727,6 +3727,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               | `Slice _, Mut, _, _ -> "create_slice_ref_mut"
               | `Slice _, Shared, SharedRef, _ -> "reborrow_slice_ref"
               | `Slice _, Shared, _, _ -> "create_slice_ref"
+              | `Adt ("std::cell::UnsafeCell", _, _), Shared, _, _
+                when place_through_raw_ptr_get ref_data_cpn ->
+                  (* SOUNDNESS (G233): the memory can be gone. *)
+                  "create_ref_UnsafeCell_raw"
               | `Adt ("std::cell::UnsafeCell", _, _), Shared, _, _ ->
                   "create_ref_UnsafeCell"
               | _, Mut, MutableRef, true -> "reborrow_ref_mut_implicit"

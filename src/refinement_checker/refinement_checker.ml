@@ -515,7 +515,7 @@ let nonnull_ref_fn name mutability: string * body =
       place_ty=tparam;
       place=place ~projection:[Deref] p;
       is_implicit=false;
-      place_does_not_need_drop=false
+      place_does_not_need_drop=false; place_through_raw_ptr=false
     })
   in
   let basic_blocks =
@@ -652,6 +652,7 @@ let fns_to_be_inlined: (string * body) list =
                   place_ty={kind=Adt {id={name="std::boxed::Box"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}; {kind=Type {kind=Param "A"}}]}};
                   is_implicit=false;
                   place_does_not_need_drop=false;
+                  place_through_raw_ptr=false;
                 }
               };
               source_info={span}

@@ -3308,6 +3308,12 @@ use rustc_span::RemapPathScopeComponents;
                     }
                     let typing_env = enc_ctx.body().typing_env(tcx);
                     ref_data_cpn.set_place_does_not_need_drop(!place_ty.ty.needs_drop(tcx, typing_env));
+                    let last_deref_of_raw_ptr = place
+                        .iter_projections()
+                        .filter(|(_, elem)| matches!(elem, mir::ProjectionElem::Deref))
+                        .last()
+                        .map_or(false, |(base, _)| !base.ty(&enc_ctx.body().local_decls, tcx).ty.is_ref());
+                    ref_data_cpn.set_place_through_raw_ptr(last_deref_of_raw_ptr);
                 }
                 mir::Rvalue::ThreadLocalRef(def_id) => rvalue_cpn.set_thread_local_ref(()),
                 mir::Rvalue::RawPtr(raw_ptr_kind, place) => {
