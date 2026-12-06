@@ -793,6 +793,47 @@ mod slice {
     //@ ens data[..len] |-> vs &*& result as *T == data &*& result.len() == len;
     //@ on_unwind_ens false;
 
+    /*@
+
+    // `some(i)` if `index` is the `usize` index `i`. Unspecified for other index types (ranges), so calls of
+    // `[T]::get` / `[T]::get_unchecked` with those cannot be verified.
+    fix slice_index_usize<I>(index: I) -> option<usize>;
+
+    lem_auto(slice_index_usize::<usize>(i)) slice_index_usize_usize(i: usize);
+        req true;
+        ens slice_index_usize::<usize>(i) == some(i);
+
+    @*/
+
+    impl<T> [T] {
+
+        // "Returns a reference to an element [...] depending on the type of index. If given a position,
+        // returns a reference to the element at that position or None if out of bounds."
+        fn get<I, 'a>(self: &'a [T], index: I) -> std::option::Option<&'a T>;
+        //@ req slice_index_usize::<I>(index) == some(?i);
+        /*@
+        ens match result {
+                Option::None => self.len() <= i,
+                Option::Some(r) => i < self.len() &*& r as *T == self as *T + i
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+        // Safety (std docs): "Calling this method with an out-of-bounds index is undefined behavior even if
+        // the resulting reference is not used."
+        unsafe fn get_unchecked<I, 'a>(self: &'a [T], index: I) -> &'a T;
+        //@ req slice_index_usize::<I>(index) == some(?i) &*& i < self.len();
+        //@ ens result as *T == self as *T + i;
+        //@ on_unwind_ens false;
+
+        // Nothing is said about the iterator.
+        fn iter<'a>(self: &'a [T]) -> Iter<'a, T>;
+        //@ req true;
+        //@ ens true;
+        //@ on_unwind_ens false;
+
+    }
+
 }
 
 mod str {
