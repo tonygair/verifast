@@ -808,6 +808,20 @@ mod ptr {
     //@ ens result as *T == data &*& result.len() == len;
     //@ on_unwind_ens false;
 
+    // TRUSTED. The spec of the methods `<*const T>::byte_sub` and `<*mut T>::byte_sub` (the MIR translator maps them to this name).
+    // std docs: "For non-`Sized` pointees this operation changes only the data pointer, leaving the metadata untouched." The
+    // provenance does not change either. Safety: that of `<*const u8>::sub`: `count` must fit in isize, and the whole range between
+    // the result and `p` must be in bounds of the allocation that `p` is derived from. So both ends must be within the limits of
+    // `p`'s provenance. As for `add` and `sub`, it is not checked that the allocation is still live.
+    unsafe fn byte_sub<T: ?Sized>(p: *T, count: usize) -> *T;
+    /*@
+    req count <= isize::MAX &*&
+        ptr_within_limits(p as pointer) == true &*&
+        ptr_within_limits(ptr_add(p as pointer, -count)) == true;
+    @*/
+    //@ ens result as pointer == ptr_add(p as pointer, -count);
+    //@ on_unwind_ens false;
+
     unsafe fn drop_in_place<T: ?Sized>(to_drop: *mut T);
     //@ req thread_token(?t) &*& *to_drop |-> ?v &*& <T>.own(t, v);
     //@ ens thread_token(t) &*& *to_drop |-> _;

@@ -2701,7 +2701,30 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       (`TrFnCallRExpr
                         "Invalid (generic) arg(s) for std::ptr::mut_ptr::<impl \
                          *mut T>::is_null"))
-            | "std::ptr::mut_ptr::<impl *const T>::cast"
+            (* `byte_sub` is an inherent method of the raw pointer types; its spec is that of `std::ptr::byte_sub` in
+               std/lib.rsspec. *)
+            | "std::ptr::const_ptr::<impl *const T>::byte_sub"
+            | "std::ptr::mut_ptr::<impl *mut T>::byte_sub" ->
+                let [ Mir.GenArgType gen_arg_ty_info ] = substs in
+                let [ arg1; arg2 ] = args in
+                let call =
+                  Ast.CallExpr
+                    ( fn_loc,
+                      "std::ptr::byte_sub",
+                      [ gen_arg_ty_info.vf_ty ],
+                      [],
+                      [ LitPat arg1; LitPat arg2 ],
+                      Static )
+                in
+                (* byte_sub never unwinds (its spec has `on_unwind_ens false`) *)
+                let result =
+                  if TranslatorArgs.ignore_unwind_paths then call
+                  else
+                    Ast.CallExpr
+                      (fn_loc, "fn_outcome_result", [], [], [ LitPat call ], Static)
+                in
+                Ok (tmp_rvalue_binders, FnCallResult result)
+            | "std::ptr::const_ptr::<impl *const T>::cast"
             | "std::ptr::mut_ptr::<impl *mut T>::cast" ->
                 let [ _; Mir.GenArgType gen_arg_ty_info ], [ arg_cpn ] =
                   (substs, args_cpn)
