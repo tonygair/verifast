@@ -144,6 +144,7 @@ pred_ctor usize_full_borrow_content(t: thread_id_t, l: *usize)(;) = *l |-> ?_;
 // docs/rust-reference/src/non-unsafe-funcs.md). The MIR translator already uses this form for the
 // pointee of a shared reference to such a type (simple_shr in vf_mir_translator.ml).
 pred bool_share(k: lifetime_t, t: thread_id_t, l: *bool) = [_]frac_borrow(k, bool_full_borrow_content(t, l));
+pred char_share(k: lifetime_t, t: thread_id_t, l: *char) = [_]frac_borrow(k, char_full_borrow_content(t, l));
 
 pred i8_share(k: lifetime_t, t: thread_id_t, l: *i8) = [_]frac_borrow(k, i8_full_borrow_content(t, l));
 pred i16_share(k: lifetime_t, t: thread_id_t, l: *i16) = [_]frac_borrow(k, i16_full_borrow_content(t, l));
@@ -166,7 +167,7 @@ type_pred_decl <Self>.share : pred(lifetime_t, thread_id_t, *Self);
 pred_ctor own<T>(t: thread_id_t)(v: T) = (<T>.own)(t, v);
 
 type_pred_def <bool>.own = bool_own;
-//TODO: How to deal with Rust type `char`? Distinct Rust types should be mapped to distinct VF types, with distinct typeids.
+type_pred_def <char>.own = char_own; // `char` is a VF type of its own, with its own typeid.
 type_pred_def for <T> <*T>.own = raw_ptr_own::<T>;
 
 type_pred_def <i8>.own = i8_own;
@@ -188,6 +189,7 @@ pred_ctor slice_own<T>()(t: thread_id_t, v: [T]) = foreach(slice_elems(v), (own)
 type_pred_def for<T> <[T]>.own = slice_own::<T>;
 
 type_pred_def <bool>.full_borrow_content = bool_full_borrow_content;
+type_pred_def <char>.full_borrow_content = char_full_borrow_content;
 type_pred_def <*_>.full_borrow_content = raw_ptr_full_borrow_content;
 
 type_pred_def <i8>.full_borrow_content = i8_full_borrow_content;
@@ -205,6 +207,7 @@ type_pred_def <u128>.full_borrow_content = u128_full_borrow_content;
 type_pred_def <usize>.full_borrow_content = usize_full_borrow_content;
 
 type_pred_def <bool>.share = bool_share;
+type_pred_def <char>.share = char_share;
 
 type_pred_def <i8>.share = i8_share;
 type_pred_def <i16>.share = i16_share;
