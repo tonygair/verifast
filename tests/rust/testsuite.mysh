@@ -27,6 +27,7 @@ verifast -allow_should_fail as_casts.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_index.rs
 verifast -ignore_unwind_paths -allow_should_fail slice_index_bad_post.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_index_bad_const.rs
+verifast -allow_should_fail -allow_dead_code slice_get.rs
 begin_sequential
 cd unverified
   cd platform
