@@ -84,4 +84,7 @@ begin_parallel
   !refinement-checker raw-ptr-local_orig.rs raw-ptr-local_verified_bad3.rs
   refinement-checker array-len-const_orig.rs array-len-const_verified.rs
   !refinement-checker array-len-const_orig.rs array-len-const_verified_bad.rs
+  refinement-checker closure-generics_orig.rs closure-generics_verified.rs
+  !refinement-checker closure-generics_orig.rs closure-generics_verified_bad1.rs
+  !refinement-checker closure-generics_orig.rs closure-generics_verified_bad2.rs
 end_parallel

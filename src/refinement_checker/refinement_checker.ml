@@ -2369,10 +2369,24 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
   let unsafety1 = body1.unsafety in
   (* We allow private functions to have different unsafety *)
   if visibility0 = Public && unsafety0 = Safe && unsafety1 = Unsafe then failwith "The two functions have different unsafety";
-  let generics0 = List.map decode_generic_param_def body0.impl_block_generics in
-  let generics1 = List.map decode_generic_param_def body1.impl_block_generics in
-  let generics0 = generics0 @ List.map decode_hir_generic_param body0.hir_generics.params in
-  let generics1 = generics1 @ List.map decode_hir_generic_param body1.hir_generics.params in
+  (* The body of a closure mentions the generic params of the function it is in. The bodies of the two enclosing functions
+     have the same def path, so they are checked against each other too, with their params paired in the same way. *)
+  let rec generics_of bodies def_path body =
+    let own_generics =
+      List.map decode_generic_param_def body.impl_block_generics
+      @ List.map decode_hir_generic_param body.hir_generics.params
+    in
+    match Str.search_backward (Str.regexp_string "::{closure#") def_path (String.length def_path - 1) with
+      i when String.index_from def_path i '}' = String.length def_path - 1 ->
+      let parent_def_path = String.sub def_path 0 i in
+      begin match List.assoc_opt parent_def_path bodies with
+        Some parent_body -> generics_of bodies parent_def_path parent_body @ own_generics
+      | None -> own_generics
+      end
+    | _ | exception Not_found -> own_generics
+  in
+  let generics0 = generics_of bodies0 def_path body0 in
+  let generics1 = generics_of bodies1 def_path body1 in
   if List.length generics0 <> List.length generics1 then failwith "The two functions have a different number of generic parameters";
   let lft_params0, generics0 = List.partition (fun (_, kind) -> kind = Lifetime) generics0 in
   let lft_params1, generics1 = List.partition (fun (_, kind) -> kind = Lifetime) generics1 in
