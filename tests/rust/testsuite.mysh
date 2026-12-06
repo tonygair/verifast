@@ -6,6 +6,7 @@ verifast -allow_should_fail -allow_dead_code const_param_array_len.rs
 verifast -allow_should_fail assoc_type_field.rs
 verifast -allow_dead_code -allow_should_fail struct_layout.rs
 verifast ghost_cmd_inj.rs
+verifast -allow_should_fail -allow_dead_code alias_type_own.rs
 verifast parser_test.rs
 verifast -allow_should_fail shifts.rs
 verifast ghost_while.rs
