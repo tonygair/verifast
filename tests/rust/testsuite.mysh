@@ -68,6 +68,7 @@ verifast -allow_should_fail -allow_dead_code merged_projections_crash.rs
 verifast -skip_specless_fns -allow_dead_code merged_projections_ok.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code merged_projections_closures.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code merged_projections_lifetimes.rs
+verifast -skip_specless_fns -allow_should_fail -allow_dead_code strict_type_args.rs
 verifast enum_const_generic_arg.rs
 verifast -allow_should_fail -allow_dead_code atomic_const_ordering.rs
 verifast -allow_should_fail -allow_dead_code atomic_rmw_cxchg.rs

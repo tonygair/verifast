@@ -3554,10 +3554,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       for_all2 unify_strict ts1 ts2 && inputParamCount1 = inputParamCount2 && inductiveness1 = inductiveness2
     | (ArrayType t1, ArrayType t2) -> unify_strict t1 t2
     | (StaticArrayType (t1, n1), StaticArrayType (t2, n2)) -> unify_strict t1 t2 && unify_strict n1 n2
-    | (PtrType t1, PtrType t2) -> if fno_strict_aliasing then compatible_pointees t1 t2 else unify_strict t1 t2
+    (* With -fno-strict-aliasing, all pointer types have the same typeid, but not in Rust (see typeid_of_core_core). *)
+    | (PtrType t1, PtrType t2) -> if fno_strict_aliasing && not is_rust then compatible_pointees t1 t2 else unify_strict t1 t2
     | (RustRefType (lft1, mut1, t1), RustRefType (lft2, mut2, t2)) -> unify_strict lft1 lft2 && mut1 = mut2 && unify_strict t1 t2
-    | (InlineFuncType _, PtrType _) -> true
-    | (PtrType _, InlineFuncType _) -> true
+    | (InlineFuncType _, PtrType _) -> not is_rust
+    | (PtrType _, InlineFuncType _) -> not is_rust
     | ((GhostTypeParam x1|BoundedGhostTypeParam (x1, _)), (GhostTypeParam x2|BoundedGhostTypeParam (x2, _))) -> x1 = x2
     | (Slice t1, Slice t2) -> unify_strict t1 t2
     (* Type parameters inside a projection are compared by name, as elsewhere: whether one is known to be Sized is not

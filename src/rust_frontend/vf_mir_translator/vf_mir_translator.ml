@@ -616,7 +616,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
 
   let int_size_rank = Ast.PtrRank
 
-  let simple_shr loc fbc_name lft tid l =
+  let simple_shr ?(targs = []) loc fbc_name lft tid l =
     Ok
       (Ast.CoefAsn
          ( loc,
@@ -630,7 +630,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                  LitPat lft;
                  LitPat
                    (CallExpr
-                      (loc, fbc_name, [], [], [ LitPat tid; LitPat l ], Static));
+                      (loc, fbc_name, targs, [], [ LitPat tid; LitPat l ], Static));
                ],
                Static ) ))
 
@@ -1598,7 +1598,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let size_expr = SizeofExpr (loc, TypeExpr vf_ty) in
     let own tid vs = Ok (True loc) in
     let fbc_name = "raw_ptr_full_borrow_content" in
-    let full_bor_content = RustBelt.simple_fbc loc fbc_name in
+    let full_bor_content = RustBelt.simple_fbc ~targs:[ pointee_ty ] loc fbc_name in
     let points_to tid l vid_op =
       let* pat = RustBelt.Aux.vid_op_to_var_pat vid_op loc in
       Ok (PointsTo (loc, l, RegularPointsTo, pat))
@@ -1611,7 +1611,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             {
               size = size_expr;
               own;
-              shr = simple_shr loc fbc_name;
+              shr = simple_shr ~targs:[ pointee_ty ] loc fbc_name;
               full_bor_content;
               points_to;
               pointee_fbc = None;

@@ -28,11 +28,11 @@ fn char_set<'a>(x: &'a mut char, y: char)
 }
 
 fn raw_ptr_set<'a>(x: &'a mut *mut i32, y: *mut i32) {
-    //@ open_full_borrow(_q_a, 'a, raw_ptr_full_borrow_content(_t, x));
-    //@ open raw_ptr_full_borrow_content(_t, x)();
+    //@ open_full_borrow(_q_a, 'a, raw_ptr_full_borrow_content::<i32>(_t, x));
+    //@ open raw_ptr_full_borrow_content::<i32>(_t, x)();
     *x = y;
-    //@ close raw_ptr_full_borrow_content(_t, x)();
-    //@ close_full_borrow(raw_ptr_full_borrow_content(_t, x));
+    //@ close raw_ptr_full_borrow_content::<i32>(_t, x)();
+    //@ close_full_borrow(raw_ptr_full_borrow_content::<i32>(_t, x));
     //@ leak full_borrow(_, _);
 }
 

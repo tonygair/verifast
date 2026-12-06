@@ -23,11 +23,11 @@ fn char_get<'a>(x: &'a char) -> char
 
 fn raw_ptr_get<'a>(x: &'a *mut u8) -> *mut u8
 {
-    //@ open_frac_borrow('a, raw_ptr_full_borrow_content(_t, x), _q_a);
-    //@ open [?qc]raw_ptr_full_borrow_content(_t, x)();
+    //@ open_frac_borrow('a, raw_ptr_full_borrow_content::<u8>(_t, x), _q_a);
+    //@ open [?qc]raw_ptr_full_borrow_content::<u8>(_t, x)();
     let result = *x;
-    //@ close [qc]raw_ptr_full_borrow_content(_t, x)();
-    //@ close_frac_borrow(qc, raw_ptr_full_borrow_content(_t, x));
+    //@ close [qc]raw_ptr_full_borrow_content::<u8>(_t, x)();
+    //@ close_frac_borrow(qc, raw_ptr_full_borrow_content::<u8>(_t, x));
     result
 }
 
