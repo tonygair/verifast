@@ -1320,14 +1320,22 @@ mod str {
         // True only if `S: DoubleEndedSearcher`: then `next()` and `next_back()` "can not walk past each other".
         fix is_double_ended(searcher_typeid: *_) -> bool;
 
+        // True only if the type's `into_searcher` keeps the promise in the docs of `Pattern`. Nothing here says of which types it is
+        // true, so a proof can only be about the pattern types for which it holds.
+        fix is_honest_pattern(pattern_typeid: *_) -> bool;
+
         @*/
 
         trait Pattern {
 
             type Searcher<'a>;
 
-            // No spec for `into_searcher`. Its docs say that the searcher must search the given string, but in this version of
-            // Rust `Pattern` is a safe trait, so an impl need not do that, and VeriFast does not check it.
+            // "The returned searcher must search the provided `haystack`. In particular, Searcher::haystack() must return
+            // the same string slice passed to this method." Nothing has been matched yet. Only for a pattern type that keeps
+            // this promise: in this version of Rust `Pattern` is a safe trait, so an impl need not, and VeriFast does not check it.
+            fn into_searcher<'a>(self: Self, haystack: &'a str) -> <Self as std::str::pattern::Pattern<'a>>::Searcher;
+            //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& is_honest_pattern(typeid(Self)) == true &*& <Self>.own(t, self) &*& exists::<list<u8>>(?hb) &*& [_]frac_borrow('a, mk_array(haystack as *u8, haystack.len(), hb)) &*& is_valid_utf8(hb) == true;
+            //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& Searcher_state::<'a, <Self as std::str::pattern::Pattern<'a>>::Searcher>(t, result, haystack, hb, 0, haystack.len());
 
         }
 

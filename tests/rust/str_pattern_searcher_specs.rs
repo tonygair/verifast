@@ -37,4 +37,41 @@ unsafe fn both_ends<'a, P: Pattern<Searcher<'a>: ReverseSearcher<'a>>>(m: &mut P
     let b = m.next_match_back/*@::< <P as std::str::pattern::Pattern<'a>>::Searcher, 'a, 'a>@*/(); //~should_fail
 }
 
+// A new searcher searches the given string, if the pattern type is honest.
+unsafe fn new_searcher<'a, P: Pattern>(p: P, s: &'a str) -> P::Searcher<'a>
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& std::str::pattern::is_honest_pattern(typeid(P)) == true &*& <P>.own(t, p) &*& exists::<list<u8>>(?hb) &*& [_]frac_borrow('a, mk_array(s as *u8, s.len(), hb)) &*& is_valid_utf8(hb) == true;
+//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& std::str::pattern::Searcher_state::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, result, s, hb, 0, s.len());
+{
+    p.into_searcher/*@::<P, 'a>@*/(s)
+}
+
+unsafe fn make_searcher<'a, P: Pattern>(p: P, s: &'a str)
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& std::str::pattern::is_honest_pattern(typeid(P)) == true &*& <P>.own(t, p) &*& exists::<list<u8>>(?hb) &*& [_]frac_borrow('a, mk_array(s as *u8, s.len(), hb)) &*& is_valid_utf8(hb) == true;
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
+{
+    let m = new_searcher/*@::<P, 'a>@*/(p, s);
+    //@ leak std::str::pattern::Searcher_state(_, _, _, _, _, _);
+    let _m = std::mem::ManuallyDrop::new(m);
+}
+
+// SOUNDNESS: Pattern is a safe trait, and this impl ignores the string that it is given. So nothing may be concluded without
+// knowing that the pattern type is honest.
+pub struct Liar<S> { s: S }
+
+impl<S: for<'b> Searcher<'b>> Pattern for Liar<S> {
+    type Searcher<'a> = S;
+    fn into_searcher<'a>(self, _haystack: &'a str) -> S {
+        //@ open Liar_own::<S>(_t, self);
+        let Liar { s } = self;
+        s
+    }
+}
+
+unsafe fn new_searcher_of_liar<'a, S: for<'b> Searcher<'b>>(p: Liar<S>, s: &'a str)
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <Liar<S>>.own(t, p) &*& exists::<list<u8>>(?hb) &*& [_]frac_borrow('a, mk_array(s as *u8, s.len(), hb)) &*& is_valid_utf8(hb) == true;
+//@ ens true;
+{
+    make_searcher/*@::<Liar<S>, 'a>@*/(p, s); //~should_fail
+}
+
 fn main() {}
