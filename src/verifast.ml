@@ -172,6 +172,28 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           assume_not_null lval_ref_params
         | _ -> cont ()
 
+  (* Rust: whether the heap holds an `array_<elemTp>(addr, count, _)` chunk (any fraction). *)
+  let heap_has_array_chunk h elemTp addr count =
+    let symb = array__symb () in
+    let count = eval_const_type dummy_loc [] count in
+    h |> List.exists begin function
+      Chunk ((g, true), [elemTp'], _, [addr'; count'; _], _) ->
+      g == symb && unify elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' count
+    | _ -> false
+    end
+
+  (* Rust: removes one chunk `array_<elemTp>(addr, 0, _)` (it covers no memory) from the heap, if there is one. *)
+  let remove_empty_array_chunk h elemTp addr =
+    let symb = array__symb () in
+    let rec iter = function
+      [] -> []
+    | (Chunk ((g, true), [elemTp'], _, [addr'; count'; _], _) as c)::h ->
+      if g == symb && unify elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' int_zero_term then h
+      else c::iter h
+    | c::h -> c::iter h
+    in
+    iter h
+
   let rec verify_stmt (pn,ilist) blocks_done lblenv tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env s tcont return_cont econt =
     let l = stmt_loc s in
     if not (is_transparent_stmt s) then begin !stats#stmtExec l; reportStmtExec l end;
@@ -188,7 +210,23 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           | Some addr ->
             let coefpat = if isConstVar then TermPat real_half else real_unit_pat in
             match List.assoc x tenv with
-              StaticArrayType (elemTp, elemCount) as t ->
+              StaticArrayType (elemTp, (LiteralConstType n as elemCount)) when dialect = Some Rust && not (heap_has_array_chunk h elemTp addr elemCount) ->
+              (* The local's `array_` chunk is not there whole: its elements were taken out of it one by one (an
+                 element write auto-opens it). Free the elements one by one instead, then the empty rest of the
+                 array if it is there; this consumes exactly what closing `array_` from these chunks would. *)
+              let n = Z.to_int n in
+              let rec free_elems h i =
+                if i >= n then begin
+                  let rest = mk_ptr_add_ closeBraceLoc env addr (ctxt#mk_intlit n) elemTp in
+                  let h = remove_empty_array_chunk h elemTp rest in
+                  free_locals_core h locals
+                end else
+                  let elem = mk_ptr_add_ closeBraceLoc env addr (ctxt#mk_intlit i) elemTp in
+                  consume_points_to_chunk_ rules h env [] [] [] closeBraceLoc elemTp real_unit coefpat elem RegularPointsTo dummypat true $. fun _ h _ _ _ _ _ ->
+                  free_elems h (i + 1)
+              in
+              free_elems h 0
+            | StaticArrayType (elemTp, elemCount) as t ->
               consume_c_object_core_core closeBraceLoc coefpat addr t h env true true $. fun _ h _ ->
               free_locals_core h locals
             | RefType t -> (* free locals of which the address is taken *)
