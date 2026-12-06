@@ -970,6 +970,11 @@ let prefix_decl_name l prefix = function
 let decl_add_type_params l tparams = function
   Func (l, k, tparams', rt, g, ps, nonghost_callers_only, ft, co, terminates, body, isVirtual, overrides) ->
   Func (l, k, tparams @ tparams', rt, g, ps, nonghost_callers_only, ft, co, terminates, body, isVirtual, overrides)
+| FuncSpecializationDecl (l, g_generic, true, g_specialized, tparams', targs) ->
+  (* An `impl<T> for T = Type` block inside an inherent impl: the calls' generic arguments start with
+     the impl's parameters, which the specialization passes on unchanged. *)
+  let impl_targs = List.map (fun (x, _) -> IdentTypeExpr (l, None, x)) tparams in
+  FuncSpecializationDecl (l, g_generic, true, g_specialized, tparams @ tparams', impl_targs @ targs)
 | FuncSpecializationDecl (l, g_generic, g_generic_is_relative, g_specialized, tparams', targs) ->
   FuncSpecializationDecl (l, g_generic, g_generic_is_relative, g_specialized, tparams @ tparams', targs)
 | _ -> static_error l "Some of these kinds of items are not yet supported here" None
@@ -1075,10 +1080,14 @@ and parse_decl = function%parser
        if tparams <> [x, {sized=true}] then raise (ParseException (l, "`impl<Ts> for T = Type` where Ts is not exactly T is not yet supported"));
        ds |> List.flatten |> List.concat_map begin function
            Func (l, k, tparams', rt, g, ps, nonghost_callers_only, ft, co, terminates, body, isVirtual, overrides) ->
-           if tparams' <> [x, {sized=true}] then raise (ParseException (l, "Inside an `impl<T> for T = Type` block, each function must have exactly one type parameter named T"));
+           (* Besides T, the function may have lifetime parameters; they stay parameters of the specialization. *)
+           let is_lifetime (y, _) = String.starts_with ~prefix:"'" y in
+           if List.filter (fun p -> not (is_lifetime p)) tparams' <> [x, {sized=true}] then raise (ParseException (l, "Inside an `impl<T> for T = Type` block, each function must have exactly one type parameter named T (besides lifetime parameters)"));
            let g_specialized = g ^ "::<" ^ string_of_type_expr tp ^ ">" in
-           [Func (l, k, [], rt, g_specialized, ps, nonghost_callers_only, ft, co, terminates, body, isVirtual, overrides);
-            FuncSpecializationDecl (l, g, true, g_specialized, [], [tp])]
+           let lft_params = List.filter is_lifetime tparams' in
+           let targs = tparams' |> List.map (fun ((y, _) as p) -> if is_lifetime p then IdentTypeExpr (l, None, y) else tp) in
+           [Func (l, k, lft_params, rt, g_specialized, ps, nonghost_callers_only, ft, co, terminates, body, isVirtual, overrides);
+            FuncSpecializationDecl (l, g, true, g_specialized, lft_params, targs)]
          | _ -> raise (ParseException (l, "Only function declarations are supported in this form of impl"))
          end
      | [ [%let ds = parse_impl_rest l tparams ] ] -> ds

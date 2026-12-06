@@ -883,6 +883,23 @@ mod slice {
         @*/
         //@ on_unwind_ens false;
 
+        // "If given a range, returns the subslice corresponding to that range, or None if out of bounds."
+        impl<I> for I = std::ops::Range<usize> {
+
+            fn get<I, 'a>(self: &'a [T], index: std::ops::Range<usize>) -> std::option::Option<&'a [T]>;
+            //@ req true;
+            /*@
+            ens match result {
+                    Option::None => !(index.start <= index.end && index.end <= self.len()),
+                    Option::Some(r) =>
+                        index.start <= index.end && index.end <= self.len() &*&
+                        r as *T == self as *T + index.start &*& r.len() == index.end - index.start
+                };
+            @*/
+            //@ on_unwind_ens false;
+
+        }
+
         // Safety (std docs): "Calling this method with an out-of-bounds index is undefined behavior even if
         // the resulting reference is not used."
         unsafe fn get_unchecked<I, 'a>(self: &'a [T], index: I) -> &'a T;
@@ -934,6 +951,17 @@ mod slice {
         //@ req [?f1](self as *u8)[..self.len()] |-> ?bs1 &*& [?f2](other as *u8)[..other.len()] |-> ?bs2;
         //@ ens [f1](self as *u8)[..self.len()] |-> bs1 &*& [f2](other as *u8)[..other.len()] |-> bs2 &*& result == (bs1 == bs2);
         //@ on_unwind_ens false;
+
+    }
+
+    // Range indexing of a `[u8; 4]` (`impl<T, I, const N: usize> Index<I> for [T; N] where [T]: Index<I>`:
+    // the slice's indexing): panics unless the range is within bounds; if it returns, the result is the subslice.
+    impl std::ops::Index<std::ops::Range<usize>> for [u8; 4] {
+
+        fn index<'a>(self: &'a [u8; 4], index: std::ops::Range<usize>) -> &'a [u8];
+        //@ req true;
+        //@ ens index.start <= index.end &*& index.end <= 4 &*& result as *u8 == self as *u8 + index.start &*& result.len() == index.end - index.start;
+        //@ on_unwind_ens true;
 
     }
 

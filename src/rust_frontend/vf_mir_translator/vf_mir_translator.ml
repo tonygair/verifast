@@ -8169,6 +8169,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         RawPtr { ty = ty2; mutability = mut2 } ) ->
         if mut1 = mut2 then match_types env ty1 ty2 else None
     | Slice ty1, Slice ty2 -> match_types env ty1 ty2
+    (* An array type: the lengths must be the same constant. *)
+    | ( Array { elem_ty = ty1; size = { kind = Value { val_tree = Leaf { data = n1 } } } },
+        Array { elem_ty = ty2; size = { kind = Value { val_tree = Leaf { data = n2 } } } } ) ->
+        if n1 = n2 then match_types env ty1 ty2 else None
     | ( Ref { region = r1; ty = ty1; mutability = mut1 },
         Ref { region = r2; ty = ty2; mutability = mut2 } ) ->
         if mut1 = mut2 then
@@ -8454,6 +8458,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | Ast.SliceTypeExpr (_, te) as te0 ->
       begin match generic_arg_of_type_expr tparams te with
         { kind = Type ty } -> {kind = Type {kind=Slice ty}}
+      | _ -> Ast.static_error (Ast.type_expr_loc te0) "This type expression is not supported in function specializations" None
+      end
+    (* An array type with a literal length. *)
+    | Ast.StaticArrayTypeExpr (_, te, Ast.LiteralConstTypeExpr (_, n)) as te0 ->
+      begin match generic_arg_of_type_expr tparams te with
+        { kind = Type elem_ty } ->
+          (* A length fits in 64 bits (usize); Uint64.of_string rejects anything larger. *)
+          let data : D.uint128 = { h = Stdint.Uint64.zero; l = Stdint.Uint64.of_string (Z.to_string n) } in
+          let usize : D.ty = { kind = UInt USize } in
+          {kind = Type {kind=Array {elem_ty; size = { kind = Value { ty = usize; val_tree = Leaf { data; size = 8 } } }}}}
       | _ -> Ast.static_error (Ast.type_expr_loc te0) "This type expression is not supported in function specializations" None
       end
     (* A reference type; its lifetime must be a lifetime parameter of the specialization. *)
