@@ -2894,6 +2894,45 @@ let check_clause_refines_clause genv0 clause0 genv1 clause1 =
       if decode_ty genv0 cahty0.ty <> decode_ty genv1 cahty1.ty then failwith "The two const-arg-has-type clauses have different types"
   | _ -> failwith "The two clauses have different kinds"
 
+(* A parameter declared `mut` that the function never mutates means the same without `mut`. VeriFast gives a function only half of the
+   permission for a parameter that is not `mut`, so a verified version may have to add it. So treat shared references to such a
+   parameter like those to a parameter that is not `mut`.
+   Not mutated means: no assignment to it or to a place inside it, no call that stores its result there, and no reference to it other
+   than shared ones, and no raw pointer. (Also counted are places behind it, if it is a pointer; that only means the parameter stays
+   `mut`.) Moving out of a parameter and dropping it do not need `mut`. *)
+let ignore_unneeded_mut_of_params (body: body): body =
+  let mutated_locals =
+    body.basic_blocks |> List.concat_map @@ fun (bb: basic_block) ->
+      let by_statements =
+        bb.statements |> List.concat_map @@ fun (s: statement) ->
+          match s.kind with
+            Assign {lhs_place; rhs_rvalue} ->
+            lhs_place.local.name::
+            begin match rhs_rvalue with
+              Ref {bor_kind; place} when bor_kind <> Shared -> [place.local.name]
+            | RawPtr {place} -> [place.local.name]
+            | _ -> []
+            end
+          | _ -> []
+      in
+      match bb.terminator.kind with
+        Call {destination} -> destination.local.name::by_statements
+      | _ -> by_statements
+  in
+  let nb_params = List.length body.inputs in
+  let unmutated_params =
+    body.local_decls
+    |> List.filteri (fun i _ -> 1 <= i && i <= nb_params)
+    |> List.filter_map (fun ({id={name}}: local_decl) -> if List.mem name mutated_locals then None else Some name)
+  in
+  let map_statement (s: statement): statement =
+    match s.kind with
+      Assign {lhs_place; rhs_rvalue=Ref ({bor_kind=Shared; place={projection=[]} as place} as ref_data)} when List.mem place.local.name unmutated_params ->
+      {s with kind=Assign {lhs_place; rhs_rvalue=Ref {ref_data with place={place with local_is_mutable=false}}}}
+    | _ -> s
+  in
+  {body with basic_blocks=body.basic_blocks |> List.map (fun (bb: basic_block) -> {bb with statements=List.map map_statement bb.statements})}
+
 (* Specialized copies of generic fns (G214)
    A contract cannot say much about a value of a type parameter, such as which values an `R: Iterator` yields. So the verified crate may
    have a copy of a generic fn `f` for particular type arguments, and call the copy where the original calls `f`. The copy has the name
@@ -3107,6 +3146,8 @@ let unspecialize_callee bodies0 bodies1 genv1 (func1: operand) =
 let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 def_path body0 body1 =
   let closure_call = if is_specialized && named_fn = None then closure_call_of bodies0 bodies1 body0 body1 else None in
   let mapped_fns = mapped_fns bodies0 bodies1 in
+  let body0 = ignore_unneeded_mut_of_params body0 in
+  let body1 = ignore_unneeded_mut_of_params body1 in
   let error msg =
     Printf.printf "ERROR: %s\n" msg;
     Printf.printf "======== Original body ========\n%s\n" (Stringifier.string_of_body body0);

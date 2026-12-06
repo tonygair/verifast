@@ -107,6 +107,8 @@ begin_parallel
   !refinement-checker specialized-foreign_orig.rs specialized-foreign_verified_bad.rs
   !refinement-checker specialized-static_orig.rs specialized-static_verified_bad.rs
   !refinement-checker specialized-no-mangle_orig.rs specialized-no-mangle_verified_bad.rs
+  refinement-checker unneeded-mut_orig.rs unneeded-mut_verified.rs
+  !refinement-checker unneeded-mut_orig.rs needed-mut-assign_verified_bad.rs
   refinement-checker nested-text_orig.rs nested-text_verified.rs
   !refinement-checker nested-text_orig.rs nested-text-inner_verified_bad.rs
   !refinement-checker nested-text_orig.rs nested-text-outer_verified_bad.rs
