@@ -27,12 +27,68 @@ unsafe fn past_end(s: &str, i: usize) -> usize
     a
 }
 
-// "closest" is not stated: the ceiling is not claimed to be the index itself, even on a boundary.
+// An index within the string that is already a char boundary is returned unchanged, by both.
 unsafe fn ceil_is_index(s: &str, i: usize) -> usize
 //@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true &*& i <= s.len() &*& is_char_boundary(bs, i) == true;
+//@ ens [f](s as *u8)[..s.len()] |-> bs &*& result == i;
+{
+    s.ceil_char_boundary(i)
+}
+
+unsafe fn floor_is_index(s: &str, i: usize) -> usize
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true &*& i <= s.len() &*& is_char_boundary(bs, i) == true;
+//@ ens [f](s as *u8)[..s.len()] |-> bs &*& result == i;
+{
+    s.floor_char_boundary(i)
+}
+
+// Both ends of the string are boundaries, so 0 and the length come back unchanged.
+unsafe fn ends(s: &str) -> usize
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
+//@ ens [f](s as *u8)[..s.len()] |-> bs &*& result == s.len();
+{
+    let a = s.floor_char_boundary(0);
+    assert!(a == 0);
+    s.ceil_char_boundary(s.len())
+}
+
+// "closest" in general is still not stated: off a boundary, neither result is claimed to be the index.
+unsafe fn ceil_off_boundary_is_index(s: &str, i: usize) -> usize
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true &*& i <= s.len() &*& is_char_boundary(bs, i) == false;
 //@ ens [f](s as *u8)[..s.len()] |-> bs &*& result == i; //~should_fail
 {
     s.ceil_char_boundary(i)
+}
+
+unsafe fn floor_off_boundary_is_index(s: &str, i: usize) -> usize
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true &*& i <= s.len() &*& is_char_boundary(bs, i) == false;
+//@ ens [f](s as *u8)[..s.len()] |-> bs &*& result == i; //~should_fail
+{
+    s.floor_char_boundary(i)
+}
+
+// Off a boundary, the ceiling is not claimed to be the next byte (no "closest").
+unsafe fn ceil_off_boundary_next(s: &str, i: usize) -> usize
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true &*& i < s.len() &*& is_char_boundary(bs, i) == false;
+//@ ens [f](s as *u8)[..s.len()] |-> bs &*& result == i + 1; //~should_fail
+{
+    s.ceil_char_boundary(i)
+}
+
+// Past the end, the index is not returned (the length is).
+unsafe fn past_end_is_index(s: &str, i: usize) -> usize
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true &*& s.len() < i;
+//@ ens [f](s as *u8)[..s.len()] |-> bs &*& result == i; //~should_fail
+{
+    s.ceil_char_boundary(i)
+}
+
+// The identity case needs the index to be a boundary: a bare in-bounds index does not give it.
+unsafe fn floor_in_bounds_is_index(s: &str, i: usize) -> usize
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true &*& i <= s.len();
+//@ ens [f](s as *u8)[..s.len()] |-> bs &*& result == i; //~should_fail
+{
+    s.floor_char_boundary(i)
 }
 
 // The floor is not above the index.

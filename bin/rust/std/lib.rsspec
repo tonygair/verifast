@@ -1249,26 +1249,31 @@ mod str {
         // greater than the length of the string, this returns the length of the string." The spec says
         // that the result is a char boundary of the string's bytes (`is_char_boundary`, as for
         // `get_unchecked`), not below `index` unless `index` is past the end, and not past the end; it
-        // does not say "closest". The bytes must be valid UTF-8, which every function on `str` may assume
-        // (primitive_docs.rs); they are returned unchanged.
+        // does not say "closest" in general. It does say the one case of "closest" that needs no search:
+        // an `index` within the string that is already a char boundary is returned unchanged (the closest
+        // boundary not below `index` is `index` itself). The bytes must be valid UTF-8, which every
+        // function on `str` may assume (primitive_docs.rs); they are returned unchanged.
         fn ceil_char_boundary<'a>(self: &'a str, index: usize) -> usize;
         //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
         /*@
         ens [f](self as *u8)[..self.len()] |-> bs &*& result <= self.len() &*& is_char_boundary(bs, result) == true &*&
-            index <= self.len() && index <= result || self.len() < index && result == self.len();
+            (index <= self.len() && index <= result || self.len() < index && result == self.len()) &*&
+            (!(index <= self.len() && is_char_boundary(bs, index)) || result == index);
         @*/
         //@ on_unwind_ens false;
 
         // "Finds the closest `x` not exceeding `index` where `is_char_boundary(x)` is `true`. If `index`
         // is greater than the length of the string, this returns the length of the string." As for
         // `ceil_char_boundary`: the result is a char boundary of the string's bytes, not above `index`
-        // unless `index` is past the end, and not past the end; "closest" is not said. Valid UTF-8 is
-        // required (the implementation relies on byte 0 being a char boundary).
+        // unless `index` is past the end, and not past the end; "closest" in general is not said, only
+        // that an `index` within the string that is already a char boundary is returned unchanged. Valid
+        // UTF-8 is required (the implementation relies on byte 0 being a char boundary).
         fn floor_char_boundary<'a>(self: &'a str, index: usize) -> usize;
         //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
         /*@
         ens [f](self as *u8)[..self.len()] |-> bs &*& result <= self.len() &*& is_char_boundary(bs, result) == true &*&
-            index <= self.len() && result <= index || self.len() < index && result == self.len();
+            (index <= self.len() && result <= index || self.len() < index && result == self.len()) &*&
+            (!(index <= self.len() && is_char_boundary(bs, index)) || result == index);
         @*/
         //@ on_unwind_ens false;
 
