@@ -716,6 +716,22 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       ctxt#assert_term (ctxt#mk_eq (typeid_of_type_projection traitName (List.map (typeid_of_core l env) traitArgs) assocTypeName (List.assoc (x ^ "_typeid") env)) (typeid_of_core l env tp));
       register_tparam_eq x ((traitName, traitArgs, assocTypeName), tp);
       cont h env
+    | ExprStmt (CallExpr (l, "#register_concrete_type_projection_equality", ProjectionTypeExpr (_, te, traitName, traitArgs, assocTypeName)::tp::params, [], [], Static)) when dialect = Some Rust && params <> [] ->
+      (* A generic associated type's own lifetime params (G61): the equality holds for every instantiation of them. It
+         is registered for type normalization only (its typeid equality would be a quantified fact). *)
+      let params = params |> List.map (function IdentTypeExpr (_, None, x) -> x | _ -> static_error l "Parameter expected" None) in
+      begin match
+        try
+          let t = check_pure_type (pn,ilist) tparams Real te in
+          let tp = check_pure_type (pn,ilist) (params @ tparams) Real tp in
+          let traitArgs = List.map (check_pure_type (pn,ilist) (params @ tparams) Real) traitArgs in
+          Some (t, tp, traitArgs)
+        with StaticError _ -> None
+      with
+        Some (t, tp, traitArgs) -> register_parametric_concrete_projection_eq t (traitName, traitArgs, assocTypeName) params tp
+      | None -> ()
+      end;
+      cont h env
     | ExprStmt (CallExpr (l, "#register_concrete_type_projection_equality", [ProjectionTypeExpr (_, te, traitName, traitArgs, assocTypeName); tp], [], [], Static)) when dialect = Some Rust ->
       (* Emitted by the Rust frontend for an associated type definition in a trait impl of the crate
          (`impl Trait for T { type Assoc = U; }`, T concrete): `<T as Trait>::Assoc` is U. *)

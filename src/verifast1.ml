@@ -2007,10 +2007,38 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let concrete_projection_eqs: ((type_ * string * type_ list * string) * type_) list ref = ref []
   let concrete_projection_eqs_stack = ref []
 
+  (* G61: equalities for a generic associated type whose own generic params are lifetimes:
+     `<T as Trait<Args>>::Assoc<'p..> == U` for every 'p.. (the params): ((T, Trait, Args @ 'p.., Assoc), 'p.., U), where
+     the lifetime args are first in Args @ 'p.. (as in projection types) and U may mention the params. *)
+  let parametric_concrete_projection_eqs: ((type_ * string * type_ list * string) * string list * type_) list ref = ref []
+  let parametric_concrete_projection_eqs_stack = ref []
+  (* instantiate_type, defined below (it normalizes projections itself). *)
+  let instantiate_type_fwd : ((string * type_) list -> type_ -> type_) ref = ref (fun _ t -> t)
+
   let normalize_concrete_projection t traitName traitArgs assocTypeName =
     match try_assoc (t, traitName, traitArgs, assocTypeName) !concrete_projection_eqs with
       Some t' -> t'
-    | None -> ProjectionType (t, traitName, traitArgs, assocTypeName)
+    | None ->
+      let try_eq ((t0, traitName0, traitArgs0, assocTypeName0), params, rhs) =
+        if t0 <> t || traitName0 <> traitName || assocTypeName0 <> assocTypeName || List.length traitArgs0 <> List.length traitArgs then None else
+        let rec iter bindings args0 args =
+          match args0, args with
+            [], [] -> Some bindings
+          | (GhostTypeParam p | BoundedGhostTypeParam (p, _))::args0, arg::args when List.mem p params ->
+            begin match List.assoc_opt p bindings with
+              None -> iter ((p, arg)::bindings) args0 args
+            | Some arg' -> if arg' = arg then iter bindings args0 args else None
+            end
+          | arg0::args0, arg::args -> if arg0 = arg then iter bindings args0 args else None
+          | _ -> None
+        in
+        match iter [] traitArgs0 traitArgs with
+          Some bindings when List.for_all (fun p -> List.mem_assoc p bindings) params -> Some (!instantiate_type_fwd bindings rhs)
+        | _ -> None
+      in
+      match List.find_map try_eq !parametric_concrete_projection_eqs with
+        Some t' -> t'
+      | None -> ProjectionType (t, traitName, traitArgs, assocTypeName)
 
   let rec instantiate_type tpenv t =
     if tpenv = [] then t else
@@ -2064,13 +2092,16 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end
     | Slice t -> Slice (instantiate_type tpenv t)
     | _ -> t
+
+  let () = instantiate_type_fwd := instantiate_type
   
   let tparam_bounds_table = ref []
   let tparam_bounds_tables_stack = ref []
 
   let push_tparam_bounds_table () =
     tparam_bounds_tables_stack := !tparam_bounds_table :: !tparam_bounds_tables_stack;
-    concrete_projection_eqs_stack := !concrete_projection_eqs :: !concrete_projection_eqs_stack
+    concrete_projection_eqs_stack := !concrete_projection_eqs :: !concrete_projection_eqs_stack;
+    parametric_concrete_projection_eqs_stack := !parametric_concrete_projection_eqs :: !parametric_concrete_projection_eqs_stack
 
   let pop_tparam_bounds_table () =
     let t::ts = !tparam_bounds_tables_stack in
@@ -2078,11 +2109,18 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     tparam_bounds_tables_stack := ts;
     let e::es = !concrete_projection_eqs_stack in
     concrete_projection_eqs := e;
-    concrete_projection_eqs_stack := es
+    concrete_projection_eqs_stack := es;
+    let e::es = !parametric_concrete_projection_eqs_stack in
+    parametric_concrete_projection_eqs := e;
+    parametric_concrete_projection_eqs_stack := es
 
   let register_concrete_projection_eq t eq_lhs rhs =
     let (traitName, traitArgs, assocTypeName) = eq_lhs in
     concrete_projection_eqs := ((t, traitName, traitArgs, assocTypeName), rhs) :: !concrete_projection_eqs
+
+  let register_parametric_concrete_projection_eq t eq_lhs params rhs =
+    let (traitName, traitArgs, assocTypeName) = eq_lhs in
+    parametric_concrete_projection_eqs := ((t, traitName, traitArgs, assocTypeName), params, rhs) :: !parametric_concrete_projection_eqs
   
   let lookup_tparam_bounds_opt x =
     List.assoc_opt x !tparam_bounds_table

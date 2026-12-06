@@ -817,8 +817,9 @@ use rustc_span::RemapPathScopeComponents;
                         continue;
                     }
                     for item in self.tcx.associated_items(impl_def_id).in_definition_order() {
+                        // A generic associated type is included if its own generic params are lifetimes (G61).
                         if item.kind.as_def_kind() == rustc_hir::def::DefKind::AssocTy
-                            && self.tcx.generics_of(item.def_id).own_params.is_empty()
+                            && self.tcx.generics_of(item.def_id).own_params.iter().all(|p| matches!(p.kind, ty::GenericParamDefKind::Lifetime))
                         {
                             defs.push((impl_def_id, item.def_id, item.name().to_string()));
                         }
@@ -833,9 +834,15 @@ use rustc_span::RemapPathScopeComponents;
                 );
                 let trait_ref = self.tcx.impl_trait_ref(*impl_def_id).skip_binder();
                 def_cpn.set_of_trait(&self.tcx.def_path_str(trait_ref.def_id));
-                def_cpn.fill_gen_args(trait_ref.args, |gen_arg_cpn, gen_arg| {
+                // The associated type's own lifetime params follow the trait's args, as in a projection type
+                // `<T as Trait<..>>::Assoc<'p..>`. The impl has no params, so the identity args of the item are its own.
+                let own_args = ty::GenericArgs::identity_for_item(self.tcx, *item_def_id);
+                let gen_args: Vec<ty::GenericArg<'tcx>> = trait_ref.args.iter().chain(own_args.iter()).collect();
+                def_cpn.fill_gen_args(gen_args.iter().copied(), |gen_arg_cpn, gen_arg| {
                     Self::encode_gen_arg(enc_ctx.tcx, &mut enc_ctx, gen_arg, gen_arg_cpn);
                 });
+                let own_lifetime_params: Vec<String> = self.tcx.generics_of(*item_def_id).own_params.iter().map(|p| p.name.to_string()).collect();
+                def_cpn.fill_own_lifetime_params(own_lifetime_params.iter().map(|s| s.as_str()));
                 def_cpn.set_name(name.as_str());
                 let ty = self.tcx.type_of(*item_def_id).instantiate_identity().skip_normalization();
                 Self::encode_ty(enc_ctx.tcx, &mut enc_ctx, ty, def_cpn.init_ty());

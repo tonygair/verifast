@@ -22,6 +22,7 @@ verifast -allow_should_fail -allow_dead_code atomic_rmw_cxchg.rs
 verifast projection_field_own.rs
 verifast -allow_should_fail macro_fn_specs.rs
 verifast -skip_specless_fns -allow_should_fail projection_trait_path.rs
+verifast -ignore_unwind_paths -ignore_ref_creation -skip_specless_fns -allow_should_fail -allow_dead_code concrete_projection_gat.rs
 verifast -allow_dead_code -allow_should_fail struct_layout.rs
 verifast ghost_cmd_inj.rs
 verifast -allow_should_fail -allow_dead_code alias_type_own.rs

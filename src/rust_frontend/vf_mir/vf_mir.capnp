@@ -957,14 +957,15 @@ struct TraitImpl {
     items @2: List(TraitImplItem);
 }
 
-# An associated type definition `type Name = Ty;` in a trait impl of the local crate that has no generic
-# parameters, for an associated type that has no generic parameters.
+# An associated type definition `type Name<'p..> = Ty;` in a trait impl of the local crate that has no generic
+# parameters, for an associated type whose own generic parameters (if any) are lifetimes.
 struct ConcreteAssocType {
     span @0: SpanData;
     ofTrait @1: Text;
-    genArgs @2: List(GenericArg); # The first argument is the self type
+    genArgs @2: List(GenericArg); # The self type, the trait's args, then the associated type's own lifetime params
     name @3: Text;
     ty @4: Ty;
+    ownLifetimeParams @5: List(Text); # The associated type's own (lifetime) params, which `ty` may mention
 }
 
 struct Module {
