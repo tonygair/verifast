@@ -1057,6 +1057,7 @@ let rec string_of_type_expr = function
 | RustRefTypeExpr (_, _, Mutable, tp) -> Printf.sprintf "&mut %s" (string_of_type_expr tp)
 | RustRefTypeExpr (_, _, _, tp) -> Printf.sprintf "&%s" (string_of_type_expr tp)
 | StaticArrayTypeExpr (_, tp, LiteralConstTypeExpr (_, n)) -> Printf.sprintf "[%s; %s]" (string_of_type_expr tp) (Z.to_string n)
+| StaticArrayTypeExpr (_, tp, IdentTypeExpr (_, None, n)) -> Printf.sprintf "[%s; %s]" (string_of_type_expr tp) n
 (* A const generic argument, e.g. in `impl Iterator for std::array::IntoIter<usize, 2>` *)
 | LiteralConstTypeExpr (_, n) -> Z.to_string n
 | tp -> static_error (type_expr_loc tp) "This form of type is not supported here" None
@@ -1104,6 +1105,8 @@ let rec parse_impl_rest l tparams = function%parser
     | ConstructedTypeExpr (lx, x, targs) -> (lx, x, targs)
     (* `impl<T> [T] { ... }`: rustc names its items `<impl [T]>::f` *)
     | SliceTypeExpr (lx, elemTp) -> (lx, Printf.sprintf "<impl [%s]>" (string_of_type_expr elemTp), [])
+    (* `impl<T, N> [T; N] { ... }`: likewise *)
+    | StaticArrayTypeExpr (lx, _, _) -> (lx, Printf.sprintf "<impl %s>" (string_of_type_expr tp), [])
     | _ -> static_error (type_expr_loc tp) "This form of type is not supported here" None
   in
   let tpText =
@@ -1158,14 +1161,13 @@ and parse_decl = function%parser
   ] ->
   let prefix = x ^ "::" in
   let ds = List.flatten ds in
-  (* Each associated type `type A;` is Sized, as in Rust (`type A: ?Sized;` is not supported here): declare the marker
-     by which VeriFast knows it, as the MIR translator does for the crate's own traits (sized_assoc_types in verifast1.ml). *)
-  let sized_markers =
-    ds |> List.filter_map begin function
-      Func (la, Fixpoint, _, Some (PtrTypeExpr (_, ManifestTypeExpr (_, Void))), g, [], _, _, None, _, None, _, _) when String.ends_with ~suffix:"_typeid" g ->
-        let a = String.sub g 0 (String.length g - String.length "_typeid") in
-        Some (Func (la, Fixpoint, [], Some (ManifestTypeExpr (la, Bool)), a ^ "_sized", [], false, (None, None), None, false, None, false, []))
-    | _ -> None
+  (* Each associated type `type A;` is Sized, as in Rust, unless it is declared `type A: ?Sized;`. For the Sized ones, parse_decl also
+     returns the marker by which VeriFast knows it, as the MIR translator does for the crate's own traits (sized_assoc_types in
+     verifast1.ml). Markers do not get the trait's type parameters. *)
+  let sized_markers, ds =
+    ds |> List.partition begin function
+      Func (_, Fixpoint, [], Some (ManifestTypeExpr (_, Bool)), g, [], _, _, None, _, None, _, _) -> String.ends_with ~suffix:"_sized" g
+    | _ -> false
     end
   in
   let sized_markers = List.map (prefix_decl_name l prefix) sized_markers in
@@ -1183,7 +1185,15 @@ and parse_decl = function%parser
     [%let ds = function%parser
        [ (_, Kwd "="); parse_type as tp; (_, Kwd ";") ] -> [TypedefDecl (l, tp, x, tparams)]
      (* An associated type of a trait. Its own parameters (`type A<'a>;`) are parameters of its typeid too. *)
-     | [ (_, Kwd ";") ] -> [Func (l, Fixpoint, tparams_with_default_bounds_exprs tparams, Some (PtrTypeExpr (l, ManifestTypeExpr (l, Void))), x ^ "_typeid", [], false, (None, None), None, false, None, false, [])]
+     | [ [%let sized = function%parser
+            [ (_, Kwd ":"); (_, Kwd "?"); (_, Ident "Sized") ] -> false
+          | [ ] -> true
+         ];
+         (_, Kwd ";")
+       ] ->
+       let typeid_decl = Func (l, Fixpoint, tparams_with_default_bounds_exprs tparams, Some (PtrTypeExpr (l, ManifestTypeExpr (l, Void))), x ^ "_typeid", [], false, (None, None), None, false, None, false, []) in
+       let sized_marker = Func (l, Fixpoint, [], Some (ManifestTypeExpr (l, Bool)), x ^ "_sized", [], false, (None, None), None, false, None, false, []) in
+       if sized then [typeid_decl; sized_marker] else [typeid_decl]
     ]
   ] -> ds
 | [ (l, Kwd "fn"); [%let d = parse_func_rest Regular] ] -> [d]

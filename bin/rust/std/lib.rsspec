@@ -1074,6 +1074,21 @@ mod ptr {
     
 }
 
+mod array {
+
+    // TRUSTED (G97). "Returns a mutable slice containing the entire array. Equivalent to `&mut s[..]`." The body is `self`: an unsizing
+    // coercion, which VeriFast translates to the same function.
+    impl<T, N> [T; N] {
+
+        fn as_mut_slice<'a>(self: &'a mut [T; N]) -> &'a mut [T];
+        //@ req true;
+        //@ ens result == ptr_unsize_array::<T>(self as pointer, int_of_const(typeid(N)));
+        //@ on_unwind_ens false;
+
+    }
+
+}
+
 mod slice {
 
     struct Iter<'a, T>;
@@ -1200,6 +1215,17 @@ mod slice {
 
     /*@
 
+    @*/
+
+    // `Output` is the element type for an index, and the slice type for a range.
+    trait SliceIndex<T> {
+
+        type Output: ?Sized;
+
+    }
+
+    /*@
+
     // `some(i)` if `index` is the `usize` index `i`. Unspecified for other index types (ranges), so calls of
     // `[T]::get` / `[T]::get_unchecked` with those cannot be verified.
     fix slice_index_usize<I>(index: I) -> option<usize>;
@@ -1207,6 +1233,37 @@ mod slice {
     lem_auto(slice_index_usize::<usize>(i)) slice_index_usize_usize(i: usize);
         req true;
         ens slice_index_usize::<usize>(i) == some(i);
+
+    // TRUSTED (G97). What an index means, for each index type (std docs of `[T]::get_unchecked_mut` and of the impls of SliceIndex).
+    // Unspecified for the other index types.
+    // Whether `index` is in bounds of a slice of length `len`:
+    fix slice_index_in_bounds<I>(index: I, len: usize) -> bool;
+    // The pointer to the element or the subslice of the slice that starts at `p`:
+    fix slice_index_ptr<T, I>(p: *T, index: I) -> pointer;
+
+    lem_auto(slice_index_in_bounds::<usize>(index, len)) slice_index_in_bounds_usize(index: usize, len: usize);
+        req true;
+        ens slice_index_in_bounds::<usize>(index, len) == (0 <= index && index < len);
+
+    lem_auto(slice_index_ptr::<T, usize>(p, index)) slice_index_ptr_usize<T: ?Sized>(p: *T, index: usize);
+        req true;
+        ens slice_index_ptr::<T, usize>(p, index) == (p + index) as pointer;
+
+    lem_auto(slice_index_in_bounds::<std::ops::Range<usize>>(index, len)) slice_index_in_bounds_Range(index: std::ops::Range<usize>, len: usize);
+        req true;
+        ens slice_index_in_bounds::<std::ops::Range<usize>>(index, len) == (0 <= index.start && index.start <= index.end && index.end <= len);
+
+    lem_auto(slice_index_ptr::<T, std::ops::Range<usize>>(p, index)) slice_index_ptr_Range<T: ?Sized>(p: *T, index: std::ops::Range<usize>);
+        req true;
+        ens slice_index_ptr::<T, std::ops::Range<usize>>(p, index) == ptr_unsize_array::<T>((p + index.start) as pointer, index.end - index.start) as pointer;
+
+    lem_auto(slice_index_in_bounds::<std::ops::RangeTo<usize>>(index, len)) slice_index_in_bounds_RangeTo(index: std::ops::RangeTo<usize>, len: usize);
+        req true;
+        ens slice_index_in_bounds::<std::ops::RangeTo<usize>>(index, len) == (0 <= index.end && index.end <= len);
+
+    lem_auto(slice_index_ptr::<T, std::ops::RangeTo<usize>>(p, index)) slice_index_ptr_RangeTo<T: ?Sized>(p: *T, index: std::ops::RangeTo<usize>);
+        req true;
+        ens slice_index_ptr::<T, std::ops::RangeTo<usize>>(p, index) == ptr_unsize_array::<T>(p as pointer, index.end) as pointer;
 
     @*/
 
@@ -1256,11 +1313,21 @@ mod slice {
         //@ ens result as *T == self as *T + i;
         //@ on_unwind_ens false;
 
-        // TRUSTED (G93). Safety and result as for get_unchecked.
-        unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: I) -> &'a mut T;
-        //@ req slice_index_usize::<I>(index) == some(?i) &*& i < self.len();
-        //@ ens result as *T == self as *T + i;
+        // TRUSTED (G93, G97). Safety as for get_unchecked: the index must be in bounds. No permission is asked for or given.
+        unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: I) -> &'a mut <I as std::slice::SliceIndex<[T]>>::Output;
+        //@ req slice_index_in_bounds::<I>(index, self.len()) == true;
+        //@ ens result as pointer == slice_index_ptr::<T, I>(self as *T, index);
         //@ on_unwind_ens false;
+
+        // The same for `usize`, where `Output` is T.
+        impl<I> for I = usize {
+
+            unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: usize) -> &'a mut T;
+            //@ req 0 <= index &*& index < self.len();
+            //@ ens result as *T == self as *T + index;
+            //@ on_unwind_ens false;
+
+        }
 
         fn is_empty<'a>(self: &'a [T]) -> bool;
         //@ req true;
