@@ -336,6 +336,7 @@ impl rustc_driver::Callbacks for CompilerCalls {
 struct TraitImplItemInfo {
     name: String,
     def_id: String,
+    is_external_unsafe: bool,
 }
 
 struct TraitImplInfo {
@@ -387,19 +388,32 @@ impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx> {
                             .skip_binder()
                             .self_ty();
                         let self_struct = self_ty.ty_adt_def().filter(|adt_def| adt_def.is_struct());
+                        let trait_is_unsafe =
+                            self.tcx.trait_def(of_trait).safety == rustc_hir::Safety::Unsafe;
+                        let mut items = Vec::<TraitImplItemInfo>::new();
+                        for item_id in impl_.items {
+                            let item = self.tcx.hir_impl_item(*item_id);
+                            let def_id = item_id.owner_id.to_def_id();
+                            let is_fn = matches!(item.kind, rustc_hir::ImplItemKind::Fn(..));
+                            items.push(
+                                TraitImplItemInfo {
+                                    name: item.ident.to_string(),
+                                    def_id: self.tcx.def_path_str(def_id),
+                                    is_external_unsafe: !of_trait.is_local()
+                                        && is_fn
+                                        && (trait_is_unsafe
+                                            || self.tcx.fn_sig(def_id).skip_binder().safety()
+                                                == rustc_hir::Safety::Unsafe),
+                                }
+                            );
+                        }
                         // The fns of an impl of a local trait are checked against the trait fns' contracts, so such an
-                        // impl must not be left out, whatever its self type is.
-                        if self_struct.is_some() || of_trait.is_local() {
-                            let mut items = Vec::<TraitImplItemInfo>::new();
-                            for item_id in impl_.items {
-                                let item = self.tcx.hir_impl_item(*item_id);
-                                items.push(
-                                    TraitImplItemInfo {
-                                        name: item.ident.to_string(),
-                                        def_id: self.tcx.def_path_str(item_id.owner_id.to_def_id())
-                                    }
-                                );
-                            }
+                        // impl must not be left out, whatever its self type is. Nor must one whose fns have contracts in a
+                        // .rsspec file that generic code can rely on.
+                        if self_struct.is_some()
+                            || of_trait.is_local()
+                            || items.iter().any(|item| item.is_external_unsafe)
+                        {
                             self.trait_impls.push(TraitImplInfo {
                                 def_id: item.owner_id.def_id,
                                 span: item.span,
@@ -811,6 +825,7 @@ use rustc_span::RemapPathScopeComponents;
                 trait_impl_cpn.fill_items(&trait_impl.items, |mut item_cpn, item| {
                     item_cpn.set_name(&item.name); 
                     item_cpn.set_def_id(&item.def_id);
+                    item_cpn.set_is_external_unsafe(item.is_external_unsafe);
                 });
             });
         }

@@ -954,10 +954,14 @@ struct TyAlias {
 struct TraitImplItem {
     name @0: Text;
     defId @1: Text;
+    # Whether this is a fn of a trait of another crate, where the trait is unsafe or the fn is. Then generic code can rely on more
+    # than the fn's type says, namely on the trait fn's contract in a .rsspec file, if it has one.
+    isExternalUnsafe @2: Bool;
 }
 
-# A trait impl of the local crate: each one whose self type is a struct, and each other one of a trait of the local crate
-# (the impl's fns are checked against the contracts they inherit from the trait's, whatever the self type is).
+# A trait impl of the local crate: each one whose self type is a struct, each other one of a trait of the local crate
+# (the impl's fns are checked against the contracts they inherit from the trait's, whatever the self type is), and each other
+# one with an item that isExternalUnsafe.
 struct TraitImpl {
     # Whether the self type, with type aliases expanded, is a struct. If not, `selfTy` is only for messages, and `clauses` is empty.
     selfTyIsStruct @9: Bool;

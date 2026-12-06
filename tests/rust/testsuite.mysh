@@ -220,6 +220,8 @@ cd safe_abstraction
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../safe_trait_fn_spec_callers.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../impl_spec_shadowed_module.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_dead_code ../impl_spec_shadowed_module_ok.rs
+  verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail ../external_unsafe_trait_impl.rs
+  verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -rustc_args "--crate-type lib" ../external_unsafe_trait_impl_enum.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../impl_spec_generic_self.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume -allow_should_fail -allow_dead_code ../generic_impl_assoc_type.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code ../generic_impl_assoc_type_wrong_impl.rs

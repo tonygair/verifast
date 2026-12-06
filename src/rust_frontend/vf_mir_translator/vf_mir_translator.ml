@@ -9387,6 +9387,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let trait_impl_prototypes, skipped_without_prototype =
         compute_trait_impl_prototypes adt_defs traits_and_body_decls skipped_specless_body_names trait_impls
       in
+      (* Impl fns of unsafe trait fns, or of fns of unsafe traits, of other crates. If the trait fn has a contract in a .rsspec file,
+         generic code relies on it, and it can say more than the fn's type. Checking an impl fn against such a contract is not yet
+         supported, so it is refused, unless the impl fn is skipped; then it is reported, like those of local traits. *)
+      let skipped_external =
+        trait_impls |> Util.flatmap (fun { loc; of_trait; items } ->
+          items |> List.filter_map (fun ({ name; def_id; is_external_unsafe } : D.trait_impl_item) ->
+            let trait_fn_name = canonicalize_item_name of_trait ^ "::" ^ name in
+            let has_contract () =
+              headers |> List.exists (fun (_, _, _, ps) ->
+                ps |> List.exists (fun (Ast.PackageDecl (_, pn, _, ds)) ->
+                  ds |> List.exists (function
+                    | Ast.Func (_, _, _, _, g, _, _, _, Some _, _, _, _, _) -> (if pn = "" then g else pn ^ "::" ^ g) = trait_fn_name
+                    | _ -> false)))
+            in
+            if not (is_external_unsafe && has_contract ()) then None
+            else
+              let impl_fn_name = TrName.translate_def_path def_id in
+              if List.mem impl_fn_name skipped_specless_body_names then Some impl_fn_name
+              else
+                Ast.static_error loc (Printf.sprintf "Cannot check %s against the contract of %s: checking an impl of an unsafe trait, or of an unsafe trait function, of another crate is not yet supported" impl_fn_name trait_fn_name) None))
+      in
+      let skipped_without_prototype = skipped_external @ skipped_without_prototype in
       let prototype_traits =
         trait_impl_prototypes |> List.filter_map (function
           | (of_trait, Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _)) -> Some (g, of_trait)
