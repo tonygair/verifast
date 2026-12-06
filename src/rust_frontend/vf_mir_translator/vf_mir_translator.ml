@@ -8169,6 +8169,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         RawPtr { ty = ty2; mutability = mut2 } ) ->
         if mut1 = mut2 then match_types env ty1 ty2 else None
     | Slice ty1, Slice ty2 -> match_types env ty1 ty2
+    | ( Ref { region = r1; ty = ty1; mutability = mut1 },
+        Ref { region = r2; ty = ty2; mutability = mut2 } ) ->
+        if mut1 = mut2 then
+          match_gen_args env { kind = Lifetime r1 } { kind = Lifetime r2 } >>= fun env' ->
+          match_types env' ty1 ty2
+        else None
     | Str, Str -> Some env
     | _ -> None
 
@@ -8448,6 +8454,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | Ast.SliceTypeExpr (_, te) as te0 ->
       begin match generic_arg_of_type_expr tparams te with
         { kind = Type ty } -> {kind = Type {kind=Slice ty}}
+      | _ -> Ast.static_error (Ast.type_expr_loc te0) "This type expression is not supported in function specializations" None
+      end
+    (* A reference type; its lifetime must be a lifetime parameter of the specialization. *)
+    | Ast.RustRefTypeExpr (_, Ast.IdentTypeExpr (_, None, lft), kind, te) as te0 when List.mem_assoc lft tparams ->
+      begin match generic_arg_of_type_expr tparams te with
+        { kind = Type ty } ->
+          let mutability : D.mutability = match kind with Ast.Mutable -> Mut | Ast.Shared -> Not in
+          {kind = Type {kind=Ref {region = {id = lft}; ty; mutability}}}
       | _ -> Ast.static_error (Ast.type_expr_loc te0) "This type expression is not supported in function specializations" None
       end
     | te -> Ast.static_error (Ast.type_expr_loc te) "This type expression is not supported in function specializations" None

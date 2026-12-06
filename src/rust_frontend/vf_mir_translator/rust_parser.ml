@@ -991,6 +991,10 @@ let rec string_of_type_expr = function
 | ConstructedTypeExpr (_, x, targs) -> Printf.sprintf "%s<%s>" x (String.concat ", " (List.map string_of_type_expr targs))
 | ManifestTypeExpr (_, tp) -> Verifast0.rust_string_of_type tp
 | SliceTypeExpr (_, tp) -> Printf.sprintf "[%s]" (string_of_type_expr tp)
+(* Lifetimes are left out: these names only distinguish the declarations (e.g. impl prefixes). *)
+| RustRefTypeExpr (_, _, Mutable, tp) -> Printf.sprintf "&mut %s" (string_of_type_expr tp)
+| RustRefTypeExpr (_, _, _, tp) -> Printf.sprintf "&%s" (string_of_type_expr tp)
+| StaticArrayTypeExpr (_, tp, LiteralConstTypeExpr (_, n)) -> Printf.sprintf "[%s; %s]" (string_of_type_expr tp) (Z.to_string n)
 | tp -> static_error (type_expr_loc tp) "This form of type is not supported here" None
 
 let own_pred_decls_for_enum l en ctors tparams =
