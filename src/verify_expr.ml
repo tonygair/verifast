@@ -2787,6 +2787,16 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         cont h env (LValues.Deref (l, target, pointeeType))
       | _ -> static_error (expr_loc lhs) "Cannot assign to this expression." None
     in
+    (* Rust, soundness: an array in memory is held as an array chunk, which says nothing about its address if the array is
+       empty. A read or write of a [T; 0] needs an aligned address too, though it accesses no bytes. *)
+    let check_empty_array_alignment l h env addr tp =
+      if dialect = Some Rust && not pure then
+        match unfold_inferred_type tp with
+          StaticArrayType (elemTp, n) when not (ctxt#query (ctxt#mk_lt int_zero_term (eval_const_type l env n))) ->
+          assert_term (ctxt#mk_eq (ctxt#mk_mod (mk_ptr_address addr) (alignof_core l env elemTp)) int_zero_term) h env l
+            "The address of an array that may be empty must be aligned" None
+        | _ -> ()
+    in
     let rec read_lvalue h env lvalue cont =
       match lvalue with
         LValues.Var (l, x, scope) ->
@@ -2810,6 +2820,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | LValues.ArrayElement (l, arr, elem_tp, i) when language = CLang ->
         cont h env (read_c_array h env l arr i elem_tp)
       | LValues.Deref (l, target, pointeeType) ->
+        check_empty_array_alignment l h env target pointeeType;
         consume_c_object_core l dummypat target pointeeType h env false $. fun chunks h (Some value) ->
         cont (chunks @ h) env value
     in
@@ -2842,6 +2853,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let tp = instantiate_type (List.combine tparams targs) tp in
         let addr = field_address l env target fparent targs fname in
         let coefpat, coef = match assignment_kind with Mutation -> real_unit_pat, real_unit | Initialization -> TermPat real_half, real_half in
+        check_empty_array_alignment l h env addr tp;
         consume_c_object_core_core l coefpat addr tp h env true true $. fun _ h _ ->
         produce_c_object l coef addr tp eval_h (Term value) false true h env $. fun h env ->
         cont h env
@@ -2963,6 +2975,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         has_heap_effects();
         if pure then static_error l "Cannot write in a pure context." None;
         let coefpat, coef = match assignment_kind with Mutation -> real_unit_pat, real_unit | Initialization -> TermPat real_half, real_half in
+        check_empty_array_alignment l h env target pointeeType;
         consume_c_object_core_core l coefpat target pointeeType h env true true $. fun _ h _ ->
         produce_c_object l coef target pointeeType eval_h (Term value) false true h env $. fun h env ->
         cont h env
@@ -3556,6 +3569,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               | _ -> false
             in
             if rhs_is_array_place then
+              let () = match rhs with WVar _ -> () (* A local is aligned *) | _ -> check_empty_array_alignment l h env vrhs atp in
               consume_c_object_core l dummypat vrhs atp h env false $. fun _ _ (Some value) ->
               cont h value
             else

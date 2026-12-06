@@ -446,8 +446,9 @@ lem Array_to_array<T, N>(p: *[T; N]);
     req [?f](*p |-> ?array);
     ens [f](p as *T)[..int_of_const(typeid(N))] |-> Array_elems(array);
 
+// An array that is not empty is aligned because its elements are. An empty array chunk says nothing about its address.
 lem array_to_Array<T, N>(p: *[T; N]);
-    req [?f](p as *T)[..int_of_const(typeid(N))] |-> ?elems;
+    req [?f](p as *T)[..int_of_const(typeid(N))] |-> ?elems &*& int_of_const(typeid(N)) != 0 || p as usize % std::mem::align_of::<T>() == 0;
     ens [f](*p |-> Array_of_elems(elems));
 
 lem from_u8s_<T>(p: *T);
