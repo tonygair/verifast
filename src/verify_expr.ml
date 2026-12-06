@@ -2195,10 +2195,36 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     (* Checked after the arguments: a lifetime argument that MIR erased is an inferred type, which the
        argument types may resolve (e.g. `self: &mut S<'a>` for a callee on `S<'x>`); only one they leave
        unresolved defaults to 'static. *)
-    let check_rust_type_args () =
+    let check_rust_type_args h =
+      (* A lifetime argument that is still unresolved (e.g. the erased lifetime of a reborrow `&mut *self`, or a
+         trait's lifetime parameter at a call through a trait bound) is instantiated with a lifetime of the caller
+         whose token the caller holds, if there is one, and with 'static otherwise. The callee is verified for every
+         lifetime, and the caller must still supply the whole precondition at this instantiation, so any choice is
+         sound; this one makes the callee's lifetime token requirement satisfiable from the caller's token. Only the
+         caller's own (in-scope) lifetime parameters are candidates. *)
+      let held_lifetime () =
+        let lifetime_token_symb = get_pred_symb "lifetime_token" in
+        let lft_of_symb = get_pure_func_symb "lft_of" in
+        tparams |> List.find_opt begin fun c ->
+          String.starts_with ~prefix:"'" c && c <> "'static" && List.mem_assoc (c ^ "_typeid") env &&
+          let k = mk_app lft_of_symb [List.assoc (c ^ "_typeid") env] in
+          h |> List.exists begin function
+            Chunk ((g, true), _, _, [k'], _) -> g == lifetime_token_symb && definitely_equal k' k
+          | _ -> false
+          end
+        end
+      in
       if dialect = Some Rust then
         List.iter begin fun (x, tp) ->
           if String.starts_with ~prefix:"'" x then begin
+            begin match unfold_inferred_type tp with
+              InferredType _ ->
+              begin match held_lifetime () with
+                Some c -> ignore (unify tp (GhostTypeParam c))
+              | None -> ()
+              end
+            | _ -> ()
+            end;
             if not (is_lifetime (unfold_inferred_type tp) || unify tp StaticLifetime) then
               static_error l (Printf.sprintf "Type argument for type parameter %s must be a lifetime variable" x) None
           end else
@@ -2259,7 +2285,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       in
       iter h env [] pats ps
     end $. fun h env ts ->
-    check_rust_type_args ();
+    check_rust_type_args h;
     let targ_typeid_env = typeid_env_of_tpenv l env tpenv in
     let funenv = funenv @ targ_typeid_env in
     let Some env' = zip ys ts in
