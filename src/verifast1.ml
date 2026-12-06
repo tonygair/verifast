@@ -5731,7 +5731,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let (x, tp) = List.nth param_names_types (int_of_big_int arg_index) in
       let tp = instantiate_type tpenv tp in
       (WFunCall (l, "#inductive_projection", [t], [w; i1; i2], Static), tp, None)
-    | CallExpr (l, ("#verifast_call_with_closure_genargs" | "#verifast_call_with_unknown_trait_args" | "#verifast_call_with_unknown_bounds" as g), _, _, _, Static) ->
+    | CallExpr (l, ("#verifast_call_with_closure_genargs" | "#verifast_call_with_unknown_trait_args" | "#verifast_call_with_unknown_bounds" | "#verifast_unchecked_transmute" as g), _, _, _, Static) ->
       let rt = mk_inferred_type () in
       (WFunCall (l, g, [], [], Static), rt, None)
     | ExprCallExpr (l, e, es) ->

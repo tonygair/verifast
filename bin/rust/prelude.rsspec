@@ -33,6 +33,18 @@ fn std_opaque_closure_value_<T>() -> T;
 //@ ens true;
 //@ on_unwind_ens false;
 
+// SOUNDNESS (G259). The MIR translator passes the operand of a transmute to a char or to a fn pointer to one of these functions, because it is
+// undefined behavior to make an invalid value.
+fn std_transmute_u32_to_char_(x: u32) -> char;
+//@ req is_unicode_scalar_value(x as char) == true;
+//@ ens result == x as char;
+//@ on_unwind_ens false;
+
+fn std_transmute_ptr_to_fn_ptr_(p: *_) -> *_;
+//@ req p as usize != 0;
+//@ ens result == p;
+//@ on_unwind_ens false;
+
 /*@
 
 lem tuple_0_eq(x: std_tuple_0_);

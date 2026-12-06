@@ -3174,6 +3174,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end
     | WFunCall (l, "#verifast_call_with_closure_genargs", [], [], Static) ->
       assert_false h env l "Function calls that pass closures are not yet supported" None
+    | WFunCall (l, "#verifast_unchecked_transmute", [], [], Static) ->
+      assert_false h env l "This transmute is not supported: VeriFast cannot check that the result is a valid value of its type" None
     | WFunCall (l, "#verifast_call_with_unknown_trait_args", [], [], Static) ->
       assert_false h env l "This call of a trait fn is not supported: VeriFast cannot determine the lifetimes in the generic arguments of the trait, and the contract of the trait fn is known to hold only for the real ones" None
     | WFunCall (l, "#verifast_call_with_unknown_bounds", [], [], Static) ->

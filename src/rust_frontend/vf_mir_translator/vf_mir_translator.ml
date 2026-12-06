@@ -3937,6 +3937,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   Static ))
             in
             Ok (`TrRvalueExpr e)
+          | { transmute_validity = Unknown } ->
+              (* SOUNDNESS (G259). The verifier reports an error if it gets here. *)
+              Ok (`TrRvalueExpr (Ast.CallExpr (loc, "#verifast_unchecked_transmute", [], [], [], Static)))
           | _ ->
           (* An unsizing coercion from a pointer or reference to an array `[T; N]` (literal N) to one to the slice `[T]`:
              the same address and provenance, with length N (`ptr_unsize_array` in bin/rust/prelude_core.rsspec). *)
@@ -4008,6 +4011,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           | `TrOperandCopy expr
           | `TrOperandMove (expr, _ (*place_is_mutable*))
           | `TrTypedConstantScalar expr ->
+              let expr =
+                let checked spec_fn = result_of_outcome loc (Ast.CallExpr (loc, spec_fn, [], [], [ LitPat expr ], Static)) in
+                match cast_data.transmute_validity with
+                | IfUnicodeScalarValue -> checked "std_transmute_u32_to_char_"
+                | IfNotNull -> checked "std_transmute_ptr_to_fn_ptr_"
+                | _ -> expr
+              in
               let cast_expr = Ast.CastExpr (loc, ty, expr) in
               (* Rust's `as` between integer types never fails: it wraps (truncates, sign- or
                  zero-extends, reinterprets), so it is marked truncating rather than checked.

@@ -748,6 +748,17 @@ struct Rvalue {
         operand @0: Operand;
         ty @1: Ty;
         operandTy @3: Ty; # The type of the operand (e.g. `*const [T; N]` in an unsizing coercion to `*const [T]`)
+        # If this is a transmute: what must be checked for the result to be a valid value (G259).
+        transmuteValidity @4: TransmuteValidity;
+    }
+
+    struct TransmuteValidity {
+        union {
+            valid @0: Void; # Nothing; also if this is not a transmute
+            ifUnicodeScalarValue @1: Void; # The operand, a u32
+            ifNotNull @2: Void; # The operand, a raw pointer
+            unknown @3: Void; # VeriFast cannot check it
+        }
     }
 
     struct AggregateData {

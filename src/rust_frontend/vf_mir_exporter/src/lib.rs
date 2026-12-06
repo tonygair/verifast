@@ -30,6 +30,7 @@
 
 extern crate rustc_abi;
 extern crate rustc_ast;
+extern crate rustc_attr_ir;
 extern crate rustc_borrowck;
 extern crate rustc_driver;
 extern crate rustc_hir;
@@ -58,6 +59,7 @@ mod preprocessor;
 mod rewrite_check;
 mod same_paths;
 mod trait_args;
+mod transmutes;
 mod unverified_code;
 mod verifast_names;
 
@@ -3815,6 +3817,19 @@ use rustc_span::RemapPathScopeComponents;
                     let operand_ty = operand.ty(&enc_ctx.body().local_decls, tcx);
                     let operand_ty_cpn = cast_data_cpn.reborrow().init_operand_ty();
                     Self::encode_ty(tcx, enc_ctx, operand_ty, operand_ty_cpn);
+                    let mut validity_cpn = cast_data_cpn.reborrow().init_transmute_validity();
+                    if let mir::CastKind::Transmute | mir::CastKind::BoxDerefTransmute = cast_kind {
+                        use crate::transmutes::Validity;
+                        let typing_env = enc_ctx.body().typing_env(tcx);
+                        match crate::transmutes::validity(tcx, typing_env, operand_ty, *ty) {
+                            Validity::Valid => validity_cpn.set_valid(()),
+                            Validity::IfUnicodeScalarValue => validity_cpn.set_if_unicode_scalar_value(()),
+                            Validity::IfNotNull => validity_cpn.set_if_not_null(()),
+                            Validity::Unknown => validity_cpn.set_unknown(()),
+                        }
+                    } else {
+                        validity_cpn.set_valid(());
+                    }
                     let ty_cpn = cast_data_cpn.init_ty();
                     Self::encode_ty(tcx, enc_ctx, *ty, ty_cpn);
                 }

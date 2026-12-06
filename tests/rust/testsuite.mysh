@@ -49,6 +49,11 @@ verifast -allow_should_fail -allow_dead_code mut_label/by_macro.rs
 verifast -allow_should_fail -allow_dead_code mut_label/cell_field.rs
 verifast -allow_should_fail -allow_dead_code mut_label/nested_cell_field.rs
 verifast -allow_should_fail -allow_dead_code mut_label/by_closure.rs
+verifast -allow_should_fail -allow_dead_code transmute_validity.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code transmute_validity.rs
+verifast -allow_should_fail -allow_dead_code transmute_validity_2.rs
+verifast transmute_validity_ok.rs
+verifast -ignore_unwind_paths transmute_validity_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/mod_std.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/struct_std.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/match_other_type.rs
