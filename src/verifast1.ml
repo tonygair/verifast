@@ -2657,7 +2657,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let structmap = structmap1 @ structmap0
   let struct_sizedness_map = struct_sizedness_map1 @ struct_sizedness_map0
 
-  (* The Rust frontend starts every fn body with the same statements for the crate's associated type definitions. They are
+  (* The Rust frontend starts every MIR fn body with the same statements for the crate's associated type definitions. They are
      facts about the crate's impls, so register them for type normalization now, so that also the ghost declarations that
      are checked before the fns (e.g. the body of a user-defined `.own` that uses a field declared with a projection type)
      see them (G75). Their typeid equalities are asserted where the fns are checked. *)
@@ -2683,7 +2683,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let first_body =
         ps |> List.find_map begin fun (PackageDecl (_, pn, ilist, ds)) ->
           ds |> List.find_map begin function
-            Func (_, Regular, _, _, _, _, _, _, _, _, Some (ss, _), _, _) -> Some ((pn, ilist), ss)
+            (* Not every body has the statements: the bodies that the frontend itself generates do not. *)
+            Func (_, Regular, _, _, _, _, _, _, _, _, Some (ExprStmt (CallExpr (_, "#register_concrete_type_projection_equality", _, _, _, _))::_ as ss, _), _, _) -> Some ((pn, ilist), ss)
           | _ -> None
           end
         end

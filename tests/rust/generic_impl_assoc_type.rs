@@ -4,6 +4,14 @@
 // The refused cases are in generic_impl_assoc_type_{wrong_impl,two_impls,names}.rs: each is a static error, which ends
 // the verification of its file.
 
+// The first fn body of the crate is one that the frontend generates (the check that this spec follows from the generated
+// contract). It does not have the equalities; the `.own` below must see them all the same.
+pub trait Safe {
+    fn touch(&mut self);
+    //@ req thread_token(?t) &*& t == currentThread &*& *self |-> ?v0 &*& <Self>.own(t, v0);
+    //@ ens thread_token(t) &*& *self |-> ?v1 &*& <Self>.own(t, v1);
+}
+
 pub trait Pat {
     type S<'a>;
 }
