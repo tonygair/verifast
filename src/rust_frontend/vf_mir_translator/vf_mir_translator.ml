@@ -9349,6 +9349,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         ListAux.try_map translate_module
           (VfMirRd.VfMir.modules_get_list vf_mir_cpn)
       in
+      (* SOUNDNESS: the names of the crate's own items have no crate prefix. So an item with a path that starts with the name of another crate, as in a
+         no_std crate with a module called `std`, would be confused with that crate's items. *)
+      let check_not_in_other_crate loc path =
+        header_names |> List.iter @@ fun (crateName, _) ->
+          if path = crateName || String.starts_with ~prefix:(crateName ^ "::") path then
+            Ast.static_error loc (Printf.sprintf "%s: an item of this crate whose path starts with the name of the crate `%s`, which has a spec file, is not supported." path crateName) None
+      in
+      module_decls |> List.iter (function
+          Ast.ModuleDecl (loc, name, _, _) -> check_not_in_other_crate loc name
+        | _ -> ());
       let module_imports_map =
         let rec iter moduleName module_decls =
           List.concat_map
@@ -9653,6 +9663,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         Rocq_writer.rocq_print_big_list Args.rocq_writer @@ fun () ->
         bodies_cpn |> ListAux.try_map @@ fun body_cpn ->
           Rocq_writer.rocq_print_big_list_element Args.rocq_writer @@ fun () ->
+          let* body_loc = translate_span_data (BodyRd.fn_sig_span_get body_cpn) in
+          check_not_in_other_crate body_loc (BodyRd.def_path_get body_cpn);
           (* In a fn of an impl block (not a trait fn), `Self` in the specs and ghost code is the impl's self type. *)
           let* impl_self_te =
             if BodyRd.is_trait_fn_get body_cpn then Ok None
