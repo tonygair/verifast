@@ -42,6 +42,7 @@ verifast -allow_should_fail -allow_dead_code -ignore_ref_creation -ignore_unwind
 verifast -allow_should_fail -allow_dead_code tuple_2_own.rs
 verifast -allow_should_fail -allow_dead_code simple_type_share.rs
 verifast -allow_should_fail -allow_dead_code own_mono_fat_ref_fields.rs
+verifast -allow_should_fail -allow_dead_code bitand_const_mask.rs
 begin_sequential
 cd unverified
   cd platform

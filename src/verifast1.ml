@@ -8775,11 +8775,25 @@ let check_if_list_is_defined () =
       in
       if ass_term <> None then begin
         assume_eq_bounded_op t;
-        begin match e2, op with
-          WIntLit (_, i), BitAnd when le_big_int zero_big_int i ->
-          ctxt#assert_term (ctxt#mk_and (ctxt#mk_le int_zero_term v) (ctxt#mk_le v v2));
+        (* `x & m`, for a constant m >= 0, lies in [0, m] whatever the sign of x: the bits of the result are a
+           subset of those of m. The constant may be either operand. In Rust, a MIR constant arrives as a cast of
+           a literal to the operand type (e.g. `(u8)63`), which evaluates to the literal when it is within the
+           limits of that type. *)
+        let nonneg_int_lit e =
+          match e with
+            WIntLit (_, i) when le_big_int zero_big_int i -> Some i
+          | CastExpr (_, ManifestTypeExpr (_, (Int (_, _) as tp)), WIntLit (_, i))
+            when le_big_int zero_big_int i && is_within_limits i tp -> Some i
+          | _ -> None
+        in
+        let assume_mask_bounds vx vm i =
+          ctxt#assert_term (ctxt#mk_and (ctxt#mk_le int_zero_term v) (ctxt#mk_le v vm));
           if eq_big_int i unit_big_int then
-            ctxt#assert_term (ctxt#mk_eq (ctxt#mk_mod v1 (ctxt#mk_intlit 2)) v)
+            ctxt#assert_term (ctxt#mk_eq (ctxt#mk_mod vx (ctxt#mk_intlit 2)) v)
+        in
+        begin match op, nonneg_int_lit e2, nonneg_int_lit e1 with
+          BitAnd, Some i, _ -> assume_mask_bounds v1 v2 i
+        | BitAnd, None, Some i -> assume_mask_bounds v2 v1 i
         | _ -> ()
         end
       end;
