@@ -868,6 +868,24 @@ use rustc_span::RemapPathScopeComponents;
                         }
                     }
                 }
+                let assoc_types: Vec<(String, u32)> = self
+                    .tcx
+                    .associated_items(trait_def_id)
+                    .in_definition_order()
+                    .filter(|item| item.kind.as_def_kind() == rustc_hir::def::DefKind::AssocTy)
+                    .map(|item| {
+                        let nb_args = ty::GenericArgs::identity_for_item(self.tcx, item.def_id)
+                            .iter()
+                            .filter(|arg| !matches!(arg.kind(), ty::GenericArgKind::Const(_)))
+                            .count()
+                            - 1; // Self
+                        (item.name().to_string(), nb_args as u32)
+                    })
+                    .collect();
+                trait_cpn.fill_assoc_types(&assoc_types, |mut assoc_type_cpn, (name, nb_args)| {
+                    assoc_type_cpn.set_name(name.as_str());
+                    assoc_type_cpn.set_nb_args(*nb_args);
+                });
                 traits_cpn = traits_cons_cpn.init_t();
             }
             req_adt_defs.extend(enc_ctx.get_req_adts());

@@ -886,8 +886,16 @@ struct Trait {
         contract @5: List(Annotation);
     }
 
+    struct AssocType {
+        name @0: Text;
+        # The number of lifetime and type arguments, other than Self, of a projection
+        # <Self as Trait<..>>::AssocType<..> (the trait's and the associated type's own)
+        nbArgs @1: UInt32;
+    }
+
     name @0: Text;
     requiredFns @1: IndList(RequiredFn);
+    assocTypes @2: List(AssocType);
 }
 
 struct TyAlias {

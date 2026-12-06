@@ -4801,7 +4801,40 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                     (TraitRd.RequiredFn.contract_get required_fn_cpn)))
       else required_fns
     in
-    ListAux.try_map (translate_trait_required_fn adt_defs name) required_fns
+    (* For each associated type, the typeid function of its projection types
+       <Self as Trait<..>>::AssocType<..>, as for a `type AssocType;` in a trait
+       in a .rsspec file. Its arguments are the typeids of the projection's
+       lifetime and type arguments, followed by that of Self (see
+       typeid_of_type_projection). It is uninterpreted. *)
+    let assoc_type_typeid_decls =
+      TraitRd.assoc_types_get_list trait_cpn
+      |> List.map @@ fun assoc_type_cpn ->
+         let open TraitRd.AssocType in
+         let assoc_type_name = name_get assoc_type_cpn in
+         let nb_args = Stdint.Uint32.to_int (nb_args_get assoc_type_cpn) in
+         let tparams =
+           List.init nb_args (fun i -> Printf.sprintf "T%d" i) @ [ "Self" ]
+         in
+         let loc = Ast.dummy_loc in
+         Ast.Func
+           ( loc,
+             Ast.Fixpoint,
+             Ast.unbounded_tparams tparams,
+             Some (Ast.PtrTypeExpr (loc, Ast.ManifestTypeExpr (loc, Ast.Void))),
+             Printf.sprintf "%s::%s_typeid" name assoc_type_name,
+             [],
+             false,
+             (None, None),
+             None,
+             false,
+             None,
+             false,
+             [] )
+    in
+    let* required_fn_decls =
+      ListAux.try_map (translate_trait_required_fn adt_defs name) required_fns
+    in
+    Ok (assoc_type_typeid_decls @ required_fn_decls)
 
   let decode_clause (clause_cpn : D.clause) =
     match clause_cpn with

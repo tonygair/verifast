@@ -2491,7 +2491,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | BoundedGhostTypeParam (x, _) -> Right x
       | InferredType _ -> failwith "sizedness_of_type: called on unresolved inferred type"
       | ProjectionType (t, traitName, traitArgs, assocTypeName) ->
-        failwith "sizedness_of_type: TODO: projection types"
+        (* The sizedness of an associated type is not known here (an associated type is Sized unless it is
+           declared ?Sized). Conservatively treat the struct as not known to be Sized: it is then not accepted
+           where a Sized type is required, and pointers to it are not assumed to be thin. *)
+        Left false
     and get_struct_sizedness sn =
       match try_assoc sn struct_sizedness_map1 with
         Some (l, state_ref) -> finish_struct_sizedness_checking l sn state_ref
