@@ -301,6 +301,19 @@ mod num {
         //@ ens result == wrapping_sub_usize(self, other);
         //@ on_unwind_ens false;
         
+        // TRUSTED (Ch18 S1). "Unchecked integer subtraction. Computes self - rhs, assuming overflow cannot occur."
+        // Overflow is UB.
+        unsafe fn unchecked_sub(self: usize, rhs: usize) -> usize;
+        //@ req rhs <= self;
+        //@ ens result == self - rhs;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch18 S2). The same for addition.
+        unsafe fn unchecked_add(self: usize, rhs: usize) -> usize;
+        //@ req self + rhs <= usize::MAX;
+        //@ ens result == self + rhs;
+        //@ on_unwind_ens false;
+
         fn saturating_sub(self: usize, other: usize) -> usize;
         //@ req true;
         //@ ens result == (if self < other { 0 } else { self - other });
@@ -424,7 +437,22 @@ mod marker {
     lem close_ref_initialized_PhantomData<T>(marker: *PhantomData<T>, f: real);
         req 0 < f &*& is_valid_ref_address(marker) == true;
         ens [f]ref_initialized::<PhantomData<T>>(marker);
-    
+
+    // TRUSTED (Ch18 S5). If T0 is a subtype of T1, shared ownership at T0 is shared ownership at T1. `own_mono` says this
+    // for owned values only. In RustBelt, type inclusion is defined as: equal size, inclusion of the own predicate, AND
+    // inclusion of the shr predicate (`type_incl` in the RustBelt Coq development, theories/typing/type.v; cited from
+    // memory, to be checked before this is submitted). Rust's `&'a T` is covariant in T for the same reason. Residual
+    // assumption: no verified crate defines a custom `.share` that is not covariant where rustc infers the type to be
+    // (VeriFast checks own_mono for such types, not this).
+    lem share_subtype<T0, T1>(k: lifetime_t, t: thread_id_t, l: *T0);
+        req type_interp::<T0>() &*& type_interp::<T1>() &*& is_subtype_of::<T0, T1>() == true &*& [_](<T0>.share)(k, t, l);
+        ens type_interp::<T0>() &*& type_interp::<T1>() &*& [_](<T1>.share)(k, t, l as *T1);
+
+    // TRUSTED (Ch18 S6). Subtyping only concerns lifetimes, which do not exist at run time, so the layouts are equal.
+    lem subtype_layout<T0, T1>();
+        req is_subtype_of::<T0, T1>() == true;
+        ens std::mem::size_of::<T0>() == std::mem::size_of::<T1>() &*& std::mem::align_of::<T0>() == std::mem::align_of::<T1>();
+
     @*/
     
 }
@@ -668,6 +696,12 @@ mod mem {
     lem_auto align_of_unit();
         req true;
         ens std::mem::align_of::<()>() == 1;
+
+    // TRUSTED (Ch18 S10). `size_of` and `align_of` return a usize, and "alignment is measured in bytes, and must be at least
+    // 1" (the Reference, Type layout). Not `0 < size_of`: T may be zero-sized.
+    lem size_align_limits<T>();
+        req true;
+        ens 0 <= std::mem::size_of::<T>() &*& std::mem::size_of::<T>() <= usize::MAX &*& 1 <= std::mem::align_of::<T>();
 
     fix MAX_SLICE_LEN<T>() -> usize;
 
@@ -953,6 +987,12 @@ mod ptr {
     //@ on_unwind_ens false;
     //@ terminates;
 
+    // TRUSTED (Ch18 S3). "Creates a pointer with the given address and no provenance." (As without_provenance_mut.)
+    fn without_provenance<T>(addr: usize) -> *const T;
+    //@ req true;
+    //@ ens result == addr as *T;
+    //@ on_unwind_ens false;
+
     fn without_provenance_mut<T>(addr: usize) -> *mut T;
     //@ req true;
     //@ ens result == addr as *T;
@@ -1063,8 +1103,54 @@ mod ptr {
 
     }
 
+    impl<T> NonNull<T> {
+
+        // TRUSTED (Ch18 S7). "Adds an unsigned offset to a pointer." Safety: "The computed offset, count * size_of::<T>()
+        // bytes, must not overflow isize. If the computed offset is non-zero, then self must be derived from a pointer to
+        // some allocation, and the entire memory range between self and the result must be in bounds of that allocation."
+        // The bounds are checked as for `*mut T::add`: against the limits of the pointer's provenance.
+        unsafe fn add(self: NonNull<T>, count: usize) -> NonNull<T>;
+        //@ req count * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(self.as_ptr() + count) == true;
+        //@ ens result.as_ptr() == self.as_ptr() + count;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch18 S8). "Subtracts an unsigned offset from a pointer." Safety: as for `add`. An allocation never
+        // contains the null address, but the limits of a pointer without provenance do, so non-null is checked too.
+        unsafe fn sub(self: NonNull<T>, count: usize) -> NonNull<T>;
+        //@ req count * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(self.as_ptr() - count) == true &*& (self.as_ptr() - count) as usize != 0;
+        //@ ens result.as_ptr() == self.as_ptr() - count;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch18 S9). "Calculates the distance between two pointers within the same allocation, where it's known
+        // that self is equal to or greater than origin. The returned value is in units of T". Safety: the same allocation,
+        // the distance a multiple of the size of T and at most isize::MAX bytes, and self >= origin. Panics if T is
+        // zero-sized. The caller shows the distance n.
+        unsafe fn offset_from_unsigned(self: NonNull<T>, subtracted: NonNull<T>) -> usize;
+        //@ req [?f]exists::<usize>(?n) &*& 0 < std::mem::size_of::<T>() &*& 0 <= n &*& n * std::mem::size_of::<T>() <= isize::MAX &*& self.as_ptr() == subtracted.as_ptr() + n;
+        //@ ens [f]exists::<usize>(n) &*& result == n;
+        //@ on_unwind_ens false;
+
+    }
+
+    // TRUSTED (Ch18 S11). `impl PartialEq for NonNull<T>`: `self.as_ptr() == other.as_ptr()`, which for a Sized T compares
+    // the addresses (and not the provenances).
+    impl<T> std::cmp::PartialEq<std::ptr::NonNull<T>> for std::ptr::NonNull<T> {
+
+        fn eq<'a, 'b>(self: &'a NonNull<T>, other: &'b NonNull<T>) -> bool;
+        //@ req [?f1](*self |-> ?p1) &*& [?f2](*other |-> ?p2);
+        //@ ens [f1](*self |-> p1) &*& [f2](*other |-> p2) &*& result == (p1.as_ptr() as usize == p2.as_ptr() as usize);
+        //@ on_unwind_ens false;
+
+    }
+
     // std declares these four for `T: ?Sized` (core::ptr::NonNull); `without_provenance` above is Sized-only in std too.
     impl<T: ?Sized> NonNull<T> {
+
+        // TRUSTED (Ch18 S4). "Converts a reference to a NonNull pointer." A reference is never null; the caller shows it.
+        fn from_ref<'a>(r: &'a T) -> NonNull<T>;
+        //@ req r as *T as usize != 0;
+        //@ ens result.as_ptr() == r as *T;
+        //@ on_unwind_ens false;
 
         unsafe fn new_unchecked(ptr: *mut T) -> NonNull<T>;
         //@ req ptr as usize != 0;
