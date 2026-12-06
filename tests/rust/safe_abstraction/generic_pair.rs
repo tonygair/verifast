@@ -58,6 +58,32 @@ lem Pair_share_mono<A, B>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *Pai
 
 pred_ctor struct_Pair_padding_<A, B>(l: *Pair<A, B>)(;) = struct_Pair_padding(l);
 
+lem Pair_share_upcast<A0, A1, B0, B1>(k: lifetime_t, t: thread_id_t, l: *Pair<A0, B0>)
+    req type_interp::<A0>() &*& type_interp::<A1>() &*& type_interp::<B0>() &*& type_interp::<B1>() &*& [_]Pair_share::<A0, B0>(k, t, l) &*& is_subtype_of::<A0, A1>() == true &*& is_subtype_of::<B0, B1>() == true &*& is_subtype_of::<Pair<A0, B0>, Pair<A1, B1>>() == true;
+    ens type_interp::<A0>() &*& type_interp::<A1>() &*& type_interp::<B0>() &*& type_interp::<B1>() &*& [_]Pair_share::<A1, B1>(k, t, l as *Pair<A1, B1>);
+{
+    open Pair_share::<A0, B0>()(k, t, l);
+    let l1 = l as *Pair<A1, B1>;
+    Pair_fields_upcast::<A0, A1, B0, B1>(l);
+    share_subtype::<A0, A1>(k, t, &(*l).fst);
+    share_subtype::<B0, B1>(k, t, &(*l).snd);
+    produce_lem_ptr_chunk implies_frac(struct_Pair_padding_(l), struct_Pair_padding_(l1))() {
+        open [?f]struct_Pair_padding_::<A0, B0>(l)();
+        Pair_padding_upcast::<A0, A1, B0, B1>(l);
+        close [f]struct_Pair_padding_::<A1, B1>(l1)();
+    } {
+        produce_lem_ptr_chunk implies_frac(struct_Pair_padding_(l1), struct_Pair_padding_(l))() {
+            open [?f]struct_Pair_padding_::<A1, B1>(l1)();
+            Pair_padding_downcast::<A0, A1, B0, B1>(l);
+            close [f]struct_Pair_padding_::<A0, B0>(l)();
+        } {
+            frac_borrow_implies(k, struct_Pair_padding_(l), struct_Pair_padding_(l1));
+        }
+    }
+    close Pair_share::<A1, B1>()(k, t, l1);
+    leak Pair_share::<A1, B1>()(k, t, l1);
+}
+
 lem Pair_split_full_borrow_m<A, B>(k: lifetime_t, t: thread_id_t, l: *Pair<A, B>)
     req
         atomic_mask(?mask) &*& mask_le(Nlft, mask) == true &*&

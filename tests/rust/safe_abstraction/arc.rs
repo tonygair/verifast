@@ -31,6 +31,16 @@ pred<T> <Arc<T>>.own(t, arc) = [_]std::ptr::NonNull_own(default_tid, arc.ptr) &*
     [_](<T>.share)(dk, default_tid, &(*ptr).data) &*&
     pointer_within_limits(&(*ptr).strong) == true &*& pointer_within_limits(&(*ptr).data) == true &*& is_Send(typeid(T)) == true;
 
+lem Arc_share_upcast<T0, T1>(k: lifetime_t, t: thread_id_t, l: *Arc<T0>)
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& [_]Arc_share::<T0>(k, t, l) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<Arc<T0>, Arc<T1>>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& [_]Arc_share::<T1>(k, t, l as *Arc<T1>);
+{
+    // NOT PROVED (nor is Arc_own_mono below). Arc_share is not covariant as written: the contents of its atomic_space mention <T>,
+    // and the contents of an invariant cannot be changed to a supertype. It would take an invariant at some subtype of T, as RustBelt
+    // has for Rc (rc_persist in theories/typing/lib/rc/rc.v).
+    assume(false);
+}
+
 lem Arc_own_mono<T0, T1>()
     req type_interp::<T0>() &*& type_interp::<T1>() &*& Arc_own::<T0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true;
     ens type_interp::<T0>() &*& type_interp::<T1>() &*& Arc_own::<T1>(t, Arc::<T1> { ptr: upcast(v.ptr) });

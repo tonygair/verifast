@@ -517,6 +517,37 @@ lem Ref_share_mono<'a, T>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *_)
     close [q]Ref_share::<'a, T>(k1, t, l);
 }
 
+lem Ref_share_upcast<'a0, 'a1, T>(k: lifetime_t, t: thread_id_t, l: *Ref<'a0, T>)
+    req type_interp::<T>() &*& [_]Ref_share::<'a0, T>(k, t, l) &*& lifetime_inclusion('a1, 'a0) == true &*& is_subtype_of::<Ref<'a0, T>, Ref<'a1, T>>() == true;
+    ens type_interp::<T>() &*& [_]Ref_share::<'a1, T>(k, t, l as *Ref<'a1, T>);
+{
+    let l1 = l as *Ref<'a1, T>;
+    open [?q]Ref_share::<'a0, T>(k, t, l);
+    assert [_]exists(pair(?klong, ?dlft_max));
+    assert [_]exists::<*RefCell<T>>(?refcell);
+    lifetime_inclusion_trans('a1, 'a0, klong);
+    Ref_fields_upcast::<'a0, 'a1, T>(l);
+    ref_subtype::<'a0, 'a1, RefCell<T>>(refcell as &'a0 RefCell<T>);
+    produce_lem_ptr_chunk implies_frac(points_to__::<'a0, T>(l, refcell), points_to__::<'a1, T>(l1, refcell))() {
+        open [?f]points_to__::<'a0, T>(l, refcell)();
+        open [f]Ref_refcell::<'a0, T>(l, refcell);
+        points_to_upcast::<&'a0 RefCell<T>, &'a1 RefCell<T>>(&(*l).refcell);
+        close [f]Ref_refcell::<'a1, T>(l1, refcell);
+        close [f]points_to__::<'a1, T>(l1, refcell)();
+    } {
+        produce_lem_ptr_chunk implies_frac(points_to__::<'a1, T>(l1, refcell), points_to__::<'a0, T>(l, refcell))() {
+            open [?f]points_to__::<'a1, T>(l1, refcell)();
+            open [f]Ref_refcell::<'a1, T>(l1, refcell);
+            points_to_downcast::<&'a0 RefCell<T>, &'a1 RefCell<T>>(&(*l).refcell, refcell as &'a0 RefCell<T>);
+            close [f]Ref_refcell::<'a0, T>(l, refcell);
+            close [f]points_to__::<'a0, T>(l, refcell)();
+        } {
+            frac_borrow_implies(k, points_to__::<'a0, T>(l, refcell), points_to__::<'a1, T>(l1, refcell));
+        }
+    }
+    close [q]Ref_share::<'a1, T>(k, t, l1);
+}
+
 lem Ref_share_full<'a, T>(k: lifetime_t, t: thread_id_t, l: *Ref<'a, T>)
     req type_interp::<T>() &*& atomic_mask(MaskTop) &*& full_borrow(k, Ref_full_borrow_content::<'a, T>(t, l)) &*& [?q]lifetime_token(k) &*& l == ref_origin(l);
     ens type_interp::<T>() &*& atomic_mask(MaskTop) &*& [_]Ref_share::<'a, T>(k, t, l) &*& [q]lifetime_token(k);

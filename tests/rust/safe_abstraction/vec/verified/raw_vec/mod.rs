@@ -192,6 +192,15 @@ lem RawVecInner_drop<A>()
     std::num::niche_types::close_UsizeNoHighBit_own(_t, _v.cap);
 }
 
+lem RawVecInner_share_upcast<A0, A1>(k: lifetime_t, t: thread_id_t, l: *RawVecInner<A0>)
+    req type_interp::<A0>() &*& type_interp::<A1>() &*& [_]RawVecInner_share::<A0>(k, t, l) &*& is_subtype_of::<A0, A1>() == true &*& is_subtype_of::<RawVecInner<A0>, RawVecInner<A1>>() == true;
+    ens type_interp::<A0>() &*& type_interp::<A1>() &*& [_]RawVecInner_share::<A1>(k, t, l as *RawVecInner<A1>);
+{
+    // NOT PROVED (nor is RawVecInner_own_mono below). It would take a lemma for the variance of std::alloc::Allocator_share, like
+    // std::alloc::Allocator_upcast for Allocator.
+    assume(false);
+}
+
 lem RawVecInner_own_mono<A0, A1>()
     req type_interp::<A0>() &*& type_interp::<A1>() &*& RawVecInner_own::<A0>(?t, ?v) &*& is_subtype_of::<A0, A1>() == true;
     ens type_interp::<A0>() &*& type_interp::<A1>() &*& RawVecInner_own::<A1>(t, RawVecInner::<A1> { ptr: upcast(v.ptr), cap: upcast(v.cap), alloc: upcast(v.alloc) });
@@ -743,6 +752,15 @@ lem close_RawVec_full_borrow<T, A>(k: lifetime_t, t: thread_id_t, l: *RawVec<T, 
 }
 
 pred<T, A> <RawVec<T, A>>.own(t, self_) = RawVec(t, self_, ?alloc_id, ?ptr, ?capacity) &*& array_at_lft_(alloc_id.lft, ptr, capacity, _);
+
+lem RawVec_share_upcast<T0, T1, A0, A1>(k: lifetime_t, t: thread_id_t, l: *RawVec<T0, A0>)
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& [_]RawVec_share::<T0, A0>(k, t, l) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true &*& is_subtype_of::<RawVec<T0, A0>, RawVec<T1, A1>>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& [_]RawVec_share::<T1, A1>(k, t, l as *RawVec<T1, A1>);
+{
+    // NOT PROVED (nor is RawVec_own_mono below). It would take the same as RawVecInner_share_upcast: a lemma for the variance of
+    // std::alloc::Allocator_share.
+    assume(false);
+}
 
 lem RawVec_own_mono<T0, T1, A0, A1>()
     req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& RawVec_own::<T0, A0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;

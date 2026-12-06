@@ -60,6 +60,8 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_v
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code ptr_wrapping_arith.rs
 verifast parser_test.rs
 verifast -allow_should_fail shifts.rs
+verifast -ignore_unwind_paths -skip_specless_fns -rustc_args "--crate-type lib" share_variance.rs
+verifast -ignore_unwind_paths -skip_specless_fns -rustc_args "--crate-type lib" -allow_should_fail -allow_dead_code share_variance_fail.rs
 verifast -allow_should_fail -allow_dead_code zst_array_fraction.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code specialize_repeated_param.rs
 verifast -allow_should_fail -allow_dead_code unchecked_binops.rs

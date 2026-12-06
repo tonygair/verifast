@@ -6608,6 +6608,111 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             (*body*),
             false (*virtual*),
             [] (*overrides*) );
+      ],
+      (* The same obligation for a user-written `.share` (G132): `&S<..0>` is a subtype of `&S<..1>`, so safe code can turn
+         the one into the other. A `.share` whose shared state is written is easily not covariant although `.own` is. *)
+      let share_asn targs l =
+        CoefAsn
+          ( adt_def_loc,
+            DummyPat,
+            CallExpr
+              ( adt_def_loc,
+                name ^ "_share",
+                targs,
+                [],
+                [ LitPat (Var (adt_def_loc, "k")); LitPat (Var (adt_def_loc, "t")); LitPat l ],
+                if vf_tparams = [] then PredFamCall else PredCtorCall ) )
+      in
+      let l = Var (adt_def_loc, "l") in
+      let l1 = CastExpr (adt_def_loc, PtrTypeExpr (adt_def_loc, tp1), l) in
+      let is_subtype = ExprAsn (adt_def_loc, CallExpr (adt_def_loc, "is_subtype_of", [ tp0; tp1 ], [], [], Static)) in
+      (* TRUSTED, like S_upcast above. Subtyping does not exist at run time, so each field of an S<..0> is the same place as that
+         field of the S<..1> at the same address, and so is the padding. For a `.share` that treats the fields separately. *)
+      let place_lemma suffix pre post =
+        Func
+          ( adt_def_loc,
+            Lemma (false, None),
+            vf_tparams,
+            None,
+            name ^ suffix,
+            [ (PtrTypeExpr (adt_def_loc, tp0), "l") ],
+            false,
+            (None, None),
+            Some (pre, ("result", post)),
+            false,
+            Some
+              ( [ ExprStmt (CallExpr (adt_def_loc, "#assume", [], [], [ LitPat (False adt_def_loc) ], Static)) ],
+                adt_def_loc ),
+            false,
+            [] )
+      in
+      let pointer_to_field l f =
+        CastExpr
+          ( adt_def_loc,
+            ManifestTypeExpr (adt_def_loc, InductiveType ("pointer", [])),
+            AddressOf (adt_def_loc, Select (adt_def_loc, Deref (adt_def_loc, l), f)) )
+      in
+      let padding coef_pat targs l =
+        CoefAsn
+          ( adt_def_loc,
+            coef_pat,
+            CallExpr (adt_def_loc, padding_pred_name name, targs, [], [ LitPat l ], Static) )
+      in
+      let padding0 coef_pat = padding coef_pat tparams_targs0 l in
+      let padding1 coef_pat = padding coef_pat tparams_targs1 l1 in
+      let any_f = VarPat (adt_def_loc, "f") in
+      let same_f = LitPat (Var (adt_def_loc, "f")) in
+      let place_lemmas =
+        [
+          place_lemma "_fields_upcast" is_subtype
+            (List.fold_left
+               (fun a ({ name = f } : Mir.field_def_tr) ->
+                 Sep
+                   ( adt_def_loc,
+                     a,
+                     ExprAsn (adt_def_loc, Operation (adt_def_loc, Eq, [ pointer_to_field l f; pointer_to_field l1 f ])) ))
+               (EmpAsn adt_def_loc) fds_no_zst);
+          place_lemma "_padding_upcast" (Sep (adt_def_loc, is_subtype, padding0 any_f)) (padding1 same_f);
+          place_lemma "_padding_downcast" (Sep (adt_def_loc, is_subtype, padding1 any_f)) (padding0 same_f);
+        ]
+      in
+      place_lemmas,
+      let pre =
+        List.fold_left
+          (fun a1 a2 -> Sep (adt_def_loc, a1, a2))
+          (share_asn tparams_targs0 l)
+          (lft_param_pres @ tparam_pres
+          @ [
+              ExprAsn
+                ( adt_def_loc,
+                  CallExpr (adt_def_loc, "is_subtype_of", [ tp0; tp1 ], [], [], Static) );
+            ])
+      in
+      let post = share_asn tparams_targs1 (CastExpr (adt_def_loc, PtrTypeExpr (adt_def_loc, tp1), l)) in
+      let add_type_interps = add_type_interp_asns adt_def_loc (List.map fst all_tparams) in
+      [
+        Func
+          ( adt_def_loc,
+            Lemma
+              ( false
+                (*indicates whether an axiom should be generated for this lemma*),
+                None (*trigger*) ),
+            vf_tparams (*type parameters*),
+            None (*return type*),
+            name ^ "_share_upcast",
+            [
+              (IdentTypeExpr (adt_def_loc, None, "lifetime_t"), "k");
+              (IdentTypeExpr (adt_def_loc, None, "thread_id_t"), "t");
+              (PtrTypeExpr (adt_def_loc, tp0), "l");
+            ],
+            false (*nonghost_callers_only*),
+            (None, None)
+            (*implemented function type, with function type type arguments and function type arguments*),
+            Some (add_type_interps pre, ("result", add_type_interps post)) (*contract*),
+            false (*terminates*),
+            None (*body*),
+            false (*virtual*),
+            [] (*overrides*) );
       ] )
 
   let gen_sync_proof_oblig adt_def_loc name lft_params tparams =
@@ -7548,16 +7653,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 ]
             | _ -> []
           in
-          let own_variance_proof_obligs, upcast_lemmas =
+          let own_variance_proof_obligs, upcast_lemmas, share_variance_proof_obligs =
             if
-              user_provided_own_defs <> []
+              (user_provided_own_defs <> [] || user_provided_share_defs <> [])
               && List.exists
                    (fun variance -> variance <> VarianceRd.Invariant)
                    variances
             then
-              gen_own_variance_proof_oblig def_loc name lft_params tparams_with_bounds
-                variances fds_no_zst
-            else ([], [])
+              let own_obligs, (upcast_lemmas, (place_lemmas, share_obligs)) =
+                gen_own_variance_proof_oblig def_loc name lft_params tparams_with_bounds
+                  variances fds_no_zst
+              in
+              ( (if user_provided_own_defs <> [] then own_obligs else []),
+                (if user_provided_share_defs <> [] then upcast_lemmas @ place_lemmas else upcast_lemmas),
+                if user_provided_share_defs <> [] then share_obligs else [] )
+            else ([], [], [])
           in
           let own_proof_obligs = own_variance_proof_obligs @ own_proof_obligs in
           let* share_proof_obligs =
@@ -7576,6 +7686,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 sync_preds
             else Ok []
           in
+          let share_proof_obligs = share_variance_proof_obligs @ share_proof_obligs in
           let structTypeExpr = Ast.StructTypeExpr (def_loc, Some name, None, [], tparams_targs) in
           let type_pred_defs =
             (if user_provided_own_defs <> [] then []

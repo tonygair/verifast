@@ -306,6 +306,15 @@ lem Nodes_upcast<T0, T1>()
     assume(false);
 }
 
+lem LinkedList_share_upcast<T0, T1, A0, A1>(k: lifetime_t, t: thread_id_t, l: *LinkedList<T0, A0>)
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& [_]LinkedList_share::<T0, A0>(k, t, l) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true &*& is_subtype_of::<LinkedList<T0, A0>, LinkedList<T1, A1>>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& [_]LinkedList_share::<T1, A1>(k, t, l as *LinkedList<T1, A1>);
+{
+    // NOT PROVED (nor are Nodes_upcast above and LinkedList_own_mono below). It would take at least a lemma that upcasting goes
+    // through Option: upcast(Some(x)) == Some(upcast(x)).
+    assume(false);
+}
+
 lem LinkedList_own_mono<T0, T1, A0, A1>()
     req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& LinkedList_own::<T0, A0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;
     ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& LinkedList_own::<T1, A1>(t, LinkedList::<T1, A1> { head: upcast(v.head), tail: upcast(v.tail), len: upcast(v.len), alloc: upcast(v.alloc) });

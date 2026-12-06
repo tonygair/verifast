@@ -513,6 +513,15 @@ pred<T, A> <Vec<T, A>>.own(t, v) =
     array_at_lft(alloc_id.lft, ptr, len, ?elems) &*& foreach(elems, own(t)) &*&
     array_at_lft_(alloc_id.lft, ptr + len, capacity - len, _);
 
+lem Vec_share_upcast<T0, T1, A0, A1>(k: lifetime_t, t: thread_id_t, l: *Vec<T0, A0>)
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& [_]Vec_share::<T0, A0>(k, t, l) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true &*& is_subtype_of::<Vec<T0, A0>, Vec<T1, A1>>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& [_]Vec_share::<T1, A1>(k, t, l as *Vec<T1, A1>);
+{
+    // NOT PROVED (nor is Vec_own_mono below). It would take the variance of RawVec's share, so a lemma for the variance of
+    // std::alloc::Allocator_share.
+    assume(false);
+}
+
 lem Vec_own_mono<T0, T1, A0, A1>()
     req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& vec::Vec_own::<T0, A0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;
     ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& vec::Vec_own::<T1, A1>(t, vec::Vec::<T1, A1> { buf: upcast(v.buf), len: upcast(v.len) });

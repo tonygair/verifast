@@ -438,6 +438,35 @@ lem own_mono<T0, T1>(t: thread_id_t, v: T0);
     req type_interp::<T0>() &*& type_interp::<T1>() &*& <T0>.own(t, v) &*& is_subtype_of::<T0, T1>() == true;
     ens type_interp::<T0>() &*& type_interp::<T1>() &*& <T1>.own(t, upcast::<T0, T1>(v));
 
+// TRUSTED (Ch18 S5). The same as own_mono for shared ownership. In RustBelt, type inclusion is defined as equal size, inclusion
+// of the own predicate and inclusion of the shr predicate (`type_incl` in theories/typing/type.v). For a struct with a
+// user-written `.share` this is checked: it is the proof obligation `S_share_upcast` (G132).
+lem share_subtype<T0, T1>(k: lifetime_t, t: thread_id_t, l: *T0);
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& is_subtype_of::<T0, T1>() == true &*& [_](<T0>.share)(k, t, l);
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& [_](<T1>.share)(k, t, l as *T1);
+
+// TRUSTED (Ch18 S6). Subtyping only concerns lifetimes, which do not exist at run time, so the layouts are equal.
+lem subtype_layout<T0, T1>();
+    req is_subtype_of::<T0, T1>() == true;
+    ens std::mem::size_of::<T0>() == std::mem::size_of::<T1>() &*& std::mem::align_of::<T0>() == std::mem::align_of::<T1>();
+
+// TRUSTED (G132). Subtyping only concerns lifetimes, which do not exist at run time: a place that holds v at type T0 holds the
+// same bytes at a supertype T1, where the value is written upcast(v); and v is the only value at T0 with those bytes. Needed
+// to prove the variance of a `.share` that is a borrow of the struct's fields (`S_share_upcast`).
+lem points_to_upcast<T0, T1>(p: *T0);
+    req is_subtype_of::<T0, T1>() == true &*& [?f](*p |-> ?v);
+    ens [f](*(p as *T1) |-> upcast::<T0, T1>(v));
+
+lem points_to_downcast<T0, T1>(p: *T0, v: T0);
+    req is_subtype_of::<T0, T1>() == true &*& [?f](*(p as *T1) |-> upcast::<T0, T1>(v));
+    ens [f](*p |-> v);
+
+// TRUSTED (G132). "&'a T is covariant in 'a" (the Reference, Subtyping and Variance), and shortening the lifetime does not
+// change the pointer.
+lem ref_subtype<'a0, 'a1, T>(x: &'a0 T);
+    req lifetime_inclusion('a1, 'a0) == true;
+    ens is_subtype_of::<&'a0 T, &'a1 T>() == true &*& upcast::<&'a0 T, &'a1 T>(x) as *T == x as *T;
+
 lem_type to_own<T>(R: pred(), t: thread_id_t, x: T) = lem();
     req R();
     ens <T>.own(t, x);

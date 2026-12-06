@@ -25,6 +25,40 @@ lem ptr::NonNull_share_mono<T>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l:
     close [q]<ptr::NonNull<T>>.share(k1, t, l);
 }
 
+lem ptr::NonNull_share_upcast<T0, T1>(k: lifetime_t, t: thread_id_t, l: *ptr::NonNull<T0>)
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& [_]ptr::NonNull_share::<T0>(k, t, l) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<ptr::NonNull<T0>, ptr::NonNull<T1>>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& [_]ptr::NonNull_share::<T1>(k, t, l as *ptr::NonNull<T1>);
+{
+    let l1 = l as *ptr::NonNull<T1>;
+    open <ptr::NonNull<T0>>.share(k, t, l);
+    produce_lem_ptr_chunk implies_frac(ptr::NonNull_frac_bc(t, l), ptr::NonNull_frac_bc(t, l1))() {
+        open [?f]ptr::NonNull_frac_bc::<T0>(t, l)();
+        open [f]ptr::NonNull_own::<T0>(t, ?v);
+        close_points_to(l, f);
+        points_to_upcast::<ptr::NonNull<T0>, ptr::NonNull<T1>>(l);
+        ptr::NonNull_upcast::<T0, T1>(v);
+        open_points_to(l1);
+        close [f]ptr::NonNull_own::<T1>(t, ptr::NonNull::<T1> { pointer: v.pointer as *_ });
+        close [f]ptr::NonNull_frac_bc::<T1>(t, l1)();
+    } {
+        produce_lem_ptr_chunk implies_frac(ptr::NonNull_frac_bc(t, l1), ptr::NonNull_frac_bc(t, l))() {
+            open [?f]ptr::NonNull_frac_bc::<T1>(t, l1)();
+            open [f]ptr::NonNull_own::<T1>(t, ?v1);
+            close_points_to(l1, f);
+            let v = ptr::NonNull::<T0> { pointer: v1.pointer as *_ };
+            ptr::NonNull_upcast::<T0, T1>(v);
+            points_to_downcast::<ptr::NonNull<T0>, ptr::NonNull<T1>>(l, v);
+            open_points_to(l);
+            close [f]ptr::NonNull_own::<T0>(t, v);
+            close [f]ptr::NonNull_frac_bc::<T0>(t, l)();
+        } {
+            frac_borrow_implies(k, ptr::NonNull_frac_bc(t, l), ptr::NonNull_frac_bc(t, l1));
+        }
+    }
+    assert [?q]frac_borrow(k, ptr::NonNull_frac_bc(t, l1));
+    close [q]<ptr::NonNull<T1>>.share(k, t, l1);
+}
+
 lem ptr::NonNull_share_full<T>(k: lifetime_t, t: thread_id_t, l: *ptr::NonNull<T>)
     req atomic_mask(MaskTop) &*& full_borrow(k, ptr::NonNull_full_borrow_content(t, l)) &*& [?q]lifetime_token(k);
     ens atomic_mask(MaskTop) &*& [_]ptr::NonNull_share(k, t, l) &*& [q]lifetime_token(k);
