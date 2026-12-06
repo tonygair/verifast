@@ -411,6 +411,39 @@ mod intrinsics {
     //@ req [?f]atomic_points_to(dst, 1, ?inv_) &*& inv_(val) == true;
     //@ ens [f]atomic_points_to(dst, 1, inv_);
     //@ on_unwind_ens false;
+
+    // TRUSTED: specs of the const-generic atomic intrinsics (rustc since 2025: one intrinsic per
+    // operation, `core::intrinsics::atomic_store::<T, const ORD: AtomicOrdering, const VOLATILE: bool>`
+    // etc.; the `atomic_store_relaxed`-style names above no longer exist in rustc).
+    // - Const generic arguments are VeriFast type parameters (declared ?Sized so that a caller's
+    //   own const parameter can be passed on); int_of_const(typeid(ORD)) is the ordering's value:
+    //   Relaxed = 0, Release = 1, Acquire = 2, AcqRel = 3, SeqCst = 4.
+    // - Preconditions may be stronger than std's documented ones, never weaker:
+    //   * std documents only Relaxed/Release/SeqCst stores and Relaxed/Acquire/SeqCst loads
+    //     (`Atomic::store` / `Atomic::load` panic on the others); the specs require those orderings.
+    //   * std's safety condition (Atomic::from_ptr's: valid, aligned to the atomic type, no
+    //     conflicting non-synchronized accesses, no mixed-size accesses) is required through
+    //     `atomic_points_to`, also when VOLATILE is true (std then refers to the volatile methods,
+    //     whose conditions this implies for ordinary memory).
+    // - Postconditions claim nothing beyond the `atomic_points_to` model: the permission is given
+    //   back, and a load's result satisfies the slot's invariant (every write that the model allows
+    //   preserves it).
+
+    unsafe fn atomic_store<T, ORD: ?Sized, VOLATILE: ?Sized>(dst: *mut T, val: T);
+    /*@
+    req [?f]atomic_points_to(dst, 1, ?inv_) &*& inv_(val) == true &*&
+        (int_of_const(typeid(ORD)) == 0 || int_of_const(typeid(ORD)) == 1 || int_of_const(typeid(ORD)) == 4);
+    @*/
+    //@ ens [f]atomic_points_to(dst, 1, inv_);
+    //@ on_unwind_ens false;
+
+    unsafe fn atomic_load<T, ORD: ?Sized, VOLATILE: ?Sized>(src: *const T) -> T;
+    /*@
+    req [?f]atomic_points_to(src, ?frac, ?inv_) &*&
+        (int_of_const(typeid(ORD)) == 0 || int_of_const(typeid(ORD)) == 2 || int_of_const(typeid(ORD)) == 4);
+    @*/
+    //@ ens [f]atomic_points_to(src, frac, inv_) &*& inv_(result) == true;
+    //@ on_unwind_ens false;
     
 }
 
