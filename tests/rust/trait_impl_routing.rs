@@ -64,8 +64,8 @@ impl T for H<for<'a> fn(&'a u8)> {
 }
 pub unsafe fn h_static() -> u8
 //@ req true;
-//@ ens result == 1; //~should_fail
-{ <H<fn(&'static u8)> as T>::f() }
+//@ ens result == 1;
+{ <H<fn(&'static u8)> as T>::f() } //~should_fail
 
 // An impl for one lifetime only is still the only impl.
 pub struct Lft<'a> { x: &'a u8 }

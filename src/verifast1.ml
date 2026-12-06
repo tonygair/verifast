@@ -2169,6 +2169,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     tparam_bounds_table := (x, {bounds with sized = true}) :: !tparam_bounds_table
   
   (* Region: check_pure_type: checks validity of type expressions *)
+  (* The lifetimes of the TiedLifetimeTypeExprs in the generic arguments of the call being checked *)
+  let tied_lifetimes: (string, type_) Hashtbl.t = Hashtbl.create 4
+
   let check_pure_type_core typedefmap1 (pn,ilist) tpenv te envType reportInferredType =
     let rec create_objects n = if n > 0 then javaLangObject::(create_objects (n-1)) else [] in
     let rec check te =
@@ -2369,6 +2372,15 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let t = InferredType (object end, ref Unconstrained) in
       reportInferredType l t;
       t
+    | TiedLifetimeTypeExpr (l, x) ->
+      begin match Hashtbl.find_opt tied_lifetimes x with
+        Some t -> t
+      | None ->
+        let t = InferredType (object end, ref Unconstrained) in
+        reportInferredType l t;
+        Hashtbl.replace tied_lifetimes x t;
+        t
+      end
     | GhostGenericArgTypeExpr (l, real_te, ghost_te) ->
       (* Soundness: the callee runs with the real argument. Only lifetimes, which do not matter at run time and which MIR
          erases, may be chosen in ghost code. *)
@@ -2385,8 +2397,13 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let t1, t2 = unfold t1, unfold t2 in
         if is_lifetime t1 || is_lifetime t2 then begin
           is_lifetime t1 && is_lifetime t2 && begin
-            begin match t1 with InferredType (_, state) when t1 != t2 -> state := EqConstraint t2 | _ -> () end;
-            true
+            match t1, t2 with
+              InferredType (_, state), _ -> if t1 != t2 then state := EqConstraint t2; true
+            (* A lifetime that is not erased is one for which a trait is implemented. The impl that runs is checked against
+               the trait fn's contract for that one only, so ghost code cannot choose another one (G242). *)
+            | _, InferredType (_, state) -> state := EqConstraint t1; true
+            | StaticLifetime, StaticLifetime -> true
+            | _ -> match tparam_name t1, tparam_name t2 with Some x1, Some x2 -> x1 = x2 | _ -> false
           end
         end else
           match t1, t2 with
@@ -2404,7 +2421,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       and same_lists ts1 ts2 = List.length ts1 = List.length ts2 && List.for_all2 same ts1 ts2
       in
       if not (same real_tp ghost_tp) then
-        static_error (type_expr_loc ghost_te) (Printf.sprintf "This generic argument in ghost code, %s, is not the real one, %s. They may differ in their lifetimes only." (string_of_type ghost_tp) (string_of_type real_tp)) None;
+        static_error (type_expr_loc ghost_te) (Printf.sprintf "This generic argument in ghost code, %s, is not the real one, %s. They may differ in their lifetimes only, and not in the lifetimes for which a trait is implemented." (string_of_type ghost_tp) (string_of_type real_tp)) None;
       ghost_tp
     | SliceTypeExpr (l, t) ->
       let tp = check t in
@@ -5337,9 +5354,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let (x, tp) = List.nth param_names_types (int_of_big_int arg_index) in
       let tp = instantiate_type tpenv tp in
       (WFunCall (l, "#inductive_projection", [t], [w; i1; i2], Static), tp, None)
-    | CallExpr (l, "#verifast_call_with_closure_genargs", _, _, _, Static) ->
+    | CallExpr (l, ("#verifast_call_with_closure_genargs" | "#verifast_call_with_unknown_trait_args" as g), _, _, _, Static) ->
       let rt = InferredType (object end, ref Unconstrained) in
-      (WFunCall (l, "#verifast_call_with_closure_genargs", [], [], Static), rt, None)
+      (WFunCall (l, g, [], [], Static), rt, None)
     | ExprCallExpr (l, e, es) ->
       let es = List.map (function LitPat e -> e | _ -> static_error l "Patterns are not supported here" None) es in
       let (w, t, _) = check e in
@@ -5374,6 +5391,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           let Some tpenv = zip callee_tparams targs in
           (targs, tpenv)
         else
+          let () = Hashtbl.reset tied_lifetimes in
           let targs = List.map (fun te -> check_pure_type_core typedefmap (pn,ilist) tparams te Ghost allow_inferred_types) targes in
           let tpenv =
             match zip callee_tparams targs with

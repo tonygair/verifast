@@ -1,8 +1,8 @@
 // An erased lifetime argument of a call through a trait that is a parameter of the trait (here `'a` at `Self::get`)
 // is not instantiated with another lifetime whose token the caller holds (or the function lifetime): the impl that
 // runs is the one for the actual trait argument, and it is checked against the trait fn's contract only at that
-// argument. In a default body of the same trait, a call on Self has the trait's own parameters as its trait
-// arguments, and they are passed explicitly; otherwise such a lifetime stays 'static.
+// argument. It is that argument, which the exporter finds from the where-clause that the call uses (see also
+// trait_lifetime_args.rs).
 
 pub unsafe trait Tr<'a> {
     unsafe fn get(x: usize) -> usize;
@@ -34,14 +34,13 @@ pub unsafe trait Tr<'a> {
     }
 }
 
-// A default body of another trait: `Self: Tr<'a>` is a supertrait bound here, but its trait argument is not passed,
-// so the call's 'a stays 'static and the call fails (incomplete, not unsound).
+// A default body of another trait: the supertrait bound `Self: Tr<'a>` gives the trait argument.
 pub unsafe trait Sub<'a>: Tr<'a> {
     unsafe fn sub_caller(x: usize) -> usize
     //@ req thread_token(?t) &*& t == currentThread &*& [?qa]lifetime_token('a);
     //@ ens thread_token(t) &*& [qa]lifetime_token('a);
     {
-        Self::get(x) //~should_fail
+        Self::get(x)
     }
 }
 

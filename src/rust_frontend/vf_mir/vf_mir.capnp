@@ -805,6 +805,10 @@ struct TerminatorKind {
         # The span of the call, without the dot and receiver e.g. `foo(a, b)` in `x.foo(a, b)`
         callSpan @3: SpanData;
         ghostGenericArgList @4: Option(Annotation);
+        # For a call of a trait fn: the generic args of `func` with the lifetimes of the trait's args that are known; ghost code
+        # may choose the ones that are still erased. Empty if they are those of `func`.
+        realSubsts @7: List(GenericArg);
+        traitArgsUnknown @8: Bool; # A call of a trait fn for which those lifetimes could not be determined (see trait_args.rs)
     }
 
     struct DropData {

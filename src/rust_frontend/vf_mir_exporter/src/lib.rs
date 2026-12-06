@@ -46,6 +46,7 @@ mod hir_utils;
 mod may_dangle;
 mod preprocessor;
 mod rewrite_check;
+mod trait_args;
 
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
 use rustc_driver::Compilation;
@@ -2989,6 +2990,9 @@ use rustc_span::RemapPathScopeComponents;
                 },
                 ty::RegionKind::ReLateParam(_debruijn_index) => bug!(),
                 ty::RegionKind::ReStatic => region_cpn.set_id("'static"),
+                ty::RegionKind::ReVar(vid) if crate::trait_args::tied_lifetime_name(vid).is_some() => {
+                    region_cpn.set_id(&crate::trait_args::tied_lifetime_name(vid).unwrap());
+                }
                 ty::RegionKind::ReVar(_) | ty::RegionKind::ReErased => {
                     // Todo @Nima: We should find a mapping of `RegionVid`s and lifetime variable names at `hir`
                     region_cpn.set_id(/*&format!("{:?}", region)*/ "'<erased>");
@@ -3605,6 +3609,18 @@ use rustc_span::RemapPathScopeComponents;
 
             let call_span_data_cpn = fn_call_data_cpn.reborrow().init_call_span();
             Self::encode_span_data(tcx, &fn_span.data(), call_span_data_cpn);
+
+            if let Some((def_id, substs)) = func.const_fn_def() {
+                let typing_env = enc_ctx.body().typing_env(tcx);
+                match crate::trait_args::real_args(tcx, typing_env, def_id, substs) {
+                    None => fn_call_data_cpn.set_trait_args_unknown(true),
+                    Some(real_substs) if real_substs != substs => {
+                        let real_substs_cpn = fn_call_data_cpn.reborrow().init_real_substs(real_substs.len());
+                        Self::encode_ty_args(enc_ctx, real_substs, real_substs_cpn);
+                    }
+                    Some(_) => {}
+                }
+            }
 
             if let Some(func_span) = func_span_opt {
                 let func_span_hi = func_span.hi();

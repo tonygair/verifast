@@ -592,32 +592,20 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
   (* The late-bound lifetimes of the where-clause being translated (see translate_projection_clause). *)
   let bound_regions_in_scope : string list ref = ref []
 
-  (* While a default body of a trait is translated: the trait's path and its generic parameters (without Self), in
-     order. A call in that body of a fn of the same trait on Self, `<Self as Trait<P..>>::f`, has the trait's own
-     parameters as its trait arguments; MIR erases its lifetime arguments, so the translator passes them explicitly
-     (VeriFast does not instantiate an erased trait-level lifetime parameter otherwise; see verify_call). *)
-  let trait_default_body_ctx : (string * (string * Hir.generic_param) list) option ref = ref None
-
-  (* The explicit lifetime argument at position i of the generic arguments of a call of fn_name, if it is a trait
-     lifetime parameter of a call on Self in a default body of the same trait (see trait_default_body_ctx). *)
-  let trait_identity_lifetime_arg fn_name (substs : Mir.generic_arg list) i =
-    match !trait_default_body_ctx, substs with
-    | Some (trait_path, params), Mir.GenArgType { vf_ty = Ast.IdentTypeExpr (_, None, "Self"); _ } :: _
-      when 1 <= i && i <= List.length params
-           && String.starts_with ~prefix:(trait_path ^ "::") fn_name
-           && not (String.contains (String.sub fn_name (String.length trait_path + 2) (String.length fn_name - String.length trait_path - 2)) ':') ->
-        begin match List.nth params (i - 1) with
-        | (name, Hir.GenParamLifetime) -> Some name
-        | _ -> None
-        end
-    | _ -> None
-
   let vf_ty_arg_of_region loc (reg : string) =
     match reg with
     | "'static" -> Ast.ManifestTypeExpr (loc, StaticLifetime)
     | "'<erased>" -> Ast.InferredTypeExpr loc
+    | x when String.starts_with ~prefix:"'<tied" x -> Ast.TiedLifetimeTypeExpr (loc, x)
     | x when List.mem x !bound_regions_in_scope -> Ast.InferredTypeExpr loc
     | x -> Ast.IdentTypeExpr (loc, None, x)
+
+  (* The lifetime argument of a call. The lifetimes that MIR erases are chosen by the type checker or in ghost code; the others
+     are those for which a trait is implemented (see trait_args.rs in the exporter). *)
+  let targ_of_region loc (reg : string) =
+    match reg with
+    | "'erased" -> Ast.InferredTypeExpr loc
+    | _ -> vf_ty_arg_of_region loc reg
 
   let translate_region_expr loc (reg_cpn : D.region) =
     vf_ty_arg_of_region loc reg_cpn.id
@@ -2549,7 +2537,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
 
     let translate_fn_call_rexpr (callee_cpn : OperandRd.t)
         (args_cpn : OperandRd.t list) (call_loc : Ast.loc) (fn_loc : Ast.loc)
-        (ghost_generic_arg_list_opt_cpn : OptionRd.t) =
+        (ghost_generic_arg_list_opt_cpn : OptionRd.t) (real_substs : D.generic_arg list) (trait_args_unknown : bool) =
       let has_closure_substs =
         match D.decode_operand callee_cpn with
           Constant {const = Val {ty = {kind = FnDef { id = { name }; substs }}}} ->
@@ -2591,15 +2579,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let translate_regular_fn_call substs fn_name =
         let targs =
           substs
-          |> List.mapi (fun i arg -> (i, arg))
           |> Util.flatmap @@ function
-             | _, Mir.GenArgType ty -> [ ty.vf_ty ]
-             | i, Mir.GenArgLifetime region ->
-                 begin match trait_identity_lifetime_arg fn_name substs i with
-                 | Some x -> [ Ast.IdentTypeExpr (call_loc, None, x) ]
-                 | None -> [ Ast.InferredTypeExpr call_loc ]
-                 end
-             | _, Mir.GenArgConst ty -> [ ty ]
+             | Mir.GenArgType ty -> [ ty.vf_ty ]
+             | Mir.GenArgLifetime region ->
+                 [ targ_of_region call_loc region ]
+             | Mir.GenArgConst ty -> [ ty ]
         in
         let* targs =
           match OptionRd.get ghost_generic_arg_list_opt_cpn with
@@ -2651,7 +2635,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           | _ -> Error (`TrFnCall "VeriFast_ghost_tail: expected one argument"))
       | `TrTypedConstantFn fn_def_ty_cpn -> (
           let fn_name = fn_def_ty_cpn.id.name in
-          let substs_cpn = fn_def_ty_cpn.substs in
+          let substs_cpn = if real_substs <> [] then real_substs else fn_def_ty_cpn.substs in
           let fn_name = translate_fn_name fn_name substs_cpn in
           let substs_cpn =
             substs_cpn
@@ -2662,6 +2646,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let fn_name, substs_cpn =
             Args.body_tr_defs_ctx.fn_specializer fn_name substs_cpn
           in
+          (* Soundness (G242): the impl that runs is checked against the trait fn's contract only for the lifetimes for which the
+             trait is implemented. *)
+          if trait_args_unknown && canonicalize_item_name fn_name = canonicalize_item_name fn_def_ty_cpn.id.name then
+            Ok
+              ( [],
+                FnCallResult
+                  (Ast.CallExpr (fn_loc, "#verifast_call_with_unknown_trait_args", [], [], [], Static)) )
+          else
           let* substs =
             ListAux.try_map
               (fun arg -> translate_generic_arg arg call_loc)
@@ -3019,7 +3011,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       in
       let* fn_call_tmp_rval_ctx, fn_call_rexpr =
         translate_fn_call_rexpr func_cpn args_cpn loc fn_loc
-          ghost_generic_arg_list_opt_cpn
+          ghost_generic_arg_list_opt_cpn (List.map D.decode_generic_arg (real_substs_get_list fn_call_data_cpn)) (trait_args_unknown_get fn_call_data_cpn)
       in
       let unwind_stmts, unwind_targets =
         if TranslatorArgs.ignore_unwind_paths then ([], [])
@@ -5861,12 +5853,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         let vf_tparams =
           if is_trait_fn_get body_cpn then "Self" :: vf_tparams else vf_tparams
         in
-        trait_default_body_ctx :=
-          (if is_trait_fn_get body_cpn && not is_closure then
-             match String.rindex_opt name ':' with
-             | Some k when k > 0 -> Some (String.sub name 0 (k - 1), impl_block_gens)
-             | _ -> None
-           else None);
         let clauses =
           impl_block_clauses_get_list body_cpn @ clauses_get_list body_cpn
           |> List.map D.decode_clause

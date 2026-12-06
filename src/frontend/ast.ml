@@ -420,6 +420,7 @@ type type_expr = (* ?type_expr *)
   | ProjectionTypeExpr of loc * type_expr * string (* trait name *) * type_expr list (* trait generic args *) * string (* associated type name *) (* In Rust: <T as X<GArgs>>::Y *)
   | InferredTypeExpr of loc (* A placeholder `_` to be filled by the typechecker. *)
   | GhostGenericArgTypeExpr of loc * type_expr * type_expr (* A generic argument of a call in Rust code, and the one given for it in ghost code; the latter is used, but it may differ in its lifetimes only. *)
+  | TiedLifetimeTypeExpr of loc * string (* Like InferredTypeExpr, but those with the same name in the generic arguments of one call are the same lifetime. *)
   | SliceTypeExpr of loc * type_expr  (* Rust slice type [T] *)
 and
   tparam_bounds_expr = {
@@ -1173,6 +1174,7 @@ let type_expr_loc t =
   | ProjectionTypeExpr (l, te, _, _, _) -> l
   | InferredTypeExpr l -> l
   | GhostGenericArgTypeExpr (l, _, _) -> l
+  | TiedLifetimeTypeExpr (l, _) -> l
   | SliceTypeExpr (l, te) -> l
 
 let string_of_func_kind f=
@@ -1333,7 +1335,7 @@ let type_expr_fold_open f state te =
   | ConstTypeExpr (l, tp) -> f state tp
   | ProjectionTypeExpr (l, tp, traitName, traitGenericArgs, assocTypeName) -> List.fold_left f (f state tp) traitGenericArgs
   | SliceTypeExpr (l, tp) -> f state tp
-  | InferredTypeExpr _ -> state
+  | InferredTypeExpr _ | TiedLifetimeTypeExpr _ -> state
   | GhostGenericArgTypeExpr (l, real_tp, ghost_tp) -> f (f state real_tp) ghost_tp
 
 let stmt_fold_open f state s =
