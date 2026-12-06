@@ -6092,11 +6092,23 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             let vf_bblocks =
               translate_basic_blocks_to_stmts toplevel_blocks []
             in
+            (* Soundness: the body relies on a trait bound for which a projection type can have more than one meaning (G133). This is
+               reported when the body is verified, whether or not the code that relies on the bound is reachable. *)
+            let* merged_types_stmts =
+              match OptionRd.get (merged_types_problem_get body_cpn) with
+              | Nothing -> Ok []
+              | Something ptr_cpn ->
+                  let open MergedTypesProblem in
+                  let problem_cpn = VfMirRd.of_pointer ptr_cpn in
+                  let* problem_loc = translate_span_data (span_get problem_cpn) in
+                  let message = Ast.StringLit (problem_loc, message_get problem_cpn) in
+                  Ok [ Ast.ExprStmt (CallExpr (problem_loc, "#static_error", [], [], [ LitPat message ], Static)) ]
+            in
             Ok
               (mk_fn_decl contract
                  (Some
                     ( body_tr_defs_ctx.concrete_projection_eq_stmts
-                      @ projection_clause_stmts @ vf_local_decls @ vf_bblocks,
+                      @ projection_clause_stmts @ vf_local_decls @ merged_types_stmts @ vf_bblocks,
                       closing_cbrace_loc )))
         in
         let body_sig_opt =

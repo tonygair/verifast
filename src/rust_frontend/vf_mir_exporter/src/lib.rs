@@ -44,6 +44,7 @@ extern crate rustc_trait_selection;
 
 mod hir_utils;
 mod may_dangle;
+mod merged_types;
 mod preprocessor;
 mod rewrite_check;
 mod trait_args;
@@ -1229,18 +1230,20 @@ use rustc_span::RemapPathScopeComponents;
         /// The types that VeriFast might not tell apart from `ty` (G190), as patterns with inference variables, or None if
         /// this is not known. VeriFast drops `UnsafeCell` and `ManuallyDrop` and does not distinguish `*const T` from
         /// `*mut T`. It also drops the parameter types of function pointers and maps closures to `()`; such types are not
-        /// handled here (None).
-        fn vf_lookalikes(
+        /// handled here (None). `with_wrappers`: whether those with more `UnsafeCell`s and `ManuallyDrop`s are included.
+        pub(super) fn vf_lookalikes(
             tcx: TyCtxt<'tcx>,
             infcx: &rustc_infer::infer::InferCtxt<'tcx>,
             ty: ty::Ty<'tcx>,
+            with_wrappers: bool,
         ) -> Option<Vec<ty::Ty<'tcx>>> {
             const MAX_COUNT: usize = 500;
+            let lookalikes = |ty| Self::vf_lookalikes(tcx, infcx, ty, with_wrappers);
             let of_args = |args: &[ty::GenericArg<'tcx>]| -> Option<Vec<Vec<ty::GenericArg<'tcx>>>> {
                 let mut result = vec![Vec::new()];
                 for arg in args {
                     let alternatives: Vec<ty::GenericArg<'tcx>> = match arg.as_type() {
-                        Some(ty) => Self::vf_lookalikes(tcx, infcx, ty)?.into_iter().map(|ty| ty.into()).collect(),
+                        Some(ty) => lookalikes(ty)?.into_iter().map(|ty| ty.into()).collect(),
                         None => vec![*arg],
                     };
                     if result.len() * alternatives.len() > MAX_COUNT {
@@ -1262,21 +1265,27 @@ use rustc_span::RemapPathScopeComponents;
             let mut result: Vec<ty::Ty<'tcx>> = match *ty.kind() {
                 ty::TyKind::Infer(_) => return Some(vec![ty]),
                 ty::TyKind::Adt(def, args) if def.is_unsafe_cell() || def.is_manually_drop() => {
-                    return Self::vf_lookalikes(tcx, infcx, args.type_at(0));
+                    return lookalikes(args.type_at(0));
                 }
-                ty::TyKind::Bool | ty::TyKind::Char | ty::TyKind::Int(_) | ty::TyKind::Uint(_) | ty::TyKind::Str => vec![ty],
+                ty::TyKind::Bool
+                | ty::TyKind::Char
+                | ty::TyKind::Int(_)
+                | ty::TyKind::Uint(_)
+                | ty::TyKind::Float(_)
+                | ty::TyKind::Str
+                | ty::TyKind::Never => vec![ty],
                 ty::TyKind::Slice(elem) => {
-                    Self::vf_lookalikes(tcx, infcx, elem)?.into_iter().map(|elem| ty::Ty::new_slice(tcx, elem)).collect()
+                    lookalikes(elem)?.into_iter().map(|elem| ty::Ty::new_slice(tcx, elem)).collect()
                 }
-                ty::TyKind::Array(elem, len) => Self::vf_lookalikes(tcx, infcx, elem)?
+                ty::TyKind::Array(elem, len) => lookalikes(elem)?
                     .into_iter()
                     .map(|elem| ty::Ty::new_array_with_const_len(tcx, elem, len))
                     .collect(),
-                ty::TyKind::RawPtr(pointee, _) => Self::vf_lookalikes(tcx, infcx, pointee)?
+                ty::TyKind::RawPtr(pointee, _) => lookalikes(pointee)?
                     .into_iter()
                     .flat_map(|pointee| [ty::Ty::new_imm_ptr(tcx, pointee), ty::Ty::new_mut_ptr(tcx, pointee)])
                     .collect(),
-                ty::TyKind::Ref(region, pointee, mutability) => Self::vf_lookalikes(tcx, infcx, pointee)?
+                ty::TyKind::Ref(region, pointee, mutability) => lookalikes(pointee)?
                     .into_iter()
                     .map(|pointee| ty::Ty::new_ref(tcx, region, pointee, mutability))
                     .collect(),
@@ -1295,9 +1304,11 @@ use rustc_span::RemapPathScopeComponents;
                 }
                 _ => return None,
             };
-            for wrapper in [tcx.lang_items().unsafe_cell_type()?, tcx.lang_items().manually_drop()?] {
-                let content = infcx.next_ty_var(rustc_span::DUMMY_SP);
-                result.push(ty::Ty::new_adt(tcx, tcx.adt_def(wrapper), tcx.mk_args(&[content.into()])));
+            if with_wrappers {
+                for wrapper in [tcx.lang_items().unsafe_cell_type()?, tcx.lang_items().manually_drop()?] {
+                    let content = infcx.next_ty_var(rustc_span::DUMMY_SP);
+                    result.push(ty::Ty::new_adt(tcx, tcx.adt_def(wrapper), tcx.mk_args(&[content.into()])));
+                }
             }
             if result.len() > MAX_COUNT { None } else { Some(result) }
         }
@@ -1324,7 +1335,7 @@ use rustc_span::RemapPathScopeComponents;
             let mut headers: Vec<Vec<ty::GenericArg<'tcx>>> = vec![Vec::new()];
             for arg in header.args.iter() {
                 let alternatives: Vec<ty::GenericArg<'tcx>> = if let Some(ty) = arg.as_type() {
-                    let Some(tys) = Self::vf_lookalikes(tcx, &infcx, ty) else { return true };
+                    let Some(tys) = Self::vf_lookalikes(tcx, &infcx, ty, true) else { return true };
                     tys.into_iter().map(|ty| ty.into()).collect()
                 } else if arg.as_const().is_some() {
                     // VeriFast's projection types do not include the trait's const args.
@@ -2239,6 +2250,12 @@ use rustc_span::RemapPathScopeComponents;
             );
 
             let def_id = body.source.def_id();
+
+            if let Some((span, message)) = crate::merged_types::problem(tcx, body) {
+                let mut problem_cpn = body_cpn.reborrow().init_merged_types_problem().init_something();
+                problem_cpn.set_message(&message);
+                Self::encode_span_data(tcx, &span.data(), problem_cpn.init_span());
+            }
 
             let kind = tcx.def_kind(def_id);
             let is_closure = match kind {

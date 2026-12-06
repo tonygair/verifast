@@ -942,6 +942,13 @@ struct Body {
     # accept the impl's #[may_dangle] attributes, why not (else empty). See vf_mir_exporter/src/may_dangle.rs.
     mayDangleTypeParams @29: List(Text);
     mayDangleProblem @30: Text;
+    # A trait bound that the body relies on, for a type that VeriFast does not tell apart from one with other associated types.
+    # See vf_mir_exporter/src/merged_types.rs.
+    struct MergedTypesProblem {
+        message @0: Text;
+        span @1: SpanData;
+    }
+    mergedTypesProblem @31: Option(MergedTypesProblem);
     visibility @22: Visibility;
 }
 

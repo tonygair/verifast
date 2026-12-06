@@ -701,6 +701,9 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         verify_stmt (pn,ilist) blocks_done lblenv tparams boxes false leminfo funcmap predinstmap sizemap tenv ghostenv h env s tcont return_cont econt
       else
         static_error l "Non-pure statements are not allowed here." None
+    | ExprStmt (CallExpr (l, "#static_error", [], [], [LitPat (StringLit (_, message))], Static)) when dialect = Some Rust ->
+      (* Emitted by the Rust frontend at the start of a body that cannot be verified soundly *)
+      static_error l message None
     | ExprStmt (CallExpr (l, ("assume"|"#assume" as g), [], [], [LitPat e], Static)) when dialect = Some Rust ->
       if not options.option_allow_assume && g = "assume" then static_error l "Specify -allow_assume on the command line to enable 'assume' statements." None;
       require_pure ();
