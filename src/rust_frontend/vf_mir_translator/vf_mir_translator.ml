@@ -9658,12 +9658,29 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             bodies_cpn
         else bodies_cpn
       in
-      (* For each associated type definition `type A = U;` in an impl of a trait of
-         this crate for a concrete type T (an impl without generic parameters):
-         `<T as Trait>::A` is U. Registered at the start of each body, so that a
-         call of a generic function returning `<S as Trait>::A`, with S = T, has
-         result type U. *)
+      (* For each associated type definition `type A = U;` in an impl of this crate
+         for a concrete type T (an impl without generic parameters), or in a generic
+         impl that determines it (G75; decided by the exporter): `<T as Trait>::A` is
+         U. Registered at the start of each body, so that a call of a generic function
+         returning `<S as Trait>::A`, with S = T, has result type U. The trait can be
+         one of another crate (e.g. `<Iter<'a, T> as Iterator>::Item`), if the associated
+         type is declared in a header (`type Item;` in std/lib.rsspec): by coherence no
+         impl of another crate can apply to the same trait reference. That another impl,
+         of this crate or of another, applies to one that VeriFast does not tell apart
+         from it is excluded below, for all traits (G190). *)
       let local_trait_names = traits_cpn |> List.map TraitRd.name_get in
+      let header_assoc_type_typeids =
+        headers
+        |> List.concat_map (fun (_, _, _, ps) ->
+             ps
+             |> List.concat_map (fun (Ast.PackageDecl (_, pn, _, ds)) ->
+                  ds
+                  |> List.filter_map (function
+                       | Ast.Func (_, Fixpoint, _, _, g, [], _, _, _, _, _, _, _)
+                         when String.ends_with ~suffix:"_typeid" g ->
+                           Some (if pn = "" then g else pn ^ "::" ^ g)
+                       | _ -> None)))
+      in
       let concrete_projection_eq_stmts =
         VfMirRd.VfMir.concrete_assoc_types_get_list vf_mir_cpn
         |> List.concat_map (fun def_cpn ->
@@ -9672,7 +9689,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                try
                let open VfMirRd.ConcreteAssocType in
                let of_trait = of_trait_get def_cpn in
-               if not (List.mem of_trait local_trait_names) then Ok []
+               if
+                 not
+                   (List.mem of_trait local_trait_names
+                   || List.mem
+                        (Printf.sprintf "%s::%s_typeid" (canonicalize_item_name of_trait) (name_get def_cpn))
+                        header_assoc_type_typeids)
+               then Ok []
                else
                  let* loc = translate_span_data (span_get def_cpn) in
                  match
