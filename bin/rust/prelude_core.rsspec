@@ -107,6 +107,18 @@ fix ptr_unsize_array<T>(p: pointer, n: usize) -> *[T] {
     pointer_ctor(p.provenance, p.address, pointer_metadata_of_len(n)) as *[T]
 }
 
+// A field pointer has no metadata.
+lem_auto(strip_pointer_metadata(field_ptr(p, structTypeid, fieldOffset))) strip_pointer_metadata_field_ptr(p: pointer, structTypeid: *_, fieldOffset: i32)
+    req true;
+    ens strip_pointer_metadata(field_ptr(p, structTypeid, fieldOffset)) == field_ptr(p, structTypeid, fieldOffset);
+{}
+
+// The element pointer of the slice is the array pointer (without metadata).
+lem_auto(strip_pointer_metadata(ptr_unsize_array::<T>(p, n) as pointer)) strip_pointer_metadata_ptr_unsize_array<T: ?Sized>(p: pointer, n: usize)
+    req true;
+    ens strip_pointer_metadata(ptr_unsize_array::<T>(p, n) as pointer) == strip_pointer_metadata(p);
+{}
+
 fix null_pointer_provenance() -> pointer_provenance;
 fix null_pointer() -> pointer { pointer_ctor(null_pointer_provenance, 0, pointer_metadata_none) }
 

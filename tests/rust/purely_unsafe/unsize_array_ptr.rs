@@ -33,6 +33,17 @@ unsafe fn shared_ref_len<'a>(a: &'a [char; 2]) -> usize
     s.len()
 }
 
+struct S { a: [u8; 4], n: u8 }
+
+// The slice's element pointer is the array field's pointer, so the field's elements can be found.
+unsafe fn field_base(p: *const S) -> *const u8
+//@ req [?f](*p).a |-> ?v;
+//@ ens [f](*p).a |-> v &*& result == &(*p).a as *u8;
+{
+    let s: *const [u8] = &raw const (*p).a;
+    s as *const u8
+}
+
 // The length is the array's, not anything else.
 unsafe fn raw_len_wrong(a: *const [u8; 4]) -> usize
 //@ req true;
