@@ -279,6 +279,51 @@ let is_instance (l: loc) (t1: type_) (t2: type_) =
     | _ -> None
   in iter [] t1 t2
 
+(** Checks whether there may be a type that is an instance of both `t1` and `t2`, whose type parameters are different ones, even if they have the same name.
+    If in doubt, returns `true`. *)
+let types_have_common_instance (t1: type_) (t2: type_) =
+  (* The type parameters are identified by their name and by whether they are in `t1` or in `t2`. *)
+  let substs: ((bool * string) * (bool * type_)) list ref = ref [] in
+  let rec resolve (side, t) =
+    let t = unfold_inferred_type t in
+    match t with
+      RealTypeParam x | GhostTypeParam x | BoundedGhostTypeParam (x, _) ->
+      begin match List.assoc_opt (side, x) !substs with
+        Some st -> resolve st
+      | None -> (side, t)
+      end
+    | _ -> (side, t)
+  in
+  let rec unify fuel st1 st2 =
+    (* Without a check that a type parameter does not occur in the type it is replaced with, this may not terminate. *)
+    fuel = 0 ||
+    let (s1, t1), (s2, t2) = resolve st1, resolve st2 in
+    let unify_all ts1 ts2 = List.length ts1 = List.length ts2 && List.for_all2 (fun t1 t2 -> unify (fuel - 1) (s1, t1) (s2, t2)) ts1 ts2 in
+    match t1, t2 with
+      (RealTypeParam x1 | GhostTypeParam x1 | BoundedGhostTypeParam (x1, _)), (RealTypeParam x2 | GhostTypeParam x2 | BoundedGhostTypeParam (x2, _)) when s1 = s2 && x1 = x2 -> true
+    | (RealTypeParam x1 | GhostTypeParam x1 | BoundedGhostTypeParam (x1, _)), _ -> substs := ((s1, x1), (s2, t2))::!substs; true
+    | _, (RealTypeParam x2 | GhostTypeParam x2 | BoundedGhostTypeParam (x2, _)) -> substs := ((s2, x2), (s1, t1))::!substs; true
+    | (InferredType _ | InferredRealType _ | ProjectionType _), _ | _, (InferredType _ | InferredRealType _ | ProjectionType _) -> true (* It can be any type. *)
+    | StructType (sn1, targs1), StructType (sn2, targs2) -> sn1 = sn2 && unify_all targs1 targs2
+    | InductiveType (i1, targs1), InductiveType (i2, targs2) -> i1 = i2 && unify_all targs1 targs2
+    | PtrType t1, PtrType t2 ->
+      begin match unfold_inferred_type t1, unfold_inferred_type t2 with
+        Void, _ | _, Void -> true (* `*_` *)
+      | ConstPointee t1, ConstPointee t2 -> unify_all [t1] [t2]
+      | ConstPointee _, _ | _, ConstPointee _ -> false (* `*const T` and `*mut T` have different typeids. A type parameter is never a ConstPointee. *)
+      | t1, t2 -> unify_all [t1] [t2]
+      end
+    | RustRefType (_, kind1, t1), RustRefType (_, kind2, t2) -> kind1 = kind2 && unify_all [t1] [t2] (* Any two lifetimes can be equal. *)
+    | InlineFuncType _, (InlineFuncType _ | PtrType _) | PtrType _, InlineFuncType _ -> true (* Fn pointer types with different signatures have different typeids, but that is not worked out here. *)
+    | StaticArrayType (t1, n1), StaticArrayType (t2, n2) -> unify_all [t1; n1] [t2; n2]
+    | Slice t1, Slice t2 -> unify_all [t1] [t2]
+    | (Bool | Void | Int _ | RustChar | Float | Double | LongDouble | RealType | Str | UnionType _ | FuncType _ | StructType _ | InductiveType _ | PtrType _ | RustRefType _ | InlineFuncType _ | StaticArrayType _ | Slice _ | LiteralConstType _ | AbstractType _ | StaticLifetime),
+      (Bool | Void | Int _ | RustChar | Float | Double | LongDouble | RealType | Str | UnionType _ | FuncType _ | StructType _ | InductiveType _ | PtrType _ | RustRefType _ | InlineFuncType _ | StaticArrayType _ | Slice _ | LiteralConstType _ | AbstractType _ | StaticLifetime) ->
+      t1 = t2
+    | _ -> true
+  in
+  unify 100 (false, t1) (true, t2)
+
 let type_fold_open state f = function
   Bool | Void | Int (_, _) | RustChar | RealType | Float | Double | LongDouble | Str -> state
 | StructType (sn, targs) -> List.fold_left f state targs

@@ -58,6 +58,16 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code zero_size_addr
 verifast -ignore_unwind_paths zero_size_address_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_struct_ref.rs
 verifast -ignore_unwind_paths unsafecell_struct_ref_ok.rs
+verifast -ignore_unwind_paths -allow_should_fail initializer_private.rs
+verifast -ignore_unwind_paths -allow_should_fail initializer_private_nested.rs
+verifast -ignore_unwind_paths -allow_should_fail unit_struct_own.rs
+verifast -allow_should_fail type_pred_overlap/generic_ptr.rs
+verifast -allow_should_fail type_pred_overlap/std_raw_ptr.rs
+verifast -allow_should_fail type_pred_overlap/std_array.rs
+verifast -allow_should_fail type_pred_overlap/std_ref.rs
+verifast -allow_should_fail type_pred_overlap/any_type.rs
+verifast -allow_should_fail type_pred_overlap/both_generic.rs
+verifast type_pred_overlap/ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/mod_std.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/struct_std.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/match_other_type.rs

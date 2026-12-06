@@ -4630,15 +4630,14 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let (_, selfTypeName, predType, _) =
           match List.assoc_opt predName typepreddeclmap with None -> static_error l "No such type predicate" None | Some info -> info
         in
-        let check_dup map = (fun key_match -> List.iter key_match map) @@
-        (fun error -> let open Ast_aux in if not (is_adt_type_ tp) then
-          (fun ((_, key_tp, key_predName), (ldef, _, _)) -> if tp = key_tp && predName = key_predName then error ldef)
-        else
-          fun ((_, key_tp, key_predName), (ldef, _, _)) ->
+        let check_dup map =
+          map |> List.iter @@ fun ((_, key_tp, key_predName), (ldef, _, _)) ->
+            let is_same_adt = Ast_aux.is_adt_type_ tp && Ast_aux.adt_type_name tp = Ast_aux.adt_type_name key_tp in
             (* TODO: We are assuming all ADT names are in the same space. Is it conservative? *)
-            if predName = key_predName && adt_type_name tp = adt_type_name key_tp then error ldef) @@
-        fun ldef -> static_error l ("Duplicate definition of type predicate " ^ predName ^ " for " ^ string_of_type tp ^ ". \
-            Conflicts with " ^ string_of_loc ldef) None;
+            (* SOUNDNESS (G254): for a type that is an instance of both, the two right-hand sides would be equal. *)
+            if predName = key_predName && (is_same_adt || types_have_common_instance tp key_tp) then
+              static_error l ("Duplicate definition of type predicate " ^ predName ^ " for " ^ string_of_type tp ^ ". \
+                Conflicts with that for " ^ string_of_type key_tp ^ " at " ^ string_of_loc ldef) None
         in
         check_dup typepreddefmap0;
         check_dup tpdm;
