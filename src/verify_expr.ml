@@ -2250,6 +2250,13 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             Some func_lft_name
           | _ -> None
       in
+      (* Soundness: a trait fn's lifetime parameters (those after Self) may include the trait's own parameters. The
+         impl that runs at a call through the trait is the one for the actual trait argument, and it is checked against
+         the trait fn's contract only at that argument, so such a parameter is not instantiated with another lifetime
+         here; it stays 'static, as before. Elided lifetimes ('__N) are always the fn's own, since a trait's generic
+         parameters cannot be elided, and are chosen as above. Non-trait callees are verified for every lifetime. *)
+      let callee_is_trait_fn = match callee_tparams_with_bounds with ("Self", _)::_ -> true | _ -> false in
+      let may_choose x = not callee_is_trait_fn || String.starts_with ~prefix:"'__" x in
       if dialect = Some Rust then begin
         (* Lifetimes already determined by the argument types are taken. *)
         tpenv |> List.iter (fun (x, tp) -> match unfold_inferred_type tp with GhostTypeParam c when String.starts_with ~prefix:"'" x -> used := c :: !used | _ -> ());
@@ -2257,7 +2264,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           if String.starts_with ~prefix:"'" x then begin
             begin match unfold_inferred_type tp with
               InferredType _ ->
-              begin match held_lifetime x with
+              begin match (if may_choose x then held_lifetime x else None) with
                 Some c -> used := c :: !used; ignore (unify tp (GhostTypeParam c))
               | None -> ()
               end
