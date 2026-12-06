@@ -2757,6 +2757,36 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       (`TrFnCallRExpr
                         (Printf.sprintf "Invalid (generic) arg(s) for %s"
                            fn_name)))
+            (* Wrapping pointer arithmetic never has UB, so it is not checked against the pointer's limits; it is
+               the abstract ptr_wrapping_add/ptr_wrapping_sub of the prelude (prelude_core.rsspec), which equals
+               ordinary pointer arithmetic when the result is within limits. *)
+            | "std::ptr::const_ptr::<impl *const T>::wrapping_add"
+            | "std::ptr::mut_ptr::<impl *mut T>::wrapping_add"
+            | "std::ptr::const_ptr::<impl *const T>::wrapping_sub"
+            | "std::ptr::mut_ptr::<impl *mut T>::wrapping_sub" -> (
+                match (substs, args_cpn) with
+                | [ Mir.GenArgType gen_arg_ty_info ], [ arg1_cpn; arg2_cpn ] ->
+                    let [ arg1; arg2 ] = args in
+                    let fix_name =
+                      if String.ends_with ~suffix:"::wrapping_add" fn_name then
+                        "ptr_wrapping_add"
+                      else "ptr_wrapping_sub"
+                    in
+                    Ok
+                      ( tmp_rvalue_binders,
+                        FnCallResult
+                          (Ast.CallExpr
+                             ( fn_loc,
+                               fix_name,
+                               [],
+                               [],
+                               [ LitPat arg1; LitPat arg2 ],
+                               Static )) )
+                | _ ->
+                    Error
+                      (`TrFnCallRExpr
+                        (Printf.sprintf "Invalid (generic) arg(s) for %s"
+                           fn_name)))
             | "std::ptr::null_mut" ->
                 Ok
                   ( [],
