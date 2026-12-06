@@ -9136,6 +9136,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let trait_impl_prototypes =
         compute_trait_impl_prototypes adt_defs traits_and_body_decls trait_impls
       in
+      (* An impl can be listed more than once (seen for impls whose items come from a macro); its prototypes are then
+         identical, and are declared once. *)
+      let trait_impl_prototypes =
+        let rec dedup seen = function
+          | [] -> []
+          | (Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _) as d) :: ds ->
+            if List.mem g seen then dedup seen ds else d :: dedup (g :: seen) ds
+          | d :: ds -> d :: dedup seen ds
+        in
+        dedup [] trait_impl_prototypes
+      in
       (* Hack: for structs, functions, and other item-likes inside modules we
          currently generate toplevel VF declarations with paths as names. However, to properly resolve names inside those declarations,
          they need to be inside appropriate `ModuleDecl`s. `modularize_decl` does this. TODO: Generate the declarations inside the right
