@@ -390,6 +390,8 @@ verifast -allow_should_fail -allow_dead_code field_named_ghost_keyword.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code loop_temporary_lifetime.rs
 verifast -allow_should_fail -allow_dead_code maybe_uninit_assume_init.rs
 verifast -allow_should_fail -allow_dead_code ref_initialized_array_elem.rs
+verifast maybe_uninit_std_bodies.rs
+verifast -allow_should_fail -allow_dead_code slice_index_generic.rs
 verifast -ignore_unwind_paths -allow_should_fail slice_range_index.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_searcher_std_specs.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_chars_as_str.rs
