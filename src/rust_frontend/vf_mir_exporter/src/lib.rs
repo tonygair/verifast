@@ -1060,17 +1060,22 @@ use rustc_span::RemapPathScopeComponents;
                     body_cpn.reborrow().init_fn_sig_span(),
                 );
                 let body_span = body.span.data();
-                let mut annots = self
-                    .annots
-                    .extract_if(|annot| {
-                        body_span.contains(
-                            annot
-                                .span()
-                                .expect("Dummy annot found during serialization")
-                                .data(),
-                        )
-                    })
-                    .collect::<LinkedList<_>>();
+                let in_body = |annot: &Box<GhostRange>| {
+                    body_span.contains(
+                        annot
+                            .span()
+                            .expect("Dummy annot found during serialization")
+                            .data(),
+                    )
+                };
+                // Every instance of a function defined inside a macro has the same body span (inside
+                // the macro definition), so each instance gets its own copy of the annotations there;
+                // they are removed once all bodies are encoded. Other bodies take their annotations.
+                let mut annots = if body.span.from_expansion() {
+                    self.annots.iter().filter(|annot| in_body(annot)).cloned().collect::<LinkedList<_>>()
+                } else {
+                    self.annots.extract_if(|annot| in_body(annot)).collect::<LinkedList<_>>()
+                };
                 let mut_annots = annots.extract_if(|annot| {
                     annot.kind == GhostRangeKind::Mut
                 }).map(|annot| {
@@ -1081,6 +1086,20 @@ use rustc_span::RemapPathScopeComponents;
                 Self::encode_body(&mut enc_ctx, body_cpn);
                 req_adt_defs.extend(enc_ctx.get_req_adts());
             });
+            // Drop the annotations that the macro-expanded bodies above copied.
+            let macro_body_spans: Vec<_> = self
+                .bodies
+                .iter()
+                .filter(|(body, _)| body.span.from_expansion())
+                .map(|(body, _)| body.span.data())
+                .collect();
+            let _ = self
+                .annots
+                .extract_if(|annot| {
+                    let annot_span = annot.span().expect("Dummy annot found during serialization").data();
+                    macro_body_spans.iter().any(|body_span| body_span.contains(annot_span))
+                })
+                .count();
 
             // Encode directives
             vf_mir_cpn.fill_directives(&self.directives, |directive_cpn, directive| {
