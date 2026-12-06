@@ -2369,6 +2369,43 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let t = InferredType (object end, ref Unconstrained) in
       reportInferredType l t;
       t
+    | GhostGenericArgTypeExpr (l, real_te, ghost_te) ->
+      (* Soundness: the callee runs with the real argument. Only lifetimes, which do not matter at run time and which MIR
+         erases, may be chosen in ghost code. *)
+      let real_tp = check real_te in
+      let ghost_tp = check ghost_te in
+      let rec unfold = function InferredType (_, {contents=EqConstraint t}) -> unfold t | t -> t in
+      let tparam_name = function RealTypeParam x | GhostTypeParam x | BoundedGhostTypeParam (x, _) -> Some x | _ -> None in
+      let is_lifetime t =
+        match t with
+          StaticLifetime | InferredType (_, _) -> true (* MIR's types are complete, except for the erased lifetimes *)
+        | _ -> match tparam_name t with Some x -> String.starts_with ~prefix:"'" x | None -> false
+      in
+      let rec same t1 t2 =
+        let t1, t2 = unfold t1, unfold t2 in
+        if is_lifetime t1 || is_lifetime t2 then begin
+          is_lifetime t1 && is_lifetime t2 && begin
+            begin match t1 with InferredType (_, state) when t1 != t2 -> state := EqConstraint t2 | _ -> () end;
+            true
+          end
+        end else
+          match t1, t2 with
+            StructType (s1, ts1), StructType (s2, ts2) | InductiveType (s1, ts1), InductiveType (s2, ts2) -> s1 = s2 && same_lists ts1 ts2
+          | PtrType t1, PtrType t2 | Slice t1, Slice t2 | InlineFuncType t1, InlineFuncType t2 -> same t1 t2
+          | RustRefType (lft1, kind1, t1), RustRefType (lft2, kind2, t2) -> same lft1 lft2 && kind1 = kind2 && same t1 t2
+          | StaticArrayType (t1, n1), StaticArrayType (t2, n2) -> same t1 t2 && same n1 n2
+          | ProjectionType (t1, tr1, ts1, x1), ProjectionType (t2, tr2, ts2, x2) -> same t1 t2 && tr1 = tr2 && same_lists ts1 ts2 && x1 = x2
+          | LiteralConstType n1, LiteralConstType n2 -> Z.to_string n1 = Z.to_string n2
+          | Int (s1, r1), Int (s2, r2) -> s1 = s2 && r1 = r2
+          | (Bool, Bool | Void, Void | RustChar, RustChar | Float, Float | Double, Double | Str, Str) -> true
+          | UnionType u1, UnionType u2 -> u1 = u2
+          | FuncType f1, FuncType f2 -> f1 = f2
+          | _ -> match tparam_name t1, tparam_name t2 with Some x1, Some x2 -> x1 = x2 | _ -> false
+      and same_lists ts1 ts2 = List.length ts1 = List.length ts2 && List.for_all2 same ts1 ts2
+      in
+      if not (same real_tp ghost_tp) then
+        static_error (type_expr_loc ghost_te) (Printf.sprintf "This generic argument in ghost code, %s, is not the real one, %s. They may differ in their lifetimes only." (string_of_type ghost_tp) (string_of_type real_tp)) None;
+      ghost_tp
     | SliceTypeExpr (l, t) ->
       let tp = check t in
       Slice tp

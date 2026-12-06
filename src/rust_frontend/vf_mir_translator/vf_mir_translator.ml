@@ -2608,12 +2608,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               let ghost_generic_arg_list_cpn = VfMirRd.of_pointer ptr_cpn in
               let* ghost_targs = translate_ghost_generic_arg_list ghost_generic_arg_list_cpn in
               let is_placeholder = function Ast.InferredTypeExpr _ -> true | _ -> false in
-              if not (List.exists is_placeholder ghost_targs) then Ok ghost_targs
-              else if List.length ghost_targs <> List.length targs then
-                Ast.static_error call_loc (Printf.sprintf "A ghost generic argument list with `_` must have all %d arguments" (List.length targs)) None
+              if List.length ghost_targs <> List.length targs then
+                Ast.static_error call_loc (Printf.sprintf "A ghost generic argument list must have all %d arguments" (List.length targs)) None
               else
-                (* `_`: the argument that MIR has. *)
-                Ok (List.map2 (fun targ ghost_targ -> if is_placeholder ghost_targ then targ else ghost_targ) targs ghost_targs)
+                (* `_`: the argument that MIR has. Any other argument must be the one that MIR has, up to its lifetimes; the
+                   type checker checks that. *)
+                Ok (List.map2 (fun targ ghost_targ ->
+                  if is_placeholder ghost_targ then targ
+                  else Ast.GhostGenericArgTypeExpr (Ast.type_expr_loc ghost_targ, targ, ghost_targ)) targs ghost_targs)
         in
         let args = List.map (fun expr -> Ast.LitPat expr) args in
         let call_expr =
