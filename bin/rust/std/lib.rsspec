@@ -2957,6 +2957,16 @@ mod option {
         req [?f]Option_Some(l) &*& [f](*Option_Some_0_ptr(l) |-> ?v0);
         ens [f](*l |-> Option::Some(v0));
     
+    // What is left of fraction `f` of the Option at `o`, which is Some(v), while there is a shared reference `r` to its value (see Option::as_ref).
+    pred Option_as_ref_token<T>(o: *Option<T>, r: *T, f: real, v: T) =
+        [f]Option_Some::<T>(o) &*& [f/2](*Option_Some_0_ptr(o) |-> v) &*& ref_readonly_end_token(r, Option_Some_0_ptr(o), f/2);
+
+    // Not an axiom of its own: it follows from the definition of the token, end_ref_readonly and close_points_to_Option_Some
+    // (proved in tests/rust/option_as_ref.rs).
+    lem Option_as_ref_end<T>(o: *Option<T>);
+        req Option_as_ref_token::<T>(o, ?r, ?f, ?v) &*& [f/2](*r |-> v) &*& ref_initialized(r);
+        ens [f](*o |-> Option::Some(v));
+
     lem init_ref_Option_None<T>(p: *Option<T>, coef: real);
         req ref_init_perm::<Option<T>>(p, ?x) &*& [?f](*x |-> Option::None) &*& 0 < coef &*& coef < 1;
         ens ref_initialized::<Option<T>>(p) &*& ref_end_token(p, x, coef*f) &*& [(1-coef)*f](*x |-> Option::None) &*& [coef*f](*p |-> Option::None);
@@ -2988,6 +2998,19 @@ mod option {
         //@ ens [f](*self |-> v) &*& result == (v != Option::None);
         //@ on_unwind_ens false;
         
+        // TRUSTED. "Converts from &Option<T> to Option<&T>." The body is `match *self { Some(ref x) => Some(x), None => None }`. The result
+        // is a new shared reference to the value inside: half of the caller's fraction moves to it, as with init_ref_readonly.
+        // Option_as_ref_end gives everything back. Nothing can be written to a cell inside the value through the result.
+        fn as_ref<'a>(self: &'a Option<T>) -> Option<&'a T>;
+        //@ req [?f](*self |-> ?o);
+        /*@
+        ens match o {
+                Option::None => [f](*self |-> o) &*& result == Option::None,
+                Option::Some(v) => result == Option::Some(?r) &*& [f/2](*r |-> v) &*& ref_initialized(r) &*& Option_as_ref_token::<T>(self, r, f, v)
+            };
+        @*/
+        //@ on_unwind_ens false;
+
         fn take<'a>(self: &'a mut Option<T>) -> Option<T>;
         //@ req *self |-> ?v;
         //@ ens *self |-> Option::None &*& result == v;

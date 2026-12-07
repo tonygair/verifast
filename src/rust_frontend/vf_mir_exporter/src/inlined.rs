@@ -204,7 +204,8 @@ impl<'tcx, 'b> Analysis<'tcx, 'b> {
     }
 
     /// The fns that are given the closure are also given an Option or a Result. The references in it must be valid, too. In the inlined version that is
-    /// only checked for what the closure is given (see `always_reads_all`). So nothing else in it may contain a reference: not the Err value for
+    /// only checked for what the closure is given: see `always_reads_all`, or, if a named fn is called instead of the closure, by that call
+    /// (see `is_shared_ref_without_cells` in named_closures.rs). So nothing else in it may contain a reference: not the Err value for
     /// Result::map, the Ok value for map_err, or the Some value for unwrap_or_else.
     fn check_other_arguments(&self, closure: DefId) -> Result<(), String> {
         let is_closure = |ty: Ty<'tcx>| matches!(ty.kind(), ty::Closure(did, _) if *did == closure);

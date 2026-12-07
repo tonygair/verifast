@@ -13,7 +13,7 @@ use rustc_hir::def_id::DefId;
 use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;
 use rustc_middle::mir::visit::{PlaceContext, Visitor};
 use rustc_middle::mir::{self, Operand, Rvalue, StatementKind, TerminatorKind};
-use rustc_middle::ty::{self, Ty, TyCtxt, TypeSuperVisitable, TypeVisitable, TypeVisitor};
+use rustc_middle::ty::{self, Ty, TyCtxt, TypeSuperVisitable, TypeVisitable, TypeVisitableExt, TypeVisitor};
 use std::collections::HashSet;
 use std::ops::ControlFlow;
 
@@ -86,13 +86,51 @@ fn check_callees<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> Result<(), 
                     .no_bound_vars()
                     .and_then(|args| tcx.try_normalize_erasing_regions(env, ty::Unnormalized::new(args)).ok())
                     .and_then(|args| ty::Instance::try_resolve(tcx, env, *callee, args).ok().flatten());
-                if tracks_caller(*callee) || resolved.is_some_and(|instance| tracks_caller(instance.def_id())) {
+                if (tracks_caller(*callee) || resolved.is_some_and(|instance| tracks_caller(instance.def_id())))
+                    && !is_assume_init_of_integer(tcx, env, *callee, func.ty(&body.local_decls, tcx))
+                {
                     return Err(format!("it calls {}, which has #[track_caller]", tcx.def_path_str(*callee)));
                 }
             }
         }
     }
     Ok(())
+}
+
+/// Whether this is `MaybeUninit::<T>::assume_init`, by value, for a primitive integer type T. It has #[track_caller], but its body uses the caller's line
+/// only if `assert_inhabited::<T>()` panics, and an integer type has values. Then it does nothing but transmute the value.
+/// SOUNDNESS: this relies on the body of assume_init (read in rustc f7575a9da, library/core/src/mem/maybe_uninit.rs). Read it again for another toolchain.
+fn is_assume_init_of_integer<'tcx>(tcx: TyCtxt<'tcx>, env: ty::TypingEnv<'tcx>, callee: DefId, func: Ty<'tcx>) -> bool {
+    // By its impl, not by its path: a trait or another crate can have a fn with this name.
+    let is_assume_init = tcx.item_name(callee).as_str() == "assume_init"
+        && tcx.inherent_impl_of_assoc(callee).is_some_and(|impl_id| {
+            tcx.lang_items().sized_trait().is_some_and(|sized| sized.krate == impl_id.krate)
+                && tcx.type_of(impl_id).skip_binder().ty_adt_def().is_some_and(|adt| tcx.lang_items().maybe_uninit() == Some(adt.did()))
+        });
+    if !is_assume_init {
+        return false;
+    }
+    let ty::FnDef(_, args) = func.kind() else { return false };
+    let Some(args) = args.no_bound_vars() else { return false };
+    tcx.try_normalize_erasing_regions(env, ty::Unnormalized::new(args.type_at(0)))
+        .is_ok_and(|ty| matches!(ty.kind(), ty::Int(_) | ty::Uint(_)))
+}
+
+/// Whether this is `&T`, where T is Sized and has no interior mutability, whatever the where-clauses say.
+///
+/// Such a parameter of the closure may be given to the named fn instead. The call of Option::map checks the reference at its start, and protects it until it
+/// returns. The named fn's call does the same for the same bytes. Before that call, Option::map only looks at its own copy of the Option; after it, it only
+/// wraps the result, and it has nothing to drop. With interior mutability the rules for references are looser, so that is left out.
+fn is_shared_ref_without_cells<'tcx>(tcx: TyCtxt<'tcx>, env: ty::TypingEnv<'tcx>, ty: Ty<'tcx>) -> bool {
+    let Ok(ty) = tcx.try_normalize_erasing_regions(env, ty::Unnormalized::new(ty)) else { return false };
+    let ty::Ref(_, target, mir::Mutability::Not) = ty.kind() else { return false };
+    // What an associated type stands for can depend on the where-clauses.
+    if target.has_aliases() {
+        return false;
+    }
+    // Anyone can write the bound `T: Freeze`. So ask without the bounds: then it does not hold for a type parameter.
+    let without_bounds = ty::TypingEnv::new(ty::ParamEnv::empty(), env.typing_mode());
+    target.is_sized(tcx, without_bounds) && target.is_freeze(tcx, without_bounds)
 }
 
 /// See `Body.mappedFnProblem`.
@@ -111,10 +149,21 @@ fn check_mapped_closure<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId, body: &mir::Body
         return Err(problem);
     }
     let env = body.typing_env(tcx);
-    if body.args_iter().skip(1).any(|param| inlined::can_contain_refs(tcx, env, body.local_decls[param].ty)) {
-        return Err("a parameter can contain a reference or a box".to_owned());
+    let result_ty = body.local_decls[mir::RETURN_PLACE].ty;
+    for param in body.args_iter().skip(1) {
+        let param_ty = body.local_decls[param].ty;
+        if !inlined::can_contain_refs(tcx, env, param_ty) {
+            continue;
+        }
+        if !is_shared_ref_without_cells(tcx, env, param_ty) {
+            return Err("a parameter can contain a reference or a box, and is not just a shared reference to a Sized type without interior mutability".to_owned());
+        }
+        // A closure can return a reference that is no longer valid (G352). Do not add to that.
+        if inlined::can_contain_refs(tcx, env, result_ty) {
+            return Err("a parameter is a reference, and the result can contain a reference or a box".to_owned());
+        }
     }
-    if inlined::can_contain_mutable_refs(tcx, env, body.local_decls[mir::RETURN_PLACE].ty) {
+    if inlined::can_contain_mutable_refs(tcx, env, result_ty) {
         return Err("the result can contain a mutable reference or a box".to_owned());
     }
     let locals = HashSet::from([CLOSURE_ITSELF]);
