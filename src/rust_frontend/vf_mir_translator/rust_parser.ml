@@ -16,6 +16,12 @@ let impl_self_type_expr : type_expr option ref = ref None
    VeriFast's name for it: `'_` then denotes it, as in the fn's signature. *)
 let elided_lifetime : string option ref = ref None
 
+(* A word that is a keyword only in ghost code, such as `pred`. In Rust it is an identifier, so a struct can have a field with that name. After a `.`, and
+   before the `:` in a struct expression, it can only be the name of a field. *)
+let is_ghost_word kwd =
+  List.mem kwd rust_ghost_keywords && not (List.mem kwd rust_keywords) && kwd <> "_" &&
+  String.for_all (function 'a'..'z' | 'A'..'Z' | '0'..'9' | '_' -> true | _ -> false) kwd
+
 (* Each closure has its own VeriFast type, `std_closure_<Id>`, where Id identifies the closure by its path (G230). Id is the type
    `std_closure_id#<N>`, where N is the closure's number in this run of VeriFast.
    SOUNDNESS (G277): another crate's closures have other numbers when that crate is verified. So a spec file must not be able to say anything
@@ -331,6 +337,7 @@ let rec parse_expr_funcs allowStructExprs =
            ]
          ] -> e
        | [ (_, Int (i, dec, usuffix, lsuffix, _)); [%let e = parse_suffix (Select (l, e, string_of_big_int i)) ] ] -> e
+       | [ (_, Kwd f); [%let e = parse_suffix (Select (l, e, f)) ] ] when is_ghost_word f -> e
       ]
     ] -> e
   | [ (l, Kwd "("); [%let args = rep_comma parse_pat ]; (_, Kwd ")");
@@ -352,6 +359,7 @@ let rec parse_expr_funcs allowStructExprs =
   and parse_struct_expr_field = function%parser
     [ (lf, Ident f); [%let e = parse_struct_expr_field_rest lf f] ] -> e
   | [ (lf, Int (i, dec, usuffix, lsuffix, _)); [%let e = parse_struct_expr_field_rest lf (string_of_big_int i)] ] -> e
+  | [ (lf, Kwd f); (_, Kwd ":"); parse_expr as e ] when is_ghost_word f -> (Some (lf, f), e)
   and parse_struct_expr_fields = function%parser
     [ parse_struct_expr_field as e; parse_struct_expr_fields_rest as es ] -> e::es
   | [ ] -> []

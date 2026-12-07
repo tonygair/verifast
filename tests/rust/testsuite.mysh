@@ -244,6 +244,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_index.rs
 verifast -ignore_unwind_paths -allow_should_fail slice_index_bad_post.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_index_bad_const.rs
 verifast -allow_should_fail -allow_dead_code slice_get.rs
+verifast -allow_should_fail -allow_dead_code field_named_ghost_keyword.rs
 verifast -ignore_unwind_paths -allow_should_fail slice_range_index.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_searcher_std_specs.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_chars_as_str.rs
