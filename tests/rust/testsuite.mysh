@@ -79,6 +79,7 @@ verifast -allow_should_fail type_pred_overlap/fn_ptr_alias_struct.rs
 verifast type_pred_overlap/ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code share_place.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code share_place_array.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code share_place_freeze.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/mod_std.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/struct_std.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/match_other_type.rs

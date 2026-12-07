@@ -278,9 +278,15 @@ lem init_ref_share_m<T>(k: lifetime_t, t: thread_id_t, p: *T);
     req type_interp::<T>() &*& atomic_mask(?mask) &*& mask_le(Nlft, mask) == true &*& ref_init_perm(p, ?x) &*& [_](<T>.share)(k, t, x) &*& [?q]lifetime_token(k);
     ens type_interp::<T>() &*& atomic_mask(mask) &*& [q]lifetime_token(k) &*& [_](<T>.share)(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
 
-// SOUNDNESS (G303, G307). There is a whole T at l until the end of k: l is not null, it is aligned, and the memory is there, padding included.
+// SOUNDNESS (G303, G307). There was a whole T at l when this was made: l is not null, it is aligned, and the memory, padding included, was lent until the
+// end of k. The memory can be gone for a while, or even freed, while a borrow inside the T is open, as with a field like Cell. So no lemma may take
+// memory from this.
 // `init_ref_share` needs this of each share. If a share is defined in the program, `init_ref_S` has to be proved. If it isn't, this is part of the
 // default share. A share from `share_full_borrow`, or of a real reference, has it. Otherwise, make a reference to the place first.
+// share_Freeze_begin (T8) relies on this (G373): for a type without an UnsafeCell in its bytes, nobody gets ref_initialized_(p), lent for k, unless a
+// fraction of the memory is locked until the end of k. `init_ref_share` makes it from this predicate. So a lemma that gives this predicate for such a type
+// must take the memory, or evidence that has locked a fraction of it, for the whole of k. A valid address is not enough, nor is memory that the caller
+// gets back before the end of k.
 // For each struct S without type parameters and without an UnsafeCell in its bytes, VeriFast generates this lemma:
 //     lem close_shareable_place_S(k: lifetime_t, l: *S);
 //         req [_]frac_borrow(k, ref_initialized_(l));
