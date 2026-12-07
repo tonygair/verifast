@@ -854,7 +854,8 @@ mod mem {
     // TRUSTED (G122). The slice methods of `impl<T> [MaybeUninit<T>]`. "Gets a shared [mutable] reference to the
     // contained value. [...] it is up to the caller to guarantee that the MaybeUninit<T> elements really are in an
     // initialized state." For assume_init_mut, the elements' points-to chunks at type T say exactly that. As for
-    // `from_raw_parts_mut`, the result is the same pointer and the chunk stays with the caller.
+    // `from_raw_parts_mut`, the result is the same pointer and the chunk stays with the caller. SOUNDNESS: the address has to be
+    // valid too, because an empty slice has no elements that show it.
     impl<T> [MaybeUninit<T>] {
 
         // The contract is Ch4's (39a79aae).
@@ -864,7 +865,7 @@ mod mem {
         //@ on_unwind_ens false;
 
         unsafe fn assume_init_mut<'a>(self: &'a mut [MaybeUninit<T>]) -> &'a mut [T];
-        //@ req (self as *T)[..self.len()] |-> ?vs;
+        //@ req (self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
         //@ ens (self as *T)[..self.len()] |-> vs &*& result as *T == self as *T &*& result.len() == self.len();
         //@ on_unwind_ens false;
 
@@ -1401,13 +1402,14 @@ mod slice {
     @*/
 
     // TRUSTED. `for x in &mut s`: "iter_mut: Returns an iterator that allows modifying each value. The iterator yields all
-    // items from start to end." As for the other slice specs, only pointers are described; the elements' points-to
-    // chunks stay with the caller.
+    // items from start to end." SOUNDNESS: into_iter asks for the elements because `self` must be a valid reference when the call
+    // starts, and next asks for those that are still to come because it makes a reference to the first of them: without them, the
+    // slice's memory could be gone. The caller gets no more permission than it had.
     impl<'a, T> std::iter::IntoIterator for &'a mut [T] {
 
         fn into_iter(self: &'a mut [T]) -> std::slice::IterMut<'a, T>;
-        //@ req true;
-        //@ ens IterMut_ptr(result) == self as *T &*& IterMut_len(result) == self.len();
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
+        //@ ens [f](self as *T)[..self.len()] |-> vs &*& IterMut_ptr(result) == self as *T &*& IterMut_len(result) == self.len();
         //@ on_unwind_ens false;
 
     }
@@ -1415,9 +1417,9 @@ mod slice {
     impl<'a, T> std::iter::Iterator for std::slice::IterMut<'a, T> {
 
         fn next<'b>(self: &'b mut std::slice::IterMut<'a, T>) -> std::option::Option<&'a mut T>;
-        //@ req *self |-> ?it;
+        //@ req *self |-> ?it &*& [?f](IterMut_ptr(it))[..IterMut_len(it)] |-> ?vs;
         /*@
-        ens *self |-> ?it1 &*&
+        ens *self |-> ?it1 &*& [f](IterMut_ptr(it))[..IterMut_len(it)] |-> vs &*&
             match result {
                 Option::None => IterMut_len(it) == 0 &*& it1 == it,
                 Option::Some(x) => 0 < IterMut_len(it) &*& x as *T == IterMut_ptr(it) &*& IterMut_ptr(it1) == IterMut_ptr(it) + 1 &*& IterMut_len(it1) == IterMut_len(it) - 1
@@ -1618,11 +1620,14 @@ mod slice {
         //@ ens [f](self as *T)[..self.len()] |-> vs &*& result == self as *T;
         //@ on_unwind_ens false;
 
-        // TRUSTED (G122). "Returns a mutable reference to the last item in the slice, or None if it is empty."
+        // TRUSTED (G122). "Returns a mutable reference to the last item in the slice, or None if it is empty." SOUNDNESS: the
+        // elements are asked for because `self` must be a valid reference when the call starts: without them, the slice's memory
+        // could be gone. The caller gets no more permission than it had.
         fn last_mut<'a>(self: &'a mut [T]) -> std::option::Option<&'a mut T>;
-        //@ req true;
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
         /*@
-        ens match result {
+        ens [f](self as *T)[..self.len()] |-> vs &*&
+            match result {
                 Option::None => self.len() == 0,
                 Option::Some(r) => 1 <= self.len() &*& r as *T == self as *T + (self.len() - 1)
             };
@@ -1726,23 +1731,28 @@ mod slice {
 
     }
 
-    // TRUSTED (G122): as `index`, for `&mut s[..end]`.
+    // TRUSTED (G122): as `index`, for `&mut s[..end]`. SOUNDNESS: the elements are asked for because `self` must be a valid
+    // reference when the call starts: without them, the slice's memory could be gone. The caller gets no more permission than it had,
+    // also if the call panics.
     impl<T> std::ops::IndexMut<std::ops::RangeTo<usize>> for [T] {
 
         fn index_mut<'a>(self: &'a mut [T], index: std::ops::RangeTo<usize>) -> &'a mut [T];
-        //@ req true;
-        //@ ens index.end <= self.len() &*& result as *T == self as *T &*& result.len() == index.end;
-        //@ on_unwind_ens true;
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
+        //@ ens [f](self as *T)[..self.len()] |-> vs &*& index.end <= self.len() &*& result as *T == self as *T &*& result.len() == index.end;
+        //@ on_unwind_ens [f](self as *T)[..self.len()] |-> vs;
 
     }
 
-    // TRUSTED (G122): as `index`, for `&mut s[start..end]`.
+    // TRUSTED (G122): the same for `&mut s[start..end]`.
     impl<T> std::ops::IndexMut<std::ops::Range<usize>> for [T] {
 
         fn index_mut<'a>(self: &'a mut [T], index: std::ops::Range<usize>) -> &'a mut [T];
-        //@ req true;
-        //@ ens index.start <= index.end &*& index.end <= self.len() &*& result as *T == self as *T + index.start &*& result.len() == index.end - index.start;
-        //@ on_unwind_ens true;
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
+        /*@
+        ens [f](self as *T)[..self.len()] |-> vs &*& index.start <= index.end &*& index.end <= self.len() &*&
+            result as *T == self as *T + index.start &*& result.len() == index.end - index.start;
+        @*/
+        //@ on_unwind_ens [f](self as *T)[..self.len()] |-> vs;
 
     }
 
