@@ -163,20 +163,29 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     match (g1, g2) with
       ((g1, literal1), (g2, literal2)) -> if literal1 && literal2 then g1 == g2 else definitely_equal g1 g2
   
+  (* Rust: the types that have bytes, whatever is known about sizes *)
+  let always_has_bytes = function
+    Bool | Int _ | RustChar | Float | Double | LongDouble | PtrType _ | RustRefType _ | InlineFuncType _ -> true
+  | _ -> false
+
+  (* SOUNDNESS (G374, G379). Rust: "a value of type [t] has bytes". Raises a StaticError if the size of [t] cannot be written.
+     In ghost code, the length of an array type can be negative, and then so is the size that [sizeof_core] gives; with two such lengths, as in [[u8; K]; M], that
+     size is more than 0 again. So "the size is not 0" is not enough for an array: its length must be more than 0, and its elements must have bytes. *)
+  let rec mk_has_bytes l typeid_env t =
+    match unfold_inferred_type t with
+      t when always_has_bytes t -> ctxt#mk_true
+    | StaticArrayType (elemTp, n) -> ctxt#mk_and (mk_has_bytes l typeid_env elemTp) (ctxt#mk_lt int_zero_term (eval_const_type l typeid_env n))
+    | t -> ctxt#mk_not (ctxt#mk_eq (sizeof_core l typeid_env t) int_zero_term)
+
   (* SOUNDNESS (G374). Rust: what holds for the full chunk of a field that has bytes (no other chunk for this field has the same address; the fractions add up to
      at most 1) does not hold if the type [t] of the field has size 0. Several such places can have the same address, e.g. the elements of an array of structs
-     without bytes. So this gives [fact] if the size is known not to be 0; otherwise "the size is 0, or [fact]"; nothing if the size cannot be written.
+     without bytes. So this gives [fact] if [t] is known to have bytes; otherwise "[t] has no bytes, or [fact]"; nothing if the size cannot be written.
      The values of two chunks with the same address are the same even then: a type of size 0 has at most one value. *)
   let mk_unless_zero_sized l typeid_env t fact =
-    if not is_rust then fact else
-    match unfold_inferred_type t with
-      Bool | Int _ | RustChar | Float | Double | LongDouble | PtrType _ | RustRefType _ | InlineFuncType _ -> fact
-    | t ->
-      match sizeof_core l typeid_env t with
-        size ->
-        let is_zero = ctxt#mk_eq size int_zero_term in
-        if ctxt#query (ctxt#mk_not is_zero) then fact else ctxt#mk_or is_zero fact
-      | exception StaticError _ -> ctxt#mk_true
+    if not is_rust || always_has_bytes (unfold_inferred_type t) then fact else
+    match mk_has_bytes l typeid_env t with
+      has_bytes -> if ctxt#query has_bytes then fact else ctxt#mk_or (ctxt#mk_not has_bytes) fact
+    | exception StaticError _ -> ctxt#mk_true
 
   let assume_field h0 typeid_env fparent tparams fname frange targs fghost tp kind tv tcoef cont =
     let ((_, (_, _, _, _, symb, _, _)), p__opt) = List.assoc (fparent, fname) field_pred_map in
