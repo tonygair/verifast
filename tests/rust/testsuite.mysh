@@ -269,6 +269,8 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code empty_array_al
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code empty_array_expr_alignment.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -skip_specless_fns struct_alignment.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code packed_struct.rs
+verifast -allow_should_fail -allow_dead_code -extern_spec std=extern_spec_uses_std.rsspec extern_spec_uses_std.rs
+!verifast -extern_spec std=extern_spec_std_twice.rsspec extern_spec_std_twice.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code -extern_spec foo=extern_spec_lookalike.rsspec extern_spec_lookalike.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code -extern_spec foo=extern_spec_lookalike.rsspec extern_spec_lookalike_enum.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code reserved_name.rs

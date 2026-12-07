@@ -427,7 +427,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     in
     [ header ]
 
-  let parse_header (crateName : string) (header_path : string) =
+  (* [includes]: the headers whose declarations this one can use, besides the prelude. *)
+  let parse_header (includes : string list) (crateName : string) (header_path : string) =
     let header_name = Filename.basename header_path in
     let decls =
       if not (Filename.check_suffix header_name ".rsspec") then
@@ -443,7 +444,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let header =
       ( Ast.dummy_loc,
         (Lexer.AngleBracketInclude, header_name, header_path),
-        [ prelude_path ],
+        prelude_path :: includes,
         decls )
     in
     [ header ]
@@ -9723,20 +9724,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                      `crateName=path/to/spec_file.rsspec`"
                     extern_spec)
       in
-      let header_names =
-        [
-          ( "std",
-            Filename.concat
-              (Filename.dirname Sys.executable_name)
-              "rust/std/lib.rsspec" );
-        ]
-        @ extern_header_names
+      let std_header_path =
+        Filename.concat
+          (Filename.dirname Sys.executable_name)
+          "rust/std/lib.rsspec"
       in
+      let header_names = ("std", std_header_path) :: extern_header_names in
+      (* The specs of another crate can mention the types and ghost declarations in the std specs, e.g. Option. *)
       let headers =
         parse_prelude ()
+        @ parse_header [] "std" std_header_path
         @ Util.flatmap
-            (fun (crateName, header_path) -> parse_header crateName header_path)
-            header_names
+            (fun (crateName, header_path) -> parse_header [ std_header_path ] crateName header_path)
+            extern_header_names
       in
       let headers =
         if TranslatorArgs.ignore_unwind_paths then
