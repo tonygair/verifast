@@ -10064,11 +10064,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         | Some module_path -> (module_path ^ "::" ^ g, substs)
         | None -> (g, substs)
       in
-      let skipped_specless_body_names =
+      let skipped_specless_bodies =
         if not Args.skip_specless_fns then [] else
-        bodies_cpn |> List.filter_map (fun body_cpn ->
-          if Capnp.Array.is_empty (ContractRd.annotations_get (BodyRd.contract_get body_cpn))
-          then Some (TrName.translate_def_path (BodyRd.def_path_get body_cpn)) else None)
+        bodies_cpn |> List.filter (fun body_cpn -> Capnp.Array.is_empty (ContractRd.annotations_get (BodyRd.contract_get body_cpn)))
+      in
+      let skipped_specless_body_names =
+        skipped_specless_bodies |> List.map (fun body_cpn -> TrName.translate_def_path (BodyRd.def_path_get body_cpn))
+      in
+      (* Those in trait impls: their names, the trait fn's path, and whether that is Drop::drop *)
+      let skipped_specless_impl_fns =
+        skipped_specless_bodies |> List.filter_map (fun body_cpn ->
+          match BodyRd.implemented_trait_fn_get body_cpn with
+          | "" -> None
+          | trait_fn -> Some (TrName.translate_def_path (BodyRd.def_path_get body_cpn), trait_fn, BodyRd.is_drop_fn_get body_cpn))
       in
       let bodies_cpn =
         if Args.skip_specless_fns then
@@ -10295,18 +10303,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       (* Impl fns of unsafe trait fns, or of fns of unsafe traits, of other crates. If the trait fn has a contract in a .rsspec file,
          generic code relies on it, and it can say more than the fn's type. Checking an impl fn against such a contract is not yet
          supported, so it is refused, unless the impl fn is skipped; then it is reported, like those of local traits. *)
+      let has_contract_in_header fn_name =
+        headers |> List.exists (fun (_, _, _, ps) ->
+          ps |> List.exists (fun (Ast.PackageDecl (_, pn, _, ds)) ->
+            ds |> List.exists (function
+              | Ast.Func (_, _, _, _, g, _, _, _, Some _, _, _, _, _) -> (if pn = "" then g else pn ^ "::" ^ g) = fn_name
+              | _ -> false)))
+      in
       let skipped_external =
         trait_impls |> Util.flatmap (fun { loc; of_trait; items } ->
           items |> List.filter_map (fun ({ name; def_id; is_external_unsafe } : D.trait_impl_item) ->
             let trait_fn_name = canonicalize_item_name of_trait ^ "::" ^ name in
-            let has_contract () =
-              headers |> List.exists (fun (_, _, _, ps) ->
-                ps |> List.exists (fun (Ast.PackageDecl (_, pn, _, ds)) ->
-                  ds |> List.exists (function
-                    | Ast.Func (_, _, _, _, g, _, _, _, Some _, _, _, _, _) -> (if pn = "" then g else pn ^ "::" ^ g) = trait_fn_name
-                    | _ -> false)))
-            in
-            if not (is_external_unsafe && has_contract ()) then None
+            if not (is_external_unsafe && has_contract_in_header trait_fn_name) then None
             else
               let impl_fn_name = TrName.translate_def_path def_id in
               if List.mem impl_fn_name skipped_specless_body_names then Some impl_fn_name
@@ -10431,6 +10439,20 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       if skipped_inherited <> [] then
         Printf.printf "%d impls of specified trait fns skipped (no explicit spec; -skip_specless_fns): %s\n%!"
           (List.length skipped_inherited) (String.concat ", " skipped_inherited);
+      (* Verified code also relies on skipped impls of safe traits of other crates (G381): generic code on the contract in a .rsspec file, and
+         code that drops a value on the impl of Drop. The library's Into::into calls From::from. *)
+      let skipped_library =
+        skipped_specless_impl_fns |> List.filter_map (fun (g, trait_fn_name, is_drop_fn) ->
+          let trait_fn_name = canonicalize_item_name trait_fn_name in
+          let is_relied_on =
+            is_drop_fn || has_contract_in_header trait_fn_name ||
+            trait_fn_name = "std::convert::From::from" && has_contract_in_header "std::convert::Into::into"
+          in
+          if is_relied_on && not (List.mem g skipped_inherited) then Some g else None)
+      in
+      if skipped_library <> [] then
+        Printf.printf "%d impls of library trait fns skipped (no explicit spec; -skip_specless_fns): %s\n%!"
+          (List.length skipped_library) (String.concat ", " skipped_library);
       let decls =
         List.map (modularize_decl module_imports_map) ty_alias_decls
         @ List.map (modularize_trait_decl module_imports_map) traits_decls
