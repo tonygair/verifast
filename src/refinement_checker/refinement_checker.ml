@@ -3150,14 +3150,15 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
           end
           (* TODO: Check that unwindAction0 refines unwindAction1 *)
         | Drop drop_data0, Drop drop_data1 ->
-          let env0, env1 =
-            match check_place_refines_place env0 caller0 drop_data0.place env1 caller1 drop_data1.place with
-              Local x0, Local x1 ->
-              if List.assoc x0 env0 <> List.assoc x1 env1 then error "The two drop terminators drop different values";
-              check_local_tys_match local_tys0 x0 local_tys1 x1; (* The type determines the drop glue *)
-              List.remove_assoc x0 env0, List.remove_assoc x1 env1
-            | Nonlocal, Nonlocal -> env0, env1
-          in
+          begin match check_place_refines_place env0 caller0 drop_data0.place env1 caller1 drop_data1.place with
+            Local x0, Local x1 ->
+            if List.assoc x0 env0 <> List.assoc x1 env1 then error "The two drop terminators drop different values";
+            check_local_tys_match local_tys0 x0 local_tys1 x1; (* The type determines the drop glue *)
+            (* SOUNDNESS: `drop` gets a reference to the local, and can store its address. So from here on, the two locals must be each other's
+               counterparts. *)
+            local_address_taken x0 x1
+          | Nonlocal, Nonlocal -> ()
+          end;
           let i_bb_target0 = i_bb0#sibling (Stdint.Uint32.to_int drop_data0.target.index) in
           let i_bb_target1 = i_bb1#sibling (Stdint.Uint32.to_int drop_data1.target.index) in
           (* Todo: follow unwind path *)
