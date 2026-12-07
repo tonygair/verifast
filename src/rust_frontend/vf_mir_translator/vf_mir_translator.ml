@@ -2490,11 +2490,24 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       match ty with
       | `Tuple [] -> translate_unit_constant loc
       | `FnDef fn_def_ty_cpn -> Ok (`TrTypedConstantFn fn_def_ty_cpn)
-      | `Int _ | `Uint _ | `Bool ->
-          let const_cpn = const_get ty_const_cpn in
-          let* e = translate_ty_const (D.decode_ty_const const_cpn) loc in
-          Ok (`TrTypedConstantScalar e)
-      | _ -> failwith "Todo: Constant of unsupported type"
+      | `Int _ | `Uint _ | `Bool -> (
+          let const = D.decode_ty_const (const_get ty_const_cpn) in
+          match (const.kind, ty) with
+          | Param { name }, (`Int _ | `Uint _) ->
+              (* A const parameter N of an integer type, used as a value: int_of_const(typeid(N)), as in specs. The cast gives it its Rust type.
+                 VeriFast checks that cast. #produce_const_param_limits, at the start of the body, says that the value is within the limits. *)
+              let* ty_info = translate_ty ty_cpn loc in
+              let param = Ast.IdentTypeExpr (loc, None, name) in
+              let value =
+                Ast.CallExpr (loc, "int_of_const", [], [], [ LitPat (Typeid (loc, TypeExpr param)) ], Static)
+              in
+              Ok (`TrTypedConstantScalar (Ast.CastExpr (loc, ty_info.vf_ty, value)))
+          | Param _, _ ->
+              Ast.static_error loc "Using a const parameter that is not of an integer type as a value is not yet supported" None
+          | _ ->
+              let* e = translate_ty_const const loc in
+              Ok (`TrTypedConstantScalar e))
+      | _ -> Ast.static_error loc "Constants of this type are not yet supported here" None
 
     let translate_mir_const (constant_kind_cpn : VfMirRd.MirConst.t)
         (loc : Ast.loc) =

@@ -5054,7 +5054,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      function that is not listed here is refused as well, so that this list stays complete. *)
   let rust_translator_pure_funcs = [
     "returning"; "unwinding"; "fn_outcome_result"; "transmute_uint";
-    "ptr_len"; "ptr_unsize_array"; "ptr_wrapping_add"; "ptr_wrapping_sub"; "ref_origin"
+    "ptr_len"; "ptr_unsize_array"; "ptr_wrapping_add"; "ptr_wrapping_sub"; "ref_origin"; "int_of_const"
   ]
 
   (* Rust: the address of the array place w (typechecked). As a value, an array place is its contents (a WDeref); its elements are found through its address. *)
