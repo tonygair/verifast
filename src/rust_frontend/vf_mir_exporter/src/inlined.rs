@@ -40,14 +40,19 @@ thread_local! {
 }
 
 /// Why the refinement checker must not inline a call that is given this closure, such as one of Option::map, even if the call of the closure itself stays a
-/// call; "" if it may. This is part of `problem`. A closure that `analyze` did not see has a problem too.
-pub fn problem_of_caller(def_id: DefId) -> String {
-    PROBLEMS_OF_CALLER.with_borrow(|problems| problems.get(&def_id).cloned().unwrap_or_else(|| "it was not analyzed".to_owned()))
+/// call; "" if it may. This is part of `problem`.
+pub fn problem_of_caller(closure: DefId) -> String {
+    PROBLEMS_OF_CALLER.with_borrow(|problems| find(problems, closure))
 }
 
-/// Why the refinement checker must not inline calls of this closure or fn in the original program; "" if it may.
-pub fn problem(def_id: DefId) -> String {
-    PROBLEMS.with_borrow(|problems| problems.get(&def_id).cloned().unwrap_or_default())
+/// Why the refinement checker must not inline calls of this closure in the original program; "" if it may.
+pub fn problem(closure: DefId) -> String {
+    PROBLEMS.with_borrow(|problems| find(problems, closure))
+}
+
+/// `analyze` gives each closure that it sees a message, which is "" if there is no problem. So a closure without one has a problem.
+fn find(problems: &HashMap<DefId, String>, closure: DefId) -> String {
+    problems.get(&closure).cloned().unwrap_or_else(|| "it was not analyzed".to_owned())
 }
 
 pub fn analyze<'tcx>(tcx: TyCtxt<'tcx>, bodies: &[(mir::Body<'tcx>, Span)]) {
@@ -57,9 +62,7 @@ pub fn analyze<'tcx>(tcx: TyCtxt<'tcx>, bodies: &[(mir::Body<'tcx>, Span)]) {
     let mut problems_of_caller = HashMap::new();
     for (def_id, body) in &analysis.bodies {
         if tcx.def_kind(*def_id) == DefKind::Closure {
-            if let Err(message) = analysis.check_closure(*def_id, body) {
-                problems.insert(*def_id, message);
-            }
+            problems.insert(*def_id, analysis.check_closure(*def_id, body).err().unwrap_or_default());
             problems_of_caller.insert(*def_id, analysis.check_caller_of_closure(*def_id, body).err().unwrap_or_default());
         }
     }
