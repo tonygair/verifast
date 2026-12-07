@@ -363,6 +363,7 @@ module type VF_MIR_TRANSLATOR_ARGS = sig
   val wrapping_arithmetic : bool
   val trusted_fns : string list
   val track_raw_ref_mut : bool
+  val track_ref_mut : bool
   val rocq_writer : Rocq_writer.rocq_writer
 end
 
@@ -2231,9 +2232,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         | None -> failwith (Printf.sprintf "No ghost command (left) on line %d for a ghost tag" line)
       let body_tr_defs_ctx = Args.body_tr_defs_ctx
 
-      (* -track_raw_ref_mut: the locals (MIR names) for which end_ref_mut is called where they go out of scope, with the type of the place
-         that they refer to. See find_raw_ref_mut_ends. *)
-      let raw_ref_mut_ends : (string * TyRd.t) list ref = ref []
+      (* -track_raw_ref_mut: when the first local (MIR name) goes out of scope, end_ref_mut is called for the reference in the second, which refers
+         to a place of this type. And the `&mut` locals from which a reborrow is not tracked. See find_ref_mut_ends. *)
+      let raw_ref_mut_ends : (string * (string * TyRd.t)) list ref = ref []
+      let handed_on_refs : string list ref = ref []
 
       let fetch_ghost_stmts_before (l : Ast.loc0) =
         let* gs_before, gs_rem =
@@ -3803,39 +3805,69 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 Ok (`TrRvalueAggregate init_stmts_builder))
 
     (* -track_raw_ref_mut (G235): `&mut E`, where E is a single value that is reached through a raw pointer. The permission for E moves to the
-       new reference (create_ref_mut), and end_ref_mut gives it back. With -ignore_ref_creation, neither is done. *)
+       new reference (create_ref_mut), and end_ref_mut gives it back. With -ignore_ref_creation, neither is done.
+       -track_ref_mut (second trial): also if E is reached through a `&mut`, except if that `&mut` is only handed on (find_ref_mut_ends). *)
     let is_tracked_raw_ref_mut (ref_data_cpn : RvalueRd.RefData.t) =
       let open RvalueRd.RefData in
+      let place_cpn = place_get ref_data_cpn in
       TranslatorArgs.track_raw_ref_mut
       && not TranslatorArgs.ignore_ref_creation
       && (match BorrowKind.get (bor_kind_get ref_data_cpn) with Mut -> true | _ -> false)
-      && place_through_raw_ptr_get ref_data_cpn
+      && (place_through_raw_ptr_get ref_data_cpn
+         || TranslatorArgs.track_ref_mut
+            (* rustc doesn't allow `&mut` through a `&`, so a dereference that isn't of a raw pointer is of a `&mut`. *)
+            && List.exists
+                 (fun elem -> match PlaceElementRd.get elem with PlaceElementRd.Deref -> true | _ -> false)
+                 (PlaceRd.projection_get_list place_cpn)
+            && not (List.mem (LocalDeclIdRd.name_get (PlaceRd.local_get place_cpn)) !State.handed_on_refs))
       &&
       match decode_ty (D.decode_ty (place_ty_get ref_data_cpn)) with
       | `Str | `Slice _ -> false
       | _ -> true
 
-    (* Where to call end_ref_mut for the proof. A tracked reference is followed through the locals that it is moved or reborrowed into as a whole:
-       in MIR, `let r = &mut *p;` is a tracked borrow into a temporary and a reborrow of that into r, and the temporary goes out of scope at
-       once. If each of them has one
-       assignment and no other use, and the last one is only used in place (`*r` is read or written), then the reference ends where the last
-       one goes out of scope. In all other cases the proof has to end the reference.
-       This search need not be complete or right: end_ref_mut is an ordinary lemma call, which is checked. *)
-    let find_raw_ref_mut_ends (bblocks_cpn : BasicBlockRd.t list) : (string * TyRd.t) list =
+    (* Whether a value of this type could hold the reference that was passed to the call that returned it. Only used to choose where to insert an end. *)
+    let rec ty_may_hold_ref ({ kind } : D.ty) =
+      match kind with
+      | Bool | Int _ | UInt _ | Char | Float _ | Param _ | Never | Str | FnDef _ | FnPtr _ -> false
+      | Adt { substs } ->
+          List.exists
+            (fun (arg : D.generic_arg) -> match arg.kind with Type ty -> ty_may_hold_ref ty | Lifetime _ -> true | Const _ -> false)
+            substs
+      | Array { elem_ty } -> ty_may_hold_ref elem_ty
+      | Tuple tys -> List.exists ty_may_hold_ref tys
+      | _ -> true
+
+    (* Where to call end_ref_mut for the proof: (local that goes out of scope, local that holds the tracked reference, type of the place). A tracked
+       reference is followed through the locals that it is moved or reborrowed into: in MIR, `let r = &mut *p;` is a tracked borrow into a temporary
+       and a reborrow of that into r, and the temporary goes out of scope at once. If each of them has one assignment and no other use, and the last
+       one is only used in place (`*r` is read or written), then the reference ends where the last one goes out of scope. With -track_ref_mut, the last
+       one may also be borrowed from, if those references end too, or passed to a call whose result cannot hold it. In all other cases the proof has to
+       end the reference.
+       That part of this search need not be complete or right: end_ref_mut is an ordinary lemma call, which is checked.
+
+       It also sets State.handed_on_refs, and THAT has to be right: a reborrow from one of these is not tracked. A `&mut` r is only handed on if
+       `&mut *r` (or of a part of *r) is the only use of its value: r has no other use, r does not come from a copy (as in the temporaries that rustc
+       makes for a place behind two pointers), and control cannot come back to this use without a new value for r. Then r and the new reference are never both used. *)
+    let find_ref_mut_ends (local_decls_cpn : LocalDeclRd.t list) (bblocks_cpn : BasicBlockRd.t list) : (string * (string * TyRd.t)) list =
       let uses = Hashtbl.create 100 in
       let assignments = Hashtbl.create 100 in
-      let tracked = ref [] in
+      let successors = Hashtbl.create 100 in
+      let refs = ref [] in
+      let dead = ref [] in
+      let current_block = ref "" in
       let local_of place = LocalDeclIdRd.name_get (PlaceRd.local_get place) in
       let elems_of place = List.map PlaceElementRd.get (PlaceRd.projection_get_list place) in
-      let other_use place = Hashtbl.add uses (local_of place) `Other in
+      let is_deref elem = match elem with PlaceElementRd.Deref -> true | _ -> false in
+      let add_use place use = Hashtbl.add uses (local_of place) (use, !current_block) in
       let access place =
+        (* The index in `a[i]` is an integer, so it doesn't matter here *)
         match elems_of place with
-        | PlaceElementRd.Deref :: _ -> Hashtbl.add uses (local_of place) `InPlace
-        | _ -> other_use place
+        | PlaceElementRd.Deref :: _ -> add_use place `InPlace
+        | _ -> add_use place `Other
       in
-      let assign place =
+      let assign ?(is_copy = false) place =
         match elems_of place with
-        | [] -> Hashtbl.add assignments (local_of place) ()
+        | [] -> Hashtbl.add assignments (local_of place) (is_copy, !current_block)
         | _ -> access place
       in
       let operand operand_cpn =
@@ -3848,8 +3880,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         match get rvalue_cpn with
         | Use operand_cpn -> operand operand_cpn
         | Repeat data -> operand (RepeatData.operand_get data)
-        | Ref data -> other_use (RefData.place_get data)
-        | RawPtr data -> other_use (RawPtrData.place_get data)
+        | Ref data -> add_use (RefData.place_get data) `Other
+        | RawPtr data -> add_use (RawPtrData.place_get data) `Other
         | Cast data -> operand (CastData.operand_get data)
         | BinaryOp data ->
             operand (BinaryOpData.operandl_get data);
@@ -3864,49 +3896,111 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         | Assign data -> (
             let lhs = StatementKindRd.AssignData.lhs_place_get data in
             let rhs = StatementKindRd.AssignData.rhs_rvalue_get data in
-            assign lhs;
+            let is_copy =
+              match RvalueRd.get rhs with
+              | Use operand_cpn -> ( match OperandRd.get operand_cpn with Copy _ -> true | _ -> false)
+              | _ -> false
+            in
+            assign ~is_copy lhs;
             match (elems_of lhs, RvalueRd.get rhs) with
-            | [], Ref data when is_tracked_raw_ref_mut data ->
-                tracked := (local_of lhs, RvalueRd.RefData.place_ty_get data) :: !tracked;
-                rvalue rhs
             | [], Ref data -> (
                 let place = RvalueRd.RefData.place_get data in
+                refs := (local_of lhs, data) :: !refs;
                 match (RvalueRd.RefData.BorrowKind.get (RvalueRd.RefData.bor_kind_get data), elems_of place) with
-                | Mut, [ PlaceElementRd.Deref ] -> Hashtbl.add uses (local_of place) (`PassedTo (local_of lhs))
+                | Mut, [ PlaceElementRd.Deref ] -> add_use place (`PassedTo (local_of lhs))
+                | Mut, PlaceElementRd.Deref :: elems when TranslatorArgs.track_ref_mut && not (List.exists is_deref elems) ->
+                    add_use place (`PassedTo (local_of lhs))
                 | _ -> rvalue rhs)
             | [], Use operand_cpn -> (
                 match OperandRd.get operand_cpn with
-                | Move place when elems_of place = [] -> Hashtbl.add uses (local_of place) (`PassedTo (local_of lhs))
+                | Move place when elems_of place = [] -> add_use place (`PassedTo (local_of lhs))
                 | _ -> rvalue rhs)
             | _ -> rvalue rhs)
+        | StorageDead local_cpn -> dead := LocalDeclIdRd.name_get local_cpn :: !dead
         | Assume operand_cpn -> operand operand_cpn
         | _ -> ()
       in
+      let may_hold_ref place =
+        elems_of place <> []
+        ||
+        match List.find_opt (fun decl -> LocalDeclIdRd.name_get (LocalDeclRd.id_get decl) = local_of place) local_decls_cpn with
+        | Some decl -> ty_may_hold_ref (D.decode_ty (LocalDeclRd.ty_get decl))
+        | None -> true
+      in
       let terminator terminator_cpn =
         let open TerminatorKindRd in
+        let goto target = Hashtbl.add successors !current_block (translate_basic_block_id target) in
         match get (TerminatorRd.kind_get terminator_cpn) with
-        | SwitchInt data -> operand (SwitchIntData.discr_get data)
+        | Goto target -> goto target
+        | SwitchInt data ->
+            operand (SwitchIntData.discr_get data);
+            List.iter goto (SwitchIntData.targets_get_list data)
         | Call data ->
+            let destination = FnCallData.destination_get data in
             operand (FnCallData.func_get data);
-            List.iter operand (FnCallData.args_get_list data);
-            assign (FnCallData.destination_get data)
-        | Drop data -> access (DropData.place_get data)
-        | Assert data -> operand (AssertData.cond_get data)
+            FnCallData.args_get_list data
+            |> List.iter (fun arg ->
+                   match OperandRd.get arg with
+                   | Move place when TranslatorArgs.track_ref_mut && elems_of place = [] && not (may_hold_ref destination) ->
+                       add_use place `PassedToCall
+                   | _ -> operand arg);
+            assign destination;
+            (match OptionRd.get (FnCallData.target_get data) with
+            | Something target -> goto (VfMirRd.of_pointer target)
+            | _ -> ())
+        | Drop data ->
+            access (DropData.place_get data);
+            goto (DropData.target_get data)
+        | Assert data ->
+            operand (AssertData.cond_get data);
+            goto (AssertData.target_get data)
         | _ -> ()
       in
       bblocks_cpn
       |> List.iter (fun bblock_cpn ->
+             current_block := translate_basic_block_id (BasicBlockRd.id_get bblock_cpn);
              List.iter statement (BasicBlockRd.statements_get_list bblock_cpn);
              terminator (BasicBlockRd.terminator_get bblock_cpn));
+      (* Unwind edges are left out: they lead to cleanup blocks, which never lead back. *)
+      let comes_back use_block def_blocks =
+        let visited = Hashtbl.create 100 in
+        let rec visit block =
+          if List.mem block def_blocks || Hashtbl.mem visited block then false
+          else if block = use_block then true
+          else (
+            Hashtbl.add visited block ();
+            List.exists visit (Hashtbl.find_all successors block))
+        in
+        List.exists visit (Hashtbl.find_all successors use_block)
+      in
+      State.handed_on_refs :=
+        if not TranslatorArgs.track_ref_mut then []
+        else
+          Hashtbl.fold
+            (fun local _ locals ->
+              match (Hashtbl.find_all uses local, Hashtbl.find_all assignments local) with
+              | [ (`PassedTo _, use_block) ], (([] | [ (false, _) ]) as defs) when not (comes_back use_block (List.map snd defs)) -> local :: locals
+              | _ -> locals)
+            uses [];
       let rec holder visited local =
         if List.mem local visited || List.length (Hashtbl.find_all assignments local) <> 1 then None
         else
-          match Hashtbl.find_all uses local with
+          let ends use =
+            match use with
+            | `InPlace | `PassedToCall -> true
+            | `PassedTo local' -> holder (local :: visited) local' <> None
+            | `Other -> false
+          in
+          match List.map fst (Hashtbl.find_all uses local) with
           | [ `PassedTo local' ] -> holder (local :: visited) local'
-          | uses when List.for_all (fun use -> use = `InPlace) uses -> Some local
+          | uses when List.for_all (fun use -> use = `InPlace) uses && List.mem local !dead -> Some local
+          | uses when TranslatorArgs.track_ref_mut && List.for_all ends uses && List.mem local !dead -> Some local
           | _ -> None
       in
-      !tracked |> List.filter_map (fun (local, ty_cpn) -> Option.map (fun local -> (local, ty_cpn)) (holder [] local))
+      !refs
+      |> List.filter (fun (_, data) -> is_tracked_raw_ref_mut data)
+      |> List.filter_map (fun (local, data) ->
+             Option.map (fun last -> (last, (local, RvalueRd.RefData.place_ty_get data))) (holder [] local))
 
     let translate_rvalue (rvalue_cpn : RvalueRd.t) (loc : Ast.loc) =
       let open RvalueRd in
@@ -4490,12 +4584,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           Rocq_writer.rocq_print_argument TranslatorArgs.rocq_writer @@ fun () ->
           Rocq_writer.rocq_print_string_literal TranslatorArgs.rocq_writer local;
           (* FIXME https://github.com/verifast/verifast/issues/947 *)
-          match List.assoc_opt (LocalDeclIdRd.name_get local_cpn) !State.raw_ref_mut_ends with
-          | None -> Ok []
-          | Some ty_cpn ->
-              let* ty_info = translate_decoded_ty (D.decode_ty ty_cpn) loc in
-              let reference = Ast.CastExpr (loc, PtrTypeExpr (loc, ty_info.vf_ty), Var (loc, local)) in
-              Ok [ Ast.PureStmt (loc, ExprStmt (CallExpr (loc, "end_ref_mut", [], [], [ LitPat reference ], Static))) ])
+          (* The list has the last reference first, and that one has to end first. *)
+          List.filter (fun (last, _) -> last = LocalDeclIdRd.name_get local_cpn) !State.raw_ref_mut_ends
+          |> ListAux.try_map (fun (_, (holder, ty_cpn)) ->
+                 let* ty_info = translate_decoded_ty (D.decode_ty ty_cpn) loc in
+                 let reference = Ast.CastExpr (loc, PtrTypeExpr (loc, ty_info.vf_ty), Var (loc, translate_local_decl_id_ holder)) in
+                 Ok (Ast.PureStmt (loc, ExprStmt (CallExpr (loc, "end_ref_mut", [], [], [ LitPat reference ], Static))))))
       | PlaceMention _ -> failwith "TODO: StatementKind::PlaceMention"
       | Assume operand_cpn ->
           let* operand = translate_operand operand_cpn loc in
@@ -6431,7 +6525,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               List.map (translate_to_vf_local_decl loc) (ret_place_decl :: local_decls)
             in
             let bblocks_cpn = basic_blocks_get_list body_cpn in
-            if TranslatorArgs.track_raw_ref_mut then State.raw_ref_mut_ends := find_raw_ref_mut_ends bblocks_cpn;
+            if TranslatorArgs.track_raw_ref_mut then State.raw_ref_mut_ends := find_ref_mut_ends local_decls_cpn bblocks_cpn;
             let* bblocks =
               Rocq_writer.rocq_print_big_record_field Args.rocq_writer "basic_blocks" @@ fun () ->
                 Rocq_writer.rocq_print_big_list Args.rocq_writer @@ fun () ->

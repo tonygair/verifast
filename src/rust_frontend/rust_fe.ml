@@ -11,6 +11,7 @@ module type RUST_FE_ARGS = sig
   val wrapping_arithmetic : bool
   val trusted_fns : string list
   val track_raw_ref_mut : bool
+  val track_ref_mut : bool
   val rocq_writer : Rocq_writer.rocq_writer
 end
 

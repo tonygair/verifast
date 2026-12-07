@@ -4854,7 +4854,8 @@ Qed.
             let ignore_unwind_paths = Vfbindings.get Vfparam_ignore_unwind_paths vfbindings
             let wrapping_arithmetic = Vfbindings.get Vfparam_wrapping_arithmetic vfbindings
             let trusted_fns = Vfbindings.get Vfparam_trusted_fns vfbindings
-            let track_raw_ref_mut = Vfbindings.get Vfparam_track_raw_ref_mut vfbindings
+            let track_ref_mut = Vfbindings.get Vfparam_track_ref_mut vfbindings
+            let track_raw_ref_mut = track_ref_mut || Vfbindings.get Vfparam_track_raw_ref_mut vfbindings
             let rocq_writer = rocq_writer
           end
         )
