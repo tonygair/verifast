@@ -1,0 +1,182 @@
+//! When the verified crate may have a named fn in place of a closure (`f__VeriFast_closure`), for the refinement checker (G214).
+//!
+//! The original calls `g(.., |x, y| e)`, where `g<F: FnOnce(X, Y) -> R, R>(.., result: F) -> R` calls `result` once. The verified crate calls a
+//! copy of g without that parameter, which calls the named fn instead. All calls stay calls, so nothing is inlined. But the closure and its type are gone.
+//! So this module checks
+//! - that the closure is no more than its code (`closure_problem`);
+//! - that g does nothing with the closure and its type but that one call (`only_called_type_params`).
+//! Both are about the original crate, and go by rustc's types, not by their text: a closure or const block inside g has all type parameters of g, and
+//! the text does not show them.
+
+use crate::inlined;
+use rustc_hir::def_id::DefId;
+use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;
+use rustc_middle::mir::visit::{PlaceContext, Visitor};
+use rustc_middle::mir::{self, Operand, Rvalue, StatementKind, TerminatorKind};
+use rustc_middle::ty::{self, Ty, TyCtxt, TypeSuperVisitable, TypeVisitable, TypeVisitor};
+use std::collections::HashSet;
+use std::ops::ControlFlow;
+
+/// Whether something mentions the type parameter with this index
+struct MentionsParam(u32);
+
+impl<'tcx> TypeVisitor<TyCtxt<'tcx>> for MentionsParam {
+    type Result = ControlFlow<()>;
+
+    fn visit_ty(&mut self, ty: Ty<'tcx>) -> ControlFlow<()> {
+        match ty.kind() {
+            ty::Param(param) if param.index == self.0 => ControlFlow::Break(()),
+            _ => ty.super_visit_with(self),
+        }
+    }
+}
+
+fn mentions<'tcx>(value: &impl TypeVisitable<TyCtxt<'tcx>>, param: u32) -> bool {
+    value.visit_with(&mut MentionsParam(param)).is_break()
+}
+
+/// Whether something uses one of these locals, for anything but the start and end of its storage
+struct UsesLocal<'a> {
+    locals: &'a HashSet<mir::Local>,
+    found: bool,
+}
+
+impl<'tcx> Visitor<'tcx> for UsesLocal<'_> {
+    fn visit_local(&mut self, local: mir::Local, context: PlaceContext, _location: mir::Location) {
+        if self.locals.contains(&local) && context.is_use() {
+            self.found = true;
+        }
+    }
+}
+
+/// See `Body.namedFnProblem`.
+pub fn closure_problem<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId, body: &mir::Body<'tcx>) -> String {
+    check_closure(tcx, def_id, body).err().unwrap_or_default().to_owned()
+}
+
+fn check_closure<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId, body: &mir::Body<'tcx>) -> Result<(), &'static str> {
+    let closure_ty = tcx.type_of(def_id).skip_binder();
+    let ty::Closure(_, args) = closure_ty.kind() else { return Err("it is not an ordinary closure") };
+    let args = args.as_closure();
+    // Not its size: a captured value without size can have a Drop impl.
+    if !args.upvar_tys().is_empty() || !tcx.closure_captures(def_id.expect_local()).is_empty() {
+        return Err("it captures something");
+    }
+    // Otherwise `call_once` goes through a shim that makes a reference to the closure.
+    if args.kind() != ty::ClosureKind::FnOnce {
+        return Err("it can be called more than once");
+    }
+    if !args.sig().bound_vars().is_empty() {
+        return Err("its signature has lifetimes of its own");
+    }
+    let this = mir::Local::from_usize(1);
+    if !matches!(body.local_decls[this].ty.kind(), ty::Closure(did, _) if *did == def_id) {
+        return Err("it does not get itself by value");
+    }
+    let mut uses = UsesLocal { locals: &HashSet::from([this]), found: false };
+    uses.visit_body(body);
+    if uses.found {
+        return Err("it uses itself");
+    }
+    // A call does something with the references that it is given (see inlined.rs). Here a call stays a call, but do not rely on the details.
+    let env = body.typing_env(tcx);
+    let params_and_result = body.args_iter().skip(1).chain([mir::RETURN_PLACE]);
+    if params_and_result.into_iter().any(|local| inlined::can_contain_refs(tcx, env, body.local_decls[local].ty)) {
+        return Err("a parameter or the result can contain a reference or a box");
+    }
+    if !tcx.nested_bodies_within(def_id.expect_local()).is_empty() {
+        return Err("there is a closure or a const in it");
+    }
+    // A closure has the target features of the fn that it is in.
+    let attrs = tcx.codegen_fn_attrs(def_id);
+    if !attrs.target_features.is_empty() {
+        return Err("it has target features");
+    }
+    if attrs.flags.contains(CodegenFnAttrFlags::TRACK_CALLER) {
+        return Err("it has #[track_caller]");
+    }
+    Ok(())
+}
+
+/// See `Body.onlyCalledTypeParams`.
+pub fn only_called_type_params<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId, body: &mir::Body<'tcx>) -> Vec<String> {
+    // Those have all type parameters of this fn.
+    if !tcx.def_kind(def_id).is_fn_like() || tcx.is_closure_like(def_id) || !tcx.nested_bodies_within(def_id.expect_local()).is_empty() {
+        return Vec::new();
+    }
+    let mut params: Vec<ty::ParamTy> = Vec::new();
+    for local in body.args_iter() {
+        if let ty::Param(param) = body.local_decls[local].ty.kind() {
+            if !params.contains(param) && is_only_called(tcx, body, *param) {
+                params.push(*param);
+            }
+        }
+    }
+    params.into_iter().map(|param| param.name.to_string()).collect()
+}
+
+/// Whether there is one parameter of this type, and all that the body does with it, and with the type, is to move it to temporaries and to call it, in one
+/// place. An unwind path may also drop it.
+fn is_only_called<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, param: ty::ParamTy) -> bool {
+    let is_param = |ty: Ty<'tcx>| matches!(ty.kind(), ty::Param(p) if *p == param);
+    let locals: HashSet<mir::Local> = body.local_decls.iter_enumerated().filter(|(_, decl)| is_param(decl.ty)).map(|(local, _)| local).collect();
+    if body.args_iter().filter(|local| locals.contains(local)).count() != 1 || locals.contains(&mir::RETURN_PLACE) {
+        return false;
+    }
+    if body.local_decls.iter_enumerated().any(|(local, decl)| !locals.contains(&local) && mentions(&decl.ty, param.index)) {
+        return false;
+    }
+    let is_local = |place: &mir::Place<'tcx>| place.as_local().is_some_and(|local| locals.contains(&local));
+    let mut calls = 0;
+    for (block, data) in body.basic_blocks.iter_enumerated() {
+        for (statement_index, statement) in data.statements.iter().enumerate() {
+            if let StatementKind::Assign(assign) = &statement.kind {
+                if let (lhs, Rvalue::Use(Operand::Move(rhs), ..)) = &**assign {
+                    if is_local(lhs) && is_local(rhs) {
+                        continue;
+                    }
+                }
+            }
+            let mut uses = UsesLocal { locals: &locals, found: false };
+            uses.visit_statement(statement, mir::Location { block, statement_index });
+            if uses.found || mentions(&statement.kind, param.index) {
+                return false;
+            }
+        }
+        let terminator = data.terminator();
+        match &terminator.kind {
+            TerminatorKind::Call { func, args, destination, .. } if let Some((this_ty, args_ty)) = call_once_types(tcx, func) && is_param(this_ty) => {
+                // The second argument is the tuple of the closure's arguments.
+                let [this, closure_args] = &args[..] else { return false };
+                if !matches!(&this.node, Operand::Move(place) if is_local(place)) || data.is_cleanup {
+                    return false;
+                }
+                if mentions(&args_ty, param.index) || mentions(&closure_args.node, param.index) || mentions(destination, param.index) {
+                    return false;
+                }
+                calls += 1;
+            }
+            TerminatorKind::Drop { place, .. } if is_local(place) && data.is_cleanup => {}
+            kind => {
+                let mut uses = UsesLocal { locals: &locals, found: false };
+                uses.visit_terminator(terminator, mir::Location { block, statement_index: data.statements.len() });
+                if uses.found || mentions(kind, param.index) {
+                    return false;
+                }
+            }
+        }
+    }
+    calls == 1
+}
+
+/// If this is `<T as FnOnce<U>>::call_once`: T and U
+fn call_once_types<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> Option<(Ty<'tcx>, Ty<'tcx>)> {
+    let Operand::Constant(constant) = func else { return None };
+    let ty::FnDef(def_id, args) = constant.const_.ty().kind() else { return None };
+    let fn_once = tcx.lang_items().fn_once_trait()?;
+    if tcx.trait_of_assoc(*def_id) != Some(fn_once) {
+        return None;
+    }
+    let args = args.no_bound_vars()?;
+    Some((args.type_at(0), args.type_at(1)))
+}

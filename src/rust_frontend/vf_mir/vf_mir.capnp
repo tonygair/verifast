@@ -995,6 +995,10 @@ struct Body {
     # For a closure: why the refinement checker must not inline its calls in the original program; "" if it may.
     # See vf_mir_exporter/src/inlined.rs.
     inliningProblem @33: Text;
+    # For a closure: why the verified crate must not have a named fn in its place; "" if it may. See vf_mir_exporter/src/named_closures.rs.
+    namedFnProblem @34: Text;
+    # The type parameters F with exactly one parameter of type F, if all that the body does with it, and with F, is to call it once, in one place.
+    onlyCalledTypeParams @35: List(Text);
     visibility @22: Visibility;
 }
 
@@ -1122,6 +1126,8 @@ struct NestedItem {
     # Whether it is a fn, not in a trait or impl, with the Rust ABI and without attributes other than doc comments, lint levels and cfg,
     # that is not const, async or variadic. It can be unsafe, and have generic params.
     isPlainFn @10: Bool;
+    # The same, but it can also be in an inherent impl, as a fn without `self`.
+    isPlainInherentFn @11: Bool;
 }
 
 # A const, static, array length, discriminant, ... that is not inside a fn or closure. For the refinement checker.

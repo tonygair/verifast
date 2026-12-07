@@ -66,6 +66,11 @@ enum Refs {
     Mutable,
 }
 
+/// Whether a value of this type can contain a reference or a box in its fields
+pub fn can_contain_refs<'tcx>(tcx: TyCtxt<'tcx>, env: ty::TypingEnv<'tcx>, ty: Ty<'tcx>) -> bool {
+    Analysis { tcx, bodies: HashMap::new() }.refs_in(env, ty, 0) != Refs::None
+}
+
 struct Analysis<'tcx, 'b> {
     tcx: TyCtxt<'tcx>,
     bodies: HashMap<DefId, &'b mir::Body<'tcx>>,

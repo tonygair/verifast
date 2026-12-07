@@ -307,6 +307,9 @@ begin_sequential
   cd hidden-names
     call testsuite.mysh
   cd ..
+  cd closure-fns
+    call testsuite.mysh
+  cd ..
   cd linked
     call testsuite.mysh
   cd ..

@@ -53,6 +53,7 @@ mod fn_ptrs;
 mod hir_utils;
 mod identity;
 mod inlined;
+mod named_closures;
 mod may_dangle;
 mod merged_types;
 mod preprocessor;
@@ -1295,11 +1296,19 @@ use rustc_span::RemapPathScopeComponents;
             )
         }
 
-        /// See `NestedItem.isPlainFn`.
-        fn is_plain_fn(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::LocalDefId) -> bool {
-            if tcx.def_kind(def_id) != rustc_hir::def::DefKind::Fn {
-                return false;
+        /// Whether it is a fn outside traits and impls, or one without `self` in an inherent impl. See `NestedItem.isPlainInherentFn`.
+        fn is_fn_without_self(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::LocalDefId) -> bool {
+            match tcx.def_kind(def_id) {
+                rustc_hir::def::DefKind::Fn => true,
+                rustc_hir::def::DefKind::AssocFn => {
+                    tcx.inherent_impl_of_assoc(def_id.to_def_id()).is_some() && !tcx.associated_item(def_id).is_method()
+                }
+                _ => false,
             }
+        }
+
+        /// For a fn: what `NestedItem.isPlainFn` says, apart from where it is.
+        fn is_plain(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::LocalDefId) -> bool {
             let sig = tcx.fn_sig(def_id).skip_binder();
             sig.abi() == rustc_abi::ExternAbi::Rust
                 && !sig.c_variadic()
@@ -1454,7 +1463,8 @@ use rustc_span::RemapPathScopeComponents;
                 item_cpn.set_body_text(body_texts.get(&def_id.to_def_id()).map_or("", |text| text.as_str()));
                 item_cpn.set_text_matters(fns_whose_text_matters.contains(def_id));
                 item_cpn.set_used_as_value(fns_used_as_values.contains(&def_id.to_def_id()));
-                item_cpn.set_is_plain_fn(Self::is_plain_fn(tcx, *def_id));
+                item_cpn.set_is_plain_fn(tcx.def_kind(*def_id) == DefKind::Fn && Self::is_plain(tcx, *def_id));
+                item_cpn.set_is_plain_inherent_fn(Self::is_fn_without_self(tcx, *def_id) && Self::is_plain(tcx, *def_id));
                 item_cpn.set_unusual_attributes(&Self::unusual_attributes(tcx, *def_id).join(" "));
                 if matches!(tcx.def_kind(*def_id), DefKind::Fn | DefKind::AssocFn) {
                     item_cpn.set_fn_signature(&crate::comparison_text::signature_text(tcx, def_id.to_def_id()));
@@ -2612,6 +2622,11 @@ use rustc_span::RemapPathScopeComponents;
             }
 
             body_cpn.set_inlining_problem(&crate::inlined::problem(def_id));
+            if tcx.is_closure_like(def_id) {
+                body_cpn.set_named_fn_problem(&crate::named_closures::closure_problem(tcx, def_id, body));
+            }
+            let only_called_params = crate::named_closures::only_called_type_params(tcx, def_id, body);
+            body_cpn.fill_only_called_type_params(only_called_params.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter());
 
             let may_dangle_params = crate::may_dangle::type_params(tcx, def_id);
             body_cpn.fill_may_dangle_type_params(may_dangle_params.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter());
