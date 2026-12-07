@@ -29,4 +29,5 @@ begin_parallel
   !refinement-checker --rustc-args "--edition 2021" panic-hook_orig.rs panic-hook_verified_bad.rs
   !refinement-checker --rustc-args "--edition 2021" panic-in-core_orig.rs panic-in-core_verified_bad.rs
   !refinement-checker --rustc-args "--edition 2021" union_orig.rs union_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" self-not-unpin_orig.rs self-not-unpin_verified_bad.rs
 end_parallel
