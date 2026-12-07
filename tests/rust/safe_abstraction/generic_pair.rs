@@ -253,6 +253,33 @@ lem init_ref_Pair<A, B>(p: *Pair<A, B>)
     }
 }
 
+// Any A or B can have an UnsafeCell in it, so a Pair has to show that it has memory (G258). A field with bytes has it, because it is shared.
+lem Pair_share_memory<A, B>(k: lifetime_t, t: thread_id_t, l: *Pair<A, B>)
+    req type_interp::<A>() &*& type_interp::<B>() &*& atomic_mask(MaskTop) &*& thread_token(t) &*& [?q]lifetime_token(k) &*& [_]Pair_share::<A, B>(k, t, l);
+    ens type_interp::<A>() &*& type_interp::<B>() &*& exists::<i32>(?i) &*&
+        if i == 3 { field_is_shared(k, t, &(*ref_origin(l)).fst) } else {
+        if i == 4 { field_is_shared(k, t, &(*ref_origin(l)).snd) } else {
+            i == 5 &*& field_has_no_bytes(&(*ref_origin(l)).fst) &*& field_has_no_bytes(&(*ref_origin(l)).snd) } };
+{
+    open Pair_share::<A, B>(k, t, l);
+    if std::mem::size_of::<A>() != 0 {
+        close exists(&(*l).fst);
+        close field_is_shared(k, t, &(*ref_origin(l)).fst);
+        close exists::<i32>(3);
+    } else {
+        if std::mem::size_of::<B>() != 0 {
+            close exists(&(*l).snd);
+            close field_is_shared(k, t, &(*ref_origin(l)).snd);
+            close exists::<i32>(4);
+        } else {
+            close field_has_no_bytes(&(*ref_origin(l)).fst);
+            close field_has_no_bytes(&(*ref_origin(l)).snd);
+            close exists::<i32>(5);
+        }
+    }
+    leak atomic_mask(_) &*& thread_token(_) &*& [_]lifetime_token(_);
+}
+
 lem Pair_sync<A, B>(t1: thread_id_t)
     req type_interp::<A>() &*& type_interp::<B>() &*& [_]Pair_share::<A, B>(?k, ?t, ?l) &*& is_Sync(typeid(A)) && is_Sync(typeid(B));
     ens type_interp::<A>() &*& type_interp::<B>() &*& [_]Pair_share::<A, B>(k, t1, l);

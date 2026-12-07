@@ -299,6 +299,12 @@ lem init_ref_share_m<T>(k: lifetime_t, t: thread_id_t, p: *T);
 // Not for other structs (G258): ref_initialized does not show that the memory of an UnsafeCell is there.
 pred shareable_place<T>(k: lifetime_t, l: *T;);
 
+// For S_share_memory (see aliasing.rsspec): the field at l, of type T, has bytes and is shared. So some of its memory can be reached, for the same reason as for
+// S itself. If the program defines the share of T, it had to prove T_share_memory, or init_ref_T needs memory. Otherwise the share is the default one, which
+// has the memory lent. This is no circle: a field is a part of its struct, so a T is never a part of itself.
+pred field_is_shared<T>(k: lifetime_t, t: thread_id_t, l: *T) =
+    std::mem::size_of::<T>() != 0 &*& exists::<*T>(?p) &*& ref_origin(p) == ref_origin(l) &*& [_](<T>.share)(k, t, p);
+
 fix is_Send(type_id: *_) -> bool;
 
 lem_auto is_Send_u8_def();
