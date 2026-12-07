@@ -44,11 +44,20 @@ unsafe fn no_permission<T>(s: &[MaybeUninit<T>]) -> *const [T]
     unsafe { s.assume_init_ref() as *const [T] } //~should_fail
 }
 
+// The fraction of a chunk is positive (G286), so nobody can call this, and the spec's own `0 < f` holds here. `fraction_zero` tries to.
 unsafe fn fraction_not_positive<T>(s: &[MaybeUninit<T>]) -> *const [T]
 //@ req exists::<real>(?f) &*& f <= 0 &*& [f]array::<MaybeUninit<T>>(s as *MaybeUninit<T>, s.len(), ?ms) &*& forall(ms, std::mem::MaybeUninit_is_init) == true;
 //@ ens [f]array::<MaybeUninit<T>>(s as *MaybeUninit<T>, s.len(), ms);
 {
-    unsafe { s.assume_init_ref() as *const [T] } //~should_fail
+    unsafe { s.assume_init_ref() as *const [T] }
+}
+
+unsafe fn fraction_zero<T>(s: &[MaybeUninit<T>]) -> *const [T]
+//@ req array::<MaybeUninit<T>>(s as *MaybeUninit<T>, s.len(), ?ms) &*& forall(ms, std::mem::MaybeUninit_is_init) == true;
+//@ ens array::<MaybeUninit<T>>(s as *MaybeUninit<T>, s.len(), ms);
+{
+    //@ close exists::<real>(0);
+    unsafe { fraction_not_positive(s) } //~should_fail
 }
 
 unsafe fn after_free()

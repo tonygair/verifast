@@ -69,11 +69,20 @@ unsafe fn part_of_the_slice<T>(s: *const [T]) -> *const T
     unsafe { s.get_unchecked(0) } //~should_fail
 }
 
+// The fraction of a chunk is positive (G286), so nobody can call this, and the spec's own `0 < f` holds here. `fraction_zero` tries to.
 unsafe fn fraction_not_positive<T>(s: *const [T], i: usize) -> *const T
 //@ req exists::<real>(?f) &*& f <= 0 &*& [f]array::<T>(s as *T, s.len(), ?vs) &*& i < s.len();
 //@ ens [f]array::<T>(s as *T, s.len(), vs);
 {
-    unsafe { s.get_unchecked(i) } //~should_fail
+    unsafe { s.get_unchecked(i) }
+}
+
+unsafe fn fraction_zero<T>(s: *const [T], i: usize) -> *const T
+//@ req array::<T>(s as *T, s.len(), ?vs) &*& i < s.len();
+//@ ens array::<T>(s as *T, s.len(), vs);
+{
+    //@ close exists::<real>(0);
+    unsafe { fraction_not_positive(s, i) } //~should_fail
 }
 
 unsafe fn after_free()
