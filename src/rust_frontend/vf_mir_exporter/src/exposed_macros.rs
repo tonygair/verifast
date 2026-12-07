@@ -20,6 +20,11 @@
 //! But the macro can hand its text to another macro, which can take it apart: `n!(x.include)`, with `($x:ident . $i:ident) => { $i!("file.rs") }`.
 //! So in text that is handed on, these words are refused everywhere. See `Words::is_handed_on`.
 //!
+//! That goes for text that is handed to `println!` and the like too. The crate that uses the macro looks up that name, and it can have another
+//! meaning there: the macro's output, or that of another macro, can have its own `macro_rules! println`, or `use $crate::n as println;`. So this also
+//! refuses correct macros with, for example, `println!("{}", $x.path)`, `compile_error!(concat!(..))`, or `$crate::show!($x.path)`. For a field, what
+//! helps is `let p = $x.path;` before the call.
+//!
 //! Any word is fine as the name of one of the macro's own variables, as in `($include:expr) => { $include }`.
 //!
 //! Not covered: the crate that uses the macro hands it the word, e.g. `m!(unsafe)` for `($u:tt) => { $u { .. } }`, or `m!(no_mangle)` for
@@ -54,13 +59,6 @@ const UNSAFE_WORDS: [&str; 8] = [
     "link_section",
     "rustc_std_internal_symbol",
     "eii",
-];
-
-/// Macros of the standard library that don't take their arguments apart into names, or only to make a string
-const PLAIN_MACROS: [&str; 30] = [
-    "assert", "assert_eq", "assert_ne", "cfg", "column", "compile_error", "concat", "dbg", "debug_assert", "debug_assert_eq",
-    "debug_assert_ne", "env", "eprint", "eprintln", "file", "format", "format_args", "line", "matches", "option_env", "panic", "print",
-    "println", "stringify", "todo", "unimplemented", "unreachable", "vec", "write", "writeln",
 ];
 
 /// Whether a name with this span is looked up where some macro is defined
@@ -109,8 +107,6 @@ struct Words {
     linkage_counts: bool,
     /// Whether `macro_rules!` macros can be attributes or derive macros, which get the text of the item that they are on
     items_are_handed_on: bool,
-    /// The names that this crate gives to macros
-    own_macros: HashSet<Symbol>,
 }
 
 impl Words {
@@ -168,19 +164,10 @@ impl Words {
             // After `$(..)*`, or similar. A `#` or `!` can be in there.
             Some(TokenTree::Delimited(..)) => is_token(before(trees, i, 2), TokenKind::Dollar),
             Some(TokenTree::Token(token, _)) => match token.kind {
-                TokenKind::Pound => true,
+                TokenKind::Pound | TokenKind::Bang => true,
                 TokenKind::Star | TokenKind::Plus | TokenKind::Question => {
                     // Also if there is a separator, as in `$(..),*`
                     (2..=3).any(|n| matches!(before(trees, i, n), Some(TokenTree::Delimited(..))) && is_token(before(trees, i, n + 1), TokenKind::Dollar))
-                }
-                TokenKind::Bang => {
-                    let is_plain = name_of(before(trees, i, 2)).is_some_and(|name| PLAIN_MACROS.contains(&name.as_str()) && !self.own_macros.contains(&name))
-                        && !is_token(before(trees, i, 3), TokenKind::Dollar)
-                        && (!is_token(before(trees, i, 3), TokenKind::PathSep)
-                            || (name_of(before(trees, i, 4)).is_some_and(|name| matches!(name.as_str(), "std" | "core" | "alloc"))
-                                && !is_token(before(trees, i, 5), TokenKind::PathSep)
-                                && !is_token(before(trees, i, 5), TokenKind::Dollar)));
-                    !is_plain
                 }
                 // A variable, which can be a `#` or `!`, or the name in `macro_rules! m { .. }`
                 _ => token.ident().is_some() && (is_token(before(trees, i, 2), TokenKind::Dollar) || is_token(before(trees, i, 2), TokenKind::Bang)),
@@ -200,20 +187,9 @@ fn used_macro(tcx: TyCtxt<'_>, item: &hir::Item<'_>) -> Option<(Symbol, Symbol)>
 pub fn exposed_macros(tcx: TyCtxt<'_>) -> Vec<(Span, &'static str)> {
     let mut result = Vec::new();
     let has_feature = |name| tcx.features().enabled(Symbol::intern(name));
-    let mut own_macros = HashSet::new();
-    for def_id in tcx.hir_crate_items(()).definitions() {
-        match tcx.def_kind(def_id) {
-            DefKind::Macro(..) => {
-                own_macros.insert(tcx.item_name(def_id));
-            }
-            DefKind::Use => own_macros.extend(used_macro(tcx, tcx.hir_expect_item(def_id)).map(|(_, name)| name)),
-            _ => {}
-        }
-    }
     let words = Words {
         linkage_counts: has_feature("allow_internal_unstable"),
         items_are_handed_on: has_feature("macro_attr") || has_feature("macro_derive"),
-        own_macros,
     };
     for def_id in tcx.hir_crate_items(()).definitions() {
         match tcx.def_kind(def_id) {
