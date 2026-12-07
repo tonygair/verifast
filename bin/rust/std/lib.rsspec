@@ -1041,14 +1041,28 @@ mod slice {
         req true;
         ens upcast::<Iter<'a0, T>, Iter<'a1, T>>(iter).as_slice() == iter.as_slice();
 
+    // How the caller of a method of Iter shows that the elements that remain are still there: an iterator can outlive them in unsafe code,
+    // and an erased 'a says nothing (it is 'static at a call). The methods make references to the elements and compute with their addresses,
+    // and both are undefined behavior after the memory is freed.
+    // - ReadAccess(f, vs): the caller can read the elements, vs.
+    // - ShareAccess(k, t, q): the elements are shared for a lifetime k that has not ended.
+    // Not checked: that nothing wrote to the elements between two calls (see from_raw_parts_mut below).
+    inductive elems_access<T> = ReadAccess(real, list<T>) | ShareAccess(lifetime_t, thread_id_t, real);
+
+    pred elems_alive<T>(p: *T, n: usize, a: elems_access<T>) =
+        match a {
+            ReadAccess(f, vs) => [f]p[..n] |-> vs,
+            ShareAccess(k, t, q) => [q]lifetime_token(k) &*& [_]array_share::<T>(k, t, p, n)
+        };
+
     @*/
 
     impl<'a, T> Iter<'a, T> {
 
         // "Views the underlying data as a subslice of the original data." Reading does not change the iterator.
         fn as_slice<'b>(self: &'b Iter<'a, T>) -> &'a [T];
-        //@ req [?f](*self |-> ?iter);
-        //@ ens [f](*self |-> iter) &*& result == iter.as_slice();
+        //@ req [?f](*self |-> ?iter) &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), ?a);
+        //@ ens [f](*self |-> iter) &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), a) &*& result == iter.as_slice();
         //@ on_unwind_ens false;
 
     }
@@ -1057,8 +1071,8 @@ mod slice {
 
         // "Returns the exact remaining length of the iterator."
         fn len<'b>(self: &'b std::slice::Iter<'a, T>) -> usize;
-        //@ req [?f](*self |-> ?iter);
-        //@ ens [f](*self |-> iter) &*& result == iter.as_slice().len();
+        //@ req [?f](*self |-> ?iter) &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), ?a);
+        //@ ens [f](*self |-> iter) &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), a) &*& result == iter.as_slice().len();
         //@ on_unwind_ens false;
 
     }
@@ -1068,18 +1082,18 @@ mod slice {
         // Safety (Iterator::__iterator_get_unchecked, source comment): "must be called with `0 <= idx` and
         // `idx < self.size()`". The result is a reference to the element at `idx` of what remains (slice/iter/macros.rs).
         unsafe fn __iterator_get_unchecked<'b>(self: &'b mut std::slice::Iter<'a, T>, idx: usize) -> &'a T;
-        //@ req *self |-> ?iter &*& idx < iter.as_slice().len();
-        //@ ens *self |-> iter &*& result as *T == iter.as_slice() as *T + idx;
+        //@ req *self |-> ?iter &*& idx < iter.as_slice().len() &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), ?a);
+        //@ ens *self |-> iter &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), a) &*& result as *T == iter.as_slice() as *T + idx;
         //@ on_unwind_ens false;
 
         // "Advances the iterator by `n` elements. [...] will return `Ok(())` if the iterator successfully advances
         // by `n` elements, or a `Err(NonZero<usize>)` with value `k` if `None` is encountered, where `k` is
         // remaining number of steps that could not be advanced because the iterator ran out."
         fn advance_by<'b>(self: &'b mut std::slice::Iter<'a, T>, n: usize) -> std::result::Result<(), std::num::NonZero<usize>>;
-        //@ req *self |-> ?iter0;
+        //@ req *self |-> ?iter0 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), ?a);
         /*@
-        ens *self |-> ?iter1 &*&
-            if n <= iter0.as_slice().len() {
+        ens *self |-> ?iter1 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), a) &*&
+            if n <=iter0.as_slice().len() {
                 result == std::result::Result::Ok(std_tuple_0_ {}) &*&
                 iter1.as_slice() as *T == iter0.as_slice() as *T + n &*&
                 iter1.as_slice().len() == iter0.as_slice().len() - n
