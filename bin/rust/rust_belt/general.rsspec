@@ -487,6 +487,34 @@ lem init_ref_frozen<T>(k: lifetime_t, t: thread_id_t, p: *T, v: T);
     ens type_interp::<T>() &*& [q]lifetime_token(k) &*&
         [_](<T>.share)(k, t, p) &*& [_]frac_borrow(k, mk_points_to(p, v)) &*& [_]frac_borrow(k, ref_initialized_(p));
 
+// TRUSTED, TRIAL, not approved: reading through a shared reference after the lending has ended, for every T, also with an `UnsafeCell` inside.
+// `share_ref_begin` lends `*l` for k and sets up the shared reference p to it. After k, `share_ref_end` gives `*l` back with p set up for reading, as
+// init_ref_readonly(p, 1/2) does. The value is the one at the end of k: a cell in it may have changed. end_ref_readonly(p) then gives up the read.
+// What is new here is one step: p gets its ref_init_perm a second time, when the loan comes back and before anyone can write `*l`. The rest is borrow,
+// share_full_borrow, init_ref_share, borrow_end and init_ref_readonly.
+// Why this should hold:
+// - Nobody writes a byte of `*l` outside an `UnsafeCell` from share_ref_begin to end_ref_readonly. After k, the token has all of `*l`, and then p has half of it.
+// - During k, that rests on an ASSUMPTION: every lemma that makes `ref_initialized` locks all bytes outside an `UnsafeCell`, padding included, until k ends,
+//   also for types with an `UnsafeCell` inside. Check it for each new lemma. It was false for a struct with repr(align(N)) around one UnsafeCell (G382).
+// - In Tree Borrows, p may still read the bytes inside an `UnsafeCell`, whoever wrote them.
+// This is meant for Tree Borrows. In Stacked Borrows, p loses that right if the cell is written through the variable itself, or through the original `&mut`.
+// The token has to take the loan's end token while k is alive: `borrow` also accepts a lifetime that has ended.
+
+// p is a shared reference to l, made ready while l was lent for k. The token keeps all of `*l` and the ownership of its value.
+pred share_ref_end_token<T>(k: lifetime_t, t: thread_id_t, l: *T, p: *T);
+
+lem share_ref_begin<T>(k: lifetime_t, t: thread_id_t, p: *T);
+    nonghost_callers_only
+    req type_interp::<T>() &*& ref_init_perm(p, ?l) &*& *l |-> ?v &*& (<T>.own)(t, v) &*& [?q]lifetime_token(k);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*&
+        [_](<T>.share)(k, t, l) &*& [_](<T>.share)(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p)) &*&
+        share_ref_end_token::<T>(k, t, l, p);
+
+lem share_ref_end<T>(k: lifetime_t, t: thread_id_t, p: *T);
+    nonghost_callers_only
+    req [_]lifetime_dead_token(k) &*& share_ref_end_token::<T>(k, t, ?l, p);
+    ens (<T>.own)(t, ?w) &*& [1/2](*l |-> w) &*& [1/2](*p |-> w) &*& ref_initialized(p) &*& ref_readonly_end_token(p, l, 1/2);
+
 fix typeid_of_lft(k: lifetime_t) -> *_;
 fix lft_of(type_id: *_) -> lifetime_t; // Lifetime value of a lifetime generic parameter
 
