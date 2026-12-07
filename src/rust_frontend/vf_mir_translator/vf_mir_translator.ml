@@ -3733,6 +3733,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let bor_kind = BorrowKind.get bor_kind_cpn in
           let place_cpn = place_get ref_data_cpn in
           let place_does_not_need_drop = place_does_not_need_drop_get ref_data_cpn in
+          (* SOUNDNESS (G316): a closure that changes `*r` borrows r itself as if by `&mut r`, also if r is immutable. *)
+          if bor_kind = Mut && place_in_labelled_immutable_local_get ref_data_cpn then
+            Ast.static_error loc
+              "A mutable borrow (by a closure) of an immutable variable with a ~mut label is not supported"
+              None;
           let* place_expr, place_is_mutable = translate_place place_cpn loc in
           let (path, line, _), _ = Ast.lexed_loc loc in
           (* A shared borrow of a place that is never mutated and needs no drop is not tracked: the reference is the
@@ -3851,6 +3856,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           Rocq_writer.rocq_print_application TranslatorArgs.rocq_writer "RawPtr_" @@ fun () ->
           let mut_cpn = mutability_get raw_ptr_data_cpn in
           let place_cpn = place_get raw_ptr_data_cpn in
+          (* SOUNDNESS (G316): the label gives the proof all of the permission for the variable, but Rust does not allow
+             changing it. A shared reference to it is tracked, so it cannot be used to change it; a raw pointer is not. *)
+          if place_in_labelled_immutable_local_get raw_ptr_data_cpn then
+            Ast.static_error loc
+              "A raw borrow of an immutable variable with a ~mut label is not supported, unless the variable is an \
+               UnsafeCell"
+              None;
           let* place_expr, place_is_mutable =
             Rocq_writer.rocq_print_argument TranslatorArgs.rocq_writer @@ fun () ->
             translate_place place_cpn loc
@@ -7563,6 +7575,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let has_public_fields =
             List.exists (fun x -> x.Mir.vis = Public) fds
           in
+          (* SOUNDNESS (G347). Other crates can make a value of a public struct without fields, and they prove nothing for it. So its own must hold for
+             every value: it is the default one, and that is true, not false. This goes by the declared visibility: a type in a private module can be
+             reached through a type alias or an associated type. *)
+          let others_can_make_it = vis = Mir.Public && fds = [] in
+          if
+            others_can_make_it
+            && (user_provided_own_defs <> [] || user_provided_share_defs <> [])
+          then
+            Ast.static_error def_loc
+              "User-provided .own or .share predicates for public structs without \
+               fields are not supported: other crates can make a value of such a struct"
+              None;
           if
             has_public_fields
             && (user_provided_own_defs <> [] || user_provided_share_defs <> [])
@@ -7817,7 +7841,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           in
           (* SOUNDNESS (G283). The default own and share of a struct with public fields are those of the fields. If the compiler decides that the struct is
              Send, then so are its fields, and nothing has to be proved. An explicit impl says nothing about the fields, so S_send is needed. The same goes
-             for Sync. (Without public fields, the default own is false, and the default share is true.) *)
+             for Sync. (Without public fields, the default share is true, and the default own is false, or true for G347's structs.) *)
           let has_positive_impl impls = List.exists (fun { is_negative } -> not is_negative) impls in
           let default_own_needs_send = has_public_fields && has_positive_impl send_impls in
           let default_share_needs_sync = has_public_fields && has_positive_impl sync_impls in
@@ -7878,7 +7902,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              else
                [
                  (let inputParamCount, body =
-                    if has_public_fields then
+                    if has_public_fields || others_can_make_it then
                       (None, default_struct_own def_loc fds_no_zst "t" "v")
                     else (Some 2, False def_loc)
                   in
@@ -7902,7 +7926,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             else
               [
                 (let inputParamCount, body =
-                   if has_public_fields then
+                   if has_public_fields || others_can_make_it then
                      (None, default_struct_share def_loc fds_no_zst "k" "t" "v")
                    else (Some 3, True def_loc)
                  in
@@ -9579,7 +9603,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             let* loc = translate_span_data span_cpn in
             Ast.static_error loc "Names that start with VeriFast_ or VF_ are reserved for VeriFast's own helper functions" None
       in
-      (* Soundness: the preprocessor's changes to the program must not change its meaning. *)
+      (* Soundness: the preprocessor's changes to the program must not change its meaning, and the program's macros must not give other crates access to private items. *)
       let* () =
         match VfMirRd.VfMir.rewrite_errors_get_list vf_mir_cpn with
         | [] -> Ok ()

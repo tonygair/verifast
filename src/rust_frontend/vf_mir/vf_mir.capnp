@@ -668,6 +668,8 @@ struct Rvalue {
     struct RawPtrData {
         mutability @0: Mutability;
         place @1: Place;
+        # The place is in an immutable variable with a `~mut` label, and that variable is not an UnsafeCell.
+        placeInLabelledImmutableLocal @2: Bool;
     }
 
     struct BinaryOpData {
@@ -727,6 +729,7 @@ struct Rvalue {
         placeDoesNotNeedDrop @5: Bool;
         # The last dereference on the way to the place, if any, is of a raw pointer. So the compiler does not guarantee that the place is there.
         placeThroughRawPtr @6: Bool;
+        placeInLabelledImmutableLocal @7: Bool; # See RawPtrData
     }
 
     struct CastData {
@@ -1096,7 +1099,7 @@ struct VfMir {
     reservedNames @13: List(SpanData);
     # The first names of paths that can be those of other items than the items of the (only) crate with that name
     rootNames @14: List(RootName);
-    # Changes by the preprocessor that do not have the meaning that VeriFast gives them
+    # Changes by the preprocessor that do not have the meaning that VeriFast gives them, and macros that give other crates access to private items
     rewriteErrors @15: List(RewriteError);
     # Code that VeriFast does not verify, but that other code relies on
     unverifiedCode @16: List(RewriteError);

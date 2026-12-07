@@ -7,6 +7,7 @@ verifast -target LP64 -ignore_unwind_paths -allow_should_fail -allow_dead_code v
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code box_zero_size.rs
 verifast -target LP64 -allow_should_fail -allow_dead_code realloc_size.rs
 verifast -allow_should_fail -allow_dead_code layout_repeat_size.rs
+verifast -ignore_unwind_paths -allow_dead_code array_repeat_write.rs
 verifast -allow_should_fail unsized_cast.rs
 verifast -allow_should_fail size_of_ptr_unsized.rs
 verifast -allow_should_fail -allow_dead_code leaked_fraction_merge.rs
@@ -34,6 +35,15 @@ verifast -allow_should_fail -allow_dead_code negative_fraction.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code lemma_dead_lifetime.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume fn_ptr_dead_lifetime.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_ref.rs
+verifast -allow_should_fail -allow_dead_code mut_label/ok.rs
+verifast -allow_should_fail -allow_dead_code mut_label/local.rs
+verifast -allow_should_fail -allow_dead_code mut_label/param_field.rs
+verifast -allow_should_fail -allow_dead_code mut_label/element.rs
+verifast -allow_should_fail -allow_dead_code mut_label/pattern.rs
+verifast -allow_should_fail -allow_dead_code mut_label/by_macro.rs
+verifast -allow_should_fail -allow_dead_code mut_label/cell_field.rs
+verifast -allow_should_fail -allow_dead_code mut_label/nested_cell_field.rs
+verifast -allow_should_fail -allow_dead_code mut_label/by_closure.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/mod_std.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/struct_std.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/match_other_type.rs
@@ -175,6 +185,18 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code symbol_export_
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code symbol_link_section.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code foreign_safe.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_ok.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_field.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_field_indirect.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_nothing.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_unsafe.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_unsafe_indirect.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_asm.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_symbol.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_unsafe_ok.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code public_struct_without_fields.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code public_struct_without_fields_own.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code public_struct_without_fields_alias.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code struct_without_public_fields_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value_loop.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value_loop_enum.rs
