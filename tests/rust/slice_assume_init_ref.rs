@@ -74,11 +74,11 @@ unsafe fn after_free()
         //@ close array::<MaybeUninit<u8>>(p + 1, 0, _);
         //@ close array::<MaybeUninit<u8>>(p, 1, _);
         let m = std::slice::from_raw_parts_mut(p, 1);
-        //@ open array::<MaybeUninit<u8>>(p, 1, _);
-        //@ open array::<MaybeUninit<u8>>(p + 1, 0, _);
-        //@ points_to_limits(p);
-        //@ let r = precreate_slice_ref::<MaybeUninit<u8>>(p, 1);
-        //@ open slice_ref_init_perm::<MaybeUninit<u8>>(r, p, 1);
+        //@ let q = m as *MaybeUninit<u8>;
+        //@ open array::<MaybeUninit<u8>>(q, 1, _);
+        //@ points_to_limits(q);
+        //@ let r = precreate_slice_ref::<MaybeUninit<u8>>(q, 1);
+        //@ open slice_ref_init_perm::<MaybeUninit<u8>>(r, q, 1);
         //@ init_ref_readonly::<MaybeUninit<u8>>(r, 1/2);
         //@ points_to_limits(r);
         //@ close slice_ref_initialized::<MaybeUninit<u8>>(r + 1, 0);
@@ -90,6 +90,10 @@ unsafe fn after_free()
         //@ open [1/2]array::<MaybeUninit<u8>>(r, 1, _);
         //@ open slice_ref_initialized::<MaybeUninit<u8>>(r, 1);
         //@ end_ref_readonly::<MaybeUninit<u8>>(r);
+        //@ close array::<MaybeUninit<u8>>(q, 1, _);
+        //@ end_slice_mut::<MaybeUninit<u8>>(q, p, 1);
+        //@ open array::<MaybeUninit<u8>>(p, 1, _);
+        //@ open array::<MaybeUninit<u8>>(p + 1, 0, _);
         //@ std::mem::open_MaybeUninit(p);
         dealloc(b, layout);
         s.assume_init_ref(); //~should_fail

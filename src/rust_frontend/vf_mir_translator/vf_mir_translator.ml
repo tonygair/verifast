@@ -2199,6 +2199,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     fn_specializer : string -> D.generic_arg list -> string * D.generic_arg list;
     concrete_projection_eq_stmts : Ast.stmt list;
     trait_fns_with_contract : string list; (* The required fns of this crate's traits that have a contract in this run *)
+    freeze_trait_fns : string list; (* The required fns of this crate's traits that demand `Self: Freeze` (Trait.selfIsFreeze) *)
   }
 
   type var_id_trs_entry = { id : string; internal_name : string }
@@ -5814,8 +5815,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let* loc = translate_span_data span_cpn in
     Ok (params, loc)
 
+  (* self_is_freeze: see Trait.selfIsFreeze in vf_mir.capnp. Verified callers through the trait have to prove the fact. *)
   let translate_trait_required_fn (adt_defs : Mir.adt_def_tr list)
-      (trait_name : string) (required_fn_cpn : TraitRd.RequiredFn.t) =
+      (trait_name : string) (self_is_freeze : bool) (required_fn_cpn : TraitRd.RequiredFn.t) =
     let open TraitRd.RequiredFn in
     let name = name_get required_fn_cpn in
     let* loc = translate_span_data (name_span_get required_fn_cpn) in
@@ -5839,7 +5841,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         |> List.map (fun (arg_name, ty_info) -> (loc, arg_name, ty_info))
       in
       let result = (loc, output) in
-      gen_contract adt_defs loc
+      let freeze_tparams = if self_is_freeze then [ "Self" ] else [] in
+      gen_contract ~freeze_tparams adt_defs loc
         (List.map TrName.lft_name_without_apostrophe lft_params)
         [] [] [] params result
     in
@@ -6044,7 +6047,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              [] )
     in
     let* required_fn_decls =
-      ListAux.try_map (translate_trait_required_fn adt_defs name) required_fns
+      ListAux.try_map (translate_trait_required_fn adt_defs name (TraitRd.self_is_freeze_get trait_cpn)) required_fns
     in
     Ok (assoc_type_typeid_decls @ assoc_type_sized_decls @ List.flatten required_fn_decls)
 
@@ -6460,10 +6463,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   self_ty_targs self_lft_args fn_sig_loc
               else
                 (* A trait impl's fn that verified code can call through the trait (the trait fn has a contract) does not
-                   get the facts of the impl's bounds: such a caller does not prove them. *)
+                   get the facts of the impl's bounds: such a caller does not prove them. But if the trait itself demands
+                   `Self: Freeze`, the trait fn's contract can ask for the fact. Then the impl fn's contract can ask for it
+                   too, and it is refused if the trait fn's doesn't, because it has to follow from that one. An impl fn
+                   without a contract of its own does not get the fact: its body would be verified with it. *)
                 let freeze_tparams =
-                  if List.mem (implemented_trait_fn_get body_cpn) body_tr_defs_ctx.trait_fns_with_contract then []
-                  else freeze_tparams_get_list body_cpn
+                  let trait_fn = implemented_trait_fn_get body_cpn in
+                  if not (List.mem trait_fn body_tr_defs_ctx.trait_fns_with_contract) then freeze_tparams_get_list body_cpn
+                  else if contract_opt <> None && List.mem trait_fn body_tr_defs_ctx.freeze_trait_fns then
+                    match OptionRd.get (impl_self_ty_get body_cpn) with
+                    | Something ty_cpn -> (
+                        match (D.decode_ty (VfMirRd.of_pointer ty_cpn) : D.ty) with
+                        | { kind = Param self_tparam } -> [ self_tparam ]
+                        | _ -> [])
+                    | Nothing -> []
+                  else []
                 in
                 gen_contract ~freeze_tparams body_tr_defs_ctx.adt_defs fn_sig_loc
                   lft_param_names outlives_clauses send_tparams sync_tparams
@@ -10365,6 +10379,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           traits_cpn
       in
       let traits_decls = List.flatten traits_decls in
+      let* freeze_trait_fns =
+        traits_cpn
+        |> List.filter TraitRd.self_is_freeze_get
+        |> ListAux.try_map (fun trait_cpn ->
+               let* required_fns = CapnpAux.ind_list_get_list (TraitRd.required_fns_get trait_cpn) in
+               Ok
+                 (List.map
+                    (fun required_fn_cpn -> TraitRd.name_get trait_cpn ^ "::" ^ TraitRd.RequiredFn.name_get required_fn_cpn)
+                    required_fns))
+      in
+      let freeze_trait_fns = List.flatten freeze_trait_fns in
       let all_bodies_cpn = VfMirRd.VfMir.bodies_get_list vf_mir_cpn in
       (* Soundness: which bodies are verified is known by their paths. The exporter makes these unique (unique_path). *)
       let* () =
@@ -10596,6 +10621,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             traits_decls |> List.filter_map (function
               | Ast.Func (_, Ast.Regular, _, _, g, _, _, _, _, _, _, _, _) -> Some g
               | _ -> None);
+          freeze_trait_fns;
         }
       in
       let* bodies_tr_res =

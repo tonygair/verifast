@@ -1042,6 +1042,9 @@ struct Trait {
     visibility @3: Visibility;
     # Whether the trait itself is declared `unsafe` (not whether a supertrait is).
     isUnsafe @4: Bool;
+    # Whether the trait's own bounds on `Self` make rustc guarantee `Self: Freeze` for every type that implements it, by the
+    # same test as Body.freezeTparams. What only a supertrait's own bounds or an impl's bounds imply does not count.
+    selfIsFreeze @5: Bool;
 }
 
 struct TyAlias {
