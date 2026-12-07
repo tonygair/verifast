@@ -120,6 +120,7 @@ verifast -skip_specless_fns -allow_should_fail -allow_dead_code merged_projectio
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code strict_type_args.rs
 verifast -allow_should_fail -allow_dead_code const_and_mut_pointers.rs
 verifast -allow_should_fail -allow_dead_code fn_pointer_types.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code fn_item_typeid.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_output_lifetime.rs
 verifast enum_const_generic_arg.rs
 verifast -allow_should_fail -allow_dead_code atomic_const_ordering.rs

@@ -1578,9 +1578,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       @ List.init late_bound_generic_param_count (fun i ->
             Mir.GenArgLifetime "'erased")
     in
+    (* SOUNDNESS (G367): the generic arguments are left out here, so this type must not get a typeid (see typeid_of_core_core). No fn_type can have this name. *)
     let vf_ty =
       Ast.ManifestTypeExpr
-        (loc, Ast.FuncType (translate_fn_name name substs_cpn))
+        (loc, Ast.FuncType ("fn item " ^ translate_fn_name name substs_cpn))
     in
     if substs = [] then Ok { Mir.vf_ty; interp = RustBelt.emp_ty_interp loc }
     else Ok { Mir.vf_ty; interp = RustBelt.emp_ty_interp loc }
