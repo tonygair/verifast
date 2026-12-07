@@ -410,11 +410,16 @@ pred share_Freeze_end_token<T>(k: lifetime_t, t: thread_id_t, l: *T, v: T);
 // - If T's share is VeriFast's default interpretation, it writes T's inline bytes only through an `UnsafeCell`, and
 //   T: Freeze means that T has none inline.
 // - If the crate defines T's share itself, the crate has to prove init_ref_T, which makes `ref_initialized` for a new
-//   reference, lent for k. For a type without an `UnsafeCell`, every lemma that makes `ref_initialized` has to lock a read
-//   of the bytes until k ends. Then such a share cannot keep the full permission that a write needs.
+//   reference, lent for k. For a type that has bytes and no `UnsafeCell`, every lemma that makes `ref_initialized` has to
+//   lock a read of the bytes until k ends. Then such a share cannot keep the full permission that a write needs.
+// - If T has size zero, the second case does not apply: the evidence for a PhantomData, or for a closure without captures,
+//   locks nothing. The share can then keep the full permission of `*l`, and T8 gives a read on top of it. That is no
+//   contradiction by itself: there are no bytes to write, and a full chunk of size zero can be made from nothing
+//   (from_u8s_). But nothing may conclude from two such chunks that their addresses differ, or that their fractions are at
+//   most 1 together. VeriFast does so for fields (G374), so T8 needs the repair of that too.
 // Residual assumptions:
 // - rustc's Freeze means no inline UnsafeCell, which is Rust's own guarantee.
-// - "Every lemma that makes `ref_initialized` ... has to lock a read": this comes from reading the lemmas, it is not proved.
+// - "Every lemma that makes `ref_initialized` has to lock a read", for types with bytes: from reading the lemmas, not proved.
 //   Check it for each new one. It was false for init_ref_share while the default share of a struct with only private
 //   fields was `true` (G307): T8 then gave a proof of false (G373). So T8 needs default shares that include the memory.
 // The FULL permission of `*l` is needed. A crate-defined share can need more than a part: with `[f](*l |-> v)` instead,
