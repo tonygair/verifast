@@ -2913,16 +2913,18 @@ mod result {
 
         // "Returns the contained Ok value, consuming the self value. Panics if the value is an Err, with a panic
         // message including the passed message." As unwrap.
+        // TRUSTED. The panic reads the message, so the caller must show that it can read it and that it is valid UTF-8 (G338). It gets
+        // that permission back.
         fn expect<'a>(self: Result<T, E>, msg: &'a str) -> T;
         /*@
-        req thread_token(?t) &*&
+        req thread_token(?t) &*& [?g](msg as *u8)[..msg.len()] |-> ?cs &*& 0 < g &*& is_valid_utf8(cs) == true &*&
             match self {
-                Result::Ok(r) => ens thread_token(t) &*& result == r,
+                Result::Ok(r) => ens thread_token(t) &*& [g](msg as *u8)[..msg.len()] |-> cs &*& result == r,
                 Result::Err(err) => <E>.own(t, err) &*& ens false
             };
         @*/
         //@ ens true;
-        //@ on_unwind_ens thread_token(t);
+        //@ on_unwind_ens thread_token(t) &*& [g](msg as *u8)[..msg.len()] |-> cs;
 
     }
 
