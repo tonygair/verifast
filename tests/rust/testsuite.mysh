@@ -121,6 +121,7 @@ verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_types.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_nested.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_drop.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_generic_size.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code specialized_impls.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code specialized_impls_trait_spec.rs
 verifast -ignore_unwind_paths -allow_should_fail generic_required_fn_spec.rs

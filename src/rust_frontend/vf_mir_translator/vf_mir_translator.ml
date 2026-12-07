@@ -2075,17 +2075,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | FnDef fn_def_ty_cpn -> translate_fn_def_ty fn_def_ty_cpn loc
     | FnPtr fn_ptr_ty_cpn -> translate_fn_ptr_ty fn_ptr_ty_cpn loc
     | Dynamic _ -> Ast.static_error loc "Dynamic types are not yet supported" None
-    | Closure { def_id } ->
+    | Closure { def_id; substs } ->
         (* Each closure has a type of its own: if two closures, or a closure and `()`, had the same type, then so would
            e.g. `<F as FnOnce<()>>::Output`, for both (G230). *)
-        let closure_ty name =
-          Ast.StructTypeExpr (loc, Some name, None, [], [ Rust_parser.closure_id_type_expr loc def_id ])
+        let closure_ty name args =
+          Ast.StructTypeExpr (loc, Some name, None, [], Rust_parser.closure_id_type_expr loc def_id :: args)
         in
         if List.mem def_id !verified_closure_paths then
           (* The closure captures nothing and is not inside a generic item (see `closure_bodies_to_verify`), so it is a
              zero-sized value with trivial ownership, like `()`; sharing it (`&{closure}`, the environment of an `Fn`
              closure) gives nothing to read, so its sharing predicate is `True`. *)
-          let vf_ty = closure_ty "std_closure_" in
+          let vf_ty = closure_ty "std_closure_" [] in
           let interp = type_pred_ty_interp vf_ty loc in
           Ok
             {
@@ -2095,8 +2095,29 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         else
           (* The body is not verified, so the closure is not known to be a well-typed value: an opaque type, whose
              ownership cannot be made (G231). So it cannot be passed on in a way that lets the callee call it, and it
-             cannot be dropped if its captures need drop (G232). *)
-          let vf_ty = closure_ty "std_opaque_closure_" in
+             cannot be dropped if its captures need drop (G232).
+             SOUNDNESS (G257): its size depends on the type and const arguments of the items that it is in, so these are
+             part of the type. Its size does not depend on their lifetime arguments. *)
+          let rec parent_args = function
+            | [ _kind; _sig; _upvars ] -> Ok []
+            | arg :: args ->
+                let* arg = translate_generic_arg arg loc in
+                let* args = parent_args args in
+                Ok
+                  (match arg with
+                  | Mir.GenArgLifetime _ -> args
+                  | Mir.GenArgType { vf_ty } -> vf_ty :: args
+                  | Mir.GenArgConst ty -> ty :: args)
+            | [] -> Ast.static_error loc "The type of a closure must have a kind, a signature and captures" None
+          in
+          let* args = parent_args substs in
+          let args =
+            List.fold_right
+              (fun arg args -> Ast.StructTypeExpr (loc, Some "std_closure_args_", None, [], [ arg; args ]))
+              args
+              (Ast.StructTypeExpr (loc, Some "std_tuple_0_", None, [], []))
+          in
+          let vf_ty = closure_ty "std_opaque_closure_" [ args ] in
           Ok { Mir.vf_ty; interp = type_pred_ty_interp vf_ty loc }
     | CoroutineClosure ->
         Ast.static_error loc "Coroutine closure types are not yet supported"
@@ -3512,7 +3533,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           Ok Mir.(AggKindAdt { adt_kind; adt_name; variant_name; fields })
       | Closure closure_data_cpn ->
           let def_id = VfMirRd.AggregateKind.ClosureData.closure_id_get closure_data_cpn in
-          let* { Mir.vf_ty } = translate_decoded_ty { kind = Closure { def_id; substs = [] } } loc in
+          let substs = List.map D.decode_generic_arg (VfMirRd.AggregateKind.ClosureData.gen_args_get_list closure_data_cpn) in
+          let* { Mir.vf_ty } = translate_decoded_ty { kind = Closure { def_id; substs } } loc in
           Ok (Mir.AggKindClosure vf_ty)
       | Coroutine -> failwith "Todo: AggregateKind::Coroutine"
       | CoroutineClosure -> failwith "Todo: AggregateKind::CoroutineClosure"

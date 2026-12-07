@@ -27,7 +27,7 @@ unsafe fn in_tuple(x: usize)
 //@ ens thread_token(t);
 {
     let w = (move || { unsafe { *(x as *mut u8) = 1; } },);
-    //@ close_tuple_1_own::<std_opaque_closure_<{closure 0}>>(t, w); //~should_fail
+    //@ close_tuple_1_own::<std_opaque_closure_<{closure 0}, ()>>(t, w); //~should_fail
     w.go()
 }
 

@@ -20,9 +20,10 @@
 //! body itself is accepted, because the body's callers are checked, unless the where-clauses also have the same bound for a type that
 //! VeriFast does not tell apart from X.
 //!
-//! VeriFast's type of a closure consists of a number for the closure's path (G230, G231). So it does not tell a closure apart from
-//! itself with other generic arguments of the fn that contains it, but it does tell it apart from all other types, such as `()`. See
-//! `closure_determines_output`.
+//! VeriFast's type of a closure consists of a number for the closure's path (G230, G231) and, if its body is not verified, the type and
+//! const arguments of the items that it is in (G257). So it does not tell a closure apart from itself with other lifetime arguments of
+//! these items, but it does tell it apart from all other types, such as `()`. This check does not rely on the type and const arguments
+//! being there. See `closure_determines_output`.
 
 use crate::vf_mir_builder::VfMirCapnpBuilder;
 use rustc_hir::def::DefKind;
@@ -546,7 +547,7 @@ impl<'tcx> Checker<'tcx> {
     }
 
     /// Whether VeriFast's type of a closure determines its output type. VeriFast numbers the closures by their paths. These are unique
-    /// for the closures in the fns of this crate (see unique_path), but do not include the generic arguments of the fn. So the fn (or
+    /// for the closures in the fns of this crate (see unique_path), but do not include the generic arguments of the fn (its types do in part: G257). So the fn (or
     /// the impl that it is in) must not have type or const params, and if it has lifetime params, then the output type must not mention
     /// lifetimes, other than those of the closure's own arguments.
     fn closure_determines_output(&self, def_id: DefId, args: GenericArgsRef<'tcx>) -> bool {
