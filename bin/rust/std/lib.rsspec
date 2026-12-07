@@ -705,7 +705,9 @@ mod mem {
     // TRUSTED, not approved (G80). std docs: "Takes ownership and "forgets" about the value without running its destructor." Core's body is
     // `let _ = ManuallyDrop::new(t);`, and this contract is proved for that line in tests/rust/mem_forget.rs. `<T>.own(t, value)` isn't needed, because the
     // destructor doesn't run: a guard can be forgotten after its resources have gone elsewhere. A caller that has the ownership keeps it, and can leak it.
-    // Not checked, as for ManuallyDrop::new: that a reference inside `value` is still valid when it is passed.
+    // Not checked, as for ManuallyDrop::new: a reference or `Box` in `value` must still be valid when it is passed, and the only one in use if it is a `Box` or
+    // `&mut`. Copies of it, and older pointers to the same memory, may not be usable after the call. The spec that asked for `<T>.own(t, value)` refused such
+    // programs as they were written, but that ownership need not imply these conditions.
     fn forget<T>(value: T);
     //@ req true;
     //@ ens true;
