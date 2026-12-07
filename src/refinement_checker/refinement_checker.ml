@@ -562,7 +562,7 @@ let nonnull_ref_fn name mutability: string * body =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Unsafe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[];
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem="";
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -776,7 +776,7 @@ let fns_to_be_inlined: (string * body) list =
       ghost_decl_blocks=[];
       loop_spec_blocks=[];
       unsafety=Safe;
-      impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[];
+      impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem="";
       impl_block_generics=[];
       impl_block_clauses=[];
       hir_generics={
@@ -874,7 +874,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[];
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem="";
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1109,7 +1109,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[];
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem="";
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1347,7 +1347,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[];
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem="";
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1565,7 +1565,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[];
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem="";
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1747,7 +1747,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[];
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem="";
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -2043,7 +2043,23 @@ let find_body_to_inline bodies path: body =
   | [] -> failwith (Printf.sprintf "Cannot inline %s: it has no body in this crate" path)
   | _ -> failwith (Printf.sprintf "Cannot inline %s: several bodies have this path" path)
 
-(* The generic params that the body of the closure `path` mentions: those of the fn it is in, in the order of the closure's generic args.
+let reported_closures: (string, unit) Hashtbl.t = Hashtbl.create 10
+
+(* SOUNDNESS (G330): a call of the original program requires that the references it is given are valid, and that nothing conflicts with them until it
+   returns. Inlining loses that. So a call of, say, Option::map is not inlined if the MIR exporter found that this matters for the closure it is given
+   (see vf_mir_exporter/src/inlined.rs). Such a call only refines the same call with the same closure, and the bodies of the two closures are checked
+   against each other like those of fns. For the verified program this is not needed for soundness, but then the same calls are inlined in both. *)
+let is_closure_not_to_inline bodies: gen_arg -> bool = function
+  Type (Closure (path, _)) ->
+    let {inlining_problem}: body = find_body_to_inline bodies path in
+    if inlining_problem <> "" && not (Hashtbl.mem reported_closures path) then begin
+      Hashtbl.add reported_closures path ();
+      Printf.printf "Note: calls that are given the closure %s are not inlined: %s\n" path inlining_problem
+    end;
+    inlining_problem <> ""
+| _ -> false
+
+(* The generic params that the body of the closure `path` mentions:those of the fn it is in, in the order of the closure's generic args.
    SOUNDNESS (G288): with the names they have in the closure's own crate. So not read off from the decoded generic args of the closure's type: these
    have the names from the original crate, so if the verified crate names its params otherwise (say, swaps `T` and `U`), the closure's `T` would get the
    wrong arg. They are read off from the expression that creates the closure, where the generic args are the params of the fn themselves. *)
@@ -2191,7 +2207,8 @@ let rec process_commands bodies (local_tys: local_tys) (env: env) opnds (i_bb: b
       else if String.ends_with ~suffix:"__VeriFast_wrapper" funcName then
         inline_call funcName substs call (find_body_to_inline bodies funcPath)
       else begin match List.assoc_opt funcName fns_to_be_inlined with
-        Some body -> inline_call funcName substs call body
+        Some _ when List.exists (is_closure_not_to_inline bodies) substs -> done_ ()
+      | Some body -> inline_call funcName substs call body
       | None -> done_ ()
       end
     | Return when i_bb#caller <> None ->

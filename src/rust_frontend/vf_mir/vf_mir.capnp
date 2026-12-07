@@ -961,6 +961,9 @@ struct Body {
         ty @1: Ty;
     }
     intConstParams @32: List(IntConstParam);
+    # For a closure: why the refinement checker must not inline its calls in the original program; "" if it may.
+    # See vf_mir_exporter/src/inlined.rs.
+    inliningProblem @33: Text;
     visibility @22: Visibility;
 }
 

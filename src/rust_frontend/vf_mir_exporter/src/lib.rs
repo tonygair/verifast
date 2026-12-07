@@ -46,6 +46,7 @@ extern crate rustc_trait_selection;
 mod comparison_text;
 mod exposed_macros;
 mod hir_utils;
+mod inlined;
 mod may_dangle;
 mod merged_types;
 mod preprocessor;
@@ -460,6 +461,8 @@ impl rustc_driver::Callbacks for CompilerCalls {
                 ))
             }
         }
+
+        inlined::analyze(tcx, &bodies);
 
         // See what bodies were borrow checked.
         // let bodies_and_facts = get_bodies(tcx);
@@ -2535,6 +2538,8 @@ use rustc_span::RemapPathScopeComponents;
                 problem_cpn.set_message(&message);
                 Self::encode_span_data(tcx, &span.data(), problem_cpn.init_span());
             }
+
+            body_cpn.set_inlining_problem(&crate::inlined::problem(def_id));
 
             let may_dangle_params = crate::may_dangle::type_params(tcx, def_id);
             body_cpn.fill_may_dangle_type_params(may_dangle_params.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter());
