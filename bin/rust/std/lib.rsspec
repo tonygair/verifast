@@ -1497,6 +1497,11 @@ mod slice {
         req true;
         ens slice_index_ptr::<T, std::ops::RangeTo<usize>>(p, index) == ptr_unsize_array::<T>(p as pointer, index.end) as pointer;
 
+    // Read access to the elements of a slice. An empty slice has no memory, so there it asks for nothing: a `&[T]` of length 0 may
+    // have an address outside every allocation, for which there is no array chunk. (A length is never negative. `<=` is there because
+    // ghost code can't always show that.)
+    pred elems_or_empty<T>(p: *T, n: usize; vs: list<T>) = if n <= 0 { vs == nil } else { p[..n] |-> vs };
+
     @*/
 
     impl<T> [T] {
@@ -1514,9 +1519,9 @@ mod slice {
         // TRUSTED. As for get_unchecked below, the caller must show that it can read the whole slice, so `self` cannot be a reference to
         // memory that was freed (G338). It gets that permission back, and the result gives no new access.
         fn get<I, 'a>(self: &'a [T], index: I) -> std::option::Option<&'a T>;
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f &*& slice_index_usize::<I>(index) == some(?i);
+        //@ req [?f]elems_or_empty::<T>(self as *T, self.len(), ?vs) &*& 0 < f &*& slice_index_usize::<I>(index) == some(?i);
         /*@
-        ens [f](self as *T)[..self.len()] |-> vs &*&
+        ens [f]elems_or_empty::<T>(self as *T, self.len(), vs) &*&
             match result {
                 Option::None => self.len() <= i,
                 Option::Some(r) => i < self.len() &*& r as *T == self as *T + i
@@ -1529,9 +1534,9 @@ mod slice {
         impl<I> for I = std::ops::Range<usize> {
 
             fn get<I, 'a>(self: &'a [T], index: std::ops::Range<usize>) -> std::option::Option<&'a [T]>;
-            //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f;
+            //@ req [?f]elems_or_empty::<T>(self as *T, self.len(), ?vs) &*& 0 < f;
             /*@
-            ens [f](self as *T)[..self.len()] |-> vs &*&
+            ens [f]elems_or_empty::<T>(self as *T, self.len(), vs) &*&
                 match result {
                     Option::None => !(index.start <= index.end && index.end <= self.len()),
                     Option::Some(r) =>
@@ -1609,41 +1614,53 @@ mod slice {
     impl<T> std::ops::Index<std::ops::RangeTo<usize>> for [T] {
 
         fn index<'a>(self: &'a [T], index: std::ops::RangeTo<usize>) -> &'a [T];
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f;
+        //@ req [?f]std::slice::elems_or_empty::<T>(self as *T, self.len(), ?vs) &*& 0 < f;
         /*@
         ens index.end <= self.len() &*& result as *T == self as *T &*& result.len() == index.end &*&
-            [f](result as *T)[..result.len()] |-> take(index.end, vs) &*&
-            [f](self as *T + index.end)[..self.len() - index.end] |-> drop(index.end, vs);
+            if self.len() <= 0 {
+                [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs)
+            } else {
+                [f](result as *T)[..result.len()] |-> take(index.end, vs) &*&
+                [f](self as *T + index.end)[..self.len() - index.end] |-> drop(index.end, vs)
+            };
         @*/
-        //@ on_unwind_ens [f](self as *T)[..self.len()] |-> vs;
+        //@ on_unwind_ens [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs);
 
     }
 
     impl<T> std::ops::Index<std::ops::RangeFrom<usize>> for [T] {
 
         fn index<'a>(self: &'a [T], index: std::ops::RangeFrom<usize>) -> &'a [T];
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f;
+        //@ req [?f]std::slice::elems_or_empty::<T>(self as *T, self.len(), ?vs) &*& 0 < f;
         /*@
         ens index.start <= self.len() &*& result as *T == self as *T + index.start &*& result.len() == self.len() - index.start &*&
-            [f](self as *T)[..index.start] |-> take(index.start, vs) &*&
-            [f](result as *T)[..result.len()] |-> drop(index.start, vs);
+            if self.len() <= 0 {
+                [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs)
+            } else {
+                [f](self as *T)[..index.start] |-> take(index.start, vs) &*&
+                [f](result as *T)[..result.len()] |-> drop(index.start, vs)
+            };
         @*/
-        //@ on_unwind_ens [f](self as *T)[..self.len()] |-> vs;
+        //@ on_unwind_ens [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs);
 
     }
 
     impl<T> std::ops::Index<std::ops::Range<usize>> for [T] {
 
         fn index<'a>(self: &'a [T], index: std::ops::Range<usize>) -> &'a [T];
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f;
+        //@ req [?f]std::slice::elems_or_empty::<T>(self as *T, self.len(), ?vs) &*& 0 < f;
         /*@
         ens index.start <= index.end &*& index.end <= self.len() &*&
             result as *T == self as *T + index.start &*& result.len() == index.end - index.start &*&
-            [f](self as *T)[..index.start] |-> take(index.start, vs) &*&
-            [f](result as *T)[..result.len()] |-> take(index.end - index.start, drop(index.start, vs)) &*&
-            [f](self as *T + index.end)[..self.len() - index.end] |-> drop(index.end, vs);
+            if self.len() <= 0 {
+                [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs)
+            } else {
+                [f](self as *T)[..index.start] |-> take(index.start, vs) &*&
+                [f](result as *T)[..result.len()] |-> take(index.end - index.start, drop(index.start, vs)) &*&
+                [f](self as *T + index.end)[..self.len() - index.end] |-> drop(index.end, vs)
+            };
         @*/
-        //@ on_unwind_ens [f](self as *T)[..self.len()] |-> vs;
+        //@ on_unwind_ens [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs);
 
     }
 
