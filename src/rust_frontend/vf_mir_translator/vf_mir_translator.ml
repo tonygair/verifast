@@ -3803,10 +3803,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 Ok (`TrRvalueAggregate init_stmts_builder))
 
     (* -track_raw_ref_mut (G235): `&mut E`, where E is a single value that is reached through a raw pointer. The permission for E moves to the
-       new reference (create_ref_mut), and end_ref_mut gives it back. *)
+       new reference (create_ref_mut), and end_ref_mut gives it back. With -ignore_ref_creation, neither is done. *)
     let is_tracked_raw_ref_mut (ref_data_cpn : RvalueRd.RefData.t) =
       let open RvalueRd.RefData in
       TranslatorArgs.track_raw_ref_mut
+      && not TranslatorArgs.ignore_ref_creation
       && (match BorrowKind.get (bor_kind_get ref_data_cpn) with Mut -> true | _ -> false)
       && place_through_raw_ptr_get ref_data_cpn
       &&

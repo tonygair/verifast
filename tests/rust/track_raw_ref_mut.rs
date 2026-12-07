@@ -211,4 +211,101 @@ unsafe fn bad_whole_and_field(p: *mut Pair)
     (*w).b = 2;
 }
 
-fn main() {}
+// ---- A `&mut` that is itself behind a raw pointer (found in the review of the first version, round51-g235). The borrow checker does not follow h.
+
+struct Wrap<'a> { r: &'a mut u8 }
+struct Deep<'a> { w: Wrap<'a> }
+struct Gen<'a, T> { r: &'a mut T }
+
+unsafe fn ok_nested_turn<'a>(h: *mut Wrap<'a>)
+//@ req (*h).r |-> ?r &*& *r |-> ?v;
+//@ ens (*h).r |-> r &*& *r |-> 2;
+{
+    {
+        let a = &mut *(*h).r;
+        *a = 1;
+    }
+    let b = &mut *(*h).r;
+    *b = 2;
+}
+
+unsafe fn ok_kept_turn(p: *mut u8)
+//@ req *p |-> ?v;
+//@ ens *p |-> 3;
+{
+    let mut w = Wrap { r: &mut *p };
+    let h = &raw mut w;
+    {
+        let b = &mut *(*h).r;
+        *b = 2;
+    }
+    {
+        let a = &mut *(*h).r;
+        *a = 3;
+    }
+    //@ end_ref_mut_::<u8>();
+}
+
+unsafe fn bad_nested_two<'a>(h: *mut Wrap<'a>)
+//@ req (*h).r |-> ?r &*& *r |-> ?v;
+//@ ens (*h).r |-> r &*& *r |-> 3;
+{
+    let a = &mut *(*h).r;
+    let b = &mut *(*h).r; //~should_fail
+    *b = 2;
+    *a = 3;
+}
+
+unsafe fn bad_nested_old_write<'a>(h: *mut Wrap<'a>)
+//@ req (*h).r |-> ?r &*& *r |-> ?v;
+//@ ens (*h).r |-> r &*& *r |-> 3;
+{
+    let a = &mut *(*h).r;
+    *(*h).r = 2; //~should_fail
+    *a = 3;
+}
+
+unsafe fn bad_nested_none<'a>(h: *mut Wrap<'a>)
+//@ req (*h).r |-> ?r;
+//@ ens (*h).r |-> r;
+{
+    let _o: Option<&mut u8> = Some(&mut *(*h).r); //~should_fail
+}
+
+unsafe fn bad_deep_two<'a>(h: *mut Deep<'a>)
+//@ req (*h).w.r |-> ?r &*& *r |-> ?v;
+//@ ens (*h).w.r |-> r &*& *r |-> 3;
+{
+    let a = &mut *(*h).w.r;
+    let b = &mut *(*h).w.r; //~should_fail
+    *b = 2;
+    *a = 3;
+}
+
+unsafe fn bad_generic_two<'a, T>(h: *mut Gen<'a, T>)
+//@ req (*h).r |-> ?r &*& *r |-> ?v;
+//@ ens (*h).r |-> r &*& *r |-> v;
+{
+    let _a: Option<&mut T> = Some(&mut *(*h).r);
+    let _b: Option<&mut T> = Some(&mut *(*h).r); //~should_fail
+}
+
+unsafe fn bad_kept_two(p: *mut u8)
+//@ req *p |-> ?v;
+//@ ens *p |-> 3;
+{
+    let mut w = &mut *p;
+    let h = &raw mut w;
+    let a = &mut **h;
+    let b = &mut **h; //~should_fail
+    *b = 2;
+    *a = 3;
+}
+
+fn main() {
+    unsafe {
+        let mut x = 0u8;
+        let mut w = Wrap { r: &mut x };
+        ok_nested_turn(&raw mut w);
+    }
+}
