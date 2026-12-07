@@ -30,4 +30,8 @@ begin_parallel
   !refinement-checker --rustc-args "--edition 2021" panic-in-core_orig.rs panic-in-core_verified_bad.rs
   !refinement-checker --rustc-args "--edition 2021" union_orig.rs union_verified_bad.rs
   !refinement-checker --rustc-args "--edition 2021" self-not-unpin_orig.rs self-not-unpin_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" as-mut_orig.rs as-mut_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" as-mut-local_orig.rs as-mut-local_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" into-inner_orig.rs into-inner_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021" same-std-calls_orig.rs same-std-calls_verified.rs
 end_parallel

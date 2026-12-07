@@ -1998,6 +1998,7 @@ type basic_block_info = <
   predecessors: int list; (* indices of predecessor basic blocks *)
   genv: generic_env;
   statements: statement list;
+  fn_statements: statement list; (* of all basic blocks of the function *)
   commands: command list;
   terminator: terminator;
   to_string: string;
@@ -2014,6 +2015,7 @@ let rec basic_block_info_of genv bbs predecessors bb_idx: basic_block_info =
     method predecessors = predecessors
     method genv = genv
     method statements = bb.statements
+    method fn_statements = List.concat_map (fun (bb: basic_block) -> bb.statements) (Array.to_list bbs)
     method commands = cmds
     method terminator = bb.terminator
     method to_string = string_of_basic_block_path id
@@ -2091,7 +2093,50 @@ let closure_generic_params bodies path: generic_param_def list =
   | [] -> failwith (Printf.sprintf "Cannot inline %s: the expression that creates it was not found" path)
   | _ -> failwith (Printf.sprintf "Cannot inline %s: it is created with different generic arguments" path)
 
-let rec process_commands bodies (local_tys: local_tys) (env: env) opnds (i_bb: basic_block_info) i_s (ss_i: command list) =
+(* SOUNDNESS (G353): the fns in fns_to_be_inlined of which a call is not inlined in the original program, because something could conflict with the
+   references that the call is given:
+   - Box::into_inner runs the allocator's `deallocate`, which can be any code. The allocator, which is an argument too, can contain references.
+   - NonNull::as_mut makes a mutable reference to what the NonNull points to. That can be the NonNull itself, which its `&mut self` points to.
+     Such a call is inlined if that is impossible: see is_given_unshared_local.
+   The others run no code of other crates, apart from the closure that they are given (see is_closure_not_to_inline):
+   - NonNull::as_ref and Box::as_ptr are given one shared reference. They read all that it points to, and write nothing.
+   - Option::map and unwrap_or_else, and Result::map and map_err, only move values and call the closure. *)
+let fns_not_to_inline_in_original = ["std::boxed::Box::<T, A>::into_inner"; "std::ptr::NonNull::<T>::as_mut"]
+
+(* Whether the block ends with a call that is only given `&mut x`, for a local x whose address is taken nowhere else in the fn. Then the value of x, which
+   is older than that reference, cannot be a pointer that may be used to access x. An example is `f().as_mut()`. *)
+let is_given_unshared_local (bb: basic_block_info) =
+  let borrows_of x =
+    bb#fn_statements |> List.filter (fun ({kind}: statement) ->
+      match kind with
+        Assign {rhs_rvalue=Ref {place={local}}} | Assign {rhs_rvalue=RawPtr {place={local}}} -> local.name = x
+      | _ -> false)
+  in
+  let assignments_to x =
+    bb#fn_statements |> List.filter (fun ({kind}: statement) ->
+      match kind with
+        Assign {lhs_place={local}} -> local.name = x
+      | _ -> false)
+  in
+  match bb#terminator.kind with
+    Call {args=[Move {local={name=r}; projection=[]}]} ->
+    begin match assignments_to r with
+      [{kind=Assign {lhs_place={projection=[]}; rhs_rvalue=Ref {bor_kind=Mut; place={local={name=x}; projection=[]}}}} as borrow] ->
+      List.memq borrow bb#statements && List.length (borrows_of x) = 1 && borrows_of r = []
+    | _ -> false
+    end
+  | _ -> false
+
+(* If the block ends with a call that is not to be inlined in the original program: the fn that is called *)
+let call_not_to_inline_in_original (bb: basic_block_info) =
+  match bb#terminator.kind with
+    Call {func=Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name}}}}}} ->
+    let fn = canonicalize_item_name name in
+    if List.mem fn fns_not_to_inline_in_original && not (fn = "std::ptr::NonNull::<T>::as_mut" && is_given_unshared_local bb) then Some fn else None
+  | _ -> None
+
+(* Calls for which `is_call_not_to_inline` holds are not inlined. It is given the block that ends with the call. *)
+let rec process_commands is_call_not_to_inline bodies (local_tys: local_tys) (env: env) opnds (i_bb: basic_block_info) i_s (ss_i: command list) =
   let load_from_lv_path: 'r. local_variable_path -> (string -> 'r) -> (term -> 'r) -> 'r = fun localPath fallback cont ->
     begin match List.assoc localPath env with
       Value v -> cont v
@@ -2174,6 +2219,7 @@ let rec process_commands bodies (local_tys: local_tys) (env: env) opnds (i_bb: b
       method predecessors = predecessors
       method genv = genv
       method statements = bbs.(i).statements
+      method fn_statements = List.concat_map (fun (bb: basic_block) -> bb.statements) (Array.to_list bbs)
       method commands = cmds
       method terminator = bbs.(i).terminator
       method to_string = string_of_basic_block_path callee_bb_id
@@ -2181,7 +2227,7 @@ let rec process_commands bodies (local_tys: local_tys) (env: env) opnds (i_bb: b
       method caller = caller_info
     end in
     let bb0 = bb_info_of [] 0 in
-    process_commands bodies local_tys env [] bb0 0 bb0#commands (* TODO: deal with unwind_action *)
+    process_commands is_call_not_to_inline bodies local_tys env [] bb0 0 bb0#commands (* TODO: deal with unwind_action *)
   in
   let inline_call funcName substs call (body: body) =
     inline_call0 funcName body.generics substs call body
@@ -2207,7 +2253,7 @@ let rec process_commands bodies (local_tys: local_tys) (env: env) opnds (i_bb: b
       else if String.ends_with ~suffix:"__VeriFast_wrapper" funcName then
         inline_call funcName substs call (find_body_to_inline bodies funcPath)
       else begin match List.assoc_opt funcName fns_to_be_inlined with
-        Some _ when List.exists (is_closure_not_to_inline bodies) substs -> done_ ()
+        Some _ when is_call_not_to_inline i_bb ||List.exists (is_closure_not_to_inline bodies) substs -> done_ ()
       | Some body -> inline_call funcName substs call body
       | None -> done_ ()
       end
@@ -2222,19 +2268,19 @@ let rec process_commands bodies (local_tys: local_tys) (env: env) opnds (i_bb: b
             Some (Address _) -> failwith "Locals whose address is taken are not yet supported as return value destinations of inlined calls"
           | _ ->
             let env = update_env destinationLocalPath (Value v) env in
-            process_commands bodies local_tys env [] destinationBb 0 (List.concat_map commands_of_statement destinationBb#statements)
+            process_commands is_call_not_to_inline bodies local_tys env [] destinationBb 0 (List.concat_map commands_of_statement destinationBb#statements)
           end
       | Address _ -> failwith "The scenario where the result variable's address is taken is not yet supported for inlined calls"
       end
     | Goto {index} when not (List.mem (Stdint.Uint32.to_int index) i_bb#predecessors) -> (* Non-looping jump *)
       assert (opnds = []);
       let i_bb = i_bb#sibling (Stdint.Uint32.to_int index) in
-      process_commands bodies local_tys env [] i_bb 0 i_bb#commands
+      process_commands is_call_not_to_inline bodies local_tys env [] i_bb 0 i_bb#commands
     | _ -> done_ ()
     end
   | s::ss_i_plus_1 ->
     let cont env opnds =
-      process_commands bodies local_tys env opnds i_bb (i_s + 1) ss_i_plus_1
+      process_commands is_call_not_to_inline bodies local_tys env opnds i_bb (i_s + 1) ss_i_plus_1
     in
     match s with
       Store lhsPlace ->
@@ -3192,8 +3238,16 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
         error (Printf.sprintf "In function %s, cannot prove that the terminator of basic block %s in the original version refines statement %d of basic block %s in the verified version\nTerminator: %s\n%s" def_path i_bb0#to_string i_s1 i_bb1#to_string t0 bb1)
       | _ -> check_command_refines_command ()
     and check_codepos_refines_codepos env0 opnds0 i_bb0 i_s0 ss_i0 env1 opnds1 i_bb1 i_s1 ss_i1 =
-      let (env0, opnds0, i_bb0, i_s0, ss_i0) = process_commands bodies0 local_tys0 env0 opnds0 i_bb0 i_s0 ss_i0 in
-      let (env1, opnds1, i_bb1, i_s1, ss_i1) = process_commands bodies1 local_tys1 env1 opnds1 i_bb1 i_s1 ss_i1 in
+      let (env0, opnds0, i_bb0, i_s0, ss_i0) = process_commands (fun bb -> call_not_to_inline_in_original bb <> None) bodies0 local_tys0 env0 opnds0 i_bb0 i_s0 ss_i0 in
+      (* If the original program is at such a call, then that only refines the same call. Otherwise, the verified program may inline it: that only loses
+         checks that the verified program passes. *)
+      let call0 = if ss_i0 = [] then call_not_to_inline_in_original i_bb0 else None in
+      let is_same_call (bb: basic_block_info) =
+        match call0, bb#terminator.kind with
+          Some fn, Call {func=Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name}}}}}} -> canonicalize_item_name name = fn
+        | _ -> false
+      in
+      let (env1, opnds1, i_bb1, i_s1, ss_i1) = process_commands is_same_call bodies1 local_tys1 env1 opnds1 i_bb1 i_s1 ss_i1 in
       let rec iter env0 env1 =
         try
           check_codepos_refines_codepos_core env0 opnds0 i_bb0 i_s0 ss_i0 env1 opnds1 i_bb1 i_s1 ss_i1

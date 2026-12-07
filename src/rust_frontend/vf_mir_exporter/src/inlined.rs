@@ -23,7 +23,8 @@
 //!
 //! This is only about the original program. Inlining a call in the verified program loses checks that the verified program passes. So it is not needed
 //! for the `__VeriFast_wrapper` fns: the refinement checker refuses an original program that has one. The other fns that the checker inlines are those
-//! of the standard library in its `fns_to_be_inlined`. Apart from the closures that they are given, these run no code that could conflict.
+//! of the standard library in its `fns_to_be_inlined`. Apart from the closures that they are given, these run no code that could conflict, except for
+//! those in its `fns_not_to_inline_in_original` (G353).
 
 use rustc_hir::def::DefKind;
 use rustc_hir::def_id::DefId;
