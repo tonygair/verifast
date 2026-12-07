@@ -7,12 +7,13 @@ use std::mem::MaybeUninit;
 //@ use std::mem::MaybeUninit;
 
 // `a.get_unchecked(i)` gives a reference to the element; calling a method on it reborrows that reference.
+// get_unchecked asks for the whole array, and assume_init_read for the element: half of the permission for each.
 unsafe fn read_elem<T>(a: &[MaybeUninit<T>; 4], i: usize) -> T
 /*@
 req [?g]ref_initialized(a) &*& i < 4 &*&
-    [?f](*(a as *MaybeUninit<T> + i) |-> ?u) &*& u.inner() == some(?v);
+    [?f](a as *MaybeUninit<T>)[..4] |-> ?us &*& [?h](*(a as *MaybeUninit<T> + i) |-> ?u) &*& u.inner() == some(?v);
 @*/
-//@ ens [g]ref_initialized(a) &*& [f](*(a as *MaybeUninit<T> + i) |-> u) &*& result == v;
+//@ ens [g]ref_initialized(a) &*& [f](a as *MaybeUninit<T>)[..4] |-> us &*& [h](*(a as *MaybeUninit<T> + i) |-> u) &*& result == v;
 {
     //@ open_ref_initialized_Array_elem(a, i, 1/2);
     let r = (*a).get_unchecked(i).assume_init_read();
@@ -22,7 +23,7 @@ req [?g]ref_initialized(a) &*& i < 4 &*&
 
 // The lemma gives no access to the element.
 unsafe fn read_elem_no_access<T>(a: &[MaybeUninit<T>; 4], i: usize) -> T
-//@ req [?g]ref_initialized(a) &*& i < 4;
+//@ req [?g]ref_initialized(a) &*& i < 4 &*& [?f](a as *MaybeUninit<T>)[..4] |-> ?us;
 //@ ens true;
 {
     //@ open_ref_initialized_Array_elem(a, i, 1/2);
@@ -134,9 +135,9 @@ unsafe fn assume_init_ref_free()
     let a: &[MaybeUninit<u8>; 1] = &*q;
     //@ open_ref_initialized_Array_elem::<MaybeUninit<u8>, 1>(r, 0, 1/2);
     //@ Array_to_array::<MaybeUninit<u8>, 1>(r);
-    //@ open array::<MaybeUninit<u8>>(r as *MaybeUninit<u8>, 1, _);
+    //@ open [1/4]array::<MaybeUninit<u8>>(r as *MaybeUninit<u8>, 1, _);
     let e: &u8 = (*a).get_unchecked(0).assume_init_ref();
-    //@ close [1/2]array::<MaybeUninit<u8>>(r as *MaybeUninit<u8>, 1, _);
+    //@ close [1/4]array::<MaybeUninit<u8>>(r as *MaybeUninit<u8>, 1, _);
     //@ array_to_Array::<MaybeUninit<u8>, 1>(r);
     //@ std::mem::close_ref_initialized_MaybeUninit::<u8>(r as *MaybeUninit<u8> + 0);
     //@ close_ref_initialized_Array_elem::<MaybeUninit<u8>, 1>(r, 0);
@@ -152,8 +153,8 @@ unsafe fn assume_init_ref_free()
 }
 
 unsafe fn assume_init_ref_not_closed(a: &[MaybeUninit<u8>; 1])
-//@ req ref_initialized(a) &*& [1/2](*(a as *MaybeUninit<u8> + 0) |-> ?u) &*& u.inner() == some(?v);
-//@ ens ref_initialized(a) &*& [1/2](*(a as *MaybeUninit<u8> + 0) |-> u);
+//@ req ref_initialized(a) &*& [1/4](a as *MaybeUninit<u8>)[..1] |-> ?us &*& [1/4](*(a as *MaybeUninit<u8> + 0) |-> ?u) &*& u.inner() == some(?v);
+//@ ens ref_initialized(a) &*& [1/4](a as *MaybeUninit<u8>)[..1] |-> us &*& [1/4](*(a as *MaybeUninit<u8> + 0) |-> u);
 {
     //@ open_ref_initialized_Array_elem(a, 0, 1/2);
     let _e: &u8 = (*a).get_unchecked(0).assume_init_ref();
