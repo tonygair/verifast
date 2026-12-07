@@ -30,6 +30,8 @@ verifast -allow_should_fail send_sync_obligations/enum_send.rs
 verifast -allow_should_fail send_sync_obligations/union_sync.rs
 verifast send_sync_obligations/default_ok.rs
 verifast -allow_should_fail send_sync_obligations/unsafe_cell.rs
+verifast -allow_should_fail send_sync_obligations/assoc_cell.rs
+verifast -skip_specless_fns -allow_should_fail send_sync_obligations/no_core.rs
 verifast -allow_should_fail -allow_dead_code frac_borrow_scaled_negative.rs
 verifast -allow_should_fail -allow_dead_code negative_fraction.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code lemma_dead_lifetime.rs

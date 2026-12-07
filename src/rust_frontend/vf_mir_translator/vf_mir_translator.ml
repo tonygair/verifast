@@ -1836,8 +1836,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
   and generic_arg_has_unverified_fn (arg : D.generic_arg) =
     match arg.kind with Type ty -> ty_has_unverified_fn ty | Lifetime _ | Const _ -> false
 
-  (* Whether an UnsafeCell occurs in a type as it is written, or may occur in it. An associated type is treated as a type parameter: it can stand for an
-     UnsafeCell, but then is_Send_S_lemma and is_Sync_S_lemma don't know that either, so they can't contradict is_Send_S_def and is_Sync_S_def. *)
+  (* Whether an UnsafeCell occurs in a type as it is written, or may occur in it. An associated type can stand for one. *)
   and ty_may_have_unsafe_cell ({ kind } : D.ty) =
     let in_args =
       List.exists (fun (arg : D.generic_arg) -> match arg.kind with Type ty -> ty_may_have_unsafe_cell ty | Lifetime _ | Const _ -> false)
@@ -1845,7 +1844,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     match kind with
     | Bool | Int _ | UInt _ | Char | Float _ | Param _ | Never | Str -> false
     | Adt { id; substs } -> translate_adt_def_id id = "std::cell::UnsafeCell" || in_args substs
-    | Alias { args } -> in_args args
+    | Alias _ -> true
     | FnPtr _ -> false (* Always Send and Sync *)
     | RawPtr { ty } -> ty_may_have_unsafe_cell ty
     | Ref { ty } -> ty_may_have_unsafe_cell ty
@@ -9554,7 +9553,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         | [] -> Ok ()
         | span_cpn :: _ ->
             let* loc = translate_span_data span_cpn in
-            Ast.static_error loc "This gives an item a path that starts with std:: or core::, though it is not from the standard library. VeriFast would take it for the standard library's." None
+            Ast.static_error loc "VeriFast knows the items of the standard library by their paths, which start with std:: or core::. This gives such a path to another item, or another path to the standard library's items." None
       in
       (* Soundness: the preprocessor's helpers are not verified, and calls of them are known by their names. *)
       let* () =

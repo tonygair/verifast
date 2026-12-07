@@ -1167,6 +1167,8 @@ use rustc_span::RemapPathScopeComponents;
         /// - an item of this crate in (or that is) a root item named `std` or `core`,
         /// - `extern crate x as std`, where x is not a library crate of the compiler (`extern crate alloc as std` is fine),
         /// - a loaded crate that is named std or core, but is not the compiler's.
+        /// SOUNDNESS (G283). Also the opposite: what gives the items of the standard library other paths, by which VeriFast does not know them. That
+        /// takes `#![no_core]`, with e.g. `extern crate core as k`. Send, Sync and UnsafeCell stand for all items.
         fn std_lookalikes(tcx: TyCtxt<'tcx>) -> Vec<Span> {
             let is_reserved = |name: &str| name == "std" || name == "core";
             let mut spans = Vec::new();
@@ -1195,6 +1197,23 @@ use rustc_span::RemapPathScopeComponents;
                 if is_reserved(tcx.crate_name(*cnum).as_str()) && !Self::is_sysroot_crate(tcx, *cnum) {
                     spans.push(tcx.def_span(rustc_hir::def_id::CRATE_DEF_ID));
                 }
+            }
+            let known_items = [
+                (tcx.get_diagnostic_item(rustc_span::sym::Send), "marker::Send"),
+                (tcx.lang_items().sync_trait(), "marker::Sync"),
+                (tcx.lang_items().unsafe_cell_type(), "cell::UnsafeCell"),
+            ];
+            let has_other_path = known_items.iter().any(|(def_id, name)| {
+                def_id.is_some_and(|def_id| {
+                    let path = tcx.def_path_str(def_id);
+                    path != format!("std::{name}") && path != format!("core::{name}")
+                })
+            });
+            if has_other_path {
+                let extern_crate = tcx.hir_crate_items(()).definitions().find(|def_id| {
+                    tcx.def_kind(*def_id) == hir::def::DefKind::ExternCrate && !is_reserved(tcx.item_name(*def_id).as_str())
+                });
+                spans.push(tcx.def_span(extern_crate.unwrap_or(rustc_hir::def_id::CRATE_DEF_ID)));
             }
             spans
         }
