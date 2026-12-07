@@ -3151,6 +3151,60 @@ use rustc_span::RemapPathScopeComponents;
             !ty.ty_adt_def().is_some_and(|adt_def| adt_def.is_unsafe_cell())
         }
 
+        /// Whether `rvalue`, which borrows a slice, makes a temporary whose only use is as the argument of `<[T]>::len` or `<[T]>::is_empty`,
+        /// as in `x.len()` for an `x: &mut [T]`. SOUNDNESS: VeriFast then asks for less (see create_slice_ref_for_len in aliasing.rsspec). So:
+        /// - the temporary is mentioned nowhere else in the body, not even in debug info. So it is not a variable of the program, and ghost code
+        ///   cannot name it;
+        /// - the call ends the basic block of the borrow, and nothing happens in between;
+        /// - the fn is the one of core, not one with the same name.
+        fn is_only_for_slice_len(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, rvalue: &mir::Rvalue<'tcx>) -> bool {
+            struct Mentions {
+                local: mir::Local,
+                count: usize,
+            }
+            impl<'tcx> mir::visit::Visitor<'tcx> for Mentions {
+                fn visit_local(&mut self, local: mir::Local, context: mir::visit::PlaceContext, _: mir::Location) {
+                    if local == self.local && !context.is_storage_marker() {
+                        self.count += 1;
+                    }
+                }
+            }
+            for block in body.basic_blocks.iter() {
+                for (i, statement) in block.statements.iter().enumerate() {
+                    let mir::StatementKind::Assign((lhs, rhs)) = &statement.kind else { continue };
+                    if !std::ptr::eq(rhs, rvalue) {
+                        continue;
+                    }
+                    let Some(local) = lhs.as_local() else { return false };
+                    if body.local_kind(local) != mir::LocalKind::Temp {
+                        return false;
+                    }
+                    let nothing_in_between = block.statements[i + 1..].iter().all(|s| {
+                        matches!(
+                            s.kind,
+                            mir::StatementKind::StorageLive(_) | mir::StatementKind::StorageDead(_) | mir::StatementKind::Nop
+                        )
+                    });
+                    let mir::TerminatorKind::Call { func, args, .. } = &block.terminator().kind else { return false };
+                    let Some((callee, _)) = func.const_fn_def() else { return false };
+                    let is_len = tcx.lang_items().sized_trait().is_some_and(|sized| sized.krate == callee.krate)
+                        && matches!(
+                            tcx.def_path_str(callee).as_str(),
+                            "std::slice::<impl [T]>::len"
+                                | "std::slice::<impl [T]>::is_empty"
+                                | "core::slice::<impl [T]>::len"
+                                | "core::slice::<impl [T]>::is_empty"
+                        );
+                    let is_argument = args.len() == 1 && args[0].node.place().and_then(|p| p.as_local()) == Some(local);
+                    let mut mentions = Mentions { local, count: 0 };
+                    mir::visit::Visitor::visit_body(&mut mentions, body);
+                    // Two mentions: the borrow and the argument.
+                    return nothing_in_between && is_len && is_argument && mentions.count == 2;
+                }
+            }
+            false
+        }
+
         fn encode_local_decl(
             tcx: TyCtxt<'tcx>,
             enc_ctx: &mut EncCtx<'tcx, 'a>,
@@ -3691,6 +3745,9 @@ use rustc_span::RemapPathScopeComponents;
                         .map_or(false, |(base, _)| !base.ty(&enc_ctx.body().local_decls, tcx).ty.is_ref());
                     ref_data_cpn.set_place_through_raw_ptr(last_deref_of_raw_ptr);
                     ref_data_cpn.set_place_in_labelled_immutable_local(Self::is_place_in_labelled_immutable_local(enc_ctx, place));
+                    ref_data_cpn.set_only_for_slice_len(
+                        place_ty.ty.is_slice() && Self::is_only_for_slice_len(tcx, enc_ctx.body(), rvalue),
+                    );
                 }
                 mir::Rvalue::ThreadLocalRef(def_id) => rvalue_cpn.set_thread_local_ref(()),
                 mir::Rvalue::RawPtr(raw_ptr_kind, place) => {

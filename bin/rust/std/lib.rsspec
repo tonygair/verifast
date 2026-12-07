@@ -1193,6 +1193,11 @@ mod slice {
         //@ ens result as *T == self as *T + i;
         //@ on_unwind_ens false;
 
+        fn is_empty<'a>(self: &'a [T]) -> bool;
+        //@ req true;
+        //@ ens result == (self.len() == 0);
+        //@ on_unwind_ens false;
+
         // "Returns an iterator over the slice. The iterator yields all items from start to end."
         fn iter<'a>(self: &'a [T]) -> Iter<'a, T>;
         //@ req true;

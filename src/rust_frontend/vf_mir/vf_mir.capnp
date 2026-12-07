@@ -732,6 +732,8 @@ struct Rvalue {
         # The last dereference on the way to the place, if any, is of a raw pointer. So the compiler does not guarantee that the place is there.
         placeThroughRawPtr @6: Bool;
         placeInLabelledImmutableLocal @7: Bool; # See RawPtrData
+        # A slice is borrowed, and the only use of the reference is as the argument of `<[T]>::len` or `<[T]>::is_empty`, right after the borrow.
+        onlyForSliceLen @8: Bool;
     }
 
     struct CastData {

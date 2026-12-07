@@ -3818,6 +3818,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               | `Str, Shared, _, _ -> "create_str_ref"
               | `Slice _, Mut, _, _ -> "create_slice_ref_mut"
               | `Slice _, Shared, SharedRef, _ -> "reborrow_slice_ref"
+              | `Slice _, Shared, _, _ when only_for_slice_len_get ref_data_cpn ->
+                  "create_slice_ref_for_len"
               | `Slice _, Shared, _, _ -> "create_slice_ref"
               | `Adt ("std::cell::UnsafeCell", _, _), Shared, _, _
                 when place_through_raw_ptr_get ref_data_cpn ->

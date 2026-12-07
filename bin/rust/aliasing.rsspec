@@ -130,6 +130,14 @@ fn create_slice_ref<T>(x: &'static [T]) -> &'static [T];
 //@ ens [f]slice_ref_initialized::<T>(p, x.len()) &*& result as *T == p &*& result.len() == x.len();
 //@ on_unwind_ens false;
 
+// For `x.len()` and `x.is_empty()`, where x is a raw pointer or a `&mut` to a slice. Rust makes a shared slice for the call, often at a place where a
+// proof cannot have ghost code. VeriFast uses this fn only if that call is the only use of the new slice (see is_only_for_slice_len in the MIR exporter).
+// So it needs no setup, and the proof gets no pointer to read through. The elements have to be there.
+fn create_slice_ref_for_len<T>(x: &'static [T]) -> &'static [T];
+//@ req [?f](x as *T)[..x.len()] |-> ?vs &*& slice_ptr_valid::<T>(x as *T, x.len()) == true;
+//@ ens [f](x as *T)[..x.len()] |-> vs &*& result.len() == x.len();
+//@ on_unwind_ens false;
+
 fn reborrow_slice_ref<T>(x: &'static [T]) -> &'static [T];
 //@ req true; // TODO
 //@ ens result == x;
