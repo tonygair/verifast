@@ -14,6 +14,8 @@
 //! It does not matter here through what the body would write: a write through another reference is as bad as one through a raw pointer, because the
 //! protected reference need not be used after it.
 //!
+//! Also, the closure must not need to be dropped (G332).
+//!
 //! This is only about the original program. Inlining a call in the verified program loses checks that the verified program passes. So it is not needed
 //! for the `__VeriFast_wrapper` fns: the refinement checker refuses an original program that has one. The other fns that the checker inlines are those
 //! of the standard library in its `fns_to_be_inlined`. Apart from the closures that they are given, these run no code that could conflict.
@@ -94,6 +96,10 @@ impl<'tcx, 'b> Analysis<'tcx, 'b> {
         let mut any = false;
         let closure_ty = tcx.type_of(def_id).skip_binder();
         let ty::Closure(_, args) = closure_ty.kind() else { return Err("it is not an ordinary closure".to_owned()) };
+        // SOUNDNESS (G332): the checker's versions of Option::map etc. do not drop the closure. The real ones do, also if they do not call it.
+        if closure_ty.needs_drop(tcx, env) {
+            return Err("dropping it could run code or free memory".to_owned());
+        }
         let captures = tcx.closure_captures(def_id.expect_local());
         let upvar_tys = args.as_closure().upvar_tys();
         if captures.len() != upvar_tys.len() {
