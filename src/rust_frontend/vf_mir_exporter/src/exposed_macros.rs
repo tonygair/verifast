@@ -23,7 +23,11 @@
 //! That goes for text that is handed to `println!` and the like too. The crate that uses the macro looks up that name, and it can have another
 //! meaning there: the macro's output, or that of another macro, can have its own `macro_rules! println`, or `use $crate::n as println;`. So this also
 //! refuses correct macros with, for example, `println!("{}", $x.path)`, `compile_error!(concat!(..))`, or `$crate::show!($x.path)`. For a field, what
-//! helps is `let p = $x.path;` before the call.
+//! helps is `let p = &$x.path;` before the call.
+//!
+//! An attribute macro or a derive macro gets the text of the item that it is on, and it can be one of another crate. So all of the macro's output counts
+//! as handed on if it has a derive, or an attribute that is not in `HARMLESS_ATTRIBUTES`. The same goes for an output that uses a `tt` variable, which
+//! can be a part of such an attribute. See `Words::can_have_attribute_macro`.
 //!
 //! Any word is fine as the name of one of the macro's own variables, as in `($include:expr) => { $include }`.
 //!
@@ -31,7 +35,7 @@
 //! `($a:ident) => { #[$a] .. }`. rustc accepts that under `forbid(unsafe_code)` as well. Refusing it here would take a rule against variables in
 //! the arguments of other macros, as in `println!("{}", $x)`: the word can get to its place through a macro that only forwards attributes.
 
-use rustc_ast::token::TokenKind;
+use rustc_ast::token::{Delimiter, TokenKind};
 use rustc_ast::tokenstream::{TokenStream, TokenTree};
 use rustc_hir as hir;
 use rustc_hir::def::{DefKind, Res};
@@ -59,6 +63,31 @@ const UNSAFE_WORDS: [&str; 8] = [
     "link_section",
     "rustc_std_internal_symbol",
     "eii",
+];
+
+/// Attributes that are built into rustc, so that their names can't mean a macro, and that take no other attributes. `derive`, `test` and the like are
+/// macros of the standard library, whose names can get another meaning. `cfg_attr` can give any attribute.
+const HARMLESS_ATTRIBUTES: [&str; 20] = [
+    "allow",
+    "automatically_derived",
+    "cfg",
+    "cold",
+    "deny",
+    "deprecated",
+    "doc",
+    "expect",
+    "forbid",
+    "inline",
+    "macro_export",
+    "macro_use",
+    "must_use",
+    "non_exhaustive",
+    "repr",
+    "rustc_const_stable",
+    "stable",
+    "track_caller",
+    "unstable",
+    "warn",
 ];
 
 /// Whether a name with this span is looked up where some macro is defined
@@ -89,24 +118,32 @@ fn before<'a, 'b>(trees: &'b [&'a TokenTree], i: usize, n: usize) -> Option<&'b 
     i.checked_sub(n).map(|j| &trees[j])
 }
 
-/// Adds the variables that this pattern of a macro declares, e.g. x for `$x:expr`
-fn add_variables(pattern: &TokenStream, variables: &mut HashSet<Symbol>) {
+/// Adds the variables that this pattern of a macro declares, e.g. x for `$x:expr`. Returns whether one of them is a `tt`.
+fn add_variables(pattern: &TokenStream, variables: &mut HashSet<Symbol>) -> bool {
     let trees: Vec<_> = pattern.iter().collect();
+    let mut has_tt = false;
     for (i, tree) in trees.iter().enumerate() {
         if let TokenTree::Delimited(_, _, _, tokens) = tree {
-            add_variables(tokens, variables);
+            has_tt |= add_variables(tokens, variables);
         } else if is_token(before(&trees, i, 1), TokenKind::Dollar) && is_token(trees.get(i + 1), TokenKind::Colon) {
             variables.extend(name_of(Some(tree)));
+            has_tt |= name_of(trees.get(i + 2)).is_some_and(|kind| kind.as_str() == "tt");
         }
     }
+    has_tt
+}
+
+/// Whether this is the text of an attribute in `HARMLESS_ATTRIBUTES`: its name, then nothing, `= ..` or `(..)`
+fn is_harmless_attribute(tokens: &TokenStream) -> bool {
+    let trees: Vec<_> = tokens.iter().collect();
+    name_of(trees.first()).is_some_and(|name| HARMLESS_ATTRIBUTES.contains(&name.as_str()))
+        && (trees.len() == 1 || is_token(trees.get(1), TokenKind::Eq) || matches!(trees.get(1), Some(TokenTree::Delimited(..))))
 }
 
 struct Words {
     /// `linkage` counts only if this crate can use #[allow_internal_unstable]. Otherwise the attribute works only in a crate that has the feature
     /// `linkage`, and such a crate can write it itself, also under `forbid(unsafe_code)`.
     linkage_counts: bool,
-    /// Whether `macro_rules!` macros can be attributes or derive macros, which get the text of the item that they are on
-    items_are_handed_on: bool,
 }
 
 impl Words {
@@ -115,18 +152,33 @@ impl Words {
         // The body is a list of `(pattern) => { output }`, also for `macro m(pattern) { output }`.
         let trees: Vec<_> = body.iter().collect();
         let mut variables = HashSet::new();
+        let mut has_tt = false;
         for (i, tree) in trees.iter().enumerate() {
             let TokenTree::Delimited(_, _, _, tokens) = tree else { continue };
             if is_token(before(&trees, i, 1), TokenKind::FatArrow) {
-                if self.are_in(tokens, &variables, self.items_are_handed_on, false) {
+                if self.are_in(tokens, &variables, has_tt || self.can_have_attribute_macro(tokens, false), false) {
                     return true;
                 }
                 variables.clear();
+                has_tt = false;
             } else {
-                add_variables(tokens, &mut variables);
+                has_tt |= add_variables(tokens, &mut variables);
             }
         }
         false
+    }
+
+    /// Whether this output can have an attribute that is a macro, also one of another crate, or a derive. Such a macro gets the text of an item.
+    fn can_have_attribute_macro(&self, tokens: &TokenStream, repeated: bool) -> bool {
+        let trees: Vec<_> = tokens.iter().collect();
+        (0..trees.len()).any(|i| {
+            let TokenTree::Delimited(_, _, delimiter, tokens) = trees[i] else { return false };
+            let is_repetition = is_token(before(&trees, i, 1), TokenKind::Dollar);
+            // In `name![..]` the brackets are the arguments of a macro.
+            let is_call = is_token(before(&trees, i, 1), TokenKind::Bang) && name_of(before(&trees, i, 2)).is_some();
+            let is_attribute = *delimiter == Delimiter::Bracket && !is_call && self.is_handed_on(&trees, i, repeated);
+            (is_attribute && !is_harmless_attribute(tokens)) || self.can_have_attribute_macro(tokens, is_repetition)
+        })
     }
 
     /// `handed_on`: whether another macro or an attribute gets this text. `repeated`: whether this is the inside of `$( .. )*`.
@@ -189,7 +241,6 @@ pub fn exposed_macros(tcx: TyCtxt<'_>) -> Vec<(Span, &'static str)> {
     let has_feature = |name| tcx.features().enabled(Symbol::intern(name));
     let words = Words {
         linkage_counts: has_feature("allow_internal_unstable"),
-        items_are_handed_on: has_feature("macro_attr") || has_feature("macro_derive"),
     };
     for def_id in tcx.hir_crate_items(()).definitions() {
         match tcx.def_kind(def_id) {
