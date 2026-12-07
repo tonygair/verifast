@@ -1567,8 +1567,8 @@ mod slice {
     // type `T`; the total size `len * size_of::<T>()` must be no larger than `isize::MAX`.
     // TRUSTED, pending a ruling (G235). The result is a new pointer, and the elements move to it, as for a single value (see create_ref_mut).
     // `data` gets them back when the new slice ends, as a whole or element by element (see slice_mut_ends).
-    // Not checked: a `&mut [T]` that is borrowed again or moved needs no permission. So a slice that has ended can still be passed on,
-    // but nothing can be read or written through it.
+    // Not checked: a `&mut [T]` that is borrowed again or moved needs no permission. After any of its elements has ended, that is undefined
+    // behaviour, and it is accepted. Elements that haven't ended can still be written through the slice.
     unsafe fn from_raw_parts_mut<'a, T>(data: *mut T, len: usize) -> &'a mut [T];
     //@ req data[..len] |-> ?vs &*& slice_ptr_valid::<T>(data, len) == true;
     /*@
