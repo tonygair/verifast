@@ -2114,7 +2114,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           Ast.StructTypeExpr (loc, Some name, None, [], Rust_parser.closure_id_type_expr loc def_id :: args)
         in
         if List.mem def_id !verified_closure_paths then
-          (* The closure captures nothing and is not inside a generic item (see `closure_bodies_to_verify`), so it is a
+          (* The closure captures nothing and is not inside an item with type or const parameters (see `closure_bodies_to_verify`), so it is a
              zero-sized value with trivial ownership, like `()`; sharing it (`&{closure}`, the environment of an `Fn`
              closure) gives nothing to read, so its sharing predicate is `True`. *)
           let vf_ty = closure_ty "std_closure_" [] in
@@ -6360,8 +6360,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      translation of the closure type (an empty struct, see `translate_ty`) is exact are verified:
      - the closure captures nothing (its tupled upvar type is `()`), so it is zero-sized and its ownership
        is trivial;
-     - the closure is not inside a generic item (its type arguments are exactly rustc's three synthetic
-       closure arguments: kind, signature, upvars), so it has no type parameters.
+     - the closure is not inside an item with type or const parameters: its type arguments are the lifetime
+       arguments of the items that it is in (G200), if any, and then rustc's three synthetic closure arguments:
+       kind, signature, upvars.
+     SOUNDNESS (G200): the translation of the closure type leaves these lifetimes out, so nothing that is known
+     about that type may depend on them.
+     - Its size and ownership do not, because it captures nothing.
+     - Its body is verified for all of them: each lifetime in its signature becomes a lifetime parameter of its
+       contract (see `name_closure_regions`), and rustc has erased those in its body. It does not get the
+       where-clauses of the items that it is in.
+     - Its output type can. Then the exporter refuses the bounds that would make it known (see
+       `closure_determines_output` in merged_types.rs).
+     None of this is new for late-bound lifetimes of a fn: these are not among the closure's type arguments.
      And only closures whose parent item (function or closure) is verified in this run: a closure whose
      parent is skipped, or whose parent function's body is not verified because its contract says
      `assume_correct`, is not verified either, so it cannot be passed. (The parent's body, the only code
@@ -6393,9 +6403,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             | { kind = Ref { ty = { kind = Closure { substs } } } } | { kind = Closure { substs } } -> Some substs
             | _ -> None
           in
+          let rec are_supported (substs : D.generic_arg list) =
+            match substs with
+            | [ { kind = Type _ }; { kind = Type _ }; { kind = Type { kind = Tuple [] } } ] -> true
+            | { kind = Lifetime _ } :: substs -> are_supported substs
+            | _ -> false
+          in
           match closure_substs with
-          | Some [ _kind; _sig; { kind = Type { kind = Tuple [] } } ] -> true
-          | _ -> false)
+          | Some substs -> are_supported substs
+          | None -> false)
       | [] -> false
     in
     let rec iter verified_paths closures =
