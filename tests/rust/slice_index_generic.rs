@@ -118,6 +118,24 @@ unsafe fn after_free()
     (&mut *a).as_mut_slice(); //~should_fail
 }
 
+unsafe fn part_mut<T, I, Output: ?Sized>(s: &mut [T], index: I) -> &mut Output
+where
+    I: SliceIndex<[T], Output = Output>,
+//@ req [?f](s as *T)[..s.len()] |-> ?vs &*& slice_ptr_valid::<T>(s as *T, s.len()) == true &*& std::slice::slice_index_in_bounds::<I>(index, s.len()) == true;
+//@ ens [f](s as *T)[..s.len()] |-> vs &*& result as pointer == std::slice::slice_index_ptr::<T, I>(s as *T, index);
+{
+    s.get_unchecked_mut(index)
+}
+
+unsafe fn before_free_range(p: *mut u8)
+//@ req p[..8] |-> ?vs &*& slice_ptr_valid::<u8>(p, 8) == true;
+//@ ens p[..8] |-> vs;
+{
+    let s = std::ptr::slice_from_raw_parts_mut(p, 8);
+    part_mut(&mut *s, 2..4);
+}
+
+// Through `part_mut`, because VeriFast does not accept a direct call with a range, for another reason: the type of the result.
 unsafe fn after_free_range()
 //@ req true;
 //@ ens true;
@@ -127,7 +145,7 @@ unsafe fn after_free_range()
     if p.is_null() { handle_alloc_error(layout) }
     let s = std::ptr::slice_from_raw_parts_mut(p, 8);
     dealloc(p, layout);
-    (&mut *s).get_unchecked_mut(2..4); //~should_fail
+    part_mut(&mut *s, 2..4); //~should_fail
 }
 
 /*@
