@@ -263,3 +263,8 @@ begin_parallel
   !refinement-checker nested-fn-VF_orig.rs nested-fn-VF_verified_bad.rs
   !refinement-checker nested-alias-named-as-fn_orig.rs nested-alias-named-as-fn_verified_bad.rs
 end_parallel
+begin_sequential
+  cd crate-versions
+    call testsuite.mysh
+  cd ..
+end_sequential

@@ -1127,6 +1127,16 @@ struct VfMir {
     nestedItems @18: List(NestedItem);
     readFiles @19: List(ReadFile);
     constBodies @20: List(ConstBody);
+    externItems @21: List(ExternItem);
+}
+
+# An item of another crate that the message refers to by its path. For the refinement checker: the path does not say which version of
+# the crate the item is from.
+struct ExternItem {
+    externPath @0: Text;
+    externNamespace @1: Text; # rustc's namespace of the item. E.g. a tuple struct and its constructor have the same path.
+    # The crate's name, stable id and hash, and the item's definition path with its disambiguators
+    externIdentity @2: Text;
 }
 
 # A file that rustc read for this crate: the crate root, the file of a module, or a file that is included. For the refinement checker.
