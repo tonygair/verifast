@@ -286,4 +286,7 @@ begin_sequential
   cd inlined-protection
     call testsuite.mysh
   cd ..
+  cd storage
+    call testsuite.mysh
+  cd ..
 end_sequential

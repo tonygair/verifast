@@ -1921,6 +1921,103 @@ type command =
 | Discriminant (* Pop a value from the top of the operand stack, which is an enum value, and push the discriminant of the enum value *)
 | SourceInfo of source_info
 | Assume (* Pop a Boolean value from the top of the operand stack. Produce UB if false. *)
+| BeginStorage of local_decl_id (* The local gets its memory *)
+| EndStorage of local_decl_id (* The local loses its memory. A pointer to it is dangling from here on, also if the local gets memory again. *)
+
+(* SOUNDNESS: where locals lose their memory (G331, https://github.com/verifast/verifast/issues/948)
+
+   The verified program must not keep a local alive that is dead in the original program: a pointer to it would be valid only in the verified
+   program. This matters only for locals that something can point to. For each of those, the environment has an extra entry, under the name
+   `storage_of x`, whose value is one of the terms below. These entries are in the environment so that loop invariants treat them like values:
+   what is not the same in each iteration is forgotten, except that it is equal in both programs. *)
+let storage_unborn = FnDef ("storage: none yet", []) (* since the start of the function *)
+let storage_first = FnDef ("storage: first, new since the last step", [])
+let storage_reborn = FnDef ("storage: again, new since the last step", [])
+let storage_live = FnDef ("storage: live", [])
+let storage_dead = FnDef ("storage: dead", [])
+
+let storage_prefix = "storage of " (* Not the start of any local's name, because of the spaces *)
+let storage_of x = {x with lv_name=storage_prefix ^ x.lv_name}
+
+(* The locals of the body that something can point to: they are borrowed or dropped (`drop` gets a reference), as a whole or in part. *)
+let locals_with_pointers (body: body) =
+  let local_of ({local; projection}: Vf_mir_decoder.place) = if List.mem (Deref: place_elem) projection then [] else [local.name] in
+  body.basic_blocks |> List.concat_map (fun (bb: basic_block) ->
+    let borrowed = bb.statements |> List.concat_map (fun ({kind}: statement) ->
+      match kind with
+        Assign {rhs_rvalue=Ref {place}} -> local_of place
+      | Assign {rhs_rvalue=RawPtr {place}} -> local_of place
+      | _ -> [])
+    in
+    match bb.terminator.kind with
+      Drop {place} -> local_of place @ borrowed
+    | _ -> borrowed)
+
+let initial_storage caller (body: body): env =
+  let with_pointers = locals_with_pointers body in
+  let with_storage_statements = body.basic_blocks |> List.concat_map (fun (bb: basic_block) ->
+    bb.statements |> List.concat_map (fun ({kind}: statement) ->
+      match kind with StorageLive {name} | StorageDead {name} -> [name] | _ -> []))
+  in
+  body.local_decls |> List.concat_map (fun ({id={name}}: local_decl) ->
+    if not (List.mem name with_pointers) then [] else
+    let storage =
+      match List.mem name with_storage_statements, caller with
+        true, None -> storage_unborn
+      | false, None -> storage_live (* E.g. a parameter *)
+      (* The locals of an inlined function might have lived before, in an earlier iteration of a loop. *)
+      | true, Some _ -> storage_dead
+      | false, Some _ -> storage_reborn
+    in
+    [storage_of {lv_caller=caller; lv_name=name}, Value storage])
+
+let begin_storage x (env: env): env =
+  match List.assoc_opt (storage_of x) env with
+    None -> env
+  | Some s -> update_env (storage_of x) (Value (if s = Value storage_unborn then storage_first else storage_reborn)) env
+
+let end_storage x (env: env): env =
+  if List.mem_assoc (storage_of x) env then update_env (storage_of x) (Value storage_dead) env else env
+
+(* All locals of an inlined function are dead after it returns. *)
+let end_storage_of_callee callee (env: env): env =
+  env |> List.map (fun (x, s) ->
+    if x.lv_caller = callee && String.starts_with ~prefix:storage_prefix x.lv_name then (x, Value storage_dead) else (x, s))
+
+let is_known_to_be_live x (env: env) =
+  match List.assoc_opt (storage_of x) env with
+    Some (Value s) -> List.mem s [storage_live; storage_first; storage_reborn]
+  | _ -> false
+
+(* To be called where a step of the original program that might access memory is compared with one of the verified program. For each pair of
+   locals whose address is taken:
+   - If the original program's might be dead, then the verified program's is dead too. (It may die earlier: that only adds UB.)
+   - If the original program's lost its memory and got new memory since the last such step, then the verified program's is new since then too,
+     or dead. Otherwise, a pointer to the old memory would still be valid in the verified program.
+   Returns the environments for after the step. *)
+let check_storage (env0: env) (env1: env): env * env =
+  env0 |> List.iter (function
+    (x0, Address a0) ->
+    begin match List.assoc_opt (storage_of x0) env0 with
+      None -> () (* Nothing points to it in the original program *)
+    | Some (Value s0) when List.mem s0 [storage_unborn; storage_first; storage_live] -> ()
+    | Some s0 ->
+      env1 |> List.iter (function
+        (x1, Address a1) when a1 = a0 ->
+        begin match List.assoc_opt (storage_of x1) env1 with
+          Some (Value s1) when s1 = storage_dead || Value s1 = s0 || s0 = Value storage_reborn && s1 = storage_first -> ()
+        | _ ->
+          error (Printf.sprintf "The local %s of the original program might have lost its memory while the local %s of the verified program has not. If the two programs do the same, try ending the latter's scope earlier, with braces."
+            (string_of_lv_path x0) (string_of_lv_path x1))
+        end
+      | _ -> ())
+    end
+  | _ -> ());
+  let after_step = List.map (function
+    (x, Value s) when s = storage_first || s = storage_reborn -> (x, Value storage_live)
+  | x -> x)
+  in
+  after_step env0, after_step env1
 
 let string_of_command c =
   let open Stringifier in
@@ -1945,6 +2042,8 @@ let string_of_command c =
   | Discriminant -> "Discriminant"
   | SourceInfo {span} -> Printf.sprintf "SourceInfo %s" (string_of_span span)
   | Assume -> "Assume"
+  | BeginStorage {name} -> Printf.sprintf "BeginStorage %s" name
+  | EndStorage {name} -> Printf.sprintf "EndStorage %s" name
 
 let commands_for_loading_place {local; projection}: command list =
   let proj_cmds =
@@ -1985,8 +2084,8 @@ let commands_of_statement_kind = function
      it might have a side-effects on the Tree Borrows state? *)
   commands_of_rvalue rhs_rvalue @ [Store lhs_place]
 | SetDiscriminant -> failwith "TODO: SetDiscriminant"
-| StorageLive _ -> [] (* FIXME https://github.com/verifast/verifast/issues/948 *)
-| StorageDead _ -> [] (* FIXME https://github.com/verifast/verifast/issues/948 *)
+| StorageLive x -> [BeginStorage x]
+| StorageDead x -> [EndStorage x]
 | PlaceMention _ -> failwith "TODO: PlaceMention"
 | Assume operand -> commands_of_operand operand @ [Assume]
 | CopyNonOverlapping -> failwith "TODO: CopyNonOverlapping"
@@ -2158,7 +2257,7 @@ let rec process_commands is_call_not_to_inline bodies (local_tys: local_tys) (en
       | [Deref] ->
         load_from_local place.local fallback @@ fun v ->
         begin match v with
-          AddressOfNonMutLocal (_, lv_path) ->
+          AddressOfNonMutLocal (_, lv_path) when is_known_to_be_live lv_path env ->
           load_from_lv_path lv_path fallback cont
         | _ -> fallback "Dereferences"
         end
@@ -2209,6 +2308,10 @@ let rec process_commands is_call_not_to_inline bodies (local_tys: local_tys) (en
     let locals = Array.of_list body.local_decls in
     register_local_tys local_tys caller genv body.local_decls;
     let env = List.mapi (fun i v -> let x = local_name locals (i + 1) in {lv_caller=caller; lv_name=x}, Value v) args @ env in
+    let env =
+      let storage = initial_storage caller body in
+      storage @ List.filter (fun (x, _) -> not (List.mem_assoc x storage)) env
+    in
     let caller_info =
       match target with
         Nothing -> failwith "Diverging inlined calls are not yet supported"
@@ -2272,7 +2375,7 @@ let rec process_commands is_call_not_to_inline bodies (local_tys: local_tys) (en
           begin match List.assoc_opt destinationLocalPath env with
             Some (Address _) -> failwith "Locals whose address is taken are not yet supported as return value destinations of inlined calls"
           | _ ->
-            let env = update_env destinationLocalPath (Value v) env in
+            let env = end_storage_of_callee i_bb#id.bb_caller (update_env destinationLocalPath (Value v) env) in
             process_commands is_call_not_to_inline bodies local_tys env [] destinationBb 0 (List.concat_map commands_of_statement destinationBb#statements)
           end
       | Address _ -> failwith "The scenario where the result variable's address is taken is not yet supported for inlined calls"
@@ -2312,7 +2415,9 @@ let rec process_commands is_call_not_to_inline bodies (local_tys: local_tys) (en
     | Deref ->
       let v::opnds = opnds in
       begin match v with
-        AddressOfNonMutLocal (_, lv_path) ->
+        (* SOUNDNESS: if the local might be dead, this might be UB. Then don't look up its value, so that the locals of the two programs get paired
+           (see check_storage). *)
+        AddressOfNonMutLocal (_, lv_path) when is_known_to_be_live lv_path env ->
         load_from_lv_path lv_path (fun msg -> done_ ()) (fun v -> cont env (v::opnds))
       | _ -> done_ ()
       end
@@ -2365,6 +2470,8 @@ let rec process_commands is_call_not_to_inline bodies (local_tys: local_tys) (en
     | SourceInfo sourceInfo ->
       if !verbosity >= verbosity_stmt then Printf.printf "INFO: at %s\n" (string_of_span sourceInfo.span);
       cont env opnds
+    | BeginStorage {name} -> cont (begin_storage {lv_caller=i_bb#id.bb_caller; lv_name=name} env) opnds
+    | EndStorage {name} -> cont (end_storage {lv_caller=i_bb#id.bb_caller; lv_name=name} env) opnds
     | _ -> done_ ()
 
 (* When this is raised, both variables did not yet have their address taken *)
@@ -2831,8 +2938,8 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
     let env0 = List.mapi (fun i v -> let x = {lv_caller=None; lv_name=local_name locals0 (i + 1)} in if List.mem_assoc x address_taken then [] else [x, Value v]) inputs |> List.flatten in
     let env1 = List.mapi (fun i v -> let x = {lv_caller=None; lv_name=local_name locals1 (i + 1)} in if List.exists (fun (x0, x1) -> x1 = x) address_taken then [] else [x, Value v]) inputs |> List.flatten in
     let address_taken0, address_taken1 = address_taken |> List.map (fun (x0, x1) -> let a = fresh_symbol () in ((x0, Address a), (x1, Address a))) |> List.split in
-    let env0 = address_taken0 @ env0 in
-    let env1 = address_taken1 @ env1 in
+    let env0 = address_taken0 @ env0 @ initial_storage None body0 in
+    let env1 = address_taken1 @ env1 @ initial_storage None body1 in
     let bblocks0_statuses: (basic_block_path, basic_block_status) Hashtbl.t = Hashtbl.create 100 in
     let rec check_basic_block_refines_basic_block (env0: env) (i_bb0: basic_block_info) (env1: env) (i_bb1: basic_block_info) =
       if !verbosity >= verbosity_basic_block then Printf.printf "INFO: In function %s, checking basic block %s against basic block %s, with env0 = [%s] and env1 = [%s]\n" def_path i_bb0#to_string i_bb1#to_string (string_of_env env0) (string_of_env env1);
@@ -2949,7 +3056,20 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
       if !verbosity >= verbosity_stmt then Printf.printf "INFO: In function %s, checking code position %s:%d against code position %s:%d\n" def_path i_bb0#to_string i_s0 i_bb1#to_string i_s1;
       let caller0 = i_bb0#id.bb_caller in
       let caller1 = i_bb1#id.bb_caller in
+      (* Not at steps that do not access memory, so that the order of those and the ends of locals does not matter. And not where the verified
+         program has an extra reborrow (see below): the next step of the original program is yet to be compared then. *)
+      let check_storage_at_step () =
+        let reads_memory: operand -> bool = function
+          Copy {projection} | Move {projection} -> List.mem (Deref: place_elem) projection
+        | _ -> false
+        in
+        match ss_i0, i_bb0#terminator.kind with
+          (Store _ | LoadLocal _ | Deref | Ref _ | RawPtr _)::_, _ | [], (Call _ | Drop _) -> check_storage env0 env1
+        | [], SwitchInt {discr=operand} | [], Assert {cond=operand} when reads_memory operand -> check_storage env0 env1
+        | _ -> env0, env1
+      in
       let check_terminator_refines_terminator env1 =
+        let env0, env1 = check_storage_at_step () in
         let terminator0 = i_bb0#terminator in
         let terminator1 = i_bb1#terminator in
         let span0 = terminator0.source_info.span in
@@ -3057,6 +3177,7 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
         | _ -> error "Terminator kinds do not match"
       in
       let check_command_refines_command () =
+        let env0, env1 = check_storage_at_step () in
         let error msg =
           let bb0 = Printf.sprintf "======== Commands of basic block %s of original program ========\n%s\n" i_bb0#to_string (String.concat "\n" (List.mapi (fun i c -> Printf.sprintf "%3d: %s" i (string_of_command c)) i_bb0#commands)) in
           let bb1 = Printf.sprintf "======== Commands of basic block %s of verified program ========\n%s\n" i_bb1#to_string (String.concat "\n" (List.mapi (fun i c -> Printf.sprintf "%3d: %s" i (string_of_command c)) i_bb1#commands)) in
