@@ -1,4 +1,5 @@
 begin_parallel
+verifast -target LP64 -allow_should_fail -allow_dead_code realloc_size.rs
 verifast -allow_should_fail -allow_dead_code layout_repeat_size.rs
 verifast -allow_should_fail unsized_cast.rs
 verifast -allow_should_fail size_of_ptr_unsized.rs

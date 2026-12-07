@@ -1819,7 +1819,11 @@ mod alloc {
     //@ terminates;
     
     fn realloc(buffer: *u8, layout: Layout, new_size: usize) -> *u8;
-    //@ req buffer[..?len] |-> ?vs1 &*& buffer[len..layout.size()] |-?-> ?vs2 &*& alloc_block(buffer, layout) &*& layout.size() <= new_size;
+    /*@
+    req buffer[..?len] |-> ?vs1 &*& buffer[len..layout.size()] |-?-> ?vs2 &*& alloc_block(buffer, layout) &*& layout.size() <= new_size &*&
+        // std: `new_size` is greater than zero and, rounded up to a multiple of `layout.align()`, at most `isize::MAX`.
+        1 <= new_size &*& new_size <= isize::MAX - isize::MAX % layout.align();
+    @*/
     /*@
     ens
         if result == 0 {
