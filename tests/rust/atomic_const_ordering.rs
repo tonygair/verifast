@@ -17,8 +17,8 @@ unsafe fn store_release<T: Copy, const VOLATILE: bool>(dst: *mut T, val: T)
 }
 
 unsafe fn load_seqcst(src: *const u32) -> u32
-//@ req [?f]intrinsics::atomic_points_to(src, ?frac, ?inv_);
-//@ ens [f]intrinsics::atomic_points_to(src, frac, inv_) &*& inv_(result) == true;
+//@ req [?f]intrinsics::atomic_points_to(src, 1, ?inv_);
+//@ ens [f]intrinsics::atomic_points_to(src, 1, inv_) &*& inv_(result) == true;
 {
     unsafe { intrinsics::atomic_load::<u32, { AO::SeqCst }, false>(src) }
 }
@@ -53,6 +53,42 @@ unsafe fn load_no_permission(src: *const u32) -> u32
 //@ ens true;
 {
     unsafe { intrinsics::atomic_load::<u32, { AO::Relaxed }, false>(src) } //~should_fail
+}
+
+// SOUNDNESS (G325). x may be in read-only memory, and then a SeqCst load is undefined behavior.
+/*@
+
+fix any_u8(v: u8) -> bool { true }
+
+pred_ctor Pre(p: *u8, f: real)() = [f](*p |-> ?_);
+pred_ctor Post(p: *u8, f: real)() = intrinsics::atomic_points_to::<u8>(p, f, any_u8);
+
+@*/
+
+pub fn load_shared<'a>(x: &'a u8) -> u8 {
+    let p = x as *const u8;
+    //@ assert [?q]lifetime_token('a);
+    //@ let f = open_frac_borrow('a, u8_full_borrow_content(_t, x), q);
+    //@ open [f]u8_full_borrow_content(_t, x)();
+    /*@
+    {
+        produce_lem_ptr_chunk atomic_block(Pre(x, f), Post(x, f))() {
+            open Pre(x, f)();
+            div_rem_nonneg(x as *u8 as usize, 1);
+            intrinsics::close_atomic_points_to_m::<u8>(x, any_u8);
+            close Post(x, f)();
+        } {
+            close Pre(x, f)();
+            perform_atomically();
+            open Post(x, f)();
+        }
+    }
+    @*/
+    let r = unsafe { intrinsics::atomic_load::<u8, { AO::SeqCst }, false>(p) }; //~should_fail
+    //@ intrinsics::open_atomic_points_to(x);
+    //@ close [f]u8_full_borrow_content(_t, x)();
+    //@ close_frac_borrow(f, u8_full_borrow_content(_t, x));
+    r
 }
 
 fn main() {}

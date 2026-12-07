@@ -431,6 +431,8 @@ mod intrinsics {
     //     conflicting non-synchronized accesses, no mixed-size accesses) is required through
     //     `atomic_points_to`, also when VOLATILE is true (std then refers to the volatile methods,
     //     whose conditions this implies for ordinary memory).
+    //   * SOUNDNESS (G325). A load needs the full backing fraction too. std asks for a pointer that is valid for writes, also for a load: on
+    //     read-only memory, every load except a small Relaxed one is undefined behavior. A fraction, such as a &T gives, can be of a static there.
     // - Postconditions claim nothing beyond the `atomic_points_to` model: the permission is given
     //   back, and a load's result satisfies the slot's invariant (every write that the model allows
     //   preserves it).
@@ -445,10 +447,10 @@ mod intrinsics {
 
     unsafe fn atomic_load<T, ORD: ?Sized, VOLATILE: ?Sized>(src: *const T) -> T;
     /*@
-    req [?f]atomic_points_to(src, ?frac, ?inv_) &*&
+    req [?f]atomic_points_to(src, 1, ?inv_) &*&
         (int_of_const(typeid(ORD)) == 0 || int_of_const(typeid(ORD)) == 2 || int_of_const(typeid(ORD)) == 4);
     @*/
-    //@ ens [f]atomic_points_to(src, frac, inv_) &*& inv_(result) == true;
+    //@ ens [f]atomic_points_to(src, 1, inv_) &*& inv_(result) == true;
     //@ on_unwind_ens false;
 
     // TRUSTED (continued): exchange and read-modify-write intrinsics. Each is a write, so each needs
