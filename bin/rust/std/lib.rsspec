@@ -1157,6 +1157,14 @@ mod slice {
 
     impl<T> [T] {
 
+        // TRUSTED (G216). "Returns an unsafe mutable pointer to the slice's buffer." The body is the cast
+        // `self as *mut [T] as *mut T`. SOUNDNESS: the elements are asked for because `self` must be a valid reference when
+        // the call starts: without them, the slice's memory could be gone. The caller gets no more permission than it had.
+        fn as_mut_ptr<'a>(self: &'a mut [T]) -> *mut T;
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
+        //@ ens [f](self as *T)[..self.len()] |-> vs &*& result == self as *T;
+        //@ on_unwind_ens false;
+
         // "Returns a reference to an element [...] depending on the type of index. If given a position,
         // returns a reference to the element at that position or None if out of bounds."
         fn get<I, 'a>(self: &'a [T], index: I) -> std::option::Option<&'a T>;
