@@ -7732,7 +7732,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                                   false, (None, None), None, false, None, false, [] )))
                 |> List.flatten
             in
-            (* DRAFT (Ch28), TRUSTED: `is_plain_enum(typeid(E)) == true` for an enum E of this crate (see rust_belt/general.rsspec).
+            (* TRUSTED (Ch28): `is_plain_enum(typeid(E)) == true` for an enum E of this crate (see rust_belt/general.rsspec).
                This looks at rustc's types of the fields, where UnsafeCell is still there. Only for an enum without type or const parameters,
                whose fields are all integers, bool, char, raw pointers or shared references: not a type whose share a crate can define. *)
             let freeze_lemmas =
