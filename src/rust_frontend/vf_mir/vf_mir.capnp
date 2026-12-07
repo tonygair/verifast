@@ -1085,6 +1085,9 @@ struct NestedItem {
     # Its attributes, except for those that can matter only to code that uses it, or not at all. E.g. #[no_mangle], but not #[inline].
     unusualAttributes @8: Text;
     fnSignature @9: Text; # For a fn: its generic params, type and where-clauses (see comparison_text.rs). Otherwise empty.
+    # Whether it is a fn, not in a trait or impl, with the Rust ABI and without attributes other than doc comments, lint levels and cfg,
+    # that is not const, async or variadic. It can be unsafe, and have generic params.
+    isPlainFn @10: Bool;
 }
 
 # A const, static, array length, discriminant, ... that is not inside a fn or closure. For the refinement checker.

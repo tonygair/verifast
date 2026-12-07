@@ -395,9 +395,10 @@ let check_nested_items def_path body verified_body =
 (* The text of these functions is not compared with anything. *)
 let () =
   verified_vf_mir.nested_items |> List.iter (fun (item: nested_item) ->
-    (* Such as `#![no_mangle]` in its body *)
-    if item.fn_header <> "" && String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path item.item_path) && item.unusual_attributes <> "" then
-      failwith (Printf.sprintf "Function %s has attributes that are not supported for a wrapper function: %s" item.item_path item.unusual_attributes);
+    (* Soundness: calls of it are inlined, so nothing else about it may matter. E.g. a panic does not leave an `extern "C"` fn, an impl can have
+       its own version of a trait's fn, and other code can call a fn with `#![no_mangle]` in its body. *)
+    if item.fn_header <> "" && String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path item.item_path) && not item.is_plain_fn then
+      failwith (Printf.sprintf "Wrapper function %s must be a plain function: not in a trait or impl, not const, async or extern, and without attributes: %s" item.item_path item.fn_header);
     item.enclosing_fns |> List.iter (fun enclosing_fn ->
       if String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path enclosing_fn) then
         check_nested_item_kind (Printf.sprintf "Function %s" enclosing_fn) verified_vf_mir item))
