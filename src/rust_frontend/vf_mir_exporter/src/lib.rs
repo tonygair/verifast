@@ -1895,6 +1895,16 @@ use rustc_span::RemapPathScopeComponents;
                 let name = crate::identity::recorded_path(self.tcx, trait_def_id);
                 trait_cpn.set_name(&name);
                 trait_cpn.set_is_unsafe(self.tcx.trait_def(trait_def_id).safety == hir::Safety::Unsafe);
+                // The clauses include `Self: Tr` for the trait Tr itself, which says nothing about its own bounds.
+                trait_cpn.set_self_is_freeze(
+                    Self::param_trait_bounds(self.tcx.clauses_of(trait_def_id).clauses).iter().any(
+                        |(param, bound_did)| {
+                            param.index == 0
+                                && *bound_did != trait_def_id
+                                && Self::trait_implies_freeze(self.tcx, *bound_did)
+                        },
+                    ),
+                );
                 Self::encode_visibility(
                     self.tcx.visibility(trait_def_id),
                     trait_cpn.reborrow().init_visibility(),
