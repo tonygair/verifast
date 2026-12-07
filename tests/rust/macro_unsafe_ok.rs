@@ -5,6 +5,10 @@ macro_rules! one { ($p:expr) => { unsafe { *$p } } }
 #[macro_export]
 macro_rules! two { () => { 2 } }
 
+/// Words that are refused only in other places
+#[macro_export]
+macro_rules! words { ($x:expr) => { { let linkage = concat!("a", "b"); [$x, linkage].concat() } } }
+
 pub fn get() -> u8 {
     let x: u8 = 1;
     let p = &raw const x;
