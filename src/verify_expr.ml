@@ -1791,7 +1791,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let mk_is_valid_address addr =
     ctxt#mk_and (mk_pointer_within_limits addr) (ctxt#mk_not (ctxt#mk_eq (mk_ptr_address addr) int_zero_term))
 
-  let rec check_alignment l h env addr tp =
+  (* [only_alignment]: for `*p = []`, which writes no bytes and from which nothing follows about p. Rust allows that at null too, if p is aligned. *)
+  let rec check_alignment ?(only_alignment=false) l h env addr tp =
     let has_points_to_chunk () = (* There is such a chunk only at an aligned address that is not null. *)
       h |> List.exists begin function
         Chunk ((g, true), [tp'], _, [addr'; _], _) ->
@@ -1799,7 +1800,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | _ -> false
       end
     in
-    if dialect = Some Rust && address_is_open l env tp && not (has_points_to_chunk ()) then
+    if dialect = Some Rust && not only_alignment && address_is_open l env tp && not (has_points_to_chunk ()) then
       assert_term (mk_is_valid_address addr) h env l "The address of a value that may have no bytes must be within its limits, and not null" None;
     if dialect = Some Rust && alignment_is_open l env tp && not (has_points_to_chunk ()) then
       let is_aligned = mk_is_aligned l env addr tp in
@@ -2881,7 +2882,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     in
     (* Rust: a local array is aligned for its own type, also where the address of the array is a new symbol (at a loop head). At another type, its address is
        checked like any other. *)
-    let check_array_alignment l h env addr tp =
+    let check_array_alignment ?(only_alignment=false) l h env addr tp =
       let is_local_of_type_tp =
         env |> List.exists begin fun (x, t) ->
           t == addr &&
@@ -2890,7 +2891,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           | _ -> false
         end
       in
-      if not is_local_of_type_tp then check_alignment l h env addr tp
+      if not is_local_of_type_tp then check_alignment ~only_alignment l h env addr tp
     in
     (* SOUNDNESS (G246). Rust: reads an array in memory as a value (see try_read_rust_array). Every use of an array place (a local, a field, a dereference) as
        a value is a WDeref and comes here, whatever the value is used for: an assignment to any kind of place, an argument of a call or constructor, a result,
@@ -3203,6 +3204,15 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end
     | WFunCall (l, "#verifast_call_with_closure_genargs", [], [], Static) ->
       assert_false h env l "Function calls that pass closures are not yet supported" None
+    | WFunCall (l, "#rust_write_empty_array", [], [w], Static) ->
+      (* `P = []` or `P = [x; 0]`: no bytes are written, so no chunks are needed and none are made. P only has to be aligned (G225). *)
+      begin match w with
+        WDeref (_, w_addr, (StaticArrayType (_, _) as tp)) ->
+        eval_h h env w_addr $. fun h env addr ->
+        check_array_alignment ~only_alignment:true l h env addr tp;
+        cont h env (get_unique_var_symb "empty_array" tp)
+      | _ -> eval_h h env w cont
+      end
     | WFunCall (l, "#verifast_unchecked_transmute", [], [], Static) ->
       assert_false h env l "This transmute is not supported: VeriFast cannot check that the result is a valid value of its type" None
     | WFunCall (l, "#verifast_call_with_unknown_trait_args", [], [], Static) ->

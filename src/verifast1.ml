@@ -5714,6 +5714,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         None -> (WFunCall (l, "#inductive_discriminant", [t], w::discrExprs, Static), discrTp, None)
       | Some w_addr -> (WFunCall (l, "#inductive_discriminant_at", [t], w_addr::w::discrExprs, Static), discrTp, None)
       end
+    | CallExpr (l, "#rust_write_empty_array", [], [], [LitPat e], Static) when is_rust ->
+      (* Emitted by the Rust frontend for `e = []` and `e = [x; 0]`. *)
+      let (w, t, _) = check e in
+      (WFunCall (l, "#rust_write_empty_array", [], [w], Static), t, None)
     | CallExpr (l, "#rust_neg", [], [], [LitPat e], Static) when is_rust ->
       (* Emitted by the Rust frontend for `-e` under -wrapping_arithmetic. Rust has no integer promotion: -e has e's type. *)
       let (w, t, _) = check e in

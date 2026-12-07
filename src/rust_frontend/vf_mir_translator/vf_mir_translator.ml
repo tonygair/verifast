@@ -3589,9 +3589,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | RawPtr -> failwith "Todo: AggregateKind::RawPtr"
       | Undefined _ -> Error (`TrAggregateKind "Unknown AggregateKind")
 
-    (* Soundness (G225): `P = []` writes no elements, but P has to be aligned. A read of P, which is empty, checks just that. *)
+    (* Soundness (G225): `P = []` writes no elements, but P has to be aligned. This checks just that. (A read of P would
+       also ask that P is not null (G253), which Rust does not for a write of no bytes.) *)
     let write_empty_array (loc : Ast.loc) (lhs_place : Ast.expr) =
-      [ Ast.ExprStmt lhs_place ]
+      [ Ast.ExprStmt (CallExpr (loc, "#rust_write_empty_array", [], [], [ LitPat lhs_place ], Static)) ]
 
     let translate_aggregate (agg_data_cpn : AggregateDataRd.t) (loc : Ast.loc) =
       let open AggregateDataRd in
