@@ -518,6 +518,7 @@ verifast -allow_should_fail -allow_dead_code obligations_unsized_own.rs
 verifast -allow_should_fail -allow_assume -allow_dead_code obligations_unsized_struct.rs
 verifast obligations_unsized_ok.rs
 verifast -allow_should_fail -allow_dead_code thin_pointers_ghost.rs
+verifast -allow_should_fail -allow_dead_code nonnull_ghost_metadata.rs
 verifast -allow_should_fail -allow_dead_code bitand_const_mask.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code loop_temporaries.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_char_boundary_specs.rs
