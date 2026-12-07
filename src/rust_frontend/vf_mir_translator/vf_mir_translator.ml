@@ -6080,7 +6080,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           |> List.map decode_clause
         in
         let sized_tparams = compute_sized_tparams clauses in
-        let vf_tparams_with_bounds = vf_tparams |> List.map (fun x -> (x, {Ast.sized = List.mem x sized_tparams})) in
+        (* A const parameter stands for a constant, and a constant as a type argument counts as Sized (LiteralConstType in
+           sizedness_of_type). So lemmas such as array_to_Array<T, N> can be used for it. *)
+        let const_params = gens |> List.filter_map (fun (x, kind) -> if kind = Hir.GenParamConst then Some x else None) in
+        let vf_tparams_with_bounds = vf_tparams |> List.map (fun x -> (x, {Ast.sized = List.mem x sized_tparams || List.mem x const_params})) in
         let projection_clauses =
           clauses
           |> Util.flatmap (function

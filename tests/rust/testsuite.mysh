@@ -4,6 +4,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unknown_types_
 verifast -allow_should_fail -allow_dead_code alloc_zero_size.rs
 verifast -allow_should_fail -allow_dead_code const_param_limits.rs
 verifast -target LP64 -allow_should_fail -allow_dead_code const_param_value.rs
+verifast -target LP64 -allow_should_fail -allow_dead_code const_param_sized.rs
 !verifast const_param_value_bool.rs
 !verifast const_param_value_char.rs
 !verifast const_param_value_own_fix.rs
