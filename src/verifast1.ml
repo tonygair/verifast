@@ -484,8 +484,59 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let mk_app (fsymb, vsymb) ts =
     ctxt#mk_app fsymb ts
   
+  (* Region: kinds of type arguments *)
+
+  (* SOUNDNESS (G385). Rust: lifetimes are type arguments too, but they are not types: they have no values. The check of inductive datatypes relies on that. So a
+     lifetime parameter can only become a lifetime, and a type parameter (or const parameter) can never become a lifetime. This also goes for inferred types. *)
+
+  (* The type parameters of inductive datatypes have an extra '_'. *)
+  let is_lifetime_param x = String.starts_with ~prefix:"'" x || String.starts_with ~prefix:"_'" x
+
+  (* For the unknown types of which it is known: whether they stand for a lifetime. *)
+  let inferred_type_is_lifetime: (< >, bool) Hashtbl.t = Hashtbl.create 100
+
+  (* None: not known yet, or a number. In the signature of a fn pointer type, numbers also stand for the type's own lifetimes. They have no values either. *)
+  let rec is_lifetime_opt t =
+    match t with
+      InferredType (obj, state) ->
+      begin match Hashtbl.find_opt inferred_type_is_lifetime obj, !state with
+        Some b, _ -> Some b
+      | None, EqConstraint t -> is_lifetime_opt t
+      | None, _ -> None
+      end
+    | LiteralConstType _ -> None
+    | StaticLifetime -> Some true
+    | RealTypeParam x | GhostTypeParam x | BoundedGhostTypeParam (x, _) -> Some (is_lifetime_param x)
+    | _ -> Some false
+
+  (* Whether t can be a lifetime (if b) or a type (if not b). If t is unknown, it has to be one from now on. *)
+  let rec has_kind b t =
+    match is_lifetime_opt t, t with
+      Some b', _ -> b' = b
+    | None, InferredType (_, {contents=EqConstraint t}) -> has_kind b t
+    | None, InferredType (obj, _) -> Hashtbl.replace inferred_type_is_lifetime obj b; true
+    | None, _ -> true
+
+  let have_same_kind t1 t2 =
+    match is_lifetime_opt t1, is_lifetime_opt t2 with
+      Some b, _ -> has_kind b t2
+    | None, Some b -> has_kind b t1
+    | None, None -> true (* One becomes the other. *)
+
+  let check_targ_kind l x t =
+    let b = is_lifetime_param x in
+    if not (has_kind b t) then
+      let x = if String.starts_with ~prefix:"_'" x then String.sub x 1 (String.length x - 1) else x in
+      static_error l (Printf.sprintf (if b then "Type argument for type parameter %s must be a lifetime" else "Type argument for type parameter %s must not be a lifetime") x) None
+
+  let check_targ_kinds l tpenv = List.iter (fun (x, t) -> check_targ_kind l x t) tpenv
+
+  (* What an unknown type becomes if nothing determines it *)
+  let default_for_inferred_type obj =
+    if Hashtbl.find_opt inferred_type_is_lifetime obj = Some true then StaticLifetime else InductiveType ("unit", [])
+
   (* Region: boxing and unboxing *)
-  
+
   let rec provertype_of_type t =
     match t with
       Bool -> ProverBool
@@ -513,7 +564,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | BoundedGhostTypeParam _ -> ProverInductive
     | ProjectionType _ -> ProverInductive
     | Void -> ProverInductive
-    | InferredType (_, t) -> begin match !t with EqConstraint t -> provertype_of_type t | _ -> t := EqConstraint (InductiveType ("unit", [])); ProverInductive end
+    | InferredType (obj, t) -> begin match !t with EqConstraint t -> provertype_of_type t | _ -> t := EqConstraint (default_for_inferred_type obj); ProverInductive end
     | AbstractType _ -> ProverInductive
     | RefType t -> ProverInductive
     (* Using expressions of the types below as values is wrong, but we must not crash here because this function is in some cases called by the type checker before it detects that there is a problem and produces a proper error message. *)
@@ -2046,8 +2097,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     iter' ([],[]) (get_declarations ps)
   
   let inductive_arities =
-    List.map (fun (i, (l, tparams, _, subtype)) -> (i, (l, List.length tparams, subtype))) inductivedeclmap
-    @ List.map (fun (i, (l, tparams, _, _, _, _, _, subtype, _)) -> (i, (l, List.length tparams, subtype))) inductivemap0
+    List.map (fun (i, (l, tparams, _, subtype)) -> (i, (l, tparams, subtype))) inductivedeclmap
+    @ List.map (fun (i, (l, tparams, _, _, _, _, _, subtype, _)) -> (i, (l, tparams, subtype))) inductivemap0
   
   let abstract_types_map = abstract_types_map1 @ abstract_types_map0
   
@@ -2118,12 +2169,18 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         Some t' -> t'
       | None -> ProjectionType (t, traitName, traitArgs, assocTypeName)
 
+  (* For errors whose location is not known *)
+  let start_of_file = Lexed ((path, 1, 1), (path, 1, 1))
+
   let rec instantiate_type tpenv t =
     if tpenv = [] then t else
     match t with
       RealTypeParam x | GhostTypeParam x | BoundedGhostTypeParam (x, _) -> 
       begin match List.assoc_opt x tpenv with
-        Some t -> t
+        Some t ->
+        (* Where type arguments are given, this is checked as well, with a better location. *)
+        check_targ_kind (match List.find_map (function Executing (_, _, l, _) -> Some l | _ -> None) !contextStack with Some l -> l | None -> start_of_file) x t;
+        t
       | None ->
         let env = String.concat ", " (List.map (fun (a,b) -> a ^ "->" ^ (string_of_type b)) tpenv) in
         (* It can be in the header of a local lemma, if the type of a variable that is declared outside the lemma was inferred to mention it. *)
@@ -2333,6 +2390,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   (* Whether the unknown type `obj` may become t. If so, what is still unknown in t is from now on part of this type. *)
   let check_inferred_type_lifetimes obj t =
+    have_same_kind (InferredType (obj, ref Unconstrained)) t &&
     lifetimes_in_scope t &&
     match lifetimes_of_inferred_type obj with
       None -> true
@@ -2397,7 +2455,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   let check_pure_type_core typedefmap1 (pn,ilist) tpenv te envType reportInferredType =
     let rec create_objects n = if n > 0 then javaLangObject::(create_objects (n-1)) else [] in
-    let rec check te =
+    let rec check_targs l tparams targs =
+      let targs = List.map check targs in
+      check_targ_kinds l (List.combine tparams targs);
+      targs
+    and check te =
     match te with
       ManifestTypeExpr (l, t) -> t
     | ArrayTypeExpr (l, t) -> 
@@ -2424,8 +2486,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         t
       | None ->
       match resolve Ghost (pn,ilist) l id inductive_arities with
-        Some (s, (ld, n, _)) ->
-        if n > 0 then static_error l "Missing type arguments." None;
+        Some (s, (ld, tparams, _)) ->
+        if tparams <> [] then static_error l "Missing type arguments." None;
         reportUseSite DeclKind_InductiveType ld l;
         InductiveType (s, [])
       | None ->
@@ -2493,10 +2555,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | ConstructedTypeExpr (l, id, targs) ->
       begin
       match resolve Ghost (pn,ilist) l id inductive_arities with
-        Some (id, (ld, n, _)) ->
-        if n <> List.length targs then static_error l "Incorrect number of type arguments." None;
+        Some (id, (ld, tparams, _)) ->
+        if List.length tparams <> List.length targs then static_error l "Incorrect number of type arguments." None;
         reportUseSite DeclKind_InductiveType ld l;
-        InductiveType (id, List.map check targs)
+        InductiveType (id, check_targs l tparams targs)
       | None -> match resolve Real (pn,ilist) l id class_arities with
         Some (id, (ld, n)) ->
         reportUseSite DeclKind_Class ld l;
@@ -2513,6 +2575,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             Some tpenv -> tpenv
           | None -> static_error l "Incorrect number of type arguments" None
         in
+        check_targ_kinds l tpenv;
         instantiate_type tpenv t
       | None -> static_error l (Printf.sprintf "No such inductive type, class, or interface: '%s'" id) None
       end
@@ -2524,14 +2587,14 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         reportUseSite DeclKind_Struct ld l;
         if List.length targs <> List.length tparams then
           static_error l "Incorrect number of type arguments" None;
-        StructType (sn, List.map check targs)
+        StructType (sn, check_targs l tparams targs)
       | None ->
       match resolve Real (pn,ilist) l sn structdeclmap with
         Some (sn, (ld, tparams, _, _)) ->
         reportUseSite DeclKind_Struct ld l;
         if List.length targs <> List.length tparams then
           static_error l "Incorrect number of type arguments" None;
-        StructType (sn, List.map check targs)
+        StructType (sn, check_targs l tparams targs)
       | None ->
       if option_allow_undeclared_struct_types && targs = [] then
         StructType (sn, [])
@@ -2565,7 +2628,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | FuncTypeExpr (l, rt, signature) when dialect = Some Rust -> let rt = check rt in InlineFuncType (rt, List.map (fun (te, _) -> check te) signature)
     | FuncTypeExpr (_, _, _) -> PtrType Void
     | PtrTypeExpr (l, te) -> PtrType (check te)
-    | RustRefTypeExpr (l, lft, kind, te) -> RustRefType (check lft, kind, check te)
+    | RustRefTypeExpr (l, lft, kind, te) ->
+      let lft = check lft in
+      if not (has_kind true lft) then static_error l "Lifetime expected" None;
+      RustRefType (lft, kind, check te)
     | PredTypeExpr (l, tes, inputParamCount) ->
       PredType ([], List.map check tes, inputParamCount, Inductiveness_Inductive)
     | PureFuncTypeExpr (l, ps, requires_opt) ->
@@ -2592,7 +2658,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           Some (g, _) -> String.sub g 0 (String.length g - String.length suffix)
         | None -> traitName
       in
-      normalize_concrete_projection t traitName traitArgs assocTypeName
+      begin try
+        normalize_concrete_projection t traitName traitArgs assocTypeName
+      with StaticError (l0, msg, url) when l0 == start_of_file -> raise (StaticError (l, msg, url))
+      end
     | InferredTypeExpr l ->
       let t = mk_inferred_type () in
       reportInferredType l t;
@@ -3772,7 +3841,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     t1 == t2 ||
     match (unfold_inferred_type t1, unfold_inferred_type t2) with
       (InferredType (obj1, state1), InferredType (obj2, state2)) ->
-      if state1 == state2 then true else begin
+      if state1 == state2 then true else have_same_kind t1 t2 && begin
         if inferred_type_constraint_le !state1 !state2 then
           resolve_inferred_type obj2 state2 t1
         else
@@ -3808,10 +3877,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end
     | (InlineFuncType _, PtrType _) -> true
     | (PtrType _, InlineFuncType _) -> true
-    | (StaticLifetime, _) | (_, StaticLifetime) -> true
+    (* We ignore which lifetime it is. But a lifetime is not the same as a type (G385). *)
+    | (StaticLifetime, t) | (t, StaticLifetime) -> has_kind true t
     | ((GhostTypeParam x1|BoundedGhostTypeParam (x1, _)), (GhostTypeParam x2|BoundedGhostTypeParam (x2, _))) ->
-      (* We ignore lifetimes *)
-      if x1 <> "" && x1.[0] = '\'' || x2 <> "" && x2.[0] = '\'' then true else x1 = x2
+      is_lifetime_param x1 && is_lifetime_param x2 || x1 = x2
     | (Slice t1, Slice t2) -> unify_relaxed t1 t2
     (* As in unify_strict: type parameters inside a projection are compared by name. *)
     | (ProjectionType (t1, tr1, targs1, a1), ProjectionType (t2, tr2, targs2, a2)) ->
@@ -3826,7 +3895,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (ConstPointee t1, ConstPointee t2) -> unify_strict t1 t2
     | (ConstPointee _, _) | (_, ConstPointee _) -> false (* `*const T` and `*mut T` have different typeids. *)
     | (InferredType (obj1, state1), InferredType (obj2, state2)) ->
-      if state1 == state2 then true else begin
+      if state1 == state2 then true else have_same_kind t1 t2 && begin
         if inferred_type_constraint_le !state1 !state2 then
           resolve_inferred_type obj2 state2 t1
         else
@@ -4215,6 +4284,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 None -> static_error l (Printf.sprintf "Predicate family redeclaration declares a different number of type parameters. Original declaration at '%s'." (string_of_loc l0)) None
               | Some bs -> bs
             in
+            check_targ_kinds l tpenv;
             let ts0' = List.map (instantiate_type tpenv) ts0 in
             if arity <> arity0 || ts <> ts0' || inputParamCount <> inputParamCount0 || inductiveness <> inductiveness0 then
               static_error l (Printf.sprintf "Predicate family redeclaration does not match original declaration at '%s'." (string_of_loc l0)) None;
@@ -4711,6 +4781,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                   None -> static_error lrhs "Incorrect number of type arguments" None
                 | Some bs -> bs
               in
+              check_targ_kinds lrhs tpenv;
               let ctor_pts = instantiate_types tpenv (List.map snd ctor_ps) in
               let ctor_pts' = instantiate_types tpenv ctor_ps' in
               let pred_type = PredType ([], ctor_pts', inputParamCount, Inductiveness_Inductive) in
@@ -5221,6 +5292,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           ([], pts, t)
         else begin
           let tpenv = List.map (fun x -> (x, mk_inferred_type ())) tparams in
+          check_targ_kinds l tpenv;
           let typeid_types = tpenv |> flatmap @@ fun (x, tp) -> if tparam_carries_typeid x then [tp] else [] in
           (typeid_types, List.map (instantiate_type tpenv) pts, instantiate_type tpenv t)
         end
@@ -5805,6 +5877,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         if callee_tparams <> [] && targes = [] then
           let targs = List.map (fun _ -> mk_inferred_type ()) callee_tparams in
           let Some tpenv = zip callee_tparams targs in
+          check_targ_kinds l tpenv;
           (targs, tpenv)
         else
           let () = Hashtbl.reset tied_lifetimes in
@@ -5814,6 +5887,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               None -> static_error l "Incorrect number of type arguments." None
             | Some bs -> bs
           in
+          check_targ_kinds l tpenv;
           (targs, tpenv)
       in
       (* SOUNDNESS (G248). Rust: the calls in the code of a fn body (so not in annotations) come from the MIR translator, which uses absolute names. So neither a
@@ -6476,7 +6550,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       if List.memq r (Lazy.force unknowns_of_tenv) then
         Option.iter (fun ts -> ts := t::!ts) outer
       else
-        resolve_inferred_type obj r (InductiveType ("unit", []))
+        resolve_inferred_type obj r (default_for_inferred_type obj)
     | _ -> ()
     end;
     result
@@ -6943,6 +7017,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               let (_, ts0) = List.split param_names_types in
               let targs = List.map (fun _ -> mk_inferred_type ()) inductive_tparams in
               let Some tpenv = zip inductive_tparams targs in
+              check_targ_kinds l tpenv;
               let ts = List.map (instantiate_type tpenv) ts0 in
               let t0 = InductiveType (i, targs) in
               if not (unify t t0) then fallback () else
@@ -6990,6 +7065,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             let (_, ts0) = List.split param_names_types in
             let targs = List.map (fun _ -> mk_inferred_type ()) inductive_tparams in
             let Some tpenv = zip inductive_tparams targs in
+            check_targ_kinds l tpenv;
             let ts = List.map (instantiate_type tpenv) ts0 in
             let t0 = InductiveType (i, targs) in
             expect_type l (Some true) t t0;
@@ -7972,12 +8048,13 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               let tpenv = List.map (fun x -> (x, (object end), ref Unconstrained)) callee_tparams in
               (List.map (fun (x, o, r) -> InferredType (o, r)) tpenv,
               List.map (fun (x, o, r) -> (x, InferredType (o, r))) tpenv,
-              List.map (fun (x, o, r) -> r) tpenv)
+              List.map (fun (x, o, r) -> (o, r)) tpenv)
             else
               match zip callee_tparams targs with
                 None -> static_error l (Printf.sprintf "Predicate requires %d type arguments." (List.length callee_tparams)) None
               | Some bs -> (targs, bs, [])
           in
+          check_targ_kinds l tpenv;
           if List.length ps0 <> List.length ts0 then static_error l "Incorrect number of indexes." None;
           let (wps0, tenv) = check_pats (pn,ilist) l tparams tenv ts0 ps0 in
           let xs' = List.map (instantiate_type tpenv) xs in
@@ -8167,13 +8244,13 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     in
     check_asn tenv p
   
-  let rec fix_inferred_type r =
+  let rec fix_inferred_type (obj, r) =
     match !r with
       EqConstraint t -> fix_inferred_types_in_type t
-    | _ -> r := EqConstraint (InductiveType ("unit", []))
+    | _ -> r := EqConstraint (default_for_inferred_type obj)
   and fix_inferred_types_in_type t =
     match t with
-      InferredType (_, r) -> fix_inferred_type r
+      InferredType (obj, r) -> fix_inferred_type (obj, r)
     | InductiveType (i, targs) -> List.iter fix_inferred_types_in_type targs
     | _ -> ()
   
@@ -8460,6 +8537,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         None -> static_error l "Number of type parameters does not match predicate family." None
       | Some bs -> bs
     in
+    check_targ_kinds l tpenv;
     if List.length fns <> arity then static_error l "Incorrect number of indexes." None;
     let pxs =
       match zip ps xs with

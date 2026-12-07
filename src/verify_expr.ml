@@ -208,6 +208,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | Some bs ->
         bs |> List.map @@ fun ((x, {sized}), (x0, {sized=sized0})) ->
           if sized && not sized0 then static_error l (msg ^ Printf.sprintf "Implementation Sized bound on type parameter %s not satisfied." x) None;
+          if is_lifetime_param x <> is_lifetime_param x0 then static_error l (msg ^ Printf.sprintf "Of type parameters %s and %s, one is a lifetime and the other is not." x x0) None;
           (x, if sized then BoundedGhostTypeParam (x, {sized; eqs=[]}) else GhostTypeParam x0)
     in
     (* The prototype's types with concrete projections normalized (G61: e.g. `<char as Pattern>::Searcher<'a>` in a
@@ -455,6 +456,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               if sized then
                 if not (sizedness_of_type tp = Some true) then
                   static_error l ("Type argument for type parameter '" ^ x ^ "' must be a sized type.") None;
+              check_targ_kind l x tp;
               (x, tp)
             end in
             let ftargenv =
@@ -2372,6 +2374,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | Some tpenv -> tpenv
     in
     let own_tpenv = tpenv_with_bounds |> List.map @@ fun ((tp, {sized}), ta) -> (tp, ta) in
+    check_targ_kinds l own_tpenv;
     let tpenv = add_outer_tparams funenv tparams own_tpenv in
     (* Checked after the arguments: a lifetime argument that MIR erased is an inferred type, which the
        argument types may resolve (e.g. `self: &mut S<'a>` for a callee on `S<'x>`); only one they leave

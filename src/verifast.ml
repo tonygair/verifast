@@ -451,6 +451,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 None -> static_error l "Incorrect number of function type type arguments." None
               | Some bs -> bs
             in
+            check_targ_kinds l tpenv;
             let rt = match rt with None -> None | Some rt -> Some (rt, instantiate_type tpenv rt) in
             let xmap = List.map (fun (x, tp0) -> let tp = instantiate_type tpenv tp0 in (x, tp, tp0)) xmap in
             let args =
@@ -1737,6 +1738,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                   None -> static_error l (Printf.sprintf "Predicate expects %d type arguments." (List.length predinst_tparams)) None
                 | Some bs -> (targs, bs)
               in
+              check_targ_kinds l tpenv;
               let ps = List.map (fun (x, t) -> (x, t, instantiate_type tpenv t)) ps in
               let inputParamCount = match inputParamCount with None -> None | Some n -> Some (List.length fns + n) in
               Some (targs, tpenv, (g_symb, true), List.map (fun fn -> TermPat (index_term fn)) fns, List.length fns, ps, predenv, p, inputParamCount)
@@ -1771,6 +1773,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 Some bs -> bs
               | None -> static_error l "Incorrect number of type arguments" None
             in
+            check_targ_kinds l tpenv;
             let bs0 =
               match zip pats0 ps1 with
                 None -> static_error l "Incorrect number of predicate constructor arguments." None
@@ -1898,6 +1901,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               None -> static_error l "Incorrect number of type arguments." None
             | Some bs -> bs
           in
+          check_targ_kinds l tpenv;
           if arity <> 0 then static_error l "Predicate families are not supported in split_fraction statements." None;
           (targs, (g_symb, true), instantiate_types tpenv pts, inputParamCount)
       in
@@ -2090,6 +2094,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 None -> static_error l "Incorrect number of type arguments." None
               | Some bs -> bs
             in
+            check_targ_kinds l tpenv;
             let ts0 = match language, dialect with
               Java, _ -> List.map (fun cn -> List.assoc cn classterms) fns
             | CLang, Some Rust -> List.map term_of_pred_index fns
@@ -2126,6 +2131,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                   Some tpenv -> tpenv
                 | None -> static_error l "Incorrect number of type arguments" None
               in
+              check_targ_kinds l tpenv;
               let bs0 =
                 match zip pats0 ps1 with
                   None -> static_error l "Incorrect number of predicate constructor arguments." None
