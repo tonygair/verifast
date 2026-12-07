@@ -816,7 +816,18 @@ mod mem {
         //@ on_unwind_ens false;
 
     }
-    
+
+    //@ fix MaybeUninit_is_init<T>(m: MaybeUninit<T>) -> bool { m.inner() != none }
+
+    // TRUSTED, pending a ruling. The spec of `[MaybeUninit<T>]::assume_init_ref` (the MIR translator maps it to this name). Safety (std
+    // docs): "it is up to the caller to guarantee that every `MaybeUninit<T>` in the slice really is in an initialized state." The body is
+    // a cast and a reborrow: the same address and length. The caller must show that it can read the whole slice. It gets that permission
+    // back, and the result gives no new access, nor ownership of a T.
+    unsafe fn slice_assume_init_ref<T, 'a>(s: &'a [MaybeUninit<T>]) -> &'a [T];
+    //@ req [?f](s as *MaybeUninit<T>)[..s.len()] |-> ?ms &*& 0 < f &*& forall(ms, MaybeUninit_is_init) == true;
+    //@ ens [f](s as *MaybeUninit<T>)[..s.len()] |-> ms &*& result as *T == s as *T &*& result.len() == s.len();
+    //@ on_unwind_ens false;
+
     struct Alignment;
     
     //@ fix Alignment::as_nonzero_usize(align: Alignment) -> std::num::NonZero<usize>;
