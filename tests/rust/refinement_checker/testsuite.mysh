@@ -365,4 +365,7 @@ begin_sequential
   cd storage
     call testsuite.mysh
   cd ..
+  cd two-phase
+    call testsuite.mysh
+  cd ..
 end_sequential
