@@ -2383,8 +2383,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (* A lifetime argument that is still unresolved (e.g. the erased lifetime of a reborrow `&mut *self`, or a
          trait's lifetime parameter at a call through a trait bound) is instantiated with a lifetime of the caller
          whose token the caller holds, if there is one, and with 'static otherwise. The callee is verified for every
-         lifetime, and the caller must still supply the whole precondition at this instantiation, so any choice is
-         sound; this one makes the callee's lifetime token requirement satisfiable from the caller's token. Only the
+         lifetime that outlives the call (see hold_function_lifetime), and the caller must still supply the whole
+         precondition at this instantiation, so any such choice is sound; this one makes the callee's lifetime token requirement satisfiable from the caller's token. Only the
          caller's own (in-scope) lifetime parameters are candidates. *)
       (* Distinct callee lifetime parameters get distinct lifetimes where possible, since a callee's contract claims
          each token with its own fraction pattern. After the caller's lifetime parameters, the caller's function
@@ -2473,6 +2473,46 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end;
       !extra_env
     in
+    (* SOUNDNESS (G412): the body of a Rust function may assume that the lifetimes in its type arguments outlive the call. For the caller's
+       parameters this holds because the caller may assume it too, and for a `let_lft` lifetime because its block holds back a part of the token. The
+       caller has the whole token of its function lifetime, so hold back half of what it has during the call: then the callee cannot end it. This does
+       not depend on whether the lifetime is in the type arguments now, since an inferred type can become known later. If there is nothing
+       to hold back, the type arguments may not mention it, now or later.
+       Not for a lemma, which may not assume this. *)
+    let hold_function_lifetime h =
+      match !function_lifetime with
+        Some (func_lft_name, func_lft) when dialect = Some Rust && not pure && own_tpenv <> [] ->
+        let symb = (get_pred_symb "lifetime_token", true) in
+        let is_token = function Chunk ((g, true), _, _, [k], _) -> g == fst symb && definitely_equal k func_lft | _ -> false in
+        let tokens = List.filter is_token h in
+        (* A part that was leaked is never given back, so it does what a part that is held back does. *)
+        if List.exists (fun (Chunk (_, _, coef, _, _)) -> is_dummy_frac_term coef) tokens then h, (fun h cont -> cont h) else
+        begin match tokens with
+          [] ->
+          let names = List.filter (fun x -> x <> func_lft_name ^ "_typeid") !lifetime_decls_in_scope in
+          own_tpenv |> List.iter begin fun (x, tp) ->
+            if not (mentions_only_lifetimes names tp) then
+              assert_false h env l (Printf.sprintf "The type argument for %s mentions the function lifetime, but no part of its token is available, so it might not outlive the call" x) None;
+            restrict_inferred_types names tp
+          end;
+          h, (fun h cont -> cont h)
+        | (Chunk (_, targs, coef, ts, size) as token)::_ ->
+          let half = real_mul l real_half coef in
+          let give_back h cont =
+            (* Usually the callee gives back what it got. Then put back the original fraction, rather than a sum. *)
+            let rec iter hdone = function
+              Chunk (_, _, coef', _, _) as chunk::htodo when is_token chunk && definitely_equal coef' half ->
+              cont (List.rev_append hdone (Chunk (symb, targs, coef, ts, size)::htodo))
+            | chunk::htodo -> iter (chunk::hdone) htodo
+            | [] -> produce_chunk h symb targs half (Some 1) ts size cont
+            in
+            iter [] h
+          in
+          (* The token keeps its place: a precondition with `lifetime_token(?k)` takes the first one. *)
+          List.map (fun chunk -> if chunk == token then Chunk (symb, targs, half, ts, size) else chunk) h, give_back
+        end
+      | _ -> h, (fun h cont -> cont h)
+    in
     let ys: string list = List.map (function (p, t) -> p) ps in
     begin fun cont ->
       let rec iter h env ts pats ps =
@@ -2529,6 +2569,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let extra_typeid_env = check_rust_type_args h in
     let targ_typeid_env = typeid_env_of_tpenv l (extra_typeid_env @ env) own_tpenv in
     let funenv = funenv @ targ_typeid_env in
+    let h, give_back_function_lifetime = hold_function_lifetime h in
     let Some env' = zip ys ts in
     begin fun cont ->
       match dialect, try_assoc "this" ps with
@@ -2689,6 +2730,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         in
         execute_branch begin fun () ->
           produce_asn env tpenv h ghostenv' env'' post real_unit None None $. fun h _ _ ->
+          give_back_function_lifetime h $. fun h ->
           with_context PopSubcontext $. fun () ->
           cont h env r
         end;
@@ -2698,6 +2740,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           epost |> List.iter begin fun (tp, post) ->
             execute_branch $. fun () ->
             produce_asn env tpenv h ghostenv' env' post real_unit None None $. fun h _ _ ->
+            give_back_function_lifetime h $. fun h ->
             with_context PopSubcontext $. fun () ->
             let e = get_unique_var_symb_ "excep" tp false in
             econt l h env tp e
