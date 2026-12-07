@@ -259,10 +259,10 @@ unsafe fn index_array_too_few(a: &[u8; 4])
     let _r = &a[0..1]; //~should_fail
 }
 
-// Range indexing of a string
+// Range indexing of a string. It also asks for valid UTF-8: if the bound is not on a char boundary, the panic message decodes the string.
 
 unsafe fn str_from(s: &str, n: usize) -> usize
-//@ req [?f](s as *u8)[..s.len()] |-> ?bs;
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
 //@ ens [f](s as *u8)[..n] |-> take(n, bs) &*& [f](s as *u8 + n)[..s.len() - n] |-> drop(n, bs) &*& result == s.len() - n &*& n <= s.len();
 {
     let r = &s[n..];
@@ -284,8 +284,23 @@ unsafe fn str_from_too_few(s: &str)
     let _r = &s[1..]; //~should_fail
 }
 
-unsafe fn str_to(s: &str, n: usize) -> usize
+unsafe fn str_from_not_utf8(s: &str, n: usize)
 //@ req [?f](s as *u8)[..s.len()] |-> ?bs;
+//@ ens true;
+{
+    let _r = &s[n..]; //~should_fail
+}
+
+// The bytes F0 80: F0 starts a sequence of four bytes, and there are only two. `&s[1..]` was undefined behavior here.
+unsafe fn str_from_f0_80(s: &str)
+//@ req [?f](s as *u8)[..s.len()] |-> [0xF0, 0x80];
+//@ ens true;
+{
+    let _r = &s[1..]; //~should_fail
+}
+
+unsafe fn str_to(s: &str, n: usize) -> usize
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
 //@ ens [f](s as *u8)[..n] |-> take(n, bs) &*& [f](s as *u8 + n)[..s.len() - n] |-> drop(n, bs) &*& result == n &*& n <= s.len();
 {
     let r = &s[..n];
@@ -307,10 +322,52 @@ unsafe fn str_to_too_few(s: &str)
     let _r = &s[..1]; //~should_fail
 }
 
-// chars, char_indices and as_str
+unsafe fn str_to_not_utf8(s: &str, n: usize)
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs;
+//@ ens true;
+{
+    let _r = &s[..n]; //~should_fail
+}
+
+unsafe fn str_to_f0_80(s: &str)
+//@ req [?f](s as *u8)[..s.len()] |-> [0xF0, 0x80];
+//@ ens true;
+{
+    let _r = &s[..1]; //~should_fail
+}
+
+// chars, char_indices and as_str. They ask for valid UTF-8 too, as every function on `str` may.
+
+unsafe fn chars_not_utf8(s: &str)
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs;
+//@ ens true;
+{
+    s.chars(); //~should_fail
+}
+
+unsafe fn char_indices_not_utf8(s: &str)
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs;
+//@ ens true;
+{
+    s.char_indices(); //~should_fail
+}
+
+unsafe fn chars_as_str_not_utf8<'a>(it: std::str::Chars<'a>)
+//@ req [?f](it.as_str() as *u8)[..it.as_str().len()] |-> ?bs;
+//@ ens true;
+{
+    it.as_str(); //~should_fail
+}
+
+unsafe fn char_indices_as_str_not_utf8<'a>(it: std::str::CharIndices<'a>)
+//@ req [?f](it.as_str() as *u8)[..it.as_str().len()] |-> ?bs;
+//@ ens true;
+{
+    it.as_str(); //~should_fail
+}
 
 unsafe fn chars_as_str(s: &str) -> usize
-//@ req [?f](s as *u8)[..s.len()] |-> ?bs;
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
 //@ ens [f](s as *u8)[..s.len()] |-> bs &*& result == s.len();
 {
     let it = s.chars();
@@ -333,7 +390,7 @@ unsafe fn chars_too_few(s: &str)
 }
 
 unsafe fn char_indices_as_str(s: &str) -> usize
-//@ req [?f](s as *u8)[..s.len()] |-> ?bs;
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
 //@ ens [f](s as *u8)[..s.len()] |-> bs &*& result == s.len();
 {
     let it = s.char_indices();
