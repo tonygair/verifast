@@ -5054,7 +5054,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      function that is not listed here is refused as well, so that this list stays complete. *)
   let rust_translator_pure_funcs = [
     "returning"; "unwinding"; "fn_outcome_result"; "transmute_uint";
-    "ptr_len"; "ptr_unsize_array"; "ptr_wrapping_add"; "ptr_wrapping_sub"; "ref_origin"
+    "ptr_len"; "ptr_unsize_array"; "ptr_wrapping_add"; "ptr_wrapping_sub"; "ref_origin"; "int_of_const"
   ]
 
   (* Rust: the address of the array place w (typechecked). As a value, an array place is its contents (a WDeref); its elements are found through its address. *)
@@ -5737,6 +5737,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | CallExpr (l, ("#verifast_call_with_closure_genargs" | "#verifast_call_with_unknown_trait_args" | "#verifast_call_with_unknown_bounds" | "#verifast_unchecked_transmute" as g), _, _, _, Static) ->
       let rt = mk_inferred_type () in
       (WFunCall (l, g, [], [], Static), rt, None)
+    | CallExpr (l, ("#verifast_unsupported_unsizing" as g), [], [], [LitPat (StringLit _ as types)], Static) ->
+      (WFunCall (l, g, [], [types], Static), mk_inferred_type (), None)
     | ExprCallExpr (l, e, es) ->
       let es = List.map (function LitPat e -> e | _ -> static_error l "Patterns are not supported here" None) es in
       let (w, t, _) = check e in
@@ -6222,7 +6224,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | (IntLit (l, n, _, _, _), PtrType _) when eq_big_int n zero_big_int -> WPureFunCall (l, "null_pointer", [], [])
     | (IntLit (l, n, _, _, _), PtrType _) when isCast ->
       if is_rust then
-        WPureFunCall (l, "pointer_ctor", [], [WPureFunCall (l, "null_pointer_provenance", [], []); wintlit l n; WPureFunCall (l, "pointer_metadata_none", [], [])])
+        WPureFunCall (l, "number_pointer", [], [wintlit l n])
       else
         WPureFunCall (l, "pointer_ctor", [], [WPureFunCall (l, "null_pointer_provenance", [], []); wintlit l n])
     | (IntLit (l, n, _, _, _), RealType) -> RealLit (l, num_of_big_int n, None)
@@ -6283,7 +6285,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | (PtrType _), (Int (Unsigned, m)) when isCast && definitely_is_upcast (int_rank_and_signedness t) (int_rank_and_signedness t0) -> WReadInductiveField (expr_loc w, w, "pointer", "pointer_ctor", "address", [], PtrType Void, PtrType Void)
         | (Int (_, _)), (PtrType _) when isCast && (inAnnotation = Some true || definitely_is_upcast (int_rank_and_signedness t) (int_rank_and_signedness t0)) ->
           if is_rust then
-            WPureFunCall (expr_loc w, "pointer_ctor", [], [WPureFunCall (expr_loc w, "null_pointer_provenance", [], []); w; WPureFunCall (expr_loc w, "pointer_metadata_none", [], [])])
+            WPureFunCall (expr_loc w, "number_pointer", [], [w])
           else
             WPureFunCall (expr_loc w, "pointer_ctor", [], [WPureFunCall (expr_loc w, "null_pointer_provenance", [], []); w])
         | (Int (signedness, _), (Float|Double|LongDouble)) -> floating_point_fun_call_expr funcmap (expr_loc w) t0 ("of_" ^ identifier_string_of_type (Int (signedness, FixedWidthRank max_width))) [TypedExpr (w, t)]

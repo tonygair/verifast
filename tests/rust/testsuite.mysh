@@ -3,6 +3,13 @@ verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unknown_types_workarounds.rs
 verifast -allow_should_fail -allow_dead_code alloc_zero_size.rs
 verifast -allow_should_fail -allow_dead_code const_param_limits.rs
+verifast -target LP64 -allow_should_fail -allow_dead_code const_param_value.rs
+verifast -target LP64 -allow_should_fail -allow_dead_code const_param_sized.rs
+!verifast const_param_value_bool.rs
+!verifast const_param_value_char.rs
+!verifast const_param_value_own_fix.rs
+!verifast const_param_value_own_fix_mod.rs
+!verifast const_param_value_own_fn.rs
 verifast -allow_should_fail -allow_dead_code negative_array_length.rs
 verifast -allow_should_fail -allow_dead_code atomic_from_ptr.rs
 verifast -target LP64 -ignore_unwind_paths -allow_should_fail -allow_dead_code vec_zero_size.rs
@@ -58,6 +65,8 @@ verifast -allow_should_fail -allow_dead_code transmute_metadata.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code transmute_metadata.rs
 verifast -allow_should_fail -allow_dead_code transmute_unchecked_size.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code transmute_unchecked_size.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code number_pointer_limits.rs
+verifast -fno-strict-aliasing -assume_no_provenance -allow_should_fail -allow_dead_code assume_no_provenance.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code zero_size_address.rs
 verifast -ignore_unwind_paths zero_size_address_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ghost_int_range.rs
@@ -118,6 +127,8 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code trait_default_
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code trait_default_override_weaker.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code trait_default_override_contra.rs
 verifast -ignore_unwind_paths -skip_specless_fns trait_spec_skip_specless.rs
+verifast -ignore_unwind_paths -skip_specless_fns -allow_dead_code skipped_library_impls.rs
+verifast -ignore_unwind_paths -skip_specless_fns -allow_dead_code skipped_library_impls.rs | grep "^8 impls of library trait fns skipped .*: <S as std::iter::Iterator>::next, <E as std::iter::Iterator>::next, <G<T> as std::iter::Iterator>::next, <S as std::convert::Into<Even>>::into, <Even as std::convert::From<E>>::from, <Even as std::ops::Drop>::drop, <E as std::ops::Drop>::drop, <outer::Local as std::ops::Drop>::drop$"
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code trait_default_override_contra.rs
 verifast -allow_should_fail -allow_dead_code nonnull_unsized.rs
 verifast -allow_should_fail -allow_dead_code nonnull_as_ref.rs
@@ -134,6 +145,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code size_of_array_
 verifast -allow_should_fail -allow_dead_code select_unpredictable.rs
 verifast -allow_should_fail -allow_dead_code intrinsics_abort.rs
 verifast -allow_should_fail -allow_dead_code usize_is_multiple_of.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code nonnull_eq.rs
 verifast -allow_should_fail -allow_dead_code fn_item_operand.rs
 verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail atomic_weak_orderings.rs
 !verifast -ignore_unwind_paths atomic_race_raw.rs
@@ -195,6 +207,9 @@ verifast auto_lemma_prototype_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code fn_item_instances.rs
 verifast -allow_should_fail -allow_dead_code field_chunks_zero_sized.rs
 verifast -allow_should_fail -allow_dead_code field_chunks_negative_length.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsizing_coercions.rs
+verifast -ignore_unwind_paths -skip_specless_fns unsizing_coercions_skipped.rs
+verifast -ignore_unwind_paths -allow_should_fail unsizing_to_dyn.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code should_fail_assumptions.rs
 verifast -allow_should_fail -allow_dead_code recursive_lemma_zero_sized.rs
 verifast -allow_should_fail -allow_dead_code recursive_lemma_array_length.rs
@@ -210,6 +225,8 @@ verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail drop_explici
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail drop_explicit_spec_no_std.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code drop_explicit_spec_pre.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code freeze_share.rs
+verifast -allow_should_fail -allow_dead_code init_ref_frozen.rs
+verifast -allow_should_fail -allow_dead_code init_ref_frozen_slice.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike_macro.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike_enum.rs
@@ -258,6 +275,8 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code empty_array_al
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code empty_array_expr_alignment.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -skip_specless_fns struct_alignment.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code packed_struct.rs
+verifast -allow_should_fail -allow_dead_code -extern_spec std=extern_spec_uses_std.rsspec extern_spec_uses_std.rs
+!verifast -extern_spec std=extern_spec_std_twice.rsspec extern_spec_std_twice.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code -extern_spec foo=extern_spec_lookalike.rsspec extern_spec_lookalike.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code -extern_spec foo=extern_spec_lookalike.rsspec extern_spec_lookalike_enum.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code reserved_name.rs
@@ -374,6 +393,8 @@ verifast -allow_should_fail pred_arg_lft.rs
 verifast -allow_should_fail -allow_dead_code str_ref_field.rs
 verifast -allow_should_fail field_ptr_provenance.rs
 verifast -allow_should_fail send_impl_specialized.rs
+verifast -allow_should_fail -allow_dead_code is_send_slice_ref.rs
+verifast -allow_should_fail usize_ord_min.rs
 verifast -allow_should_fail -allow_dead_code erased_lifetime_call_args.rs
 verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code erased_lifetime_from_token.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code erased_lifetime_trait_param.rs
@@ -402,6 +423,8 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code raw_slice_get_
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_get_unchecked_range_to.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_assume_init_ref.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_specs_no_std.rs
+verifast -allow_should_fail -allow_dead_code raw_slice_as_mut_ptr.rs
+verifast -allow_should_fail -allow_dead_code raw_slice_as_mut_ptr_own.rs
 verifast -ignore_unwind_paths -allow_should_fail slice_range_index.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_searcher_std_specs.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_chars_as_str.rs

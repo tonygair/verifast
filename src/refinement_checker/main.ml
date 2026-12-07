@@ -852,6 +852,40 @@ let check_const_bodies () =
   in
   iter original_vf_mir.const_bodies verified_vf_mir.const_bodies
 
+(* Soundness (G383): the exporter leaves out some bodies, such as those of async blocks (see NestedItem.bodyText), so check_bodies does not see them.
+   In a fn that is not identical they are refused (see check_nested_item_kind). Otherwise, only their text is compared. So their MIR must be
+   the same, as for fns (see have_same_mir), and nothing inside them may be left out of the comparison of the text. *)
+let check_bodies_without_mir () =
+  let is_fn (item: nested_item) = item.fn_header <> "" in
+  let without_body vf_mir =
+    let paths = Hashtbl.create 1000 in
+    vf_mir.bodies |> List.iter (fun (body: body) -> Hashtbl.replace paths body.def_path ());
+    (* A fn without a body text has no body at all, or is one of the preprocessor's. *)
+    vf_mir.nested_items |> List.filter (fun (item: nested_item) ->
+      is_fn item && not (Hashtbl.mem paths item.item_path) && (item.item_kind = "Closure" || item.body_text <> ""))
+  in
+  let left_out bodies checked_spans =
+    let spans = List.map snd !checked_spans in
+    bodies |> List.filter_map (fun (_, (body: body)) -> if List.mem (decode_body_span body) spans then Some body.def_path else None)
+  in
+  let check vf_mir bodies checked_spans consts_inside other_vf_mir other_consts_inside =
+    let left_out = lazy (left_out bodies checked_spans) in
+    let others = lazy (without_body other_vf_mir) in
+    without_body vf_mir |> List.iter (fun (item: nested_item) ->
+      let path = item.item_path in
+      begin match List.filter (fun (other: nested_item) -> other.item_path = path) (Lazy.force others) with
+        [other] ->
+        if item.body_text = "" || item.body_text <> other.body_text || consts_inside path <> other_consts_inside path then
+          failwith (Printf.sprintf "The MIR of the two functions or async blocks %s, or that of a constant in them, differs" path)
+      | _ -> failwith (Printf.sprintf "The body of %s is not available in one of the crates, and there is not exactly one like it in the other" path)
+      end;
+      vf_mir.nested_items |> List.iter (fun (inner: nested_item) ->
+        if List.mem path inner.enclosing_fns && List.mem inner.item_path (Lazy.force left_out) then
+          failwith (Printf.sprintf "The body of %s is not available, so it is compared as text, but it declares %s, which is not; that is not supported" path inner.item_path)))
+  in
+  check original_vf_mir original_bodies original_checked_spans consts_inside_original verified_vf_mir consts_inside_verified;
+  check verified_vf_mir verified_bodies verified_checked_spans consts_inside_verified original_vf_mir consts_inside_original
+
 let check_modules () =
   check_files_match (original_path, verified_path);
   let modules0 = original_vf_mir.modules in
@@ -892,6 +926,7 @@ let () =
     check_bodies ();
     check_specialized_fns ();
     keep_text_that_matters ();
+    check_bodies_without_mir ();
     check_modules ();
     check_const_bodies ();
     check_other_files ();

@@ -427,7 +427,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     in
     [ header ]
 
-  let parse_header (crateName : string) (header_path : string) =
+  (* [includes]: the headers whose declarations this one can use, besides the prelude. *)
+  let parse_header (includes : string list) (crateName : string) (header_path : string) =
     let header_name = Filename.basename header_path in
     let decls =
       if not (Filename.check_suffix header_name ".rsspec") then
@@ -443,7 +444,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let header =
       ( Ast.dummy_loc,
         (Lexer.AngleBracketInclude, header_name, header_path),
-        [ prelude_path ],
+        prelude_path :: includes,
         decls )
     in
     [ header ]
@@ -2490,11 +2491,24 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       match ty with
       | `Tuple [] -> translate_unit_constant loc
       | `FnDef fn_def_ty_cpn -> Ok (`TrTypedConstantFn fn_def_ty_cpn)
-      | `Int _ | `Uint _ | `Bool ->
-          let const_cpn = const_get ty_const_cpn in
-          let* e = translate_ty_const (D.decode_ty_const const_cpn) loc in
-          Ok (`TrTypedConstantScalar e)
-      | _ -> failwith "Todo: Constant of unsupported type"
+      | `Int _ | `Uint _ | `Bool -> (
+          let const = D.decode_ty_const (const_get ty_const_cpn) in
+          match (const.kind, ty) with
+          | Param { name }, (`Int _ | `Uint _) ->
+              (* A const parameter N of an integer type, used as a value: int_of_const(typeid(N)), as in specs. The cast gives it its Rust type.
+                 VeriFast checks that cast. #produce_const_param_limits, at the start of the body, says that the value is within the limits. *)
+              let* ty_info = translate_ty ty_cpn loc in
+              let param = Ast.IdentTypeExpr (loc, None, name) in
+              let value =
+                Ast.CallExpr (loc, "int_of_const", [], [], [ LitPat (Typeid (loc, TypeExpr param)) ], Static)
+              in
+              Ok (`TrTypedConstantScalar (Ast.CastExpr (loc, ty_info.vf_ty, value)))
+          | Param _, _ ->
+              Ast.static_error loc "Using a const parameter that is not of an integer type as a value is not yet supported" None
+          | _ ->
+              let* e = translate_ty_const const loc in
+              Ok (`TrTypedConstantScalar e))
+      | _ -> Ast.static_error loc "Constants of this type are not yet supported here" None
 
     let translate_mir_const (constant_kind_cpn : VfMirRd.MirConst.t)
         (loc : Ast.loc) =
@@ -3081,6 +3095,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                     FnCallResult (CastExpr (fn_loc, PtrTypeExpr (fn_loc, ManifestTypeExpr (fn_loc, Int (Unsigned, FixedWidthRank 0))), arg)) )
             | "std::slice::<impl [T]>::as_ptr" ->
                 let [ Mir.GenArgType gen_arg_ty_info; _ ] = substs in
+                let [ arg ] = args in
+                Ok
+                  ( tmp_rvalue_binders,
+                    FnCallResult (Ast.CastExpr (fn_loc, PtrTypeExpr (fn_loc, gen_arg_ty_info.vf_ty), arg)) )
+            (* TRUSTED (G282): the body is `self as *mut T`. Only the method of raw pointers. *)
+            | "std::ptr::mut_ptr::<impl *mut [T]>::as_mut_ptr" ->
+                let [ Mir.GenArgType gen_arg_ty_info ] = substs in
                 let [ arg ] = args in
                 Ok
                   ( tmp_rvalue_binders,
@@ -3942,7 +3963,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               begin match cast_data.kind with
               | PointerExposeProvenance -> "PointerExposeProvenance"
               | PointerWithExposedProvenance -> "PointerWithExposedProvenance"
-              | PointerCoercion -> "PointerCoercion"
+              | PointerCoercion | Unsize _ -> "PointerCoercion"
               | IntToInt -> "IntToInt"
               | FloatToInt -> "FloatToInt"
               | FloatToFloat -> "FloatToFloat"
@@ -3963,8 +3984,47 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             Rocq_writer.rocq_print_data TranslatorArgs.rocq_writer Vf_mir_rocq.rocq_print_ty
               cast_data.ty
           end;
+          (* An unsizing coercion from a pointer or reference to an array `[T; N]` (literal N) to one to the slice `[T]`:
+             the same address and provenance, with length N (`ptr_unsize_array` in bin/rust/prelude_core.rsspec). *)
+          let pointee (t : D.ty) = match t.kind with
+            | RawPtr { ty } -> Some ty
+            | Ref { ty } -> Some ty
+            | _ -> None
+          in
+          let array_len (t : D.ty) = match t.kind with
+            | Array { elem_ty; size = { kind = Value { val_tree = Leaf { data } } } } -> Some (elem_ty, data)
+            | _ -> None
+          in
+          let unsize_array =
+            match pointee cast_data.operand_ty, pointee cast_data.ty with
+            | Some src, Some { kind = Slice _ } -> array_len src
+            | _ -> None
+          in
           match cast_data with
-            {operand=Copy {local; projection=[BoxAsNonNull _]}} ->
+          | { kind = Unsize types } ->
+              begin match unsize_array, operand with
+              | Some (elem_ty, len),
+                (`TrOperandCopy expr | `TrOperandMove (expr, _)) ->
+                  let* elem_ty_info = translate_decoded_ty elem_ty loc in
+                  let len = IntAux.Uint128.to_big_int (DecoderAux.uint128_get len) in
+                  Ok
+                    (`TrRvalueExpr
+                       (Ast.CallExpr
+                          ( loc,
+                            "ptr_unsize_array",
+                            [ elem_ty_info.vf_ty ],
+                            [],
+                            [
+                              LitPat (Ast.CastExpr (loc, Ast.ManifestTypeExpr (loc, Ast.InductiveType ("pointer", [])), expr));
+                              LitPat (Ast.IntLit (loc, len, true, false, Ast.NoLSuffix));
+                            ],
+                            Static )))
+              | _ ->
+                  (* SOUNDNESS (G372): the coercion adds a length or a vtable to the pointer. A plain cast would not, so that two results would have the
+                     same one, whatever they were made from. The verifier reports an error if it gets here. *)
+                  Ok (`TrRvalueExpr (Ast.CallExpr (loc, "#verifast_unsupported_unsizing", [], [], [ LitPat (Ast.StringLit (loc, types)) ], Static)))
+              end
+          | {operand=Copy {local; projection=[BoxAsNonNull _]}} ->
             let id = translate_local_decl_id_ local.name in
             let e =
               ( Ast.CallExpr
@@ -3979,40 +4039,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           | { transmute_validity = Unknown } ->
               (* SOUNDNESS (G259). The verifier reports an error if it gets here. *)
               Ok (`TrRvalueExpr (Ast.CallExpr (loc, "#verifast_unchecked_transmute", [], [], [], Static)))
-          | _ ->
-          (* An unsizing coercion from a pointer or reference to an array `[T; N]` (literal N) to one to the slice `[T]`:
-             the same address and provenance, with length N (`ptr_unsize_array` in bin/rust/prelude_core.rsspec). *)
-          let pointee (t : D.ty) = match t.kind with
-            | RawPtr { ty } -> Some ty
-            | Ref { ty } -> Some ty
-            | _ -> None
-          in
-          let array_len (t : D.ty) = match t.kind with
-            | Array { elem_ty; size = { kind = Value { val_tree = Leaf { data } } } } -> Some (elem_ty, data)
-            | _ -> None
-          in
-          let unsize_array =
-            match cast_data.kind, pointee cast_data.operand_ty, pointee cast_data.ty with
-            | PointerCoercion, Some src, Some { kind = Slice _ } -> array_len src
-            | _ -> None
-          in
-          match unsize_array, operand with
-          | Some (elem_ty, len),
-            (`TrOperandCopy expr | `TrOperandMove (expr, _)) ->
-              let* elem_ty_info = translate_decoded_ty elem_ty loc in
-              let len = IntAux.Uint128.to_big_int (DecoderAux.uint128_get len) in
-              Ok
-                (`TrRvalueExpr
-                   (Ast.CallExpr
-                      ( loc,
-                        "ptr_unsize_array",
-                        [ elem_ty_info.vf_ty ],
-                        [],
-                        [
-                          LitPat (Ast.CastExpr (loc, Ast.ManifestTypeExpr (loc, Ast.InductiveType ("pointer", [])), expr));
-                          LitPat (Ast.IntLit (loc, len, true, false, Ast.NoLSuffix));
-                        ],
-                        Static )))
           | _ ->
           (* `transmute::<*const T, NonNull<T>>(p)` (and `*mut T`): NonNull<T> is `repr(transparent)` over `*const T`, and
              null is its only invalid value. So the result is NonNull::new_unchecked(p), and producing it is undefined
@@ -6075,7 +6101,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           |> List.map decode_clause
         in
         let sized_tparams = compute_sized_tparams clauses in
-        let vf_tparams_with_bounds = vf_tparams |> List.map (fun x -> (x, {Ast.sized = List.mem x sized_tparams})) in
+        (* A const parameter stands for a constant, and a constant as a type argument counts as Sized (LiteralConstType in
+           sizedness_of_type). So lemmas such as array_to_Array<T, N> can be used for it. *)
+        let const_params = gens |> List.filter_map (fun (x, kind) -> if kind = Hir.GenParamConst then Some x else None) in
+        let vf_tparams_with_bounds = vf_tparams |> List.map (fun x -> (x, {Ast.sized = List.mem x sized_tparams || List.mem x const_params})) in
         let projection_clauses =
           clauses
           |> Util.flatmap (function
@@ -9715,20 +9744,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                      `crateName=path/to/spec_file.rsspec`"
                     extern_spec)
       in
-      let header_names =
-        [
-          ( "std",
-            Filename.concat
-              (Filename.dirname Sys.executable_name)
-              "rust/std/lib.rsspec" );
-        ]
-        @ extern_header_names
+      let std_header_path =
+        Filename.concat
+          (Filename.dirname Sys.executable_name)
+          "rust/std/lib.rsspec"
       in
+      let header_names = ("std", std_header_path) :: extern_header_names in
+      (* The specs of another crate can mention the types and ghost declarations in the std specs, e.g. Option. *)
       let headers =
         parse_prelude ()
+        @ parse_header [] "std" std_header_path
         @ Util.flatmap
-            (fun (crateName, header_path) -> parse_header crateName header_path)
-            header_names
+            (fun (crateName, header_path) -> parse_header [ std_header_path ] crateName header_path)
+            extern_header_names
       in
       let headers =
         if TranslatorArgs.ignore_unwind_paths then
@@ -10051,11 +10079,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         | Some module_path -> (module_path ^ "::" ^ g, substs)
         | None -> (g, substs)
       in
-      let skipped_specless_body_names =
+      let skipped_specless_bodies =
         if not Args.skip_specless_fns then [] else
-        bodies_cpn |> List.filter_map (fun body_cpn ->
-          if Capnp.Array.is_empty (ContractRd.annotations_get (BodyRd.contract_get body_cpn))
-          then Some (TrName.translate_def_path (BodyRd.def_path_get body_cpn)) else None)
+        bodies_cpn |> List.filter (fun body_cpn -> Capnp.Array.is_empty (ContractRd.annotations_get (BodyRd.contract_get body_cpn)))
+      in
+      let skipped_specless_body_names =
+        skipped_specless_bodies |> List.map (fun body_cpn -> TrName.translate_def_path (BodyRd.def_path_get body_cpn))
+      in
+      (* Those in trait impls: their names, the trait fn's path, and whether that is Drop::drop *)
+      let skipped_specless_impl_fns =
+        skipped_specless_bodies |> List.filter_map (fun body_cpn ->
+          match BodyRd.implemented_trait_fn_get body_cpn with
+          | "" -> None
+          | trait_fn -> Some (TrName.translate_def_path (BodyRd.def_path_get body_cpn), trait_fn, BodyRd.is_drop_fn_get body_cpn))
       in
       let skipped_unsafe_fn_names =
         bodies_cpn |> List.filter_map (fun body_cpn ->
@@ -10289,18 +10325,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       (* Impl fns of unsafe trait fns, or of fns of unsafe traits, of other crates. If the trait fn has a contract in a .rsspec file,
          generic code relies on it, and it can say more than the fn's type. Checking an impl fn against such a contract is not yet
          supported, so it is refused, unless the impl fn is skipped; then it is reported, like those of local traits. *)
+      let has_contract_in_header fn_name =
+        headers |> List.exists (fun (_, _, _, ps) ->
+          ps |> List.exists (fun (Ast.PackageDecl (_, pn, _, ds)) ->
+            ds |> List.exists (function
+              | Ast.Func (_, _, _, _, g, _, _, _, Some _, _, _, _, _) -> (if pn = "" then g else pn ^ "::" ^ g) = fn_name
+              | _ -> false)))
+      in
       let skipped_external =
         trait_impls |> Util.flatmap (fun { loc; of_trait; items } ->
           items |> List.filter_map (fun ({ name; def_id; is_external_unsafe } : D.trait_impl_item) ->
             let trait_fn_name = canonicalize_item_name of_trait ^ "::" ^ name in
-            let has_contract () =
-              headers |> List.exists (fun (_, _, _, ps) ->
-                ps |> List.exists (fun (Ast.PackageDecl (_, pn, _, ds)) ->
-                  ds |> List.exists (function
-                    | Ast.Func (_, _, _, _, g, _, _, _, Some _, _, _, _, _) -> (if pn = "" then g else pn ^ "::" ^ g) = trait_fn_name
-                    | _ -> false)))
-            in
-            if not (is_external_unsafe && has_contract ()) then None
+            if not (is_external_unsafe && has_contract_in_header trait_fn_name) then None
             else
               let impl_fn_name = TrName.translate_def_path def_id in
               if List.mem impl_fn_name skipped_specless_body_names then Some impl_fn_name
@@ -10451,6 +10487,20 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       if skipped_promises <> [] then
         Printf.printf "WARNING: %d UNCHECKED implementations: generic code relies on a promise in the trait fn's contract that nobody checked for %s\n%!"
           (List.length skipped_promises) (String.concat ", " skipped_promises);
+      (* Verified code also relies on skipped impls of safe traits of other crates (G381): generic code on the contract in a .rsspec file, and
+         code that drops a value on the impl of Drop. The library's Into::into calls From::from. *)
+      let skipped_library =
+        skipped_specless_impl_fns |> List.filter_map (fun (g, trait_fn_name, is_drop_fn) ->
+          let trait_fn_name = canonicalize_item_name trait_fn_name in
+          let is_relied_on =
+            is_drop_fn || has_contract_in_header trait_fn_name ||
+            trait_fn_name = "std::convert::From::from" && has_contract_in_header "std::convert::Into::into"
+          in
+          if is_relied_on && not (List.mem g skipped_inherited) then Some g else None)
+      in
+      if skipped_library <> [] then
+        Printf.printf "%d impls of library trait fns skipped (no explicit spec; -skip_specless_fns): %s\n%!"
+          (List.length skipped_library) (String.concat ", " skipped_library);
       let decls =
         List.map (modularize_decl module_imports_map) ty_alias_decls
         @ List.map (modularize_trait_decl module_imports_map) traits_decls

@@ -301,6 +301,19 @@ mod num {
         //@ ens result == wrapping_sub_usize(self, other);
         //@ on_unwind_ens false;
         
+        // TRUSTED (Ch18 S1). "Unchecked integer subtraction. Computes self - rhs, assuming overflow cannot occur."
+        // Overflow is UB.
+        unsafe fn unchecked_sub(self: usize, rhs: usize) -> usize;
+        //@ req rhs <= self;
+        //@ ens result == self - rhs;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch18 S2). The same for addition.
+        unsafe fn unchecked_add(self: usize, rhs: usize) -> usize;
+        //@ req self + rhs <= usize::MAX;
+        //@ ens result == self + rhs;
+        //@ on_unwind_ens false;
+
         fn saturating_sub(self: usize, other: usize) -> usize;
         //@ req true;
         //@ ens result == (if self < other { 0 } else { self - other });
@@ -325,7 +338,13 @@ mod num {
         //@ req true;
         //@ ens result == if self < other { other } else { self };
         //@ on_unwind_ens false;
-    
+
+        // TRUSTED (Ch18, ArrayWindows::nth). The twin of `max`, and the same as `std::cmp::min` above.
+        fn min(self: usize, other: usize) -> usize;
+        //@ req true;
+        //@ ens result == if self < other { self } else { other };
+        //@ on_unwind_ens false;
+
     }
     
     mod niche_types {
@@ -406,6 +425,12 @@ mod num {
         //@ ens match result { Option::None => true, Option::Some(nz) => nz.get() == n };
         //@ on_unwind_ens false;
 
+        // TRUSTED (Ch18 S19). "Returns the contained value as a primitive type."
+        fn get(self: NonZero<T>) -> T;
+        //@ req true;
+        //@ ens result == self.get();
+        //@ on_unwind_ens false;
+
     }
 
 }
@@ -424,7 +449,7 @@ mod marker {
     lem close_ref_initialized_PhantomData<T>(marker: *PhantomData<T>, f: real);
         req 0 < f &*& is_valid_ref_address(marker) == true;
         ens [f]ref_initialized::<PhantomData<T>>(marker);
-    
+
     @*/
     
 }
@@ -953,10 +978,23 @@ mod ptr {
     //@ on_unwind_ens false;
     //@ terminates;
 
+    // TRUSTED (Ch18 S3). "Creates a pointer with the given address and no provenance." (As without_provenance_mut.)
+    fn without_provenance<T>(addr: usize) -> *const T;
+    //@ req true;
+    //@ ens result == addr as *T;
+    //@ on_unwind_ens false;
+
     fn without_provenance_mut<T>(addr: usize) -> *mut T;
     //@ req true;
     //@ ens result == addr as *T;
     
+    // TRUSTED (Ch17 E3, the same text). The shared twin of slice_from_raw_parts_mut. std docs: "Forms a raw slice from a
+    // pointer and a length." A safe function: it makes a raw pointer and accesses nothing.
+    fn slice_from_raw_parts<T>(data: *T, len: usize) -> *[T];
+    //@ req true;
+    //@ ens result as *T == data &*& result.len() == len;
+    //@ on_unwind_ens false;
+
     fn slice_from_raw_parts_mut<T>(data: *T, len: usize) -> *[T];
     //@ req true;
     //@ ens result as *T == data &*& result.len() == len;
@@ -1063,8 +1101,88 @@ mod ptr {
 
     }
 
+    /*@
+
+    // TRUSTED (Ch18 S13). A place of type `*T` (T Sized) accessed as a usize. They have the same size and alignment ("Pointers
+    // ... to sized types have the same size and alignment as usize", the Reference, Type layout). Reading a pointer's bytes at an
+    // integer type gives its address; reading an integer's bytes at a pointer type gives a pointer with that address.
+    // SOUNDNESS: nothing is said about the provenance of that pointer. If an integer was written, it has none, but if nothing was written
+    // it still has the old one, and then it is not true that it has none (whose limits are the whole address space).
+    lem ptr_place_to_usize<T>(p: **T);
+        req *p |-> ?v;
+        ens *(p as *usize) |-> (v as usize);
+
+    lem usize_place_to_ptr<T>(p: **T);
+        req *(p as *usize) |-> ?n;
+        ens *p |-> ?v &*& v as usize == n;
+
+    // TRUSTED (Ch18 S14). A place of type `*T` accessed as a NonNull<T>, which is `repr(transparent)` over `*const T`. A null
+    // pointer is not a valid NonNull.
+    lem ptr_place_to_NonNull<T>(p: **T);
+        req *p |-> ?v &*& v as usize != 0;
+        ens *(p as *NonNull<T>) |-> ?nn &*& nn.as_ptr() == v;
+
+    lem NonNull_place_to_ptr<T>(p: **T);
+        req *(p as *NonNull<T>) |-> ?nn;
+        ens *p |-> nn.as_ptr();
+
+    @*/
+
+    impl<T> NonNull<T> {
+
+        // TRUSTED (Ch18 S7). "Adds an unsigned offset to a pointer." Safety: "The computed offset, count * size_of::<T>()
+        // bytes, must not overflow isize. If the computed offset is non-zero, then self must be derived from a pointer to
+        // some allocation, and the entire memory range between self and the result must be in bounds of that allocation."
+        // The bounds are checked as for `*mut T::add`: against the limits of the pointer's provenance.
+        unsafe fn add(self: NonNull<T>, count: usize) -> NonNull<T>;
+        //@ req count * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(self.as_ptr() + count) == true;
+        //@ ens result.as_ptr() == self.as_ptr() + count;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch18 S8). "Subtracts an unsigned offset from a pointer." Safety: as for `add`. An allocation never
+        // contains the null address, but the limits of a pointer without provenance do, so non-null is checked too.
+        unsafe fn sub(self: NonNull<T>, count: usize) -> NonNull<T>;
+        //@ req count * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(self.as_ptr() - count) == true &*& (self.as_ptr() - count) as usize != 0;
+        //@ ens result.as_ptr() == self.as_ptr() - count;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch18 S9). "Calculates the distance between two pointers within the same allocation, where it's known
+        // that self is equal to or greater than origin. The returned value is in units of T". Safety: the same allocation,
+        // the distance a multiple of the size of T and at most isize::MAX bytes, and self >= origin. Panics if T is
+        // zero-sized. The caller shows the distance n. As for ptr_offset_from, both must be within the limits of their provenance.
+        unsafe fn offset_from_unsigned(self: NonNull<T>, subtracted: NonNull<T>) -> usize;
+        //@ req [?f]exists::<usize>(?n) &*& 0 < std::mem::size_of::<T>() &*& 0 <= n &*& n * std::mem::size_of::<T>() <= isize::MAX &*& self.as_ptr() == subtracted.as_ptr() + n &*& pointer_within_limits(self.as_ptr()) == true &*& pointer_within_limits(subtracted.as_ptr()) == true;
+        //@ ens [f]exists::<usize>(n) &*& result == n;
+        //@ on_unwind_ens false;
+
+    }
+
+    // TRUSTED (Ch18 S11). `impl PartialEq for NonNull<T>`: `self.as_ptr() == other.as_ptr()`. Equal means the same address. SOUNDNESS: unequal doesn't
+    // mean different addresses; compiled code can call pointers to different blocks unequal although their addresses are the same. It does mean that
+    // they aren't the same pointer.
+    impl<T> std::cmp::PartialEq<std::ptr::NonNull<T>> for std::ptr::NonNull<T> {
+
+        fn eq<'a, 'b>(self: &'a NonNull<T>, other: &'b NonNull<T>) -> bool;
+        //@ req [?f1](*self |-> ?p1) &*& [?f2](*other |-> ?p2);
+        //@ ens [f1](*self |-> p1) &*& [f2](*other |-> p2) &*& if result { p1.as_ptr() as usize == p2.as_ptr() as usize } else { ref_origin(p1.as_ptr()) != ref_origin(p2.as_ptr()) };
+        //@ on_unwind_ens false;
+
+    }
+
     // std declares these four for `T: ?Sized` (core::ptr::NonNull); `without_provenance` above is Sized-only in std too.
     impl<T: ?Sized> NonNull<T> {
+
+        // TRUSTED (Ch18 S4). "Converts a reference to a NonNull pointer." A reference is never null; the caller shows it.
+        fn from_ref<'a>(r: &'a T) -> NonNull<T>;
+        //@ req r as *T as usize != 0;
+        //@ ens result.as_ptr() == r as *T;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch18 S12). "Converts a mutable reference to a NonNull pointer." As from_ref.
+        fn from_mut<'a>(r: &'a mut T) -> NonNull<T>;
+        //@ req r as *T as usize != 0;
+        //@ ens result.as_ptr() == r as *T;
+        //@ on_unwind_ens false;
 
         unsafe fn new_unchecked(ptr: *mut T) -> NonNull<T>;
         //@ req ptr as usize != 0;
@@ -1316,6 +1434,15 @@ mod slice {
     unsafe fn from_raw_parts_mut<'a, T>(data: *mut T, len: usize) -> &'a mut [T];
     //@ req data[..len] |-> ?vs &*& data != 0 &*& data as usize % std::mem::align_of::<T>() == 0 &*& len * std::mem::size_of::<T>() <= isize::MAX;
     //@ ens data[..len] |-> vs &*& result as *T == data &*& result.len() == len;
+    //@ on_unwind_ens false;
+
+    // TRUSTED (one text for Ch8, Ch17 and Ch18; Ch8's A9). Safety (std docs): `data` must be non-null, aligned and valid for
+    // reads of `len` consecutive initialized values of type T, which must not be mutated for 'a (except inside an UnsafeCell), of at most
+    // isize::MAX bytes in all. The body is `&*ptr::slice_from_raw_parts(data, len)`, so this is the contract of create_slice_ref: the caller
+    // sets up the new slice (precreate_slice_ref), which shows that the elements are there.
+    unsafe fn from_raw_parts<'a, T>(data: *const T, len: usize) -> &'a [T];
+    //@ req slice_ref_precreated_token::<T>(data, len, ?p) &*& [?f]slice_ref_initialized::<T>(p, len) &*& slice_ptr_valid::<T>(data, len) == true;
+    //@ ens [f]slice_ref_initialized::<T>(p, len) &*& result as *T == p &*& result.len() == len;
     //@ on_unwind_ens false;
 
     /*@

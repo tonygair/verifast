@@ -460,12 +460,20 @@ impl rustc_driver::Callbacks for CompilerCalls {
         may_dangle::analyze(tcx, visitor.bodies.iter().map(|(def_id, _)| *def_id));
 
         let mut bodies = Vec::new();
+        // Those that rustc has already optimized, such as async blocks. They are not exported, except as a text for the refinement checker.
+        let mut stolen_bodies = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         // Trigger borrow checking of all bodies.
         for (def_id, span) in visitor.bodies {
+            // The visitor can find a body more than once.
+            if !seen.insert(def_id) {
+                continue;
+            }
             //let _ = tcx.optimized_mir(def_id);
             let body = tcx.mir_drops_elaborated_and_const_checked(def_id);
             if body.is_stolen() {
                 trace!("Skipping body for {}; it's already been stolen", tcx.def_path_str(def_id));
+                stolen_bodies.push(def_id);
             } else {
                 bodies.push((
                     body.steal(),
@@ -505,6 +513,7 @@ impl rustc_driver::Callbacks for CompilerCalls {
         vf_mir_capnp_builder.set_ty_aliases(visitor.ty_aliases);
         vf_mir_capnp_builder.set_trait_impls(visitor.trait_impls);
         vf_mir_capnp_builder.add_bodies(bodies);
+        vf_mir_capnp_builder.set_stolen_bodies(stolen_bodies);
         let msg_cpn = vf_mir_capnp_builder.build(compiler);
         capnp::serialize::write_message(&mut ::std::io::stdout(), msg_cpn.borrow_inner())
             .unwrap();
@@ -1020,7 +1029,8 @@ use rustc_span::RemapPathScopeComponents;
         ty_aliases: Vec<rustc_hir::def_id::LocalDefId>,
         trait_impls: Vec<super::TraitImplInfo>,
         bodies: Vec<(mir::Body<'tcx>, Span)>,
-        annots: LinkedList<Box<GhostRange>>,
+        stolen_bodies: Vec<rustc_hir::def_id::LocalDefId>,
+        annots:LinkedList<Box<GhostRange>>,
         reserved_names: Vec<Span>,
         rewrite_errors: Vec<(Span, &'static str)>,
         unverified_code: crate::unverified_code::UnverifiedCode,
@@ -1035,7 +1045,8 @@ use rustc_span::RemapPathScopeComponents;
                 ty_aliases: Vec::new(),
                 trait_impls: Vec::new(),
                 bodies: Vec::new(),
-                annots: LinkedList::new(),
+                stolen_bodies: Vec::new(),
+                annots:LinkedList::new(),
                 reserved_names: Vec::new(),
                 rewrite_errors: Vec::new(),
                 unverified_code: Default::default(),
@@ -1080,6 +1091,10 @@ use rustc_span::RemapPathScopeComponents;
 
         pub fn add_bodies(&mut self, bodies: Vec<(mir::Body<'tcx>, Span)>) {
             self.bodies = bodies;
+        }
+
+        pub(super) fn set_stolen_bodies(&mut self, stolen_bodies: Vec<rustc_hir::def_id::LocalDefId>) {
+            self.stolen_bodies = stolen_bodies;
         }
 
         pub fn build(
@@ -1396,6 +1411,9 @@ use rustc_span::RemapPathScopeComponents;
                 .iter()
                 .map(|(body, _)| (body.source.def_id(), crate::comparison_text::body_text(tcx, body)))
                 .collect();
+            for def_id in &self.stolen_bodies {
+                body_texts.insert(def_id.to_def_id(), crate::comparison_text::optimized_body_text(tcx, *def_id));
+            }
             for def_id in tcx.hir_body_owners() {
                 if matches!(tcx.def_kind(def_id), DefKind::Const | DefKind::AssocConst | DefKind::AnonConst | DefKind::Static { .. }) {
                     body_texts.insert(def_id.to_def_id(), crate::comparison_text::const_body_text(tcx, def_id));
@@ -3860,6 +3878,11 @@ use rustc_span::RemapPathScopeComponents;
                     match cast_kind {
                         mir::CastKind::PointerExposeProvenance => cast_kind_cpn.set_pointer_expose_provenance(()),
                         mir::CastKind::PointerWithExposedProvenance => cast_kind_cpn.set_pointer_with_exposed_provenance(()),
+                        mir::CastKind::PointerCoercion(ty::adjustment::PointerCoercion::Unsize, _) => {
+                            let operand_ty = operand.ty(&enc_ctx.body().local_decls, tcx);
+                            let types = ty::print::with_no_trimmed_paths!(format!("`{operand_ty}` to `{ty}`"));
+                            cast_kind_cpn.set_unsize(&types)
+                        }
                         mir::CastKind::PointerCoercion { .. } => cast_kind_cpn.set_pointer_coercion(()),
                         mir::CastKind::IntToInt => cast_kind_cpn.set_int_to_int(()),
                         mir::CastKind::FloatToInt => cast_kind_cpn.set_float_to_int(()),

@@ -168,6 +168,15 @@ lem_auto(strip_pointer_metadata(ptr_unsize_array::<T>(p, n) as pointer)) strip_p
 fix null_pointer_provenance() -> pointer_provenance;
 fix null_pointer() -> pointer { pointer_ctor(null_pointer_provenance, 0, pointer_metadata_none) }
 
+// The provenance of a pointer that is made from the number `address`: a cast, or `without_provenance`. It is in no allocation.
+fix number_provenance(address: usize) -> pointer_provenance;
+// What `address as *T` means.
+fix number_pointer(address: usize) -> pointer { pointer_ctor(number_provenance(address), address, pointer_metadata_none) }
+
+lem_auto number_provenance_zero();
+    req true;
+    ens number_provenance(0) == null_pointer_provenance;
+
 // Retain only the data that is definitely used for pointer equality tests
 fix strip_pointer_provenance(p: pointer) -> pointer {
     pointer_ctor(null_pointer_provenance, p.address, p.metadata)
@@ -209,9 +218,19 @@ lem_auto null_pointer_provenance_min_addr();
     req true;
     ens ptr_provenance_min_addr(null_pointer_provenance) == 0;
 
+// SOUNDNESS (G193). The limits of a null pointer, and of a pointer made from a number, are just its own address: std allows `add`, `sub` and
+// `offset` only inside an allocation, or by 0 bytes. (The limits were all addresses.)
+// WARNING: so no memory of one byte or more can be at a pointer made from a number: `*(4096 as *mut u8) |-> ?v` is false (points_to_limits).
+// A trusted specification that gives such memory, e.g. for device registers or for mmap at a fixed address, would be inconsistent. It has to give
+// a pointer with a provenance of its own instead.
 lem_auto null_pointer_provenance_max_addr();
     req true;
-    ens ptr_provenance_max_addr(null_pointer_provenance) == usize::MAX;
+    ens ptr_provenance_max_addr(null_pointer_provenance) == 0;
+
+// The condition is there because a number in ghost code can be outside the range of its type.
+lem_auto(number_provenance(address)) number_provenance_limits(address: usize);
+    req 0 <= address && address <= usize::MAX;
+    ens ptr_provenance_min_addr(number_provenance(address)) == address && ptr_provenance_max_addr(number_provenance(address)) == address;
 
 lem_auto field_ptr_provenance_min_addr(p: pointer, structTypeid: *_, fieldOffset: i32);
     req true;
@@ -317,8 +336,8 @@ lem_auto(ptr_wrapping_add(ptr_wrapping_sub(p, n), n)) ptr_wrapping_add_sub<T: ?S
     ens ptr_wrapping_add(ptr_wrapping_sub(p, n), n) == p;
 
 // When the result is within limits, no wrapping happened: it is ordinary pointer arithmetic. (For addition, not if the address of p is
-// 0: the original provenance is then lost, as explained above, and the limits of the null provenance, which cover all addresses, say
-// nothing about it. Subtracting from address 0 never gives a result within limits, unless the offset is 0 bytes.)
+// 0: the original provenance is then lost, as explained above, and the limits of the null provenance say nothing about it. Subtracting
+// from address 0 never gives a result within limits, unless the offset is 0 bytes.)
 lem ptr_wrapping_add_in_limits<T>(p: *T, n: usize);
     req p as usize != 0 &*& pointer_within_limits(p + n) == true;
     ens ptr_wrapping_add(p, n) == p + n;

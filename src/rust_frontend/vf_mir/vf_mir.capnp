@@ -648,7 +648,7 @@ struct CastKind {
     union {
         pointerExposeProvenance @0: Void;
         pointerWithExposedProvenance @1: Void;
-        pointerCoercion @2: Void; # TODO: Elaborate
+        pointerCoercion @2: Void; # All but unsizing. TODO: Elaborate
         intToInt @3: Void;
         floatToInt @4: Void;
         floatToFloat @5: Void;
@@ -657,6 +657,7 @@ struct CastKind {
         fnPtrToPtr @8: Void;
         transmute @9: Void;
         subtype @10: Void;
+        unsize @11: Text; # An unsizing coercion. The text names both types, for error messages only.
     }
 
 }
@@ -1117,6 +1118,7 @@ struct NestedItem {
     # For a closure: "closure", followed by its attributes other than those and #[inline]. Otherwise empty.
     fnHeader @4: Text;
     # For a fn, closure, const or static with a body: its MIR, without source positions (see comparison_text.rs). Otherwise empty.
+    # A fn or closure can have this text but no Body, if rustc has already optimized its MIR. That goes for async blocks.
     bodyText @5: Text;
     # For a fn or closure: whether more depends on its text than its own MIR. Something else can come from an attribute macro that sees
     # it, or it is in a struct, enum or union, so that a derive macro can see it.

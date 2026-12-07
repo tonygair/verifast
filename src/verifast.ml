@@ -4751,6 +4751,10 @@ Qed.
       end
     in
     check_should_fail ([], [], [], [], [], []) $. fun () ->
+    (* The option gives each pointer the null provenance. In Rust, its limits are just address 0 (see null_pointer_provenance_max_addr in
+       prelude_core.rsspec), so each pointer that is not null would give a contradiction. *)
+    if is_rust && assume_no_provenance then
+      static_error (Lexed (file_loc path)) "Command-line option -assume_no_provenance is not supported for Rust" None;
     let (linker_info, _) = check_file path false true programDir headers ds dbg_info in
     linker_info
     in

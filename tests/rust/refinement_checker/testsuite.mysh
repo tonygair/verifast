@@ -83,6 +83,8 @@ begin_parallel
   !refinement-checker type-transmute_orig.rs type-transmute_verified_bad.rs
   !refinement-checker type-output_orig.rs type-output_verified_bad.rs
   !refinement-checker type-cast-kind_orig.rs type-cast-kind_verified_bad.rs
+  refinement-checker unsize-param_orig.rs unsize-param_verified.rs
+  !refinement-checker unsize-target_orig.rs unsize-target_verified_bad.rs
   !refinement-checker type-raw-mut_orig.rs type-raw-mut_verified_bad.rs
   !refinement-checker type-fn-ptr_orig.rs type-fn-ptr_verified_bad.rs
   !refinement-checker type-drop_orig.rs type-drop_verified_bad.rs
@@ -121,6 +123,10 @@ begin_parallel
   !refinement-checker nested-text-block_orig.rs nested-text-block_verified_bad.rs
   !refinement-checker nested-text-static_orig.rs nested-text-static_verified_bad.rs
   !refinement-checker nested-text-macro_orig.rs nested-text-macro_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021" async-static_orig.rs async-static_verified.rs
+  !refinement-checker --rustc-args "--edition 2021" async-static_orig.rs async-static_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" async-static_orig.rs async-fn_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" async-closure_orig.rs async-closure_verified_bad.rs
   refinement-checker raw-ptr_orig.rs raw-ptr_verified.rs
   !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad1.rs
   !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad2.rs

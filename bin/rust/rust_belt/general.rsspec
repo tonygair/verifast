@@ -342,6 +342,13 @@ lem Send::send<T>(t0: thread_id_t, t1: thread_id_t, v: T);
 
 fix is_Sync(type_id: *_) -> bool;
 
+// TRUSTED (Ch18). `unsafe impl<T: ?Sized + Sync> Send for &T` is the only impl of Send for a shared reference, and the auto trait
+// Sync holds for [T] only if it holds for T. The other direction is left out on purpose: UnsafeCell<T> is the same type as T here (G284), so it would
+// say that `&[UnsafeCell<u8>]` is Send.
+lem is_Send_slice_ref<'a, T>();
+    req is_Send(typeid(&'a [T])) == true;
+    ens is_Sync(typeid(T)) == true;
+
 lem_auto is_Sync_u8_def();
     req true;
     ens is_Sync(typeid(u8)) == true;
@@ -416,7 +423,8 @@ pred share_Freeze_end_token<T>(k: lifetime_t, t: thread_id_t, l: *T, v: T);
 //   locks nothing. The share can then keep the full permission of `*l`, and T8 gives a read on top of it. That is no
 //   contradiction by itself: there are no bytes to write, and a full chunk of size zero can be made from nothing
 //   (from_u8s_). But nothing may conclude from two such chunks that their addresses differ, or that their fractions are at
-//   most 1 together. VeriFast does so for fields (G374), so T8 needs the repair of that too.
+//   most 1 together. VeriFast did so for fields until the repair of G374, so T8 relies on that repair
+//   (tests/rust/field_chunks_zero_sized.rs).
 // Residual assumptions:
 // - rustc's Freeze means no inline UnsafeCell, which is Rust's own guarantee.
 // - "Every lemma that makes `ref_initialized` has to lock a read", for types with bytes: from reading the lemmas, not proved.
@@ -434,6 +442,28 @@ lem share_Freeze_end<T>(k: lifetime_t, t: thread_id_t, l: *T);
     nonghost_callers_only
     req [_]lifetime_dead_token(k) &*& share_Freeze_end_token::<T>(k, t, l, ?v);
     ens *l |-> v &*& (<T>.own)(t, v);
+
+// TRUSTED. Sets up a new shared reference p to a place x that has both a share and a read for k, so that p has both too.
+// Each half is there already: init_ref_share gives the share, and init_ref_readonly_points_to_shared (proved, in lem_aux.rsspec) gives the read. But each uses
+// up ref_init_perm. What is trusted here is only that one reference p gets both.
+// The share and the read of x usually come from share_Freeze_begin, but they need not: a crate can have them from share_full_borrow and a read in its own share.
+// Why this should hold:
+// - Without the read of p, this is init_ref_share. The share of p, with shareable_place(k, p) if it is the default share, comes from there. The label needs
+//   memory that is locked until the end of k: that is the read of x, which is lent for all of k.
+// - The read of p is a part of the read of x. Nobody can write `*x` before k ends, and T has no inline `UnsafeCell`, so Rust allows this read through p. It
+//   is what init_ref_readonly gives, inside the loan. Everything that p gets ends with k, so nothing has to be given back.
+// - If the crate defines T's share itself, the share of p comes from init_ref_T. For a type that has bytes and no `UnsafeCell`, that proof can only get a
+//   part of `*p`, so the share of p cannot keep the full permission, and a read can coexist with it.
+// - If T has size zero, there is nothing to lock or to write. The read of p then says that the address is valid, and p has the address of x, where the read
+//   of x says the same. The share of p can keep a full chunk next to this read, as for share_Freeze_begin. p and x may have the same address: nothing here
+//   relies on a difference (G374).
+// None of this depends on where the share and the read of x come from. The residual assumptions are those of share_Freeze_begin.
+lem init_ref_frozen<T>(k: lifetime_t, t: thread_id_t, p: *T, v: T);
+    nonghost_callers_only
+    req type_interp::<T>() &*& is_Freeze(typeid(T)) == true &*& ref_init_perm(p, ?x) &*&
+        [_](<T>.share)(k, t, x) &*& [_]frac_borrow(k, mk_points_to(x, v)) &*& [?q]lifetime_token(k);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*&
+        [_](<T>.share)(k, t, p) &*& [_]frac_borrow(k, mk_points_to(p, v)) &*& [_]frac_borrow(k, ref_initialized_(p));
 
 fix typeid_of_lft(k: lifetime_t) -> *_;
 fix lft_of(type_id: *_) -> lifetime_t; // Lifetime value of a lifetime generic parameter
