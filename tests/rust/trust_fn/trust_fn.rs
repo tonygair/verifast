@@ -1,17 +1,11 @@
 // -trust_fn path: a skipped fn can be called by its generated contract only if the user names it, and it is shown as NOT VERIFIED.
 // See testsuite.mysh for what is named in each run.
 
-pub struct Private { x: u8 }
-
 pub struct Public { pub x: u8 }
 
 fn one() -> u8 { 1 }
 
 fn other() -> u8 { 2 }
-
-fn make_private() -> Private { Private { x: 0 } }
-
-fn make_nested() -> Option<(u8, Private)> { None }
 
 unsafe fn not_safe() -> u8 { 3 }
 

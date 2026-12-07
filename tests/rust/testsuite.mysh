@@ -396,8 +396,9 @@ verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -allow_should_
 !verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code trust_fn/trust_fn.rs
 !verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn other trust_fn/trust_fn.rs
 !verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn one -trust_fn nothing trust_fn/trust_fn.rs
-!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn one -trust_fn make_private trust_fn/trust_fn.rs
-!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn one -trust_fn make_nested trust_fn/trust_fn.rs
+!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn mk trust_fn/placeholder_generic.rs
+!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn mk trust_fn/placeholder_nested_own.rs
+!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn copy trust_fn/placeholder_share.rs
 !verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn one -trust_fn not_safe trust_fn/trust_fn.rs
 !verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn one -trust_fn with_spec trust_fn/trust_fn.rs
 !verifast -ignore_unwind_paths -allow_dead_code -trust_fn one trust_fn/trust_fn.rs

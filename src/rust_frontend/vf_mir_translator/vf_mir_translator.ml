@@ -6435,74 +6435,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     in
     iter (List.map BodyRd.def_path_get fn_bodies_cpn) (List.filter is_supported closure_bodies_cpn)
 
-  (* All ADTs in a type; None if the type has a part this function does not look into. *)
-  let rec adts_of_ty (ty : D.ty) : string list option =
-    let of_tys tys =
-      List.fold_left
-        (fun acc ty ->
-          match (acc, adts_of_ty ty) with
-          | Some xs, Some ys -> Some (xs @ ys)
-          | _ -> None)
-        (Some []) tys
-    in
-    let of_args (args : D.generic_arg list) =
-      of_tys (args |> List.filter_map (fun ({ kind } : D.generic_arg) -> match kind with Type ty -> Some ty | _ -> None))
-    in
-    match ty.kind with
-    | Bool | Int _ | UInt _ | Char | Str | Never | Param _ | Float _ -> Some []
-    | Adt { id; substs; _ } -> Option.map (fun xs -> translate_adt_def_id id :: xs) (of_args substs)
-    | RawPtr { ty; _ } -> adts_of_ty ty
-    | Ref { ty; _ } -> adts_of_ty ty
-    | Tuple tys -> of_tys tys
-    | Slice ty -> adts_of_ty ty
-    | Array { elem_ty; _ } -> adts_of_ty elem_ty
-    | _ -> None
-
-  (* For -trust_fn. A struct of this crate without public fields and without a user-defined .own gets a placeholder,
-     `.own = false`, which is not its interpretation: the generated contract of a fn that returns one gives `false` to the
-     caller. This looks for such a struct in the types, also inside the fields of the types in them. *)
-  let check_no_placeholders (adt_defs_cpn : AdtDefRd.t list) (ghost_decls : Ast.decl list) (tys : D.ty list) =
-    let local_adts =
-      adt_defs_cpn
-      |> List.filter AdtDefRd.is_local_get
-      |> List.map (fun adt_def_cpn ->
-             let name = translate_adt_def_id (D.decode_adt_def_id (AdtDefRd.id_get adt_def_cpn)) in
-             let fields =
-               AdtDefRd.variants_get_list adt_def_cpn
-               |> List.map D.decode_variant_def
-               |> List.concat_map (fun ({ fields } : D.variant_def) -> fields)
-             in
-             (name, (AdtKindRd.get (AdtDefRd.kind_get adt_def_cpn), fields)))
-    in
-    let has_user_own name =
-      let rec iter modulePath decls =
-        String.starts_with ~prefix:modulePath name
-        && decls
-           |> List.exists (function
-                | Ast.TypePredDef (_, _, (IdentTypeExpr (_, None, sn) | ConstructedTypeExpr (_, sn, _)), "own", _) ->
-                    (if modulePath = "" then sn else modulePath ^ "::" ^ sn) = name
-                | Ast.ModuleDecl (_, moduleName, _, decls') ->
-                    iter (if modulePath = "" then moduleName else modulePath ^ "::" ^ moduleName) decls'
-                | _ -> false)
-      in
-      iter "" ghost_decls
-    in
-    let rec check_ty visited ty =
-      match adts_of_ty ty with
-      | None -> Some "its signature has a type that is not supported here"
-      | Some names -> List.find_map (check_adt visited) names
-    and check_adt visited name =
-      if List.mem name visited then None
-      else
-        match List.assoc_opt name local_adts with
-        | None -> None (* Not in this crate *)
-        | Some (kind, (fields : D.variant_def_field_def list)) ->
-            if has_user_own name then None
-            else if kind <> AdtKindRd.EnumKind && not (List.exists (fun (fd : D.variant_def_field_def) -> fd.vis = Public) fields)
-            then Some (Printf.sprintf "its signature mentions the struct %s, which needs a definition of <%s>.own" name name)
-            else List.find_map (fun (fd : D.variant_def_field_def) -> check_ty (name :: visited) fd.ty) fields
-    in
-    List.find_map (check_ty []) tys
+  (* The structs of this crate that got a placeholder: without public fields and without a user-defined .own (.own = false) or .share
+     (.share = true, or false if it implements Copy). These are not the interpretation of the struct. See -trust_fn. *)
+  let placeholder_structs : string list ref = ref []
 
   let translate_visibility (vis : D.visibility) =
     match vis with
@@ -8182,7 +8117,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                  (let inputParamCount, body =
                     if has_public_fields || others_can_make_it then
                       (None, default_struct_own def_loc fds_no_zst "t" "v")
-                    else (Some 2, False def_loc)
+                    else begin
+                      placeholder_structs := name :: !placeholder_structs;
+                      (Some 2, False def_loc)
+                    end
                   in
                   Ast.TypePredDef
                     ( def_loc,
@@ -8207,7 +8145,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                    let place_asn = shareable_place_asn def_loc in
                    if has_public_fields || others_can_make_it then
                      (None, Ast.Sep (def_loc, place_asn, default_struct_share def_loc fds_no_zst "k" "t" "v"))
-                   else (Some 3, if implements_copy then False def_loc else place_asn)
+                   else begin
+                     placeholder_structs := name :: !placeholder_structs;
+                     (Some 3, if implements_copy then False def_loc else place_asn)
+                   end
                  in
                  Ast.TypePredDef
                    ( def_loc,
@@ -10198,8 +10139,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               | Ok false -> ()
               | _ -> fail "only a safe function has a generated contract"
               end;
-              let tys = D.decode_ty (BodyRd.output_get body_cpn) :: List.map D.decode_ty (BodyRd.inputs_get_list body_cpn) in
-              Option.iter fail (check_no_placeholders adt_defs_cpn ghost_decls tys);
               body_cpn
           | [] -> fail "there is no such function in this crate"
           | _ -> fail "there are several such functions in this crate"
@@ -10416,6 +10355,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         ListAux.split3 bodies_tr_res
       in
       let body_sigs = List.filter_map Fun.id body_sig_opts in
+      (* A trusted fn satisfies its contract if the predicates in it are the interpretations of the types. With a placeholder it can give
+         the caller `false`, or the caller can claim to share anything. The struct need not be in the signature: it can be a type argument,
+         or be in a field or in another struct's .own. So no fn is trusted if there is any placeholder in the crate. *)
+      if trusted_bodies_cpn <> [] && !placeholder_structs <> [] then
+        raise (Parser.CompilationError (Printf.sprintf "-trust_fn requires definitions of .own and .share for every struct of the crate without public fields. Missing for: %s"
+          (String.concat ", " (List.sort_uniq compare !placeholder_structs))));
       let* trusted_sigs =
         trusted_bodies_cpn |> ListAux.try_map @@ fun body_cpn ->
           Rocq_writer.rocq_suppress_output Args.rocq_writer @@ fun () ->
