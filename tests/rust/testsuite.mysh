@@ -2,6 +2,7 @@ begin_parallel
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code unknown_types_in_decls.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unknown_types_workarounds.rs
 verifast -allow_should_fail -allow_dead_code alloc_zero_size.rs
+verifast -track_raw_ref_mut -ignore_unwind_paths -allow_should_fail -allow_dead_code track_raw_ref_mut.rs
 verifast -allow_should_fail -allow_dead_code const_param_limits.rs
 verifast -target LP64 -allow_should_fail -allow_dead_code const_param_value.rs
 verifast -target LP64 -allow_should_fail -allow_dead_code const_param_sized.rs
@@ -706,7 +707,6 @@ cd safe_abstraction
   verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_ptr_valid.rs
   verifast -allow_should_fail -allow_dead_code str_mut_ref.rs
   verifast -allow_should_fail -allow_dead_code slice_mut_inout.rs
-  verifast -track_raw_ref_mut -ignore_unwind_paths -allow_should_fail -allow_dead_code track_raw_ref_mut.rs
   begin_sequential
     verifast -apply_quick_fix proof_obligs_quick_fix_test_result.rs proof_obligs_quick_fix_test.rs
     verifast -allow_assume proof_obligs_quick_fix_test_result.rs
