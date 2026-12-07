@@ -27,6 +27,8 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume 
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/every_type.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/std_enum_share.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/own_enum_share.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/own_enum_share_safe_fn.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/slice_ref_share.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/struct_decoy.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code send_sync_obligations/left_own.rs
