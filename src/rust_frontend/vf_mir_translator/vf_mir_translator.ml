@@ -601,6 +601,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | "'static" -> Ast.ManifestTypeExpr (loc, StaticLifetime)
     | "'<erased>" -> Ast.InferredTypeExpr loc
     | x when String.starts_with ~prefix:"'<tied" x -> Ast.TiedLifetimeTypeExpr (loc, x)
+    (* A lifetime that a fn pointer type binds itself, as in `for<'x> fn(&'x u8)`: a number (see fn_ptrs.rs in the exporter). *)
+    | x when String.starts_with ~prefix:"'<bound" x -> Ast.LiteralConstTypeExpr (loc, Z.of_int (int_of_string (String.sub x 7 (String.length x - 8))))
     | x when List.mem x !bound_regions_in_scope -> Ast.InferredTypeExpr loc
     | x -> Ast.IdentTypeExpr (loc, None, x)
 
@@ -1591,10 +1593,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       if Args.ignore_unwind_paths then output_ty
       else ConstructedTypeExpr (loc, "fn_outcome", [ output_ty ])
     in
+    (* A call only needs the return type. The rest is for the typeid (G266, G313, G357): the header and the places of the type's own lifetimes, as the number
+       that their bytes spell, so that different texts have different numbers, then the output type and the input types. *)
+    let header =
+      let add_byte n c = Big_int.add_int_big_int (Char.code c) (Big_int.mult_int_big_int 256 n) in
+      let text = fn_ptr_ty_cpn.header ^ fn_ptr_ty_cpn.bound_places in
+      Ast.LiteralConstTypeExpr (loc, Z.of_big_int (String.fold_left add_byte Big_int.unit_big_int text))
+    in
+    let* signature = ListAux.try_map (fun ty_cpn -> let* { Mir.vf_ty } = translate_ty ty_cpn loc in Ok vf_ty) fn_ptr_ty_cpn.signature in
     Ok
       {
-        Mir.vf_ty = FuncTypeExpr (loc, rt, []);
-        (* Only the return type matters *)
+        Mir.vf_ty = FuncTypeExpr (loc, rt, List.map (fun te -> (te, "")) (header :: signature));
         interp = RustBelt.emp_ty_interp loc;
       }
 
@@ -5791,7 +5800,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                match arg with
                | Mir.GenArgLifetime _ -> assert false
                | Mir.GenArgType ty -> Ok ty.vf_ty
-               | Mir.GenArgConst _ -> assert false)
+               | Mir.GenArgConst _ ->
+                   (* A ProjectionTypeExpr has no const arguments, so `Tr<1>` and `Tr<2>` would have the same associated types. *)
+                   Ast.static_error loc "A where-clause about an associated type of a trait with const arguments is not yet supported" None)
       in
       Ok (projection_term_cpn.def_id, trait_args)
     in

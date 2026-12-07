@@ -46,6 +46,7 @@ extern crate rustc_trait_selection;
 mod callee_bounds;
 mod comparison_text;
 mod exposed_macros;
+mod fn_ptrs;
 mod hir_utils;
 mod identity;
 mod inlined;
@@ -3311,9 +3312,15 @@ use rustc_span::RemapPathScopeComponents;
                     }
                     fn_ptr_ty_cpn.set_header(&format!("{:?}", header));
                     let tys = ty::fold_regions(tcx, fn_sig.inputs_and_output, |_, _| tcx.lifetimes.re_erased);
-                    let mut tys_cpn = fn_ptr_ty_cpn.init_erased_inputs_and_output(tys.len());
+                    let mut tys_cpn = fn_ptr_ty_cpn.reborrow().init_erased_inputs_and_output(tys.len());
                     for (i, ty) in tys.iter().enumerate() {
                         Self::encode_ty(tcx, enc_ctx, ty, tys_cpn.reborrow().get(i));
+                    }
+                    let (tys, bound_places) = crate::fn_ptrs::signature(tcx, *binder);
+                    fn_ptr_ty_cpn.set_bound_places(&bound_places);
+                    let mut tys_cpn = fn_ptr_ty_cpn.init_signature(tys.len().try_into().unwrap());
+                    for (i, ty) in tys.iter().enumerate() {
+                        Self::encode_ty(tcx, enc_ctx, *ty, tys_cpn.reborrow().get(i.try_into().unwrap()));
                     }
                 }
                 ty::TyKind::Dynamic(preds, region) => {
@@ -3520,6 +3527,9 @@ use rustc_span::RemapPathScopeComponents;
                 },
                 ty::RegionKind::ReLateParam(_debruijn_index) => bug!(),
                 ty::RegionKind::ReStatic => region_cpn.set_id("'static"),
+                ty::RegionKind::ReVar(vid) if crate::fn_ptrs::bound_lifetime_name(vid).is_some() => {
+                    region_cpn.set_id(&crate::fn_ptrs::bound_lifetime_name(vid).unwrap());
+                }
                 ty::RegionKind::ReVar(vid) if crate::trait_args::tied_lifetime_name(vid).is_some() => {
                     region_cpn.set_id(&crate::trait_args::tied_lifetime_name(vid).unwrap());
                 }

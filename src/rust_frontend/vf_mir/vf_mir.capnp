@@ -329,6 +329,10 @@ struct TyKind {
         header @2: Text; # Safety, ABI and whether it is variadic
         # One item for each region that occurs in the signature, in order: which bound region it is, or "_" for a free one.
         boundRegions @3: List(Text);
+        # For VeriFast's typeid of the type: the output type and then the input types, with their free regions. The region with number v of the
+        # d-th enclosing binder, counted from the region outwards, is called '<boundN>, with N = 65536 * d + v (see fn_ptrs.rs).
+        signature @4: List(Ty);
+        boundPlaces @5: Text; # Where in the signature the type's own regions occur, and which ones (see fn_ptrs.rs)
     }
 
     struct RawPtrTy {

@@ -607,6 +607,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      with an impl for each would give one projection two values. *)
   let const_pointer_typeid_func_symb = mk_symbol "const_pointer_typeid" [type_info_type_node] type_info_type_node Uninterp
   let mk_const_pointer_typeid pointee_typeid = ctxt#mk_app const_pointer_typeid_func_symb [pointee_typeid]
+  (* SOUNDNESS (G266, G313, G357). The typeid of a Rust fn pointer type is made from its whole signature, for the same reason. *)
+  let fn_signature_nil_term = mk_typeid_term "fn_signature_nil"
+  let fn_signature_cons_symb = mk_symbol "fn_signature_cons" [type_info_type_node; type_info_type_node] type_info_type_node Uninterp
+  let fn_pointer_typeid_func_symb = mk_symbol "fn_pointer_typeid" [type_info_type_node] type_info_type_node Uninterp
+  let mk_fn_pointer_typeid signature_typeids =
+    ctxt#mk_app fn_pointer_typeid_func_symb [List.fold_right (fun t ts -> ctxt#mk_app fn_signature_cons_symb [t; ts]) signature_typeids fn_signature_nil_term]
   let void_pointer_typeid_term = mk_typeid_term "void_ptr"
   let rust_mutable_ref_typeid_func_symb = mk_symbol "ref_mut_typeid" [type_info_type_node; type_info_type_node] type_info_type_node Uninterp
   let rust_shared_ref_typeid_func_symb = mk_symbol "ref_typeid" [type_info_type_node; type_info_type_node] type_info_type_node Uninterp
@@ -702,7 +708,15 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         ctxt#assume_forall name [app] [type_info_type_node] eq
       in
       assume_same "sizeof_const_pointer" mk_sizeof;
-      assume_same "alignof_const_pointer" mk_alignof
+      assume_same "alignof_const_pointer" mk_alignof;
+      (* TRUSTED. A fn pointer has the size of a usize (Rust reference, Type layout: on all platforms that rustc supports, like a thin pointer). Before, this
+         was the size of void_pointer_typeid_term, which was the typeid of all fn pointer types. *)
+      ctxt#begin_formal;
+      let t = ctxt#mk_bound 0 type_info_type_node in
+      let app = mk_sizeof (ctxt#mk_app fn_pointer_typeid_func_symb [t]) in
+      let eq = ctxt#mk_eq app (width_size_term ptr_width) in
+      ctxt#end_formal;
+      ctxt#assume_forall "sizeof_fn_pointer" [app] [type_info_type_node] eq
     end
 
   let union_size_partial umap l un =
@@ -2122,7 +2136,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | ArrayType t -> ArrayType (instantiate_type tpenv t)
     | StaticArrayType (t, n) -> StaticArrayType (instantiate_type tpenv t, instantiate_type tpenv n)
     | StructType (sn, targs) -> StructType (sn, List.map (instantiate_type tpenv) targs)
-    | InlineFuncType rt -> InlineFuncType (instantiate_type tpenv rt)
+    | InlineFuncType (rt, signature) -> InlineFuncType (instantiate_type tpenv rt, List.map (instantiate_type tpenv) signature)
     | ProjectionType (t, traitName, traitArgs, assocTypeName) ->
       let t = instantiate_type tpenv t in
       let traitArgs = List.map (instantiate_type tpenv) traitArgs in
@@ -2523,7 +2537,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       intType
     | PtrTypeExpr (l, ConstTypeExpr (_, te)) when is_rust -> PtrType (ConstPointee (check te))
     | PtrTypeExpr (l, FuncTypeExpr (_, _, _)) when not is_rust -> PtrType Void
-    | FuncTypeExpr (l, rt, []) when dialect = Some Rust -> InlineFuncType (check rt)
+    | FuncTypeExpr (l, rt, signature) when dialect = Some Rust -> let rt = check rt in InlineFuncType (rt, List.map (fun (te, _) -> check te) signature)
     | FuncTypeExpr (_, _, _) -> PtrType Void
     | PtrTypeExpr (l, te) -> PtrType (check te)
     | RustRefTypeExpr (l, lft, kind, te) -> RustRefType (check lft, kind, check te)
@@ -2594,7 +2608,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         end else
           match t1, t2 with
             StructType (s1, ts1), StructType (s2, ts2) | InductiveType (s1, ts1), InductiveType (s2, ts2) -> s1 = s2 && same_lists ts1 ts2
-          | PtrType t1, PtrType t2 | ConstPointee t1, ConstPointee t2 | Slice t1, Slice t2 | InlineFuncType t1, InlineFuncType t2 -> same t1 t2
+          | PtrType t1, PtrType t2 | ConstPointee t1, ConstPointee t2 | Slice t1, Slice t2 -> same t1 t2
+          | InlineFuncType (t1, sig1), InlineFuncType (t2, sig2) -> same t1 t2 && same_lists sig1 sig2
           | RustRefType (lft1, kind1, t1), RustRefType (lft2, kind2, t2) -> same lft1 lft2 && kind1 = kind2 && same t1 t2
           | StaticArrayType (t1, n1), StaticArrayType (t2, n2) -> same t1 t2 && same n1 n2
           | ProjectionType (t1, tr1, ts1, x1), ProjectionType (t2, tr2, ts2, x2) -> same t1 t2 && tr1 = tr2 && same_lists ts1 ts2 && x1 = x2
@@ -3740,7 +3755,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end;
       compatible_pointees t1 t2
     | ((PtrType t1 | RustRefType (_, _, t1)), (PtrType t2 | RustRefType (_, _, t2))) -> compatible_pointees t1 t2
-    | (InlineFuncType rt1, InlineFuncType rt2) -> unify_relaxed rt1 rt2
+    (* As values, fn pointers with the same return type are the same. But the lifetimes that are still to be inferred are those of the other type. *)
+    | (InlineFuncType (rt1, sig1), InlineFuncType (rt2, sig2)) ->
+      unify_relaxed rt1 rt2 && begin
+        if List.length sig1 = List.length sig2 then List.iter2 (fun t1 t2 -> ignore (unify_relaxed t1 t2)) sig1 sig2;
+        true
+      end
     | (InlineFuncType _, PtrType _) -> true
     | (PtrType _, InlineFuncType _) -> true
     | (StaticLifetime, _) | (_, StaticLifetime) -> true
@@ -3781,6 +3801,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     (* With -fno-strict-aliasing, all pointer types have the same typeid, but not in Rust (see typeid_of_core_core). *)
     | (PtrType t1, PtrType t2) -> if fno_strict_aliasing && not is_rust then compatible_pointees t1 t2 else unify_strict t1 t2
     | (RustRefType (lft1, mut1, t1), RustRefType (lft2, mut2, t2)) -> unify_strict lft1 lft2 && mut1 = mut2 && unify_strict t1 t2
+    | (InlineFuncType (rt1, sig1), InlineFuncType (rt2, sig2)) ->
+      unify_strict rt1 rt2 && List.length sig1 = List.length sig2 && List.for_all2 unify_strict sig1 sig2
     | (InlineFuncType _, PtrType _) -> not is_rust
     | (PtrType _, InlineFuncType _) -> not is_rust
     | ((GhostTypeParam x1|BoundedGhostTypeParam (x1, _)), (GhostTypeParam x2|BoundedGhostTypeParam (x2, _))) -> x1 = x2
@@ -3992,7 +4014,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let predfammaps =
           if gh = Ghost || ftxmap <> [] || tparams <> [] || dialect = Some Rust then
             let fun_ptr_type =
-              if dialect = Some Rust then InlineFuncType (match rt with None -> Void | Some rt -> rt) else PtrType (FuncType g) in
+              if dialect = Some Rust then InlineFuncType ((match rt with None -> Void | Some rt -> rt), []) else PtrType (FuncType g) in
             let paramtypes = fun_ptr_type::List.map snd ftxmap in
             [mk_predfam (full_name pn ("is_" ^ g0)) l tparams 0 paramtypes (Some (List.length paramtypes)) Inductiveness_Inductive]
           else
@@ -5698,7 +5720,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         in
         let rt = match rt with None -> Void | Some rt -> rt in (* This depends on the fact that the return type does not mention type parameters. *)
         (WFunPtrCall (l, w, Some ftn, es), rt, None)
-      | InlineFuncType rt, _ when is_rust ->
+      | InlineFuncType (rt, _), _ when is_rust ->
         (WFunPtrCall (l, w, None, es), rt, None)
       | _ -> static_error l "The callee of a call of this form must be a pure function value." None
       end
@@ -5743,7 +5765,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           in
           let rt = match rt with None -> Void | Some rt -> rt in (* This depends on the fact that the return type does not mention type parameters. *)
           (WFunPtrCall (l, WVar (l, g, LocalVar), Some ftn, es), rt, None)
-        | Some (InlineFuncType rt) ->
+        | Some (InlineFuncType (rt, _)) ->
           (WFunPtrCall (l, WVar (l, g, LocalVar), None, es), rt, None)
         | Some ((PureFuncType (t1, t2) as t)) ->
           if targes <> [] then static_error l "Pure function value does not have type parameters." None;
@@ -7111,7 +7133,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   | Slice t -> mk_slice_typeid (typeid_of_core_core l msg env t)
   | PtrType Void -> void_pointer_typeid_term
   | PtrType _ when fno_strict_aliasing && not is_rust (* fat pointers *) -> void_pointer_typeid_term
-  | InlineFuncType _ when fno_strict_aliasing -> void_pointer_typeid_term
+  | InlineFuncType (_, signature) -> mk_fn_pointer_typeid (List.map (typeid_of_core_core l msg env) signature)
   | PtrType (ConstPointee t0) -> mk_const_pointer_typeid (typeid_of_core_core l msg env t0)
   | PtrType t0 -> mk_pointer_typeid (typeid_of_core_core l msg env t0)
   | RustRefType (lft, kind, t0) ->

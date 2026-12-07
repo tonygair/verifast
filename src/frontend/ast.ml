@@ -162,7 +162,10 @@ type type_ = (* ?type_ *)
   | PtrType of type_
   | RustRefType of type_ (*lifetime*) * rust_ref_kind * type_
   | FuncType of string   (* The name of a typedef whose body is a C function type. *)
-  | InlineFuncType of type_ (* InlineFuncType rt denotes Rust type 'unsafe fn(...) -> rt'. *)
+  | InlineFuncType of type_ * type_ list
+    (* InlineFuncType (rt, signature) denotes a Rust fn pointer type with return type rt (wrapped in fn_outcome, unless unwind paths are ignored). The
+       signature is what tells the type apart from others: a number for the header (safety, ABI, variadic) and the places of the type's own lifetimes, the output type and the input types. It is
+       empty for the fn pointers of a ghost `fn_type`, which have no Rust type. *)
   | InductiveType of string * type_ list
   | PredType of string list * type_ list * int option * inductiveness (* if None, not necessarily precise; if Some n, precise with n input parameters *)
   | PureFuncType of type_ * type_  (* Curried *)
@@ -246,7 +249,8 @@ let is_instance (l: loc) (t1: type_) (t2: type_) =
     | PtrType t1, PtrType t2 -> iter substs t1 t2
     | RustRefType (lft1, ref_kind1, t1), RustRefType (lft2, ref_kind2, t2) -> if ref_kind1 = ref_kind2 then fold_left2_opt iter substs [lft1; t1] [lft2; t2] else None
     | FuncType ftn1, FuncType ftn2 -> if ftn1 = ftn2 then Some substs else None
-    | InlineFuncType t1, InlineFuncType t2 -> iter substs t1 t2
+    | InlineFuncType (t1, sig1), InlineFuncType (t2, sig2) ->
+      if List.length sig1 = List.length sig2 then fold_left2_opt iter substs (t1::sig1) (t2::sig2) else None
     | InductiveType (n1, targs1), InductiveType (n2, targs2) -> if n1 = n2 then fold_left2_opt iter substs targs1 targs2 else None
     | PredType (tparams1, param_ts1, preciseness1, inductiveness1), PredType (tparams2, param_ts2, preciseness2, inductiveness2) ->
       if preciseness1 = preciseness2 && inductiveness1 = inductiveness2 then fold_left2_opt iter substs param_ts1 param_ts2 else None
@@ -282,7 +286,7 @@ let type_fold_open state f = function
 | PtrType tp -> f state tp
 | RustRefType (lft, _, tp) -> f (f state lft) tp
 | FuncType _ -> state
-| InlineFuncType tp -> f state tp
+| InlineFuncType (tp, signature) -> List.fold_left f (f state tp) signature
 | InductiveType (i, targs) -> List.fold_left f state targs
 | PredType (tparams, targs, _, _) -> List.fold_left f state targs
 | PureFuncType (tp1, tp2) -> f (f state tp1) tp2
