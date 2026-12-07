@@ -3532,6 +3532,19 @@ mod iter {
 
     }
 
+    /*@
+
+    // Whether a type is that of a closure whose body VeriFast verifies. Nothing else is known about this function.
+    fix is_verified_closure(type_id: *_) -> bool;
+
+    // TRUSTED, DRAFT: not attacked, no ruling (Ch22). VeriFast gives the type std_closure_<Id> only to a closure that captures nothing and whose body
+    // it verifies in the same run, against the contract of a safe function with its signature. Use as `closure_is_verified::<{closure 0}>()`.
+    lem closure_is_verified<Id>();
+        req true;
+        ens is_verified_closure(typeid(std_closure_<Id>)) == true;
+
+    @*/
+
     struct Map<I, F>;
 
     impl<F> std::iter::Iterator for std::iter::Map<std::array::IntoIter<bool, 32>, F> {
@@ -3568,12 +3581,16 @@ mod array {
     impl std::iter::Iterator for std::array::IntoIter<bool, 32> {
 
         // TRUSTED, DRAFT: not attacked, no ruling (Ch22). "Takes a closure and creates an iterator which calls that closure on each element."
-        // `map` itself only stores `f`. As for slice::Iter's `fold`: `f` can be called, because a closure can be passed only if its body is verified
-        // against the contract of a safe function with its signature.
+        // `map` itself only stores `f`. Whoever has the result can call `f`, so SOUNDNESS: only for a closure whose body is verified against the contract
+        // of a safe function with its signature (is_verified_closure). A program can also implement FnMut for a type of its own, and with
+        // -skip_specless_fns that body is not verified (G381).
         // That `f` returns B is its bound in the signature, `F: FnMut(Self::Item) -> B`. SOUNDNESS: only for B = u8. If B mentions a lifetime, that is
         // erased at a call, and the equality of the types could be wrong (G357).
         fn map<B, F>(self: std::array::IntoIter<bool, 32>, f: F) -> std::iter::Map<std::array::IntoIter<bool, 32>, F>;
-        //@ req thread_token(?t) &*& <std::array::IntoIter<bool, 32>>.own(t, self) &*& <F>.own(t, f) &*& typeid(B) == typeid(u8);
+        /*@
+        req thread_token(?t) &*& <std::array::IntoIter<bool, 32>>.own(t, self) &*& <F>.own(t, f) &*& typeid(B) == typeid(u8) &*&
+            std::iter::is_verified_closure(typeid(F)) == true;
+        @*/
         /*@
         ens thread_token(t) &*& <std::iter::Map<std::array::IntoIter<bool, 32>, F>>.own(t, result) &*&
             typeid(<F as std::ops::FnOnce<(bool,)>>::Output) == typeid(u8);
