@@ -1075,6 +1075,18 @@ struct NestedItem {
     # other than doc comments, lint levels and cfg, and its generic params, type and where-clauses (see comparison_text.rs).
     # For a closure: "closure", followed by its attributes other than those and #[inline]. Otherwise empty.
     fnHeader @4: Text;
+    # For a fn, closure, const or static with a body: its MIR, without source positions (see comparison_text.rs). Otherwise empty.
+    bodyText @5: Text;
+    # For a fn or closure: whether more depends on its text than its own MIR. Something else can come from an attribute macro that sees
+    # it, or it is in a struct, enum or union, so that a derive macro can see it.
+    textMatters @6: Bool;
+    # For a fn: whether this crate does more with it than call it by its name. Then its type can be the argument of a trait or generic fn.
+    usedAsValue @7: Bool;}
+
+# A const, static, array length, discriminant, ... that is not inside a fn or closure. For the refinement checker.
+struct ConstBody {
+    constPath @0: Text;
+    constText @1: Text; # As NestedItem.bodyText
 }
 
 struct VfMir {
@@ -1107,6 +1119,7 @@ struct VfMir {
     initializerAdts @17: List(RootName);
     nestedItems @18: List(NestedItem);
     readFiles @19: List(ReadFile);
+    constBodies @20: List(ConstBody);
 }
 
 # A file that rustc read for this crate: the crate root, the file of a module, or a file that is included. For the refinement checker.

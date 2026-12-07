@@ -226,6 +226,17 @@ begin_parallel
   !refinement-checker lifetime-fn-ptr-bound_orig.rs lifetime-fn-ptr-bound_verified_bad.rs
   !refinement-checker --rustc-args "--edition 2021" lifetime-nested-use_orig.rs lifetime-nested-use_verified_bad.rs
   !refinement-checker lifetime-elided-name_orig.rs lifetime-elided-name_verified_bad.rs
+  refinement-checker same-text_orig.rs same-text_verified.rs
+  !refinement-checker unsafe-changes-method_orig.rs unsafe-changes-method_verified_bad.rs
+  !refinement-checker safe-changes-method_orig.rs safe-changes-method_verified_bad.rs
+  !refinement-checker unsafe-changes-impl_orig.rs unsafe-changes-impl_verified_bad.rs
+  !refinement-checker trait-unsafe-changes-method_orig.rs trait-unsafe-changes-method_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" closure-changes-const_orig.rs closure-changes-const_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" closure-changes-discriminant_orig.rs closure-changes-discriminant_verified_bad.rs
+  !refinement-checker closure-in-macro_orig.rs closure-in-macro_verified_bad.rs
+  !refinement-checker type-in-macro_orig.rs type-in-macro_verified_bad.rs
+  refinement-checker attribute-macro_orig.rs attribute-macro_verified.rs
+  !refinement-checker attribute-macro-measures_orig.rs attribute-macro-measures_verified_bad.rs
   !refinement-checker fn-in-other-impl_orig.rs fn-in-other-impl_verified_bad.rs
   !refinement-checker wrapper-takes-attribute_orig.rs wrapper-takes-attribute_verified_bad.rs
   !refinement-checker wrapper-takes-must-use_orig.rs wrapper-takes-must-use_verified_bad.rs

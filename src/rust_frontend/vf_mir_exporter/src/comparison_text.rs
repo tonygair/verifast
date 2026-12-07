@@ -5,8 +5,13 @@
 //!
 //! A type is written in prefix notation, with the number of its arguments where that can vary. So two different types have different texts.
 
-use rustc_hir::def_id::DefId;
+use rustc_hir::def::{DefKind, Res};
+use rustc_hir::def_id::{DefId, LocalDefId};
+use rustc_middle::mir;
+use rustc_middle::mir::interpret::{AllocId, GlobalAlloc, Scalar};
+use rustc_middle::mir::visit::Visitor;
 use rustc_middle::ty::{self, TyCtxt, TypeSuperVisitable, TypeVisitable, TypeVisitor};
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 /// The generic params of a fn, its type and its where-clauses, including those of the impl or trait that it is in, and for each
@@ -47,6 +52,122 @@ pub fn signature_text<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId) -> String {
         i += 1;
     }
     printer.text
+}
+
+/// The MIR of a fn or closure, and that of the constants that rustc made from parts of it.
+pub fn body_text<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> String {
+    let mut printer = Printer::new(tcx);
+    printer.body(body);
+    for promoted in tcx.promoted_mir(body.source.def_id()) {
+        printer.push("promoted");
+        printer.body(promoted);
+    }
+    printer.text
+}
+
+/// The same for a const, static, array length, discriminant, const block, ...
+pub fn const_body_text<'tcx>(tcx: TyCtxt<'tcx>, def_id: LocalDefId) -> String {
+    if let Some((value, ty)) = tcx.trivial_const(def_id.to_def_id()) {
+        let mut printer = Printer::new(tcx);
+        ty.visit_with(&mut printer);
+        printer.const_value(value);
+        printer.text
+    } else {
+        body_text(tcx, tcx.mir_for_ctfe(def_id))
+    }
+}
+
+/// The fns that are mentioned in this crate other than to call them: `f` in `g(f)`, but not in `f(x)` or `x.f()`. Each expression whose
+/// type is that of the fn gets it from such a mention.
+pub fn fns_used_as_values(tcx: TyCtxt<'_>) -> HashSet<DefId> {
+    struct Finder<'tcx> {
+        typeck_results: &'tcx ty::TypeckResults<'tcx>,
+        fns: HashSet<DefId>,
+    }
+    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Finder<'tcx> {
+        fn visit_expr(&mut self, expr: &'tcx rustc_hir::Expr<'tcx>) {
+            match expr.kind {
+                rustc_hir::ExprKind::Call(callee, args) if matches!(callee.kind, rustc_hir::ExprKind::Path(_)) => {
+                    for arg in args {
+                        self.visit_expr(arg);
+                    }
+                }
+                rustc_hir::ExprKind::Path(ref path) => {
+                    if let Res::Def(DefKind::Fn | DefKind::AssocFn, def_id) = self.typeck_results.qpath_res(path, expr.hir_id) {
+                        self.fns.insert(def_id);
+                    }
+                }
+                _ => rustc_hir::intravisit::walk_expr(self, expr),
+            }
+        }
+    }
+    let mut fns = HashSet::new();
+    // These include the closures and const blocks.
+    for owner in tcx.hir_body_owners() {
+        let mut finder = Finder { typeck_results: tcx.typeck(owner), fns };
+        rustc_hir::intravisit::Visitor::visit_body(&mut finder, tcx.hir_body_owned_by(owner));
+        fns = finder.fns;
+    }
+    fns
+}
+
+/// See `NestedItem.textMatters`.
+pub fn fns_whose_text_matters(tcx: TyCtxt<'_>) -> HashSet<LocalDefId> {
+    let is_fn = |def_id: LocalDefId| matches!(tcx.def_kind(def_id), DefKind::Fn | DefKind::AssocFn | DefKind::Closure);
+    let ancestors = |def_id: LocalDefId| std::iter::successors(Some(def_id), |def_id| tcx.opt_local_parent(*def_id));
+    let mut result = HashSet::new();
+    // What comes from each use of an attribute or derive macro, also if it comes from another macro in the output
+    let mut outputs: HashMap<rustc_span::ExpnId, Vec<LocalDefId>> = HashMap::new();
+    for def_id in tcx.iter_local_def_id().collect::<Vec<_>>() {
+        let mut expansion = tcx.expn_that_defined(def_id.to_def_id());
+        while expansion != rustc_span::ExpnId::root() {
+            let data = expansion.expn_data();
+            if let rustc_span::ExpnKind::Macro(rustc_span::MacroKind::Attr | rustc_span::MacroKind::Derive, _) = data.kind {
+                outputs.entry(expansion).or_default().push(def_id);
+            }
+            expansion = data.parent;
+        }
+        let is_in_type = || ancestors(def_id).any(|a| matches!(tcx.def_kind(a), DefKind::Struct | DefKind::Enum | DefKind::Union));
+        if tcx.def_kind(def_id) == DefKind::Closure && is_in_type() {
+            result.insert(def_id);
+        }
+    }
+    for output in outputs.values() {
+        // If it is one fn, with what is inside it, the fn is compared as it is after the macro.
+        let is_one_fn = output.iter().any(|f| is_fn(*f) && output.iter().all(|def_id| ancestors(*def_id).any(|a| a == *f)));
+        if !is_one_fn {
+            result.extend(output.iter().copied().filter(|def_id| is_fn(*def_id)));
+        }
+    }
+    result
+}
+
+/// Leaves out what depends on where the code is, or on the crate: in `{closure@src/lib.rs:1:2: 3:4}` everything from the `@`, the number in
+/// `alloc12`, and what is in `DefId(..)`. Printer writes which closure, allocation or static it is.
+fn without_positions(text: &str) -> String {
+    let mut result = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find(|c| c == '@' || c == 'a' || c == 'D') {
+        result.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let is_in_type_name = || {
+            result.rfind('{').is_some_and(|j| j + 1 < result.len() && result[j + 1..].chars().all(|c| c.is_ascii_lowercase() || c == ' '))
+        };
+        if rest.starts_with('@') && is_in_type_name() {
+            rest = &rest[rest.find('}').unwrap_or(rest.len())..];
+        } else if rest.starts_with("DefId(") {
+            result.push_str("DefId(");
+            rest = &rest[rest.find(')').unwrap_or(rest.len())..];
+        } else if let Some(after) = rest.strip_prefix("alloc") {
+            result.push_str("alloc");
+            rest = after.trim_start_matches(|c: char| c.is_ascii_digit());
+        } else {
+            result.push_str(&rest[..1]);
+            rest = &rest[1..];
+        }
+    }
+    result.push_str(rest);
+    result
 }
 
 struct Printer<'tcx> {
@@ -97,6 +218,108 @@ impl<'tcx> Printer<'tcx> {
             ty::ClauseKind::UnstableFeature(feature) => self.push(&format!("feature-{feature}")),
         }
         kind.visit_with(self);
+    }
+
+    fn body(&mut self, body: &mir::Body<'tcx>) {
+        self.push(&format!("body {} {:?}", body.arg_count, body.spread_arg));
+        for decl in &body.local_decls {
+            decl.ty.visit_with(self);
+        }
+        for (block, data) in body.basic_blocks.iter_enumerated() {
+            self.push(&format!("{block:?}{}:", if data.is_cleanup { " cleanup" } else { "" }));
+            for (statement_index, statement) in data.statements.iter().enumerate() {
+                self.push_debug(&statement.kind);
+                self.visit_statement(statement, mir::Location { block, statement_index });
+            }
+            let terminator = data.terminator();
+            self.push_debug(&terminator.kind);
+            self.visit_terminator(terminator, mir::Location { block, statement_index: data.statements.len() });
+        }
+    }
+
+    /// Writes a part of the MIR the way rustc does. That does not always tell two types or constants apart.
+    fn push_debug(&mut self, part: &dyn std::fmt::Debug) {
+        let text = ty::print::with_no_trimmed_paths!(format!("{part:?}"));
+        self.push(&without_positions(&text));
+    }
+
+    fn const_value(&mut self, value: mir::ConstValue) {
+        match value {
+            mir::ConstValue::Scalar(Scalar::Int(int)) => self.push(&format!("int{}<{int:?}>", int.size().bytes())),
+            mir::ConstValue::Scalar(Scalar::Ptr(pointer, _)) => {
+                let (provenance, offset) = pointer.into_raw_parts();
+                self.push(&format!("pointer+{}", offset.bytes()));
+                self.allocation(provenance.alloc_id());
+            }
+            mir::ConstValue::ZeroSized => self.push("zero-sized"),
+            mir::ConstValue::Slice { alloc_id, meta } => {
+                self.push(&format!("slice{meta}"));
+                self.allocation(alloc_id);
+            }
+            mir::ConstValue::Indirect { alloc_id, offset } => {
+                self.push(&format!("memory+{}", offset.bytes()));
+                self.allocation(alloc_id);
+            }
+        }
+    }
+
+    fn allocation(&mut self, alloc_id: AllocId) {
+        match self.tcx.global_alloc(alloc_id) {
+            GlobalAlloc::Function { instance } => {
+                self.push_path("fn", instance.def_id(), instance.args.len());
+                instance.args.visit_with(self);
+            }
+            GlobalAlloc::VTable(ty, predicates) => {
+                self.push(&format!("vtable{}", predicates.len()));
+                ty.visit_with(self);
+                predicates.visit_with(self);
+            }
+            GlobalAlloc::Static(def_id) => self.push_path("static", def_id, 0),
+            GlobalAlloc::TypeId { ty } => {
+                self.push("type-id");
+                ty.visit_with(self);
+            }
+            GlobalAlloc::Memory(memory) => {
+                let memory = memory.inner();
+                let bytes = memory.inspect_with_uninit_and_ptr_outside_interpreter(0..memory.len());
+                self.push(&format!("bytes{:?} {:?} {:?} {bytes:?}", memory.align, memory.mutability, memory.init_mask()));
+                for (offset, provenance) in memory.provenance().ptrs().iter() {
+                    self.push(&format!("pointer-at-{}", offset.bytes()));
+                    self.allocation(provenance.alloc_id());
+                }
+            }
+        }
+    }
+}
+
+impl<'tcx> mir::visit::Visitor<'tcx> for Printer<'tcx> {
+    fn visit_ty(&mut self, ty: ty::Ty<'tcx>, _: mir::visit::TyContext) {
+        ty.visit_with(self);
+    }
+
+    fn visit_args(&mut self, args: &ty::GenericArgsRef<'tcx>, _: mir::Location) {
+        self.push(&format!("args{}", args.len()));
+        args.visit_with(self);
+    }
+
+    fn visit_ty_const(&mut self, ct: ty::Const<'tcx>, _: mir::Location) {
+        ct.visit_with(self);
+    }
+
+    fn visit_const_operand(&mut self, constant: &mir::ConstOperand<'tcx>, _: mir::Location) {
+        constant.const_.ty().visit_with(self);
+        match constant.const_ {
+            mir::Const::Ty(_, ct) => {
+                ct.visit_with(self);
+            }
+            mir::Const::Val(value, _) => self.const_value(value),
+            mir::Const::Unevaluated(unevaluated, _) => {
+                // In the MIR of a fn or const, the only promoteds are its own.
+                self.push(&format!("{:?}", unevaluated.promoted));
+                self.push_path("const", unevaluated.def, unevaluated.args.len());
+                unevaluated.args.visit_with(self);
+            }
+        }
     }
 }
 
@@ -190,6 +413,11 @@ impl<'tcx> TypeVisitor<TyCtxt<'tcx>> for Printer<'tcx> {
                     ty::AliasConstKind::Anon { def_id } => ("const-anon", def_id),
                 };
                 self.push_path(kind, def_id, alias.args.len());
+                if kind == "const-anon" && def_id.is_local() {
+                    // It has no name, so its path does not say what it is.
+                    let text = const_body_text(self.tcx, def_id.expect_local());
+                    self.push(&format!("{{ {text}}}"));
+                }
             }
             // Includes its type
             ty::ConstKind::Value(value) => self.push(&format!("value<{value:?}>")),

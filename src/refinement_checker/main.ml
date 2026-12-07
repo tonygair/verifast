@@ -183,16 +183,58 @@ let find_independent_nested_item path =
     Some item0, Some item1 when item0.item_kind = item1.item_kind && item0.enclosing_fns = item1.enclosing_fns -> Some (item0, item1)
   | _ -> None
 
+let is_const (item: nested_item) = List.mem item.item_kind ["Const"; "AssocConst"; "AnonConst"; "ConstBlock"]
+
 let () =
-  let is_const (item: nested_item) = List.mem item.item_kind ["Const"; "AssocConst"; "AnonConst"; "ConstBlock"] in
   let is_same_const_block path =
     match find_independent_nested_item path with
-      Some (item0, item1) -> item0.const_block_text <> "" && item0.const_block_text = item1.const_block_text
+      Some (item0, item1) ->
+      item0.const_block_text <> "" && item0.const_block_text = item1.const_block_text &&
+      item0.body_text <> "" && item0.body_text = item1.body_text
     | None -> false
   in
   original_vf_mir.nested_items @ verified_vf_mir.nested_items |> List.iter (fun (item: nested_item) ->
     if is_const item && not (is_same_const_block item.item_path) then
       Hashtbl.replace nested_consts item.item_path ())
+
+(* The fns and closures with a given path *)
+let find_fn_item vf_mir =
+  let items = Hashtbl.create 1000 in
+  vf_mir.nested_items |> List.iter (fun (item: nested_item) -> if item.fn_header <> "" then Hashtbl.add items item.item_path item);
+  fun path ->
+    match Hashtbl.find_all items path with
+      [item] -> item
+    | _ -> failwith (Printf.sprintf "Internal error: there is not exactly one function with path %s" path)
+
+let find_original_fn_item = find_fn_item original_vf_mir
+let find_verified_fn_item = find_fn_item verified_vf_mir
+
+(* The consts and statics inside the fn or closure with a given path, with their MIR *)
+let consts_inside vf_mir =
+  let consts = Hashtbl.create 1000 in
+  vf_mir.nested_items |> List.iter (fun (item: nested_item) ->
+    if is_const item || item.item_kind = "Static" then
+      List.sort_uniq compare item.enclosing_fns |> List.iter (fun fn -> Hashtbl.add consts fn (item.item_path, item.body_text)));
+  Hashtbl.find_all consts
+
+let consts_inside_original = consts_inside original_vf_mir
+let consts_inside_verified = consts_inside verified_vf_mir
+
+(* Soundness: the same text can have another MIR, even if each name in it means the same. Which trait method `(&x).f()` calls, or which type
+   is inferred, can depend on the traits that a type has, and that can depend on what is different elsewhere. *)
+let have_same_mir (body0: body) (body1: body) =
+  let texts find_fn_item consts_inside (body: body) = ("", (find_fn_item body.def_path).body_text) :: consts_inside body.def_path in
+  let texts0 = texts find_original_fn_item consts_inside_original body0 in
+  let texts1 = texts find_verified_fn_item consts_inside_verified body1 in
+  let result = snd (List.hd texts0) <> "" && texts0 = texts1 in
+  if not result && !verbosity >= verbosity_body then begin
+    let print texts = texts |> List.iter (fun (path, text) -> Printf.printf "  %s: %s\n" path text) in
+    Printf.printf "The MIR of %s differs. In the original crate:\n" body0.def_path;
+    print texts0;
+    print_endline "In the verified crate:";
+    print texts1
+  end;
+  result
 
 (* The same text means the same only if the names in it do. So the body of a fn that is declared inside another fn is not
    identical if the outer fn's is not: it can use a const, a macro, a `use`, ... that is declared there. Unless there is none.
@@ -201,6 +243,7 @@ let rec bodies_are_identical ?(visited=[]) def_path body0 body1 =
   List.mem def_path visited ||
   let visited = def_path :: visited in
   body0.def_kind = body1.def_kind &&
+  have_same_mir body0 body1 &&
   let parent_bodies =
     if body0.def_kind <> Closure then None else
     let parent_def_path = closure_parent_def_path def_path in
@@ -235,8 +278,8 @@ and enclosing_fns_are_identical visited vf_mir (body: body) =
         | None -> false
 
 let wrapper_fn_spans =
-  verified_bodies |> List.map (fun (fn, body) ->
-    if String.ends_with ~suffix:"__VeriFast_wrapper" fn then
+  verified_bodies |> List.map (fun (fn, (body: body)) ->
+    if String.ends_with ~suffix:"__VeriFast_wrapper" fn && not (find_verified_fn_item body.def_path).text_matters then
       [decode_body_span body]
     else []) |> List.flatten
 
@@ -253,7 +296,7 @@ let rec list_of_ind_list = function
    crates. The verified declaration must be the original one with `unsafe` in front; only that keyword is
    skipped by check_files_match below. Impl fns take their visibility from their trait, so
    check_body_refines_body already lets them differ in unsafety, and rustc requires them to match the
-   trait's declaration. *)
+   trait's declaration. The fn must not be used as a value (see check_unsafety). *)
 let private_trait_unsafe_keyword_spans =
   let traits0 = list_of_ind_list original_vf_mir.traits in
   let traits1 = list_of_ind_list verified_vf_mir.traits in
@@ -262,8 +305,13 @@ let private_trait_unsafe_keyword_spans =
     | Some trait0 when trait0.visibility = Restricted && trait1.visibility = Restricted ->
       let fns0 = list_of_ind_list trait0.required_fns in
       list_of_ind_list trait1.required_fns |> List.filter_map (fun (fn1: trait_required_fn) ->
+        let is_only_called vf_mir =
+          match vf_mir.nested_items |> List.filter (fun (item: nested_item) -> item.item_path = trait1.name ^ "::" ^ fn1.name) with
+            [item] -> not item.used_as_value && not item.text_matters
+          | _ -> false
+        in
         match List.find_opt (fun (fn0: trait_required_fn) -> fn0.name = fn1.name) fns0 with
-        | Some fn0 when fn0.unsafety = Safe && fn1.unsafety = Unsafe ->
+        | Some fn0 when fn0.unsafety = Safe && fn1.unsafety = Unsafe && is_only_called original_vf_mir && is_only_called verified_vf_mir ->
           let (path, line, col) as start, _ = decode_span fn1.span in
           let contents, _ = load_file path in
           let offset = offset_of_loc start in
@@ -337,29 +385,24 @@ let () =
       if String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path enclosing_fn) then
         check_nested_item_kind (Printf.sprintf "Function %s" enclosing_fn) verified_vf_mir item))
 
-let fn_headers vf_mir =
-  let headers = Hashtbl.create 1000 in
-  vf_mir.nested_items |> List.iter (fun (item: nested_item) -> if item.fn_header <> "" then Hashtbl.add headers item.item_path item.fn_header);
-  headers
-
-let original_fn_headers = fn_headers original_vf_mir
-let verified_fn_headers = fn_headers verified_vf_mir
-
 (* Name resolution and calls from other languages depend on these. The attributes of a fn are not in its span, so for a fn inside
    another fn their text is not compared. *)
 let check_fn_headers_match def_path (body: body) (verified_body: body) =
-  let header headers (body: body) =
-    match Hashtbl.find_all headers body.def_path with
-      [header] -> header
-    | _ -> failwith (Printf.sprintf "Internal error: the header of %s is not known" body.def_path)
-  in
-  let header0 = header original_fn_headers body in
-  let header1 = header verified_fn_headers verified_body in
+  let header0 = (find_original_fn_item body.def_path).fn_header in
+  let header1 = (find_verified_fn_item verified_body.def_path).fn_header in
   if header0 <> header1 then
     failwith (Printf.sprintf "The two functions %s differ in their visibility, ABI, receiver, attributes, types or where-clauses:\n%s\n%s" def_path header0 header1)
 
+(* Soundness: only the type of a safe fn implements Fn, FnMut and FnOnce. With specialization, what a trait method does for a type that
+   includes the fn's can depend on that. So if one of the two fns is unsafe, they must only be called. *)
+let check_unsafety def_path (body: body) (verified_body: body) =
+  if body.unsafety <> verified_body.unsafety &&
+     ((find_original_fn_item body.def_path).used_as_value || (find_verified_fn_item verified_body.def_path).used_as_value) then
+    failwith (Printf.sprintf "Only one of the two functions %s is unsafe, and the function is used as a value; that is not supported" def_path)
+
 let check_body_refines_body def_path body verified_body =
   check_fn_headers_match def_path body verified_body;
+  check_unsafety def_path body verified_body;
   if bodies_are_identical def_path body verified_body then begin
     if !verbosity >= verbosity_body then
       Printf.printf "Function bodies for %s are identical\n" def_path
@@ -457,13 +500,17 @@ let tokens_outside_spans vf_mir path spans =
     | (range_start, _, kinds) :: ranges, (_, start, _, true) :: _ when range_start <= start && kinds <> [UnsafeKeyword] ->
       iter prev_end prev_text ranges acc tokens
     | (range_start, range_end, kinds) :: ranges, (_, start, _, _) :: _ when range_start <= start ->
-      let rec skip_tokens = function
-        | (_, start, end_, _) :: tokens when start < range_end ->
+      let rec skip_tokens depth = function
+        | (text, start, end_, _) :: tokens when start < range_end ->
           if range_end < end_ then failwith (Printf.sprintf "%s: the end of a checked function is inside a token, at offset %d" path range_end);
-          skip_tokens tokens
-        | tokens -> tokens
+          let depth = match text with "(" | "[" | "{" -> depth + 1 | ")" | "]" | "}" -> depth - 1 | _ -> depth in
+          if depth < 0 then failwith (Printf.sprintf "%s: the parts of the checked function at offset %d are in different places" path range_start);
+          skip_tokens depth tokens
+        | tokens ->
+          if depth <> 0 then failwith (Printf.sprintf "%s: the parts of the checked function at offset %d are in different places" path range_start);
+          tokens
       in
-      let tokens = skip_tokens tokens in
+      let tokens = skip_tokens 0 tokens in
       let keys = List.filter_map (function CheckedBody key -> Some key | _ -> None) kinds in
       if keys <> [] then
         let text = Printf.sprintf "the checked function %s" (String.concat ", " keys) in
@@ -547,6 +594,55 @@ let check_bodies () =
                def_path)
      | Some verified_body -> check_body_refines_body def_path body verified_body
 
+(* Compare the text of a checked fn or closure after all if
+   - something else depends on it too (see NestedItem.textMatters), or
+   - it is in the definition of a macro, and another use of the macro gives a fn or closure that was not checked. *)
+let keep_text_that_matters () =
+  let key_of = function (CheckedBody key, _) -> Some key | _ -> None in
+  let kept = Hashtbl.create 100 in
+  let keys_by_span bodies =
+    let keys = Hashtbl.create 1000 in
+    bodies |> List.iter (fun (key, body) -> Hashtbl.add keys (decode_body_span body) key);
+    Hashtbl.find_all keys
+  in
+  let keep_matching bodies find_fn_item checked_spans =
+    let checked = Hashtbl.create 100 in
+    !checked_spans |> List.iter (fun span -> Option.iter (fun key -> Hashtbl.replace checked key ()) (key_of span));
+    bodies |> List.iter (fun (key, (body: body)) -> if (find_fn_item body.def_path).text_matters then Hashtbl.replace kept key ());
+    let keys_with_span = keys_by_span bodies in
+    fun () ->
+      !checked_spans |> List.iter (fun ((_, span) as checked_span) ->
+        key_of checked_span |> Option.iter (fun key ->
+          if keys_with_span span |> List.exists (fun key' -> not (Hashtbl.mem checked key') || Hashtbl.mem kept key') then
+            Hashtbl.replace kept key ()))
+  in
+  let keep_original = keep_matching original_bodies find_original_fn_item original_checked_spans in
+  let keep_verified = keep_matching verified_bodies find_verified_fn_item verified_checked_spans in
+  (* The two crates must leave out the same fns. *)
+  let rec iter () =
+    let count = Hashtbl.length kept in
+    keep_original ();
+    keep_verified ();
+    if Hashtbl.length kept > count then iter ()
+  in
+  iter ();
+  [original_checked_spans; verified_checked_spans] |> List.iter (fun checked_spans ->
+    checked_spans := !checked_spans |> List.filter (fun span -> match key_of span with Some key -> not (Hashtbl.mem kept key) | None -> true))
+
+(* Soundness: as for fns, the same text can have another MIR (see have_same_mir). And the text of a closure in a const can differ, if the
+   closure was checked. *)
+let check_const_bodies () =
+  let rec iter (consts0: const_body list) (consts1: const_body list) =
+    match consts0, consts1 with
+    | [], [] -> ()
+    | const0 :: consts0, const1 :: consts1 when const0.const_path = const1.const_path ->
+      if const0.const_text <> const1.const_text then
+        failwith (Printf.sprintf "The MIR of the two constants %s differs:\n%s\n%s" const0.const_path const0.const_text const1.const_text);
+      iter consts0 consts1
+    | const :: _, _ | [], const :: _ -> failwith (Printf.sprintf "The two crates do not have the same constants, from %s on" const.const_path)
+  in
+  iter original_vf_mir.const_bodies verified_vf_mir.const_bodies
+
 let check_modules () =
   check_files_match (original_path, verified_path);
   let modules0 = original_vf_mir.modules in
@@ -583,7 +679,9 @@ let check_other_files () =
 let () =
   try
     check_bodies ();
+    keep_text_that_matters ();
     check_modules ();
+    check_const_bodies ();
     check_other_files ();
     Printf.printf "No refinement errors found\n"
   with RefinementCheckFailure msg ->

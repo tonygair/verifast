@@ -1270,6 +1270,19 @@ use rustc_span::RemapPathScopeComponents;
             let tcx = self.tcx;
             let local_def_ids: Vec<_> = tcx.iter_local_def_id().collect();
             let mut nested_items = Vec::new();
+            let mut const_bodies = Vec::new();
+            let mut body_texts: std::collections::HashMap<rustc_hir::def_id::DefId, String> = self
+                .bodies
+                .iter()
+                .map(|(body, _)| (body.source.def_id(), crate::comparison_text::body_text(tcx, body)))
+                .collect();
+            for def_id in tcx.hir_body_owners() {
+                if matches!(tcx.def_kind(def_id), DefKind::Const | DefKind::AssocConst | DefKind::AnonConst | DefKind::Static { .. }) {
+                    body_texts.insert(def_id.to_def_id(), crate::comparison_text::const_body_text(tcx, def_id));
+                }
+            }
+            let fns_used_as_values = crate::comparison_text::fns_used_as_values(tcx);
+            let fns_whose_text_matters = crate::comparison_text::fns_whose_text_matters(tcx);
             for def_id in local_def_ids {
                 let def_kind = tcx.def_kind(def_id);
                 if matches!(
@@ -1315,10 +1328,20 @@ use rustc_span::RemapPathScopeComponents;
                     } else {
                         String::new()
                     };
-                    nested_items.push((super::unique_path(tcx, def_id.to_def_id()), kind, enclosing_fns, const_block_text, fn_header));
+                    let path = super::unique_path(tcx, def_id.to_def_id());
+                    nested_items.push((def_id, path, kind, enclosing_fns, const_block_text, fn_header));
+                } else if let Some(text) = body_texts.get(&def_id.to_def_id()) {
+                    const_bodies.push((super::unique_path(tcx, def_id.to_def_id()), text));
                 }
             }
-            vf_mir_cpn.fill_nested_items(&nested_items, |mut item_cpn, (def_path, kind, enclosing_fns, const_block_text, fn_header)| {
+            vf_mir_cpn.fill_const_bodies(&const_bodies, |mut const_body_cpn, (path, text)| {
+                const_body_cpn.set_const_path(path);
+                const_body_cpn.set_const_text(text);
+            });
+            vf_mir_cpn.fill_nested_items(&nested_items, |mut item_cpn, (def_id, def_path, kind, enclosing_fns, const_block_text, fn_header)| {
+                item_cpn.set_body_text(body_texts.get(&def_id.to_def_id()).map_or("", |text| text.as_str()));
+                item_cpn.set_text_matters(fns_whose_text_matters.contains(def_id));
+                item_cpn.set_used_as_value(fns_used_as_values.contains(&def_id.to_def_id()));
                 item_cpn.set_fn_header(fn_header);
                 item_cpn.set_const_block_text(const_block_text);
                 item_cpn.set_item_path(def_path);
