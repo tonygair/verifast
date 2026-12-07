@@ -1511,10 +1511,13 @@ mod slice {
 
         // "Returns a reference to an element [...] depending on the type of index. If given a position,
         // returns a reference to the element at that position or None if out of bounds."
+        // TRUSTED. As for get_unchecked below, the caller must show that it can read the whole slice, so `self` cannot be a reference to
+        // memory that was freed (G338). It gets that permission back, and the result gives no new access.
         fn get<I, 'a>(self: &'a [T], index: I) -> std::option::Option<&'a T>;
-        //@ req slice_index_usize::<I>(index) == some(?i);
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f &*& slice_index_usize::<I>(index) == some(?i);
         /*@
-        ens match result {
+        ens [f](self as *T)[..self.len()] |-> vs &*&
+            match result {
                 Option::None => self.len() <= i,
                 Option::Some(r) => i < self.len() &*& r as *T == self as *T + i
             };
@@ -1522,12 +1525,14 @@ mod slice {
         //@ on_unwind_ens false;
 
         // "If given a range, returns the subslice corresponding to that range, or None if out of bounds."
+        // TRUSTED. The caller must show that it can read the whole slice, as for a position (G338).
         impl<I> for I = std::ops::Range<usize> {
 
             fn get<I, 'a>(self: &'a [T], index: std::ops::Range<usize>) -> std::option::Option<&'a [T]>;
-            //@ req true;
+            //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f;
             /*@
-            ens match result {
+            ens [f](self as *T)[..self.len()] |-> vs &*&
+                match result {
                     Option::None => !(index.start <= index.end && index.end <= self.len()),
                     Option::Some(r) =>
                         index.start <= index.end && index.end <= self.len() &*&
@@ -1597,31 +1602,48 @@ mod slice {
 
     // Range indexing (`&s[..end]`, `&s[start..]`, `&s[start..end]`) panics unless the range is within
     // bounds; if it returns, the result is the subslice.
+    // TRUSTED. The caller must show that it can read the whole slice, so `self` cannot be a reference to memory that was freed (G338).
+    // It gets that permission back, cut at the bounds of the range, so that a call on the result (as in `f(&s[i..])`) finds its
+    // elements; or in one piece if the call panics. The result gives no new access.
 
     impl<T> std::ops::Index<std::ops::RangeTo<usize>> for [T] {
 
         fn index<'a>(self: &'a [T], index: std::ops::RangeTo<usize>) -> &'a [T];
-        //@ req true;
-        //@ ens index.end <= self.len() &*& result as *T == self as *T &*& result.len() == index.end;
-        //@ on_unwind_ens true;
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f;
+        /*@
+        ens index.end <= self.len() &*& result as *T == self as *T &*& result.len() == index.end &*&
+            [f](result as *T)[..result.len()] |-> take(index.end, vs) &*&
+            [f](self as *T + index.end)[..self.len() - index.end] |-> drop(index.end, vs);
+        @*/
+        //@ on_unwind_ens [f](self as *T)[..self.len()] |-> vs;
 
     }
 
     impl<T> std::ops::Index<std::ops::RangeFrom<usize>> for [T] {
 
         fn index<'a>(self: &'a [T], index: std::ops::RangeFrom<usize>) -> &'a [T];
-        //@ req true;
-        //@ ens index.start <= self.len() &*& result as *T == self as *T + index.start &*& result.len() == self.len() - index.start;
-        //@ on_unwind_ens true;
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f;
+        /*@
+        ens index.start <= self.len() &*& result as *T == self as *T + index.start &*& result.len() == self.len() - index.start &*&
+            [f](self as *T)[..index.start] |-> take(index.start, vs) &*&
+            [f](result as *T)[..result.len()] |-> drop(index.start, vs);
+        @*/
+        //@ on_unwind_ens [f](self as *T)[..self.len()] |-> vs;
 
     }
 
     impl<T> std::ops::Index<std::ops::Range<usize>> for [T] {
 
         fn index<'a>(self: &'a [T], index: std::ops::Range<usize>) -> &'a [T];
-        //@ req true;
-        //@ ens index.start <= index.end &*& index.end <= self.len() &*& result as *T == self as *T + index.start &*& result.len() == index.end - index.start;
-        //@ on_unwind_ens true;
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f;
+        /*@
+        ens index.start <= index.end &*& index.end <= self.len() &*&
+            result as *T == self as *T + index.start &*& result.len() == index.end - index.start &*&
+            [f](self as *T)[..index.start] |-> take(index.start, vs) &*&
+            [f](result as *T)[..result.len()] |-> take(index.end - index.start, drop(index.start, vs)) &*&
+            [f](self as *T + index.end)[..self.len() - index.end] |-> drop(index.end, vs);
+        @*/
+        //@ on_unwind_ens [f](self as *T)[..self.len()] |-> vs;
 
     }
 
@@ -1636,12 +1658,19 @@ mod slice {
 
     // Range indexing of a `[u8; 4]` (`impl<T, I, const N: usize> Index<I> for [T; N] where [T]: Index<I>`:
     // the slice's indexing): panics unless the range is within bounds; if it returns, the result is the subslice.
+    // TRUSTED. The bytes are asked for and given back as for a slice, above (G338).
     impl std::ops::Index<std::ops::Range<usize>> for [u8; 4] {
 
         fn index<'a>(self: &'a [u8; 4], index: std::ops::Range<usize>) -> &'a [u8];
-        //@ req true;
-        //@ ens index.start <= index.end &*& index.end <= 4 &*& result as *u8 == self as *u8 + index.start &*& result.len() == index.end - index.start;
-        //@ on_unwind_ens true;
+        //@ req [?f](self as *u8)[..4] |-> ?vs &*& 0 < f;
+        /*@
+        ens index.start <= index.end &*& index.end <= 4 &*&
+            result as *u8 == self as *u8 + index.start &*& result.len() == index.end - index.start &*&
+            [f](self as *u8)[..index.start] |-> take(index.start, vs) &*&
+            [f](result as *u8)[..result.len()] |-> take(index.end - index.start, drop(index.start, vs)) &*&
+            [f](self as *u8 + index.end)[..4 - index.end] |-> drop(index.end, vs);
+        @*/
+        //@ on_unwind_ens [f](self as *u8)[..4] |-> vs;
 
     }
 
@@ -1871,14 +1900,19 @@ mod str {
         @*/
         //@ on_unwind_ens false;
 
+        // TRUSTED. For `chars` and `char_indices`, the caller must show that it can read the whole string, so `self` cannot be a reference to
+        // memory that was freed (G338). It gets that permission back, and the result gives no new access.
         fn chars<'a>(self: &'a str) -> Chars<'a>;
-        //@ req true;
-        //@ ens result.as_str() as *u8 == self as *u8 &*& result.as_str().len() == self.len();
+        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f;
+        //@ ens [f](self as *u8)[..self.len()] |-> bs &*& result.as_str() as *u8 == self as *u8 &*& result.as_str().len() == self.len();
         //@ on_unwind_ens false;
 
         fn char_indices<'a>(self: &'a str) -> CharIndices<'a>;
-        //@ req true;
-        //@ ens result.as_str() as *u8 == self as *u8 &*& result.as_str().len() == self.len() &*& result.offset() == 0;
+        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f;
+        /*@
+        ens [f](self as *u8)[..self.len()] |-> bs &*&
+            result.as_str() as *u8 == self as *u8 &*& result.as_str().len() == self.len() &*& result.offset() == 0;
+        @*/
         //@ on_unwind_ens false;
 
         fn is_empty<'a>(self: &'a str) -> bool;
@@ -1927,22 +1961,32 @@ mod str {
 
     // Range indexing (`&s[start..]`, `&s[..end]`) panics unless the range is within bounds (and on char
     // boundaries); if it returns, the result is the substring.
+    // TRUSTED. The caller must show that it can read the whole string, and gets that permission back cut at the bound of the range, as for
+    // a slice (G338).
 
     impl std::ops::Index<std::ops::RangeFrom<usize>> for str {
 
         fn index<'a>(self: &'a str, index: std::ops::RangeFrom<usize>) -> &'a str;
-        //@ req true;
-        //@ ens index.start <= self.len() &*& result as *u8 == self as *u8 + index.start &*& result.len() == self.len() - index.start;
-        //@ on_unwind_ens true;
+        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f;
+        /*@
+        ens index.start <= self.len() &*& result as *u8 == self as *u8 + index.start &*& result.len() == self.len() - index.start &*&
+            [f](self as *u8)[..index.start] |-> take(index.start, bs) &*&
+            [f](result as *u8)[..result.len()] |-> drop(index.start, bs);
+        @*/
+        //@ on_unwind_ens [f](self as *u8)[..self.len()] |-> bs;
 
     }
 
     impl std::ops::Index<std::ops::RangeTo<usize>> for str {
 
         fn index<'a>(self: &'a str, index: std::ops::RangeTo<usize>) -> &'a str;
-        //@ req true;
-        //@ ens index.end <= self.len() &*& result as *u8 == self as *u8 &*& result.len() == index.end;
-        //@ on_unwind_ens true;
+        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f;
+        /*@
+        ens index.end <= self.len() &*& result as *u8 == self as *u8 &*& result.len() == index.end &*&
+            [f](result as *u8)[..result.len()] |-> take(index.end, bs) &*&
+            [f](self as *u8 + index.end)[..self.len() - index.end] |-> drop(index.end, bs);
+        @*/
+        //@ on_unwind_ens [f](self as *u8)[..self.len()] |-> bs;
 
     }
 
@@ -1974,9 +2018,10 @@ mod str {
         // "Views the underlying data as a subslice of the original data." The result is the string slice that
         // remains to be iterated over, which the ghost function `Chars::as_str` names. Reading it does not
         // change the iterator. (A shared reference to a local `Chars` can be made with `init_ref_readonly`.)
+        // TRUSTED. The caller must show that it can read that string slice, so it cannot be in memory that was freed (G338).
         fn as_str<'b>(self: &'b Chars<'a>) -> &'a str;
-        //@ req [?f](*self |-> ?chars);
-        //@ ens [f](*self |-> chars) &*& result == chars.as_str();
+        //@ req [?f](*self |-> ?chars) &*& [?g](chars.as_str() as *u8)[..chars.as_str().len()] |-> ?bs &*& 0 < g;
+        //@ ens [f](*self |-> chars) &*& [g](chars.as_str() as *u8)[..chars.as_str().len()] |-> bs &*& result == chars.as_str();
         //@ on_unwind_ens false;
 
     }
@@ -1985,9 +2030,10 @@ mod str {
 
         // "Returns the underlying data as a subslice of the original data." As `Chars::as_str`: the string
         // slice that remains to be iterated over, which the ghost function `CharIndices::as_str` names.
+        // TRUSTED. The caller must show that it can read it, as for `Chars::as_str` (G338).
         fn as_str<'b>(self: &'b CharIndices<'a>) -> &'a str;
-        //@ req [?f](*self |-> ?ci);
-        //@ ens [f](*self |-> ci) &*& result == ci.as_str();
+        //@ req [?f](*self |-> ?ci) &*& [?g](ci.as_str() as *u8)[..ci.as_str().len()] |-> ?bs &*& 0 < g;
+        //@ ens [f](*self |-> ci) &*& [g](ci.as_str() as *u8)[..ci.as_str().len()] |-> bs &*& result == ci.as_str();
         //@ on_unwind_ens false;
 
     }
