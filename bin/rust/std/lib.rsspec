@@ -688,12 +688,6 @@ mod mem {
         req true;
         ens std::mem::align_of::<()>() == 1;
 
-    // TRUSTED (Ch18 S10). `size_of` and `align_of` return a usize, and "alignment is measured in bytes, and must be at least
-    // 1" (the Reference, Type layout). Not `0 < size_of`: T may be zero-sized.
-    lem size_align_limits<T>();
-        req true;
-        ens 0 <= std::mem::size_of::<T>() &*& std::mem::size_of::<T>() <= usize::MAX &*& 1 <= std::mem::align_of::<T>();
-
     fix MAX_SLICE_LEN<T>() -> usize;
 
     lem MAX_SLICE_LEN_def<T>();
@@ -988,6 +982,13 @@ mod ptr {
     //@ req true;
     //@ ens result == addr as *T;
     
+    // TRUSTED, pending a ruling (Ch17 E3, the same text). The shared twin of slice_from_raw_parts_mut. std docs: "Forms a raw slice from a
+    // pointer and a length." A safe function: it makes a raw pointer and accesses nothing.
+    fn slice_from_raw_parts<T>(data: *T, len: usize) -> *[T];
+    //@ req true;
+    //@ ens result as *T == data &*& result.len() == len;
+    //@ on_unwind_ens false;
+
     fn slice_from_raw_parts_mut<T>(data: *T, len: usize) -> *[T];
     //@ req true;
     //@ ens result as *T == data &*& result.len() == len;
@@ -1429,12 +1430,14 @@ mod slice {
 
     // TRUSTED, pending a ruling (Ch18 S18). Safety (std docs): `data` must be non-null, aligned and valid for reads of `len` consecutive
     // initialized values of type T, which must not be mutated for 'a (except inside an UnsafeCell), of at most isize::MAX bytes in all.
-    // Here: the elements are shared for some lifetime k, and then so is the slice. k need not be the 'a in the type of the result: nothing is
-    // claimed about the result after k. (slice::IterMut::make_slice relies on this: its result type says 'a, but it may only be used for
-    // the borrow of the iterator.) The creation of the reference is not tracked, as for from_raw_parts_mut.
+    // Here: the elements are shared for some lifetime k that has not ended, and then so is the slice. k need not be the 'a in the type of the
+    // result: nothing is claimed about the result after k. (slice::IterMut::make_slice relies on this: its result type says 'a, but it may
+    // only be used for the borrow of the iterator.) The result is a new pointer, with the address and provenance of `data`.
+    // SOUNDNESS: without the lifetime token, this could be called after the memory was freed.
+    // The body, `&*ptr::slice_from_raw_parts(data, len)`, is proved to meet this contract (Ch17's l1, and Ch18's probes/s18/proof.rs).
     unsafe fn from_raw_parts<'a, T>(data: *const T, len: usize) -> &'a [T];
-    //@ req slice_ptr_valid::<T>(data, len) == true &*& [_]array_share::<T>(?k, ?t, data, len);
-    //@ ens result as *T == data &*& result.len() == len &*& [_](<[T]>.share)(k, t, result);
+    //@ req [_]array_share::<T>(?k, ?t, data, len) &*& [?q]lifetime_token(k) &*& slice_ptr_valid::<T>(data, len) == true;
+    //@ ens [q]lifetime_token(k) &*& [_](<[T]>.share)(k, t, result) &*& result.len() == len &*& ref_origin(result as *T) == ref_origin(data);
     //@ on_unwind_ens false;
 
     /*@
