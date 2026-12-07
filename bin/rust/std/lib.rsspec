@@ -1392,6 +1392,18 @@ mod slice {
         //@ ens result as *T == self as *T + i;
         //@ on_unwind_ens false;
 
+        // TRUSTED, pending a ruling. get_unchecked with `..end`: the subslice, as `get` returns it in bounds. The caller must show that it
+        // can read the whole slice, so `self` cannot be a reference to memory that was freed (G338). It gets that permission back, and
+        // the result gives no new access.
+        impl<I> for I = std::ops::RangeTo<usize> {
+
+            unsafe fn get_unchecked<I, 'a>(self: &'a [T], index: std::ops::RangeTo<usize>) -> &'a [T];
+            //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f &*& 0 <= index.end &*& index.end <= self.len();
+            //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as *T == self as *T &*& result.len() == index.end;
+            //@ on_unwind_ens false;
+
+        }
+
         // TRUSTED (G93, G97). Safety as for get_unchecked: the index must be in bounds. No permission is asked for or given.
         unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: I) -> &'a mut <I as std::slice::SliceIndex<[T]>>::Output;
         //@ req slice_index_in_bounds::<I>(index, self.len()) == true;
