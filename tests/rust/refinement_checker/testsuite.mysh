@@ -114,6 +114,10 @@ begin_parallel
   !refinement-checker nested-text_orig.rs nested-text-outer_verified_bad.rs
   !refinement-checker nested-text_orig.rs nested-text-decl_verified_bad.rs
   !refinement-checker nested-text-include_orig/main.rs nested-text-include_verified_bad/main.rs
+  refinement-checker nested-text-drops_orig.rs nested-text-drops_verified.rs
+  !refinement-checker nested-text-drops_orig.rs nested-text-drops-copy_verified_bad.rs
+  !refinement-checker nested-text-drops_orig.rs nested-text-drops-wrapper_verified_bad.rs
+  !refinement-checker nested-text-freed_orig.rs nested-text-freed_verified_bad.rs
   refinement-checker raw-ptr_orig.rs raw-ptr_verified.rs
   !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad1.rs
   !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad2.rs
