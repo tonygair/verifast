@@ -25,15 +25,40 @@ unsafe fn skip_two<'a>(xs: &'a [u8]) -> usize
     n
 }
 
-// The elements are shared: any T, also with interior mutability.
-unsafe fn skip_two_shared<'a, T>(xs: &'a [T])
-//@ req [?q]lifetime_token('a) &*& [_]array_share::<T>('a, ?t, xs as *T, xs.len()) &*& 2 <= xs.len();
-//@ ens [q]lifetime_token('a);
+// Safe functions that are given the iterator: any T, also with interior mutability.
+fn remaining<'a, T>(mut it: std::slice::Iter<'a, T>) -> usize {
+    //@ let i = it;
+    //@ assert <std::slice::Iter<'a, T>>.own(?t, i) &*& [?q]lifetime_token('a);
+    //@ std::slice::lend_iter_elems::<'a, T>(i);
+    //@ close std::slice::elems_alive::<T>(i.as_slice() as *T, i.as_slice().len(), std::slice::OwnerAccess('a, t, q));
+    //@ let p = precreate_ref(&it);
+    //@ init_ref_readonly(p, 1/2);
+    let n = it.len();
+    //@ end_ref_readonly(p);
+    //@ open std::slice::elems_alive::<T>(_, _, _);
+    //@ std::slice::return_iter_elems::<'a, T>(i, 0);
+    //@ leak <std::slice::Iter<'a, T>>.own(_, _);
+    n
+}
+
+fn skip_one<'a, T>(mut it: std::slice::Iter<'a, T>) -> std::slice::Iter<'a, T> {
+    //@ let i = it;
+    //@ assert <std::slice::Iter<'a, T>>.own(?t, i) &*& [?q]lifetime_token('a);
+    //@ std::slice::lend_iter_elems::<'a, T>(i);
+    //@ close std::slice::elems_alive::<T>(i.as_slice() as *T, i.as_slice().len(), std::slice::OwnerAccess('a, t, q));
+    let _r = unsafe { it.advance_by(1) };
+    //@ open std::slice::elems_alive::<T>(_, _, _);
+    //@ std::slice::return_iter_elems::<'a, T>(it, i.as_slice().len() - it.as_slice().len());
+    it
+}
+
+// What is lent cannot be given back for more elements than there were.
+unsafe fn return_too_much<'a, T>(it: std::slice::Iter<'a, T>, longer: std::slice::Iter<'a, T>)
+//@ req <std::slice::Iter<'a, T>>.own(?t, it) &*& [?q]lifetime_token('a) &*& longer.as_slice() as *T == it.as_slice() as *T &*& longer.as_slice().len() == it.as_slice().len() + 1;
+//@ ens true;
 {
-    let mut it = xs.iter();
-    //@ close std::slice::elems_alive::<T>(xs as *T, xs.len(), std::slice::ShareAccess('a, t, q));
-    it.advance_by(2).unwrap_unchecked();
-    //@ open std::slice::elems_alive::<T>(xs as *T, xs.len(), _);
+    //@ std::slice::lend_iter_elems::<'a, T>(it);
+    //@ std::slice::return_iter_elems::<'a, T>(longer, 0); //~should_fail
 }
 
 // Advancing past the end empties the iterator and reports an error.
@@ -143,29 +168,39 @@ unsafe fn get_unchecked_not_alive<'a>(it: &mut std::slice::Iter<'a, u8>) -> &'a 
     it.__iterator_get_unchecked(0) //~should_fail
 }
 
-// A share for a lifetime that has ended is not enough.
-unsafe fn advance_after_lifetime<'a, T>(xs: &'a [T])
-//@ req [_]array_share::<T>('a, ?t, xs as *T, xs.len());
-//@ ens true;
+// That the elements are shared is not enough: T decides what that means, and it can be `true`.
+unsafe fn advance_shared<'a, T>(xs: &'a [T])
+//@ req [?q]lifetime_token('a) &*& [_]array_share::<T>('a, ?t, xs as *T, xs.len());
+//@ ens [q]lifetime_token('a);
 {
     let mut it = xs.iter();
-    //@ close std::slice::elems_alive::<T>(xs as *T, xs.len(), std::slice::ShareAccess('a, t, 1)); //~should_fail
+    //@ close std::slice::elems_alive::<T>(xs as *T, xs.len(), std::slice::OwnerAccess('a, t, q)); //~should_fail
     let _r = it.advance_by(1);
 }
 
-// Nor is no part of the memory, or of the lifetime token.
+// The owner of an iterator whose lifetime may have ended
+unsafe fn len_after_lifetime<'a, T>(it: std::slice::Iter<'a, T>)
+//@ req <std::slice::Iter<'a, T>>.own(?t, it);
+//@ ens true;
+{
+    //@ std::slice::lend_iter_elems::<'a, T>(it); //~should_fail
+}
+
+// Making an iterator does not give its ownership.
+unsafe fn iter_is_not_owned<'a, T>(xs: &'a [T])
+//@ req [?q]lifetime_token('a) &*& [_]array_share::<T>('a, ?t, xs as *T, xs.len());
+//@ ens [q]lifetime_token('a);
+{
+    let it = xs.iter();
+    //@ std::slice::lend_iter_elems::<'a, T>(it); //~should_fail
+}
+
+// No part of the memory
 unsafe fn no_fraction<'a>(xs: &'a [u8])
 //@ req (xs as *u8)[..xs.len()] |-> ?vs;
 //@ ens (xs as *u8)[..xs.len()] |-> vs;
 {
     //@ close std::slice::elems_alive::<u8>(xs as *u8, xs.len(), std::slice::ReadAccess(0, vs)); //~should_fail
-}
-
-unsafe fn no_token<'a, T>(xs: &'a [T])
-//@ req [?q]lifetime_token('a) &*& [_]array_share::<T>('a, ?t, xs as *T, xs.len());
-//@ ens [q]lifetime_token('a);
-{
-    //@ close std::slice::elems_alive::<T>(xs as *T, xs.len(), std::slice::ShareAccess('a, t, 0)); //~should_fail
 }
 
 fn main() {}

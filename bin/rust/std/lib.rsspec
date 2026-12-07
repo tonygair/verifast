@@ -1045,15 +1045,29 @@ mod slice {
     // and an erased 'a says nothing (it is 'static at a call). The methods make references to the elements and compute with their addresses,
     // and both are undefined behavior after the memory is freed.
     // - ReadAccess(f, vs): the caller can read the elements, vs.
-    // - ShareAccess(k, t, q): the elements are shared for a lifetime k that has not ended.
+    // - OwnerAccess(k, t, q): the caller owns an Iter<k, T> over these elements, as a safe function that is given one does, and k has not ended.
+    // That the elements are shared (array_share) is not enough: what that says is up to T, and it need not say anything about the memory.
     // Not checked: that nothing wrote to the elements between two calls (see from_raw_parts_mut below).
-    inductive elems_access<T> = ReadAccess(real, list<T>) | ShareAccess(lifetime_t, thread_id_t, real);
+    inductive elems_access<T> = ReadAccess(real, list<T>) | OwnerAccess(lifetime_t, thread_id_t, real);
+
+    // Abstract. Only lend_iter_elems gives it.
+    pred iter_elems_lent<T>(k: lifetime_t, t: thread_id_t, q: real, p: *T, n: usize);
 
     pred elems_alive<T>(p: *T, n: usize, a: elems_access<T>) =
         match a {
             ReadAccess(f, vs) => [f]p[..n] |-> vs,
-            ShareAccess(k, t, q) => [q]lifetime_token(k) &*& [_]array_share::<T>(k, t, p, n)
+            OwnerAccess(k, t, q) => iter_elems_lent::<T>(k, t, q, p, n)
         };
+
+    // For a type that this crate does not define, `.own` cannot be made from something else, and no function here gives an owned Iter.
+    lem lend_iter_elems<'a, T>(iter: Iter<'a, T>);
+        req <Iter<'a, T>>.own(?t, iter) &*& [?q]lifetime_token('a);
+        ens iter_elems_lent::<T>('a, t, q, iter.as_slice() as *T, iter.as_slice().len()) &*& 0 <= iter.as_slice().len();
+
+    // The iterator that the caller gets back can have moved on: what remains is the elements from i on.
+    lem return_iter_elems<'a, T>(iter: Iter<'a, T>, i: usize);
+        req iter_elems_lent::<T>('a, ?t, ?q, ?p, ?n) &*& 0 <= i &*& i <= n &*& iter.as_slice() as *T == p + i &*& iter.as_slice().len() == n - i;
+        ens <Iter<'a, T>>.own(t, iter) &*& [q]lifetime_token('a);
 
     @*/
 
@@ -1093,7 +1107,7 @@ mod slice {
         //@ req *self |-> ?iter0 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), ?a);
         /*@
         ens *self |-> ?iter1 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), a) &*&
-            if n <=iter0.as_slice().len() {
+            if n <= iter0.as_slice().len() {
                 result == std::result::Result::Ok(std_tuple_0_ {}) &*&
                 iter1.as_slice() as *T == iter0.as_slice() as *T + n &*&
                 iter1.as_slice().len() == iter0.as_slice().len() - n
