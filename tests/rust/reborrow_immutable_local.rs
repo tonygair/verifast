@@ -1,8 +1,19 @@
-// A shared borrow of an immutable local that needs no drop is not tracked (the reference is the local's address),
-// but reborrows of it (`&*r`, also through `ManuallyDrop::deref`) need ref_initialized: the borrow now provides a
-// dummy fraction of it. A mutable local is still tracked: borrowing it needs precreate_ref/init_ref (should_fail).
+// SOUNDNESS (G339). A shared borrow of an immutable local that needs no drop is not tracked: the reference is the local's address, and there is no
+// ref_initialized for it. So reborrows of it (`&*r`, also through `ManuallyDrop::deref`) are refused. There was a `[_]ref_initialized` for them, but that
+// was still there when the local was gone.
+// A mutable local is tracked: borrowing it needs precreate_ref and init_ref.
+#![allow(dead_code)]
 
 use std::mem::ManuallyDrop;
+
+unsafe fn read_immutable_local() -> u8
+//@ req true;
+//@ ens result == 7;
+{
+    let x = 7u8;
+    let r = &x;
+    *r
+}
 
 unsafe fn reborrow_immutable_local() -> u8
 //@ req true;
@@ -10,7 +21,7 @@ unsafe fn reborrow_immutable_local() -> u8
 {
     let x = 7u8;
     let r = &x;
-    let s = &*r;
+    let s = &*r; //~should_fail
     *s
 }
 
@@ -22,8 +33,38 @@ unsafe fn copy_from_manually_drop(p: *mut u8, q: *mut u8)
     //@ let tp = &tmp as *u8;
     //@ points_to_limits::<u8>(tp);
     //@ close [1/2]array::<u8>(tp + 1, 0, nil);
-    std::ptr::copy_nonoverlapping(&*tmp, q, 1);
+    std::ptr::copy_nonoverlapping(&*tmp, q, 1); //~should_fail
     //@ open [1/2]array::<u8>(tp + 1, 0, nil);
+}
+
+unsafe fn escape() -> *const u8
+//@ req true;
+//@ ens [_]ref_initialized(result); //~should_fail
+{
+    let s = 7u8;
+    let r = &s;
+    r as *const u8
+}
+
+unsafe fn read_as<U: Copy, T: Copy>(q: *mut U) -> T
+//@ req *(q as *T) |-> ?v;
+//@ ens *(q as *T) |-> v &*& result == v;
+{
+    *(q as *mut T)
+}
+
+// The block of s has ended, but p still has its address.
+unsafe fn reborrow_after_block()
+//@ req true;
+//@ ens true;
+{
+    let p;
+    {
+        let s = 7u8;
+        let mut k = &s;
+        p = read_as::<&u8, &u8>(&raw mut k);
+    }
+    let _q = &*p; //~should_fail
 }
 
 unsafe fn reborrow_mutable_local() -> u8
