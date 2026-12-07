@@ -1836,6 +1836,24 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
   and generic_arg_has_unverified_fn (arg : D.generic_arg) =
     match arg.kind with Type ty -> ty_has_unverified_fn ty | Lifetime _ | Const _ -> false
 
+  (* Whether an UnsafeCell occurs in a type as it is written, or may occur in it. An associated type is treated as a type parameter: it can stand for an
+     UnsafeCell, but then is_Send_S_lemma and is_Sync_S_lemma don't know that either, so they can't contradict is_Send_S_def and is_Sync_S_def. *)
+  and ty_may_have_unsafe_cell ({ kind } : D.ty) =
+    let in_args =
+      List.exists (fun (arg : D.generic_arg) -> match arg.kind with Type ty -> ty_may_have_unsafe_cell ty | Lifetime _ | Const _ -> false)
+    in
+    match kind with
+    | Bool | Int _ | UInt _ | Char | Float _ | Param _ | Never | Str -> false
+    | Adt { id; substs } -> translate_adt_def_id id = "std::cell::UnsafeCell" || in_args substs
+    | Alias { args } -> in_args args
+    | FnPtr _ -> false (* Always Send and Sync *)
+    | RawPtr { ty } -> ty_may_have_unsafe_cell ty
+    | Ref { ty } -> ty_may_have_unsafe_cell ty
+    | Slice ty -> ty_may_have_unsafe_cell ty
+    | Array { elem_ty } -> ty_may_have_unsafe_cell elem_ty
+    | Tuple tys -> List.exists ty_may_have_unsafe_cell tys
+    | _ -> true
+
   (* The interpretation of a type of which nothing is known but its type predicates *)
   and type_pred_ty_interp (vf_ty : Ast.type_expr) (loc : Ast.loc) : RustBelt.ty_interp =
     let open Ast in
@@ -7983,8 +8001,27 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               if rhs_conjuncts = [] then [] else
               [mk_sync_lemma (List.fold_left (fun e e1 -> Ast.Operation (def_loc, And, [e; e1])) (mk_sync_expr def_loc structTypeExpr) rhs_conjuncts)]
           in
+          (* SOUNDNESS (G284). In VeriFast, UnsafeCell<T> is the same type as T. So is_Sync(typeid(F<UnsafeCell<T>>)) is about F<T>, which can be Sync when
+             F<UnsafeCell<T>> is not. The same goes for is_Send, for example if F<T> is &T. So if an UnsafeCell may occur in the type of a field, there is
+             no lemma that defines is_Send or is_Sync for the struct, unless the field is itself an UnsafeCell: UnsafeCell<T> is never Sync, and it is
+             Send if T is. *)
+          let field_tys =
+            decoded_variants
+            |> Util.flatmap @@ fun ({fields}: D.variant_def) ->
+               fields |> List.map @@ fun ({ty}: D.variant_def_field_def) -> ty
+          in
+          let cell_content (ty : D.ty) =
+            match ty.kind with
+            | Adt { id; substs = [ { kind = Type ty } ] } when translate_adt_def_id id = "std::cell::UnsafeCell" -> Some ty
+            | _ -> None
+          in
+          let can_define_send =
+            field_tys |> List.for_all (fun ty -> not (ty_may_have_unsafe_cell (Option.value (cell_content ty) ~default:ty)))
+          in
+          let has_cell_field = List.exists (fun ty -> cell_content ty <> None) field_tys in
+          let can_define_sync = has_cell_field || not (List.exists ty_may_have_unsafe_cell field_tys) in
           let send_def_lemmas =
-            if send_impls <> [] then [] else
+            if send_impls <> [] || not can_define_send then [] else
             [
               let rhs =
                 let rhs_conjuncts =
@@ -8031,9 +8068,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             ]
           in
           let sync_def_lemmas =
-            if sync_impls <> [] then [] else
+            if sync_impls <> [] || not can_define_sync then [] else
             [
               let rhs =
+                if has_cell_field then Ast.False def_loc else
                 let rhs_conjuncts =
                   fds |> List.map (fun fd -> mk_sync_expr def_loc fd.Mir.ty.Mir.vf_ty)
                 in
