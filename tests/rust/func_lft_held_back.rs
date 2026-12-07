@@ -206,4 +206,26 @@ unsafe fn good_other_type<'b>(x: *const u8)
     //@ open tok(func_lft);
 }
 
+// Such a call can get the whole token.
+unsafe fn lends<T>(x: *const T)
+//@ req lifetime_token(?k);
+//@ ens lifetime_token(k);
+{}
+
+unsafe fn good_lends<'b>(x: *const u8)
+//@ req true;
+//@ ens true;
+{
+    lends(x);
+}
+
+// The lifetime in this type is not known, so it could still become the function lifetime.
+unsafe fn lends_unknown<'b>(x: *const u8)
+//@ req true;
+//@ ens true;
+{
+    let r = &*x;
+    lends(&raw const r); //~should_fail
+}
+
 fn main() {}

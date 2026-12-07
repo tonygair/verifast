@@ -2475,16 +2475,22 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     in
     (* SOUNDNESS (G412): the body of a Rust function may assume that the lifetimes in its type arguments outlive the call. For the caller's
        parameters this holds because the caller may assume it too, and for a `let_lft` lifetime because its block holds back a part of the token. The
-       caller has the whole token of its function lifetime, so hold back half of what it has during the call: then the callee cannot end it. This does
-       not depend on whether the lifetime is in the type arguments now, since an inferred type can become known later. If there is nothing
-       to hold back, the type arguments may not mention it, now or later.
+       caller has the whole token of its function lifetime, so hold back half of what it has during the call: then the callee cannot end it. That is
+       not needed if the type arguments are fully known and do not mention the lifetime. An inferred type can still become one that does. If
+       there is nothing to hold back, the type arguments may not mention it, now or later.
        There is no exception for a token with a dummy fraction: such a fraction does not show that a part of this token was leaked. It can come from
        another chunk that was.
        Not for a lemma, which may not assume this. *)
     let hold_function_lifetime h =
       match !function_lifetime with
-        Some (func_lft_name, func_lft) when dialect = Some Rust && not pure && own_tpenv <> [] ->
+        Some (func_lft_name, func_lft) when dialect = Some Rust && not pure ->
         let names = List.filter (fun x -> x <> func_lft_name ^ "_typeid") !lifetime_decls_in_scope in
+        let rec is_known t =
+          match unfold_inferred_type t with
+            InferredType _ -> false
+          | t -> type_fold_open true (fun b t -> b && is_known t) t
+        in
+        if List.for_all (fun (_, tp) -> is_known tp && mentions_only_lifetimes names tp) own_tpenv then h, (fun h cont -> cont h) else
         let symb = (get_pred_symb "lifetime_token", true) in
         let is_token = function Chunk ((g, true), _, _, [k], _) -> g == fst symb && definitely_equal k func_lft | _ -> false in
         begin match List.filter is_token h with
