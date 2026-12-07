@@ -3920,6 +3920,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               | `Slice _, Shared, SharedRef, _ -> "reborrow_slice_ref"
               | `Slice _, Shared, _, _ when only_for_slice_len_get ref_data_cpn ->
                   "create_slice_ref_for_len"
+              | `Slice _, Shared, _, _ when place_through_raw_ptr_get ref_data_cpn && place_is_cell_struct_get ref_data_cpn ->
+                  (* SOUNDNESS (G258): as for create_ref_cell_struct_raw below. *)
+                  "create_slice_ref_cells_raw"
               | `Slice _, Shared, _, _ -> "create_slice_ref"
               | `Adt ("std::cell::UnsafeCell", _, _), Shared, _, _
                 when place_through_raw_ptr_get ref_data_cpn ->

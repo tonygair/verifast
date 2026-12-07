@@ -179,6 +179,13 @@ fn create_slice_ref<T>(x: &'static [T]) -> &'static [T];
 //@ ens [f]slice_ref_initialized::<T>(p, x.len()) &*& result as *T == p &*& result.len() == x.len();
 //@ on_unwind_ens false;
 
+// SOUNDNESS (G258). For a slice that is reached through a raw pointer, if its elements are or have UnsafeCells. This is create_slice_ref with one more
+// condition, as for create_ref_cell_struct_raw: the caller has to show that the memory of all elements is there, with a fraction of it.
+fn create_slice_ref_cells_raw<T>(x: &'static [T]) -> &'static [T];
+//@ req slice_ref_precreated_token(x as *T, x.len(), ?p) &*& [?f]slice_ref_initialized::<T>(p, x.len()) &*& slice_ptr_valid::<T>(x as *T, x.len()) == true &*& [?g](x as *T)[..x.len()] |-?-> ?vs;
+//@ ens [f]slice_ref_initialized::<T>(p, x.len()) &*& [g](x as *T)[..x.len()] |-?-> vs &*& result as *T == p &*& result.len() == x.len();
+//@ on_unwind_ens false;
+
 // For `x.len()` and `x.is_empty()`, where x is a raw pointer or a `&mut` to a slice. Rust makes a shared slice for the call, often at a place where a
 // proof cannot have ghost code. VeriFast uses this fn only if that call is the only use of the new slice (see is_only_for_slice_len in the MIR exporter).
 // So it needs no setup, and the proof gets no pointer to read through. The elements have to be there.
