@@ -38,6 +38,7 @@ extern crate rustc_index;
 extern crate rustc_infer;
 extern crate rustc_interface;
 extern crate rustc_lexer;
+extern crate rustc_metadata;
 extern crate rustc_middle;
 extern crate rustc_session;
 extern crate rustc_span;
@@ -57,6 +58,7 @@ mod preprocessor;
 mod rewrite_check;
 mod trait_args;
 mod unverified_code;
+mod verifast_names;
 
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
 use rustc_driver::Compilation;
@@ -1117,6 +1119,8 @@ use rustc_span::RemapPathScopeComponents;
             self.encode_trait_impls(&mut vf_mir_cpn);
             self.encode_concrete_assoc_types(&mut vf_mir_cpn);
             self.encode_nested_items(&mut vf_mir_cpn);
+            let verifast_names = crate::verifast_names::verifast_names(self.tcx);
+            vf_mir_cpn.fill_verifast_names(verifast_names.iter().map(|s| s.as_str()));
             let read_files = super::READ_FILES.lock().unwrap();
             vf_mir_cpn.fill_read_files(&*read_files, |mut read_file_cpn, (path, is_text)| {
                 read_file_cpn.set_read_path(&*path.to_string_lossy());
@@ -3493,6 +3497,8 @@ use rustc_span::RemapPathScopeComponents;
             );
             let mut id_cpn = fn_def_ty_cpn.reborrow().init_id();
             id_cpn.set_name(&def_path);
+            let type_hash = tcx.type_id_hash(ty::Ty::new_fn_def(tcx, *def_id, ty::Binder::dummy(substs)));
+            fn_def_ty_cpn.set_type_hash(&format!("{:032x}", type_hash.as_u128()));
 
             // For the translator, VeriFast_alloc and VF_free have one generic argument. See `rewrite_check`.
             let allocated_ty = crate::rewrite_check::alloc_helper(tcx, *def_id)

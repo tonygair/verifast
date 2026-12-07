@@ -16,6 +16,8 @@ let is_lemma k = match k with Lemma(_) -> true | _ -> false
 
 (* Rust: how the MIR translator writes a fn item that is used as a value, e.g. `f as fn()`, as a Var expression: this prefix and the fn's absolute name. *)
 let rust_fn_item_prefix = "#fn "
+(* Rust: how the MIR translator writes the address of an instance of a generic fn: a call of this, with the fn item and an unknown value. *)
+let rust_fn_instance_address = "#fn_instance_address"
 
 let printff format = kfprintf (fun _ -> flush stdout) stdout format
 

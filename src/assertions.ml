@@ -163,6 +163,21 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     match (g1, g2) with
       ((g1, literal1), (g2, literal2)) -> if literal1 && literal2 then g1 == g2 else definitely_equal g1 g2
   
+  (* SOUNDNESS (G374). Rust: what holds for the full chunk of a field that has bytes (no other chunk for this field has the same address; the fractions add up to
+     at most 1) does not hold if the type [t] of the field has size 0. Several such places can have the same address, e.g. the elements of an array of structs
+     without bytes. So this gives [fact] if the size is known not to be 0; otherwise "the size is 0, or [fact]"; nothing if the size cannot be written.
+     The values of two chunks with the same address are the same even then: a type of size 0 has at most one value. *)
+  let mk_unless_zero_sized l typeid_env t fact =
+    if not is_rust then fact else
+    match unfold_inferred_type t with
+      Bool | Int _ | RustChar | Float | Double | LongDouble | PtrType _ | RustRefType _ | InlineFuncType _ -> fact
+    | t ->
+      match sizeof_core l typeid_env t with
+        size ->
+        let is_zero = ctxt#mk_eq size int_zero_term in
+        if ctxt#query (ctxt#mk_not is_zero) then fact else ctxt#mk_or is_zero fact
+      | exception StaticError _ -> ctxt#mk_true
+
   let assume_field h0 typeid_env fparent tparams fname frange targs fghost tp kind tv tcoef cont =
     let ((_, (_, _, _, _, symb, _, _)), p__opt) = List.assoc (fparent, fname) field_pred_map in
     let tpenv = List.combine tparams targs in
@@ -206,7 +221,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         cont (chunk::h0)
       | Chunk (g, targs', tcoef', [tp'; tv'], _) as chunk::h when is_related_pred_symb g && List.for_all2 unify targs targs' ->
         if tcoef == real_unit || tcoef' == real_unit then
-          assume_neq (mk_ptr_address tp) (mk_ptr_address tp') (fun _ -> iter h)
+          assume (mk_unless_zero_sized dummy_loc typeid_env frange (ctxt#mk_not (ctxt#mk_eq (mk_ptr_address tp) (mk_ptr_address tp')))) (fun _ -> iter h)
         else if definitely_equal tp tp' then
         begin
           let cont coef = 
@@ -233,7 +248,9 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           else if is_dummy_frac_term tcoef' then
             cont tcoef
           else
-            let newcoef = (ctxt#mk_real_add tcoef tcoef') in (assume (ctxt#mk_real_le newcoef real_unit) $. fun () -> cont newcoef)
+            let newcoef = (ctxt#mk_real_add tcoef tcoef') in
+            assume (mk_unless_zero_sized dummy_loc typeid_env frange (ctxt#mk_real_le newcoef real_unit)) $. fun () ->
+            cont newcoef
         end
         else
           iter h

@@ -1,0 +1,8 @@
+rustc --edition 2021 --crate-type rlib --crate-name bar -o libbar.rlib bar.rs
+rustc --edition 2021 --crate-type rlib --crate-name foo --extern bar=libbar.rlib -o libfoo.rlib foo.rs
+!refinement-checker --rustc-args "--edition 2021 -L . --extern foo=libfoo.rlib" fn_orig.rs fn_verified_bad.rs
+!refinement-checker --rustc-args "--edition 2021 -L . --extern foo=libfoo.rlib" variant_orig.rs variant_verified_bad.rs
+!refinement-checker --rustc-args "--edition 2021 -L . --extern foo=libfoo.rlib" reexport_orig.rs reexport_verified_bad.rs
+!refinement-checker --rustc-args "--edition 2021 -L . --extern foo=libfoo.rlib" ambiguous_orig.rs ambiguous_verified_bad.rs
+!refinement-checker --rustc-args "--edition 2021" concat_orig.rs concat_verified_bad.rs
+refinement-checker --rustc-args "--edition 2021 -L . --extern foo=libfoo.rlib" other_orig.rs other_verified.rs

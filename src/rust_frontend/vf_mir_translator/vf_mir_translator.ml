@@ -1578,10 +1578,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       @ List.init late_bound_generic_param_count (fun i ->
             Mir.GenArgLifetime "'erased")
     in
-    (* SOUNDNESS (G367): the generic arguments are left out here, so this type must not get a typeid (see typeid_of_core_core). No fn_type can have this name. *)
+    (* SOUNDNESS (G367): each instance of a generic fn has a type of its own. The hash tells them apart, and also two fns with the same path. It leaves out the
+       lifetimes, so this type must not get a typeid (see typeid_of_core_core). Type parameters are not instantiated in it: such a type is only used inside the
+       fn whose parameters they are, since a signature cannot have it. No fn_type can have this name. *)
     let vf_ty =
       Ast.ManifestTypeExpr
-        (loc, Ast.FuncType ("fn item " ^ translate_fn_name name substs_cpn))
+        (loc, Ast.FuncType (Printf.sprintf "fn item %s #%s" (translate_fn_name name substs_cpn) fn_def_ty_cpn.type_hash))
     in
     if substs = [] then Ok { Mir.vf_ty; interp = RustBelt.emp_ty_interp loc }
     else Ok { Mir.vf_ty; interp = RustBelt.emp_ty_interp loc }
@@ -4023,7 +4025,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           | `TrTypedConstantFn fn_def_ty_cpn ->
               let fn_name = fn_def_ty_cpn.id.name in
               (* The prefix keeps a local variable with the same name from being taken for the fn. *)
-              Ok (`TrRvalueExpr (Ast.CastExpr (loc, ty, Var (loc, Verifast0.rust_fn_item_prefix ^ fn_name)))))
+              let fn_item = Ast.Var (loc, Verifast0.rust_fn_item_prefix ^ fn_name) in
+              let is_lifetime (arg : D.generic_arg) = match arg.kind with Lifetime _ -> true | Type _ | Const _ -> false in
+              if List.for_all is_lifetime fn_def_ty_cpn.substs then
+                Ok (`TrRvalueExpr (Ast.CastExpr (loc, ty, fn_item)))
+              else
+                (* SOUNDNESS (G371): the instances of a generic fn have different addresses, and even one instance can have more than one. So the
+                   address is unknown, each time. Nothing else is lost: fn pointer chunks are not supported for generic fns. *)
+                let unknown =
+                  result_of_outcome loc
+                    (Ast.CallExpr (loc, "std::verifast::unevaluated_constant", [ ty ], [], [], Static))
+                in
+                Ok (`TrRvalueExpr (Ast.CallExpr (loc, Verifast0.rust_fn_instance_address, [], [], [ LitPat fn_item; LitPat unknown ], Static))))
       | BinaryOp bin_op_data_cpn ->
           let* operator, operandl, operandr =
             translate_binary_operation bin_op_data_cpn loc

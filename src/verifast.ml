@@ -1824,7 +1824,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       )
     | MergeFractionsStmt (l, a) ->
       let (a, _, _) = check_asn_core (pn,ilist) tparams tenv a in
-      let (g_symb, inputParamCount, targs, pats, is_field) =
+      let (g_symb, inputParamCount, targs, pats, field_type_opt) =
         match a with
           WPredAsn (_, p, is_global, targs, pats0, pats) ->
           if not is_global then static_error l "Local predicates are not yet supported here." None;
@@ -1844,7 +1844,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               None -> static_error l "Not a precise predicate." None
             | Some n -> n
           in
-          ((g_symb, true), inputParamCount, targs, pats, false)
+          ((g_symb, true), inputParamCount, targs, pats, None)
         | WPointsTo (_, WRead (_, e, fparent, tparams, fname, frange, targs, fstatic, fvalue, fghost), _, kind, rhs) ->
           let (p, (_, _, _, _, symb, _, _)), _ = List.assoc (fparent, fname) field_pred_map in
           let pats, inputParamCount =
@@ -1853,7 +1853,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             else
               [LitPat e; rhs], 1
           in
-          ((symb, true), inputParamCount, targs, pats, true)
+          ((symb, true), inputParamCount, targs, pats, Some (instantiate_type (List.combine tparams targs) frange))
         | _ -> static_error l "Only predicate assertions and field-points-to assertions are supported here at this time." None
       in
       let (inpats, outpats) = take_drop inputParamCount pats in
@@ -1870,10 +1870,11 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               match totalCoef with
                 None -> cont (get_dummy_frac_term ())
               | Some coef ->
-                if is_field then
-                  assume (ctxt#mk_real_le coef real_unit) $. fun () ->
+                match field_type_opt with
+                  Some t ->
+                  assume (mk_unless_zero_sized l env t (ctxt#mk_real_le coef real_unit)) $. fun () ->
                   cont coef
-                else
+                | None ->
                   cont coef
             end $. fun coef ->
             cont (Chunk (g_symb, targs, coef, inargs @ outargs, None)::hdone) env
@@ -4320,7 +4321,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let FuncInfo ([], fterm, _, k, tparams', rt, ps, nonghost_callers_only, pre, pre_tenv, post, terminates, functype_opt, body, virt, overrides) = List.assoc g funcmap in
       if body = None && dialect = Some Rust && not (Filename.check_suffix g_file_name ".rsspec") then
         static_error l "A lemma function outside a .rsspec file must have a body. To assume a lemma, use the body '{ assume(false); }'." None;
-      if auto && (Filename.check_suffix g_file_name ".c" || is_import_spec || is_rust || language = CLang && Filename.chop_extension (Filename.basename g_file_name) <> Filename.chop_extension (Filename.basename program_path)) then begin
+      (* SOUNDNESS (G370): in Rust, if the body follows, the autolemma is registered only after its proof (by verify_func). Otherwise its own proof could use it. *)
+      if auto && not (is_rust && body <> None) && (Filename.check_suffix g_file_name ".c" || is_import_spec || is_rust || language = CLang && Filename.chop_extension (Filename.basename g_file_name) <> Filename.chop_extension (Filename.basename program_path)) then begin
         register_prototype_used l g (Some fterm);
         create_auto_lemma l (pn,ilist) g trigger pre post ps pre_tenv tparams'
       end;

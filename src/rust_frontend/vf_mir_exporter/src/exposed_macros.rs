@@ -27,7 +27,8 @@
 //!
 //! An attribute macro or a derive macro gets the text of the item that it is on, and it can be one of another crate. So all of the macro's output counts
 //! as handed on if it has a derive, or an attribute that is not in `HARMLESS_ATTRIBUTES`. The same goes for an output that uses a `tt` variable, which
-//! can be a part of such an attribute. See `Words::can_have_attribute_macro`.
+//! can be a part of such an attribute. See `Words::can_have_attribute_macro`. This also refuses correct macros with, for example, `std::path::Path` and
+//! `#[test]`. What helps is `pub use std::path::{Path, PathBuf};` in the crate, and `$crate::Path` in the macro.
 //!
 //! Any word is fine as the name of one of the macro's own variables, as in `($include:expr) => { $include }`.
 //!
@@ -49,7 +50,8 @@ const EXPOSED: &str = "A macro that other crates can use, and whose names are lo
 
 const UNSAFE: &str = "A macro that other crates can use, and whose text has `unsafe`, `global_asm`, an attribute that chooses a symbol or \
     a section, `include`, `path` in an attribute, or `${concat(..)}`, or hands one of these words to another macro, is not supported: \
-    its output in another crate is not verified";
+    its output in another crate is not verified. All of the output can be handed on if it has a derive, an attribute that can be a macro \
+    (such as `#[test]`), a forwarded attribute, or a `tt` variable; then `include`, `path` and `concat` are refused everywhere in it";
 
 const RENAMED: &str = "Giving other crates `global_asm` or `include` under another name is not supported: a macro could use it there";
 
