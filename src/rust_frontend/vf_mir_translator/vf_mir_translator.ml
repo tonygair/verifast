@@ -6856,7 +6856,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                  a projection are invariant.) *)
               | ProjectionTypeExpr _ -> value
               | _ when not (mentions_tparam false te) -> value
-              (* This cast leaves the value as it is: the two pointees are both Sized, or both not. *)
+              (* If VeriFast knows whether the pointees are Sized, this cast leaves the value as it is, because both are or both are not. Otherwise, e.g. for
+                 `&W<U::A>` with `A: ?Sized`, it is a `ptr_cast`: the address stays the same, but nothing is known about the metadata. *)
               | _ -> CastExpr (l, PtrTypeExpr (l, rename te), value)
             end
         | _ ->
