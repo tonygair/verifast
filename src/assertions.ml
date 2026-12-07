@@ -1251,6 +1251,22 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let message =
           Printf.sprintf "No matching heap chunks: %s" (string_of_chunk_asn env g targs coef coefpat pats)
         in
+        let message =
+          (* Only a hint (G266): is there a chunk whose type arguments are the same but for `*const T` and `*mut T`? *)
+          let without_const t =
+            String.split_on_char '*' (string_of_type t)
+            |> List.map (fun s -> if String.starts_with ~prefix:"const " s then String.sub s 6 (String.length s - 6) else s)
+            |> String.concat "*"
+          in
+          let differs_in_const (Chunk ((g', _), targs', _, _, _)) =
+            g' == fst g && targs' <> [] && List.map string_of_type targs' <> List.map string_of_type targs && List.map without_const targs' = List.map without_const targs
+          in
+          match if dialect = Some Rust then List.find_opt differs_in_const h else None with
+            None -> message
+          | Some (Chunk (_, targs', _, _, _)) ->
+            Printf.sprintf "%s. There is one with type arguments <%s>, but `*const T` and `*mut T` are different types. In ghost code, `*T` means `*mut T`, and that is also what is inferred from a pointer value: write the type argument with `*const T` where the Rust code has it."
+              message (String.concat ", " (List.map string_of_type targs'))
+        in
         assert_false h env l message (Some "nomatchingheapchunks")
   (*      
       | [(h, ts, ghostenv, env)] -> cont h ts ghostenv env
