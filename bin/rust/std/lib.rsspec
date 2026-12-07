@@ -122,8 +122,9 @@ mod ops {
 
     impl<Idx> RangeInclusive<Idx> {
 
+        // Only for usize, the one type for which the specs say what the range is.
         fn new(start: Idx, end: Idx) -> RangeInclusive<Idx>;
-        //@ req true;
+        //@ req typeid(Idx) == typeid(usize);
         //@ ens result == RangeInclusive::of::<Idx>(start, end);
         //@ on_unwind_ens false;
 
@@ -399,8 +400,9 @@ mod num {
     impl<T> NonZero<T> {
 
         // TRUSTED (G99). "Creates a non-zero if the given value is not zero." Nothing is said about when the result is None.
+        // Only for usize.
         fn new(n: T) -> std::option::Option<NonZero<T>>;
-        //@ req true;
+        //@ req typeid(T) == typeid(usize);
         //@ ens match result { Option::None => true, Option::Some(nz) => nz.get() == n };
         //@ on_unwind_ens false;
 

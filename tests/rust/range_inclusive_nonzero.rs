@@ -87,4 +87,19 @@ unsafe fn nonzero_consistent(n: usize)
     let nz = NonZero::new(n);
 }
 
+// The specs are for usize only.
+unsafe fn range_u8()
+//@ req true;
+//@ ens true;
+{
+    let _range = 3u8..=3; //~should_fail
+}
+
+unsafe fn nonzero_i8()
+//@ req true;
+//@ ens true;
+{
+    let _n = NonZero::new(3i8); //~should_fail
+}
+
 fn main() {}
