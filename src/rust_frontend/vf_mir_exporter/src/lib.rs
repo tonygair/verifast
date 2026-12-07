@@ -62,6 +62,7 @@ mod rewrite_check;
 mod same_paths;
 mod trait_args;
 mod transmutes;
+mod two_phase;
 mod unverified_code;
 mod verifast_names;
 
@@ -3912,6 +3913,9 @@ use rustc_span::RemapPathScopeComponents;
                     ref_data_cpn.set_only_for_slice_len(
                         place_ty.ty.is_slice() && Self::is_only_for_slice_len(tcx, enc_ctx.body(), rvalue),
                     );
+                    let is_two_phase = crate::two_phase::is_two_phase(bor_kind);
+                    ref_data_cpn.set_is_two_phase(is_two_phase);
+                    ref_data_cpn.set_is_same_as_ordinary(is_two_phase && crate::two_phase::is_same_as_ordinary(tcx, enc_ctx.body(), rvalue));
                 }
                 mir::Rvalue::ThreadLocalRef(def_id) => rvalue_cpn.set_thread_local_ref(()),
                 mir::Rvalue::RawPtr(raw_ptr_kind, place) => {
