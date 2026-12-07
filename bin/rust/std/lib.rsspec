@@ -2121,12 +2121,12 @@ mod str {
     // Range indexing (`&s[start..]`, `&s[..end]`) panics unless the range is within bounds (and on char
     // boundaries); if it returns, the result is the substring.
     // TRUSTED. The caller must show that it can read the whole string, and gets that permission back cut at the bound of the range, as for
-    // a slice (G338).
+    // a slice (G338). The bytes must be valid UTF-8: if the bound is not on a char boundary, the panic message decodes the string.
 
     impl std::ops::Index<std::ops::RangeFrom<usize>> for str {
 
         fn index<'a>(self: &'a str, index: std::ops::RangeFrom<usize>) -> &'a str;
-        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f;
+        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f &*& is_valid_utf8(bs) == true;
         /*@
         ens index.start <= self.len() &*& result as *u8 == self as *u8 + index.start &*& result.len() == self.len() - index.start &*&
             [f](self as *u8)[..index.start] |-> take(index.start, bs) &*&
@@ -2139,7 +2139,7 @@ mod str {
     impl std::ops::Index<std::ops::RangeTo<usize>> for str {
 
         fn index<'a>(self: &'a str, index: std::ops::RangeTo<usize>) -> &'a str;
-        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f;
+        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f &*& is_valid_utf8(bs) == true;
         /*@
         ens index.end <= self.len() &*& result as *u8 == self as *u8 &*& result.len() == index.end &*&
             [f](result as *u8)[..result.len()] |-> take(index.end, bs) &*&
