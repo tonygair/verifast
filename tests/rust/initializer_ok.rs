@@ -9,8 +9,14 @@ fn nothing() {}
 
 static F: fn() = nothing;
 
-struct P { x: i32 } // No explicit type predicates
+struct P { pub x: i32 } // No explicit type predicates, and a public field: its own is that of its fields.
 const ORIGIN: P = P { x: 0 };
+
+pub struct Marker; // Other crates can make it too, so its own is true.
+pub const MARKER: Marker = Marker;
+
+enum E { A(u8), B }
+static E1: [E; 2] = [E::A(1), E::B];
 
 pub struct S { a: usize }
 

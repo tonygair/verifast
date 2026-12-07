@@ -206,6 +206,8 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_un
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_closure.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_own.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_own_transmute.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_default_own.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_default_own_ctor.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code symbol_export_name.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code symbol_link_section.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code foreign_safe.rs

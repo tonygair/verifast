@@ -5,8 +5,9 @@
 //! - unsafe code in an initializer: it can, for example, transmute a fn with a precondition to a safe `fn()`. It is harmless if
 //!   being valid is all that the type of the constant or static asks for (see `is_plain`).
 //! - a closure in an initializer, whose body is not verified either.
-//! - code in an initializer that makes or changes a value of a struct or enum of this crate by its fields. That is harmless
-//!   unless there is an explicit type predicate (e.g. `<S>.own`), so the translator decides.
+//! - code in an initializer that makes or changes a value of a struct or enum of this crate by its fields. For a struct whose
+//!   own is false by default, it is always refused (G354): fns that take such a value are verified with that own. Otherwise it
+//!   is harmless unless there is an explicit type predicate (e.g. `<S>.own`), so the translator decides.
 //! Also refuse
 //! - an item with a symbol name that is not mangled, or in a section of its own choice: it can be an entry point, or take the
 //!   place of a fn that other code calls,
@@ -21,6 +22,7 @@ use rustc_span::Span;
 
 const UNSAFE: &str = "Unsafe code is not supported in the initializer of a constant or static of this type: VeriFast does not verify it";
 const CLOSURE: &str = "A closure is not supported in the initializer of a constant or static: VeriFast does not verify it";
+const PRIVATE_FIELDS: &str = "The initializer of a constant or static cannot make or change a value of a struct without public fields by its fields: VeriFast does not verify it, so nothing shows that the value satisfies the struct's own. Use a const fn.";
 const SYMBOL: &str = "An item with its own symbol name or section is not supported: it can be called in ways that VeriFast does not check";
 const SAFE_FOREIGN: &str = "A foreign item that is declared safe is not supported: VeriFast cannot check that it is";
 const ASSEMBLY: &str = "Global and naked assembly code is not supported";
@@ -29,8 +31,28 @@ const ASSEMBLY: &str = "Global and naked assembly code is not supported";
 pub struct UnverifiedCode {
     /// What is refused, with the reason.
     pub errors: Vec<(Span, &'static str)>,
-    /// The structs and enums of this crate of which an initializer makes or changes a value by its fields.
+    /// The structs and enums of this crate of which an initializer makes or changes a value by its fields. Not those that
+    /// are refused whatever their type predicates are.
     pub adts: Vec<(DefId, Span)>,
+}
+
+/// Whether the translator gives this struct an own that is false if none is written. This must agree with
+/// `has_public_fields` and `others_can_make_it` there. A type that is private counts too: a constant can hand out a value
+/// of it as a `dyn Trait`.
+fn default_own_is_false(tcx: TyCtxt<'_>, did: DefId) -> bool {
+    let adt_def = tcx.adt_def(did);
+    let is_public_without_fields = tcx.visibility(did).is_public() && adt_def.all_fields().count() == 0;
+    adt_def.is_struct() && !is_public_without_fields && !adt_def.all_fields().any(|field| field.vis.is_public())
+}
+
+impl UnverifiedCode {
+    fn add_local_adt(&mut self, tcx: TyCtxt<'_>, did: DefId, span: Span) {
+        if default_own_is_false(tcx, did) {
+            self.errors.push((span, PRIVATE_FIELDS));
+        } else {
+            self.adts.push((did, span));
+        }
+    }
 }
 
 /// Whether a value of this type can be relied on for no more than rustc checks for the result of an initializer: a number,
@@ -79,7 +101,7 @@ impl<'tcx, 'b> InitializerVisitor<'tcx, 'b> {
     fn add_adt(&mut self, ty: Ty<'tcx>, span: Span) {
         if let Some(adt_def) = ty.ty_adt_def() {
             if adt_def.did().is_local() {
-                self.result.adts.push((adt_def.did(), span));
+                self.result.add_local_adt(self.tcx, adt_def.did(), span);
             }
         }
     }
@@ -105,7 +127,9 @@ impl<'tcx, 'b> hir::intravisit::Visitor<'tcx> for InitializerVisitor<'tcx, 'b> {
         let is_unsafe = matches!(block.rules, hir::BlockCheckMode::UnsafeBlock(hir::UnsafeSource::UserProvided));
         if is_unsafe && !block.span.allows_unsafe() {
             if self.is_plain {
-                self.result.adts.extend(self.local_adts.iter().map(|did| (*did, block.span)));
+                for did in &self.local_adts {
+                    self.result.add_local_adt(self.tcx, *did, block.span);
+                }
             } else {
                 self.result.errors.push((block.span, UNSAFE));
             }
