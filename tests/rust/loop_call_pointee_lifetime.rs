@@ -3,7 +3,7 @@
 // `self: &'a &'x [u8]` and `other: &'b &'y [u8]`) does not instantiate it with the function lifetime: that lifetime
 // is part of the type of the chunk the callee requires (`*self |-> _`, `*other |-> _`), and the caller's locals are
 // never typed with the function lifetime. Before, the function lifetime token that a loop claims made such a call
-// in a loop fail ("No matching heap chunks: [_]points_to<&'__vf_func_lft [u8]>(..)").
+// in a loop fail ("No matching heap chunks: [_]points_to<&'func_lft@fnN [u8]>(..)").
 
 pub unsafe fn sub<'c>(a: &'c [u8]) -> &'c [u8]
 //@ req true;

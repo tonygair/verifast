@@ -732,6 +732,8 @@ struct Rvalue {
         # The last dereference on the way to the place, if any, is of a raw pointer. So the compiler does not guarantee that the place is there.
         placeThroughRawPtr @6: Bool;
         placeInLabelledImmutableLocal @7: Bool; # See RawPtrData
+        # A slice is borrowed, and the only use of the reference is as the argument of `<[T]>::len` or `<[T]>::is_empty`, right after the borrow.
+        onlyForSliceLen @8: Bool;
     }
 
     struct CastData {
@@ -1102,7 +1104,7 @@ struct NestedItem {
 
 # A const, static, array length, discriminant, ... that is not inside a fn or closure. For the refinement checker.
 struct ConstBody {
-    constPath @0: Text;
+    constPath @0: Text; # Its identity (see identity.rs)
     constText @1: Text; # As NestedItem.bodyText
 }
 
@@ -1137,17 +1139,21 @@ struct VfMir {
     nestedItems @18: List(NestedItem);
     readFiles @19: List(ReadFile);
     constBodies @20: List(ConstBody);
-    externItems @21: List(ExternItem);
+    # The paths of fns, closures, types, traits, associated types, consts and statics that occur above
+    writtenPaths @21: List(ItemPath);
+    # The items of this crate, also those that nothing uses, without closures, what is inside them, and generic parameters
+    items @22: List(ItemPath);
+    # The items of this crate where two type or const parameters have the same printed name. The identity is that name.
+    sameNameParams @23: List(ItemPath);
+    # What is linked with this crate: the other crates, in rustc's order, this crate's native libraries, and whether there is a global allocator
+    linked @24: List(Text);
 }
 
-# An item that the message refers to by its path. For the refinement checker: the path does not say which version of a crate the item is
-# from, nor whether it is from a crate foo or from this crate's module foo.
-struct ExternItem {
-    externPath @0: Text;
-    externNamespace @1: Text; # rustc's namespace of the item. E.g. a tuple struct and its constructor have the same path.
-    # For an item of another crate: the crate's name, stable id and hash, and the item's definition path with its disambiguators.
-    # For all items of this crate: the same text.
-    externIdentity @2: Text;
+# A path with what it stands for. For the refinement checker.
+struct ItemPath {
+    path @0: Text; # As rustc prints it, or made unique. It can be that of more than one item.
+    identity @1: Text; # See identity.rs. In VfMir.items, this starts with the kind of item.
+    namespace @2: Text; # Only in VfMir.writtenPaths: rustc's namespace. E.g. a tuple struct and its constructor have the same path.
 }
 
 # A file that rustc read for this crate: the crate root, the file of a module, or a file that is included. For the refinement checker.

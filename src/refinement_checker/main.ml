@@ -69,19 +69,58 @@ let () =
     if vf_mir.std_lookalikes <> [] then
       failwith (Printf.sprintf "%s: an item has a path that starts with std:: or core::, though it is not from the standard library" path)
 
-(* Soundness (G314, G328): items are compared by their paths, and the body of a fn or closure to be inlined is found by its path. But two
-   versions of a crate have the same paths, and so can a crate foo and a module foo of this crate. So a path must mean the same item of
-   another crate, or an item of the crate itself, wherever it is used, in both crates. *)
+(* Soundness: the rest of the checker compares items by their paths. So a path must stand for the same item everywhere: in one crate, and in
+   the two crates. The names of lifetimes do not count, and `core::` and `std::` are the same (see canonicalize_item_name).
+   This goes for the items of other crates too: two versions of a crate have the same paths (G314), and so can a crate foo and a module foo of
+   this crate (G328). *)
 let () =
   let identities = Hashtbl.create 1000 in
   [original_path, original_vf_mir; verified_path, verified_vf_mir] |> List.iter @@ fun (crate, (vf_mir: vf_mir)) ->
-    vf_mir.extern_items |> List.iter @@ fun {extern_path; extern_namespace; extern_identity} ->
-      let key = (canonicalize_item_name extern_path, extern_namespace) in
+    vf_mir.written_paths |> List.iter @@ fun {path; namespace; identity} ->
+      let key = (canonicalize_item_name (canonicalize_def_path path), namespace) in
       match Hashtbl.find_opt identities key with
-        None -> Hashtbl.add identities key (crate, extern_identity)
-      | Some (crate0, identity0) ->
-        if identity0 <> extern_identity then
-          failwith (Printf.sprintf "The path %s is used for two different items: %s in %s, and %s in %s" extern_path identity0 crate0 extern_identity crate)
+        None -> Hashtbl.add identities key (crate, path, identity)
+      | Some (crate0, path0, identity0) ->
+        if identity0 <> identity then
+          failwith (Printf.sprintf "Two different items have the same path, up to the names of lifetimes; that is not supported:\n%s: %s (%s)\n%s: %s (%s)" crate0 path0 identity0 crate path identity)
+
+(* Soundness (G334): the same crates and native libraries are linked with both crates, in the same order. One that the code does not use can
+   matter too: e.g. it can have the global allocator. *)
+let () =
+  let rec check originals verifieds =
+    match originals, verifieds with
+      [], [] -> ()
+    | original::originals, verified::verifieds when original = verified -> check originals verifieds
+    | _ ->
+      let first = function [] -> "nothing more" | x::_ -> x in
+      failwith (Printf.sprintf "The two crates are not linked with the same crates and libraries, in the same order; the first difference:\n%s: %s\n%s: %s" original_path (first originals) verified_path (first verifieds))
+  in
+  check original_vf_mir.linked verified_vf_mir.linked
+
+(* Soundness (G321): type and const parameters are known by their names. *)
+let () =
+  [original_path, original_vf_mir; verified_path, verified_vf_mir] |> List.iter @@ fun (crate, (vf_mir: vf_mir)) ->
+    vf_mir.same_name_params |> List.iter @@ fun {path; identity=name} ->
+      failwith (Printf.sprintf "%s: %s has two generic parameters that are both called %s; that is not supported" crate path name)
+
+(* Soundness: both crates have the same items, apart from the wrapper fns and what is inside them. An item can matter even if nothing mentions
+   it: e.g. an impl, or a fn that other code can call by its symbol. *)
+let () =
+  let items (vf_mir: vf_mir) =
+    let items = Hashtbl.create 1000 in
+    vf_mir.items |> List.iter (fun ({identity} as item: item_path) -> Hashtbl.replace items identity item);
+    items
+  in
+  let original_items = items original_vf_mir in
+  let verified_items = items verified_vf_mir in
+  let wrapper_re = Str.regexp_string "__VeriFast_wrapper\")#" in
+  let is_in_wrapper identity = try ignore (Str.search_forward wrapper_re identity 0); true with Not_found -> false in
+  original_vf_mir.items |> List.iter (fun ({path; identity}: item_path) ->
+    if not (Hashtbl.mem verified_items identity) then
+      failwith (Printf.sprintf "Only the original crate has the item %s (%s)" path identity));
+  verified_vf_mir.items |> List.iter (fun ({path; identity}: item_path) ->
+    if not (Hashtbl.mem original_items identity || is_in_wrapper identity) then
+      failwith (Printf.sprintf "Only the verified crate has the item %s (%s)" path identity))
 
 let ensure_unique_keys kvs =
   let keys_seen = Hashtbl.create (List.length kvs) in

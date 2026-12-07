@@ -254,7 +254,7 @@ impl<T: Sync + Send> Arc<T> {
             //@ assert [_]exists::<std::ptr::NonNull<ArcInner<T>>>(?nnp);
             //@ open_frac_borrow('a, Arc_frac_bc(this, nnp), _q_a/2);
             //@ open [?qnnp]Arc_frac_bc::<T>(this, nnp)();
-            let ret = Self::strong_count_inner(this.ptr.as_ref());
+            let ret = Self::strong_count_inner(&*this.ptr.as_ptr());
             //@ close [qnnp]Arc_frac_bc::<T>(this, nnp)();
             //@ close_frac_borrow(qnnp, Arc_frac_bc(this, nnp));
             ret
@@ -317,7 +317,7 @@ impl<T: Sync + Send> std::ops::Deref for Arc<T> {
             //@ assert [_]exists::<std::ptr::NonNull<ArcInner<T>>>(?nnp) &*& [_]exists::<real>(?frac) &*& [_]exists::<lifetime_t>(?dk);
             //@ open_frac_borrow('a, Arc_frac_bc(self, nnp), _q_a);
             //@ open [?qnnp]Arc_frac_bc::<T>(self, nnp)();
-            let ret = &self.ptr.as_ref().data;
+            let ret = &(&*self.ptr.as_ptr()).data;
             //@ close [qnnp]Arc_frac_bc::<T>(self, nnp)();
             //@ close_frac_borrow(qnnp, Arc_frac_bc(self, nnp));
             //@ frac_borrow_lft_incl('a, frac, dk);
@@ -336,7 +336,7 @@ impl<T: Sync + Send> Clone for Arc<T> {
         //@ assert [_]exists::<std::ptr::NonNull<ArcInner<T>>>(?nnp);
         //@ open_frac_borrow('a, Arc_frac_bc(self, nnp), _q_a/2);
         //@ open [?qnnp]Arc_frac_bc::<T>(self, nnp)();
-        unsafe { Self::clone_inner(self.ptr.as_ref()) };
+        unsafe { Self::clone_inner((&*self.ptr.as_ptr())) };
         let ret = Self { ptr: self.ptr };
         //@ close [qnnp]Arc_frac_bc::<T>(self, nnp)();
         //@ close_frac_borrow(qnnp, Arc_frac_bc(self, nnp));
@@ -407,7 +407,7 @@ impl<T: Sync + Send> Drop for Arc<T> {
             };
             @*/
             //@ close Pre();
-            let sco = self.ptr.as_ref().strong.fetch_sub(1, Ordering::SeqCst);
+            let sco = (&*self.ptr.as_ptr()).strong.fetch_sub(1, Ordering::SeqCst);
             //@ open Post(sco);
             //@ std::ptr::open_NonNull_own::<ArcInner<T>>(default_tid, arc.ptr);
             //@ std::ptr::close_NonNull_own::<ArcInner<T>>()(_t, arc.ptr);

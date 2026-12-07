@@ -106,9 +106,36 @@ fn create_ref_UnsafeCell_raw<T>(x: *T) -> *T;
 //@ ens [f](*x |-?-> v) &*& ref_origin(result) == ref_origin(x);
 //@ on_unwind_ens false;
 
+/*@
+// SOUNDNESS (G249, G323). A shared slice that is made from anything but a shared slice is a new pointer, set up beforehand, as for a single value
+// (see precreate_ref). Each element has its own ref_init_perm, so init_ref_readonly, init_ref_share and the other lemmas for a single value set it up.
+
+pred slice_ref_init_perm<T>(p: *T, x: *T, n: i32) =
+    ref_origin(p) == ref_origin(x) &*&
+    if n <= 0 { true } else { ref_init_perm::<T>(p, x) &*& slice_ref_init_perm::<T>(p + 1, x + 1, n - 1) };
+
+pred slice_ref_initialized<T>(p: *T, n: i32;) =
+    if n <= 0 { true } else { ref_initialized::<T>(p) &*& slice_ref_initialized::<T>(p + 1, n - 1) };
+
+pred slice_ref_precreated_token<T>(x: *T, n: usize, p: *T);
+
+lem precreate_slice_ref<T>(x: *T, n: usize) -> *T;
+    req true;
+    ens slice_ref_precreated_token(x, n, result) &*& slice_ref_init_perm(result, x, n) &*&
+        (result as pointer).address == (x as pointer).address &*& ref_origin(result) == ref_origin(x);
+@*/
+
 fn create_slice_ref<T>(x: &'static [T]) -> &'static [T];
-//@ req true; // TODO
-//@ ens result == x;
+//@ req slice_ref_precreated_token(x as *T, x.len(), ?p) &*& [?f]slice_ref_initialized::<T>(p, x.len()) &*& slice_ptr_valid::<T>(x as *T, x.len()) == true;
+//@ ens [f]slice_ref_initialized::<T>(p, x.len()) &*& result as *T == p &*& result.len() == x.len();
+//@ on_unwind_ens false;
+
+// For `x.len()` and `x.is_empty()`, where x is a raw pointer or a `&mut` to a slice. Rust makes a shared slice for the call, often at a place where a
+// proof cannot have ghost code. VeriFast uses this fn only if that call is the only use of the new slice (see is_only_for_slice_len in the MIR exporter).
+// So it needs no setup, and the proof gets no pointer to read through. The elements have to be there.
+fn create_slice_ref_for_len<T>(x: &'static [T]) -> &'static [T];
+//@ req [?f](x as *T)[..x.len()] |-> ?vs &*& slice_ptr_valid::<T>(x as *T, x.len()) == true;
+//@ ens [f](x as *T)[..x.len()] |-> vs &*& result.len() == x.len();
 //@ on_unwind_ens false;
 
 fn reborrow_slice_ref<T>(x: &'static [T]) -> &'static [T];
@@ -116,9 +143,11 @@ fn reborrow_slice_ref<T>(x: &'static [T]) -> &'static [T];
 //@ ens result == x;
 //@ on_unwind_ens false;
 
+// SOUNDNESS (G249). The bytes have to be there, and be valid UTF-8. An empty string has no bytes to show that its address is not null.
+// The postcondition says nothing about the new pointer, so a proof cannot read through it. str::from_utf8_unchecked on a slice does not have this limit.
 fn create_str_ref(x: &'static str) -> &'static str;
-//@ req true; // TODO
-//@ ens result == x;
+//@ req [?f](x as *u8)[..x.len()] |-> ?bs &*& (0 < x.len() || x as *u8 as usize != 0) &*& is_valid_utf8(bs) == true;
+//@ ens [f](x as *u8)[..x.len()] |-> bs &*& result.len() == x.len();
 //@ on_unwind_ens false;
 
 fn reborrow_str_ref(x: &'static str) -> &'static str;

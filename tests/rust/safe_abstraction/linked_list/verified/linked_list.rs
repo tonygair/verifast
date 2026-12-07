@@ -655,6 +655,38 @@ lem end_ref_Option_NonNull<T>(p: *Option<NonNull<T>>)
     }
 }
 
+// A shared reference p to a whole node x, for NonNull::as_ref. It needs all of the node, the element included.
+pred Node_ref<T>(p: *Node<T>, x: *Node<T>, next: Option<NonNull<Node<T>>>, prev: Option<NonNull<Node<T>>>, elem: T) =
+    ref_end_token_Option_NonNull(&(*p).next, &(*x).next, 1, next) &*&
+    ref_end_token_Option_NonNull(&(*p).prev, &(*x).prev, 1, prev) &*& [1/2](*p).prev |-> prev &*&
+    ref_readonly_end_token(&(*p).element, &(*x).element, 1/2) &*& [1/2](*p).element |-> elem &*& [1/2](*x).element |-> elem &*&
+    ref_padding_end_token(p, x, 1/2) &*& [1/2]struct_Node_padding(p) &*& [1/2]struct_Node_padding(x);
+
+lem init_ref_Node<T>(p: *Node<T>)
+    req ref_init_perm(p, ?x) &*& (*x).next |-> ?next &*& (*x).prev |-> ?prev &*& (*x).element |-> ?elem &*& struct_Node_padding(x);
+    ens ref_initialized(p) &*& [1/2](*p).next |-> next &*& Node_ref(p, x, next, prev, elem);
+{
+    open_ref_init_perm_Node(p);
+    init_ref_Option_NonNull(&(*p).next);
+    init_ref_Option_NonNull(&(*p).prev);
+    init_ref_readonly(&(*p).element, 1/2);
+    init_ref_padding_Node(p, 1/2);
+    close_ref_initialized_Node(p);
+    close Node_ref(p, x, next, prev, elem);
+}
+
+lem end_ref_Node<T>(p: *Node<T>)
+    req ref_initialized(p) &*& [1/2](*p).next |-> ?next &*& Node_ref(p, ?x, next, ?prev, ?elem);
+    ens (*x).next |-> next &*& (*x).prev |-> prev &*& (*x).element |-> elem &*& struct_Node_padding(x);
+{
+    open Node_ref(p, x, next, prev, elem);
+    open_ref_initialized_Node(p);
+    end_ref_Option_NonNull(&(*p).next);
+    end_ref_Option_NonNull(&(*p).prev);
+    end_ref_readonly(&(*p).element);
+    end_ref_padding_Node(p);
+}
+
 lem init_ref_LinkedList<T, A>(p: *LinkedList<T, A>)
     req type_interp::<T>() &*& type_interp::<A>() &*& atomic_mask(Nlft) &*& ref_init_perm(p, ?x) &*& [_]LinkedList_share::<T, A>(?k, ?t, x) &*& [?q]lifetime_token(k);
     ens type_interp::<T>() &*& type_interp::<A>() &*& atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_]LinkedList_share::<T, A>(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
@@ -1207,7 +1239,8 @@ impl<T, A: Allocator> LinkedList<T, A> {
         (*self).len |-> length(nodes1) + length(nodes2);
     @*/
     {
-        let node = unsafe { node.as_mut() }; // this one is ours now, we can create an &mut.
+        let nn = &mut node;
+        let node = unsafe { &mut *(*nn).as_ptr() }; // node.as_mut(), written out // this one is ours now, we can create an &mut.
 
         // Not creating new mutable (unique!) references overlapping `element`.
         match node.prev {
@@ -1381,12 +1414,14 @@ impl<T, A: Allocator> LinkedList<T, A> {
             let second_part_head;
             let second_part_tail;
             unsafe {
-                second_part_head = split_node.as_mut().next.take();
+                let nn = &mut split_node;
+                second_part_head = (&mut *(*nn).as_ptr()).next.take(); // split_node.as_mut(), written out
             }
             //@ open Nodes(_, next0, split_node, tail0, None, nodes2);
             if let Some(mut head) = second_part_head {
                 unsafe {
-                    head.as_mut().prev = None;
+                    let nn = &mut head;
+                    (&mut *(*nn).as_ptr()).prev = None; // head.as_mut(), written out
                 }
                 second_part_tail = self.tail;
                 //@ close Nodes::<T>(alloc_id, next0, None, tail0, None, nodes2);
@@ -2164,7 +2199,8 @@ impl<T, A: Allocator> LinkedList<T, A> {
             self.push_front_node(node_ptr);
             //@ let self1 = *self;
             //@ let node_ptr_ = node_ptr;
-            let r = &mut node_ptr.as_mut().element;
+            let nn = &mut node_ptr;
+            let r = &mut (&mut *(*nn).as_ptr()).element; // node_ptr.as_mut(), written out
             /*@
             {
                 pred Ctx() =
@@ -3257,7 +3293,14 @@ impl<'a, T, A: Allocator> CursorMut<'a, T, A> {
             Some(current) => unsafe {
                 //@ open Nodes(?alloc_id, self0.current, ?before_current, tail, None, ?nodes2);
                 //@ close CursorMut_current(self, _);
+                //@ open foreach(nodes2, elem_fbc::<T>(t1));
+                //@ open elem_fbc::<T>(t1)(current);
+                //@ let current_ref = precreate_ref(current.as_ptr());
+                //@ init_ref_Node(current_ref);
                 self.current = current.as_ref().next;
+                //@ end_ref_Node(current_ref);
+                //@ close elem_fbc::<T>(t1)(current);
+                //@ close foreach(nodes2, elem_fbc::<T>(t1));
                 self.index += 1;
                 //@ let self1_= *self;
                 //@ assert Nodes(alloc_id, head, None, _, _, ?nodes1);
@@ -3352,7 +3395,16 @@ impl<'a, T, A: Allocator> CursorMut<'a, T, A> {
             // Have a prev. Yield it and go to the previous element.
             Some(current) => unsafe {
                 //@ close CursorMut_current(self, _);
+                //@ open foreach(nodes2, elem_fbc::<T>(t1));
+                //@ open elem_fbc::<T>(t1)(current);
+                //@ let current_ref = precreate_ref(current.as_ptr());
+                //@ init_ref_Node(current_ref);
+                //@ open Node_ref(current_ref, _, _, _, _);
                 self.current = current.as_ref().prev;
+                //@ close Node_ref(current_ref, current.as_ptr(), _, _, _);
+                //@ end_ref_Node(current_ref);
+                //@ close elem_fbc::<T>(t1)(current);
+                //@ close foreach(nodes2, elem_fbc::<T>(t1));
                 
                 let index = self.index.checked_sub(1);
                 
@@ -3717,11 +3769,14 @@ impl<'a, T, A: Allocator> CursorMut<'a, T, A> {
                 //@ open CursorMut_fbc::<T, A>(t1, ghost_cell_id, self0.list)();
                 //@ open Nodes::<T>(?alloc_id, self0.current, ?before_current, ?tail, None, ?nodes2);
                 
-                self.current = unlinked_node.as_ref().next;
-                
-                //@ let current1 = (*self).current;
                 //@ open foreach(nodes2, elem_fbc::<T>(t1));
                 //@ open elem_fbc::<T>(t1)(unlinked_node);
+                //@ let node_ref = precreate_ref(unlinked_node.as_ptr());
+                //@ init_ref_Node(node_ref);
+                self.current = unlinked_node.as_ref().next;
+                //@ end_ref_Node(node_ref);
+
+                //@ let current1 = (*self).current;
                 self.list.unlink_node(unlinked_node);
                 /*@
                 if t1 != t {
@@ -4068,16 +4123,18 @@ where
                     
                     //@ let node_ref = precreate_ref(&node);
                     //@ std::ptr::init_ref_NonNull(node_ref, 1/2);
+                    //@ open foreach(nodes2, elem_fbc::<T>(t));
+                    //@ open elem_fbc::<T>(t)(node);
+                    //@ let node_ref1 = precreate_ref(node.as_ptr());
+                    //@ init_ref_Node(node_ref1);
                     self.it = node.as_ref().next;
+                    //@ end_ref_Node(node_ref1);
                     //@ std::ptr::end_ref_NonNull(node_ref);
                     
                     self.idx += 1;
                     //@ ghost_cell_mutate(ghost_cell_id, pair((*self).it, (*self).idx));
 
-                    //@ open foreach(nodes2, elem_fbc::<T>(t));
-                    //@ open elem_fbc::<T>(t)(node);
-
-                    if call_pred__VeriFast_wrapper(&mut self.pred, &mut node.as_mut().element) {
+                    if call_pred__VeriFast_wrapper(&mut self.pred, { let nn = &mut node; &mut (&mut *(*nn).as_ptr()).element }) { // node.as_mut(), written out
                         // `unlink_node` is okay with aliasing `element` references.
                         self.list.unlink_node(node);
                         

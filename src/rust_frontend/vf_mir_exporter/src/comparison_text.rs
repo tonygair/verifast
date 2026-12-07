@@ -190,13 +190,9 @@ impl<'tcx> Printer<'tcx> {
         self.text.push(' ');
     }
 
-    fn path(&self, def_id: DefId) -> String {
-        ty::print::with_no_trimmed_paths!(crate::unique_path(self.tcx, def_id))
-    }
-
     fn push_path(&mut self, kind: &str, def_id: DefId, arg_count: usize) {
-        let path = self.path(def_id);
-        write!(self.text, "{kind}<{path}>{arg_count} ").unwrap();
+        let identity = crate::identity::identity(self.tcx, def_id);
+        write!(self.text, "{kind}<{identity}>{arg_count} ").unwrap();
     }
 
     fn clause(&mut self, clause: ty::Clause<'tcx>) {

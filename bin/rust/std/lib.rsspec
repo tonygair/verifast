@@ -913,13 +913,15 @@ mod ptr {
         //@ on_unwind_ens false;
         
         unsafe fn as_mut<'a, 'b>(self: &'b mut NonNull<T>) -> &'a mut T;
-        //@ req *self |-> ?v;
-        //@ ens *self |-> v &*& result == v.as_ptr();
+        // SOUNDNESS (G270). The result is a new reference, with the contract of create_ref_mut; it is not the pointer itself. (`&mut *p` itself is still not checked: G235.)
+        //@ req *self |-> ?v &*& *v.as_ptr() |-> ?x;
+        //@ ens *self |-> v &*& *(result as *T) |-> x &*& ref_mut_end_token(result as *T, v.as_ptr());
         //@ on_unwind_ens false;
 
         unsafe fn as_ref<'a, 'b>(self: &'b NonNull<T>) -> &'a T;
-        //@ req [?q](*self) |-> ?v;
-        //@ ens [q](*self) |-> v &*& result == v.as_ptr();
+        // SOUNDNESS (G270). The result is a new reference, as for `&*p` (create_ref); it is not the pointer itself.
+        //@ req [?q](*self) |-> ?v &*& ref_precreated_token::<T>(v.as_ptr(), ?p) &*& [?f]ref_initialized::<T>(p);
+        //@ ens [q](*self) |-> v &*& [f]ref_initialized::<T>(p) &*& result as *T == p &*& ref_origin(p) == ref_origin(v.as_ptr());
         //@ on_unwind_ens false;
 
         fn as_ptr(self: NonNull<T>) -> *mut T;
@@ -1023,7 +1025,101 @@ mod slice {
     
     struct IterMut<'a, T>;
 
+    /*@
+
+    // The elements that remain to be iterated over (`slice::Iter::as_slice`), as a ghost model of the iterator.
+    fix Iter::as_slice<'a, T>(iter: Iter<'a, T>) -> *[T];
+
+    // The bytes that remain to be iterated over, for code that is generic over the byte iterator
+    // (`str::validations::next_code_point`). Unspecified for types other than `slice::Iter<u8>`.
+    fix byte_iter_slice<I>(iter: I) -> option<*[u8]>;
+
+    lem byte_iter_slice_Iter<'a>(iter: Iter<'a, u8>);
+        req true;
+        ens byte_iter_slice::<Iter<'a, u8>>(iter) == some(iter.as_slice());
+
+    // Subtyping (a shorter 'a) does not change the remaining elements.
+    lem Iter_upcast<'a0, 'a1, T>(iter: Iter<'a0, T>);
+        req true;
+        ens upcast::<Iter<'a0, T>, Iter<'a1, T>>(iter).as_slice() == iter.as_slice();
+
+    // How the caller of a method of Iter shows that the elements that remain are still there: an iterator can outlive them in unsafe code,
+    // and an erased 'a says nothing (it is 'static at a call). The methods make references to the elements and compute with their addresses,
+    // and both are undefined behavior after the memory is freed.
+    // - ReadAccess(f, vs): the caller can read the elements, vs.
+    // - OwnerAccess(k, t, q): the caller owns an Iter<k, T> over these elements, as a safe function that is given one does, and k has not ended.
+    // That the elements are shared (array_share) is not enough: what that says is up to T, and it need not say anything about the memory.
+    // Not checked: that nothing wrote to the elements between two calls (see from_raw_parts_mut below).
+    inductive elems_access<T> = ReadAccess(real, list<T>) | OwnerAccess(lifetime_t, thread_id_t, real);
+
+    // Abstract. Only lend_iter_elems gives it.
+    pred iter_elems_lent<T>(k: lifetime_t, t: thread_id_t, q: real, p: *T, n: usize);
+
+    pred elems_alive<T>(p: *T, n: usize, a: elems_access<T>) =
+        match a {
+            ReadAccess(f, vs) => [f]p[..n] |-> vs,
+            OwnerAccess(k, t, q) => iter_elems_lent::<T>(k, t, q, p, n)
+        };
+
+    // For a type that this crate does not define, `.own` cannot be made from something else, and no function here gives an owned Iter.
+    lem lend_iter_elems<'a, T>(iter: Iter<'a, T>);
+        req <Iter<'a, T>>.own(?t, iter) &*& [?q]lifetime_token('a);
+        ens iter_elems_lent::<T>('a, t, q, iter.as_slice() as *T, iter.as_slice().len()) &*& 0 <= iter.as_slice().len();
+
+    // The iterator that the caller gets back can have moved on: what remains is the elements from i on.
+    lem return_iter_elems<'a, T>(iter: Iter<'a, T>, i: usize);
+        req iter_elems_lent::<T>('a, ?t, ?q, ?p, ?n) &*& 0 <= i &*& i <= n &*& iter.as_slice() as *T == p + i &*& iter.as_slice().len() == n - i;
+        ens <Iter<'a, T>>.own(t, iter) &*& [q]lifetime_token('a);
+
+    @*/
+
+    impl<'a, T> Iter<'a, T> {
+
+        // "Views the underlying data as a subslice of the original data." Reading does not change the iterator.
+        fn as_slice<'b>(self: &'b Iter<'a, T>) -> &'a [T];
+        //@ req [?f](*self |-> ?iter) &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), ?a);
+        //@ ens [f](*self |-> iter) &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), a) &*& result == iter.as_slice();
+        //@ on_unwind_ens false;
+
+    }
+
+    impl<'a, T> std::iter::ExactSizeIterator for std::slice::Iter<'a, T> {
+
+        // "Returns the exact remaining length of the iterator."
+        fn len<'b>(self: &'b std::slice::Iter<'a, T>) -> usize;
+        //@ req [?f](*self |-> ?iter) &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), ?a);
+        //@ ens [f](*self |-> iter) &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), a) &*& result == iter.as_slice().len();
+        //@ on_unwind_ens false;
+
+    }
+
     impl<'a, T> std::iter::Iterator for std::slice::Iter<'a, T> {
+
+        // Safety (Iterator::__iterator_get_unchecked, source comment): "must be called with `0 <= idx` and
+        // `idx < self.size()`". The result is a reference to the element at `idx` of what remains (slice/iter/macros.rs).
+        unsafe fn __iterator_get_unchecked<'b>(self: &'b mut std::slice::Iter<'a, T>, idx: usize) -> &'a T;
+        //@ req *self |-> ?iter &*& idx < iter.as_slice().len() &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), ?a);
+        //@ ens *self |-> iter &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), a) &*& result as *T == iter.as_slice() as *T + idx;
+        //@ on_unwind_ens false;
+
+        // "Advances the iterator by `n` elements. [...] will return `Ok(())` if the iterator successfully advances
+        // by `n` elements, or a `Err(NonZero<usize>)` with value `k` if `None` is encountered, where `k` is
+        // remaining number of steps that could not be advanced because the iterator ran out."
+        fn advance_by<'b>(self: &'b mut std::slice::Iter<'a, T>, n: usize) -> std::result::Result<(), std::num::NonZero<usize>>;
+        //@ req *self |-> ?iter0 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), ?a);
+        /*@
+        ens *self |-> ?iter1 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), a) &*&
+            if n <= iter0.as_slice().len() {
+                result == std::result::Result::Ok(std_tuple_0_ {}) &*&
+                iter1.as_slice() as *T == iter0.as_slice() as *T + n &*&
+                iter1.as_slice().len() == iter0.as_slice().len() - n
+            } else {
+                result == std::result::Result::Err(?k) &*& k.get() == n - iter0.as_slice().len() &*&
+                iter1.as_slice() as *T == iter0.as_slice() as *T + iter0.as_slice().len() &*&
+                iter1.as_slice().len() == 0
+            };
+        @*/
+        //@ on_unwind_ens false;
 
         // The contract of a safe function with this signature: the iterator, the initial value and the
         // closure are owned. Calling `f` is sound because a closure can be passed only if its body is
@@ -1039,7 +1135,7 @@ mod slice {
     // many bytes, and properly aligned; it must point to `len` consecutive properly initialized values of
     // type `T`; the total size `len * size_of::<T>()` must be no larger than `isize::MAX`.
     // Not checked: that the memory is not accessed through any other pointer, and stays allocated, for the
-    // duration of 'a. As for other slice references (see create_slice_ref in aliasing.rsspec, TODO), the
+    // duration of 'a. As for every `&mut` to a slice (G235), the
     // result is the same pointer and the points-to chunk stays with the caller, so the aliasing rules are
     // not enforced for the result.
     unsafe fn from_raw_parts_mut<'a, T>(data: *mut T, len: usize) -> &'a mut [T];
@@ -1097,10 +1193,15 @@ mod slice {
         //@ ens result as *T == self as *T + i;
         //@ on_unwind_ens false;
 
-        // Nothing is said about the iterator.
+        fn is_empty<'a>(self: &'a [T]) -> bool;
+        //@ req true;
+        //@ ens result == (self.len() == 0);
+        //@ on_unwind_ens false;
+
+        // "Returns an iterator over the slice. The iterator yields all items from start to end."
         fn iter<'a>(self: &'a [T]) -> Iter<'a, T>;
         //@ req true;
-        //@ ens true;
+        //@ ens result.as_slice() == self;
         //@ on_unwind_ens false;
 
     }
@@ -1486,6 +1587,12 @@ mod char {
     mod methods {
 
         impl char {
+
+            // Safety (std docs): "This function is unsafe, as it may construct invalid char values."
+            unsafe fn from_u32_unchecked(i: u32) -> char;
+            //@ req 0 <= i && i <= 0xD7FF || 0xE000 <= i && i <= 0x10FFFF;
+            //@ ens result as u32 == i &*& is_unicode_scalar_value(result) == true;
+            //@ on_unwind_ens false;
 
             // "Returns the number of bytes this char would need if encoded in UTF-8."
             fn len_utf8(self: char) -> usize;
@@ -2228,6 +2335,12 @@ mod result {
     }
     
     impl<T, E> Result<T, E> {
+
+        // Safety (std docs): "Calling this method on an Err is undefined behavior."
+        unsafe fn unwrap_unchecked(self: Result<T, E>) -> T;
+        //@ req self == Result::Ok(?v);
+        //@ ens result == v;
+        //@ on_unwind_ens false;
     
         fn unwrap(self: Result<T, E>) -> T;
         /*@

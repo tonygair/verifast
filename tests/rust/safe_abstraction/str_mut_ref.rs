@@ -1,5 +1,5 @@
 // Mutable string references (&mut str). Ownership is full_borrow('a, <str>.full_borrow_content(t, s)),
-// where <str>.full_borrow_content is str_full_borrow_content: the bytes, which must be valid UTF-8.
+// where <str>.full_borrow_content is str_full_borrow_content: a valid address, and the bytes, which must be valid UTF-8.
 
 fn test_mut_str<'a>(s: &'a mut str) -> &'a mut str
 //@ req [?qa]lifetime_token('a) &*& full_borrow('a, <str>.full_borrow_content(currentThread, s));
@@ -25,13 +25,21 @@ fn test_mut_str_open_close<'a>(s: &'a mut str)
 
 // Default (generated) spec for a safe fn taking &'a mut str.
 fn test_mut_str_default_spec<'a>(s: &'a mut str) -> usize {
+    //@ let t = currentThread;
+    //@ open_full_borrow(_q_a, 'a, <str>.full_borrow_content(t, s));
+    //@ open str_full_borrow_content(t, s)();
+    let n = s.len();
+    //@ close str_full_borrow_content(t, s)();
+    //@ close_full_borrow(<str>.full_borrow_content(t, s));
     //@ leak full_borrow(_, _);
-    s.len()
+    n
 }
 
 // A full borrow of a str place can be turned into a share of it. The generic lemma
 // `share_full_borrow` does not apply to the unsized type `str`, so this is done by hand: the bytes
 // go into a fractured borrow, and their validity is what `<str>.share` needs as well.
+// A limit: the last line makes a new `&str`, and create_str_ref (aliasing.rsspec) says nothing about its pointer. So the share of `s` is not one of the
+// result, and this honest fn is refused.
 fn share_from_mut_str<'a>(s: &'a mut str) -> &'a str {
     //@ let t = currentThread;
     //@ open_full_borrow_strong_('a, <str>.full_borrow_content(t, s));
@@ -56,12 +64,12 @@ fn share_from_mut_str<'a>(s: &'a mut str) -> &'a str {
     //@ close exists(bs);
     //@ close str_share('a, t, s);
     //@ leak str_share('a, t, s);
-    s
+    s //~should_fail
 }
 
 // Creating a &mut str from raw bytes, as `str::from_utf8_unchecked_mut` does, requires them to be valid UTF-8.
 unsafe fn str_from_raw_parts_mut<'a>(p: *mut u8, n: usize) -> &'a mut str
-//@ req thread_token(?t) &*& p[..n] |-> ?bs &*& is_valid_utf8(bs) == true;
+//@ req thread_token(?t) &*& slice_ptr_valid::<u8>(p, n) == true &*& p[..n] |-> ?bs &*& is_valid_utf8(bs) == true;
 //@ ens thread_token(t) &*& full_borrow('a, <str>.full_borrow_content(t, result)) &*& borrow_end_token('a, <str>.full_borrow_content(t, result));
 {
     let s = std::ptr::slice_from_raw_parts_mut(p, n) as *mut str;
@@ -91,13 +99,23 @@ fn upcase_first_ascii(s: &mut str) {
 // Closing the full borrow content of a str place requires the bytes to be valid UTF-8.
 // (Calling this lemma makes VeriFast report the failure at the call site.)
 lem close_str_full_borrow_content(t: thread_id_t, s: *str)
-    req (s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
+    req slice_ptr_valid::<u8>(s as *u8, s.len()) == true &*& (s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
     ens str_full_borrow_content(t, s)();
 {
     close str_full_borrow_content(t, s)();
 }
 
 @*/
+
+// An empty `&mut str` at address 0: its ownership needs a valid address.
+unsafe fn empty_at_null<'a>(s: *mut str)
+//@ req thread_token(?t) &*& s.len() == 0 &*& (s as *u8)[..0] |-> [];
+//@ ens thread_token(t);
+//@ on_unwind_ens false;
+{
+    //@ close_str_full_borrow_content(t, s); //~should_fail
+    //@ leak str_full_borrow_content(t, s)();
+}
 
 fn close_with_invalid_byte<'a>(s: &'a mut str)
 //@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& full_borrow('a, <str>.full_borrow_content(t, s));

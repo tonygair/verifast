@@ -47,6 +47,7 @@ mod callee_bounds;
 mod comparison_text;
 mod exposed_macros;
 mod hir_utils;
+mod identity;
 mod inlined;
 mod may_dangle;
 mod merged_types;
@@ -93,6 +94,8 @@ pub fn run_compiler() -> std::process::ExitCode {
             preprocess_mode = PreprocessMode::DoNotPreprocess;
             rustc_args.remove(index);
         }
+        // Only the refinement checker asks for another mode.
+        identity::FOR_REFINEMENT_CHECKER.store(preprocess_mode != PreprocessMode::Preprocess, std::sync::atomic::Ordering::Relaxed);
         {
             // Find the index of the '--vf-rust-mir-exporter:no-default-args' argument.
             if let Some(index) = rustc_args
@@ -539,38 +542,6 @@ impl rustc_driver::Callbacks for CompilerCalls {
 thread_local! {
     /// See unique_path.
     static UNIQUE_FN_PATHS: RefCell<Option<HashMap<rustc_hir::def_id::DefId, String>>> = const { RefCell::new(None) };
-    /// See `ExternItem`: the path, the namespace and the identity of each.
-    static EXTERN_ITEMS: RefCell<std::collections::BTreeSet<(String, String, String)>> = const { RefCell::new(std::collections::BTreeSet::new()) };
-}
-
-/// SOUNDNESS (G314): notes that the message refers to the item by this path. Two versions of a crate have the same paths, so the
-/// refinement checker must know which item is meant.
-/// The crate's hash depends on its contents. It is needed besides the stable id: that is the same for two crates with the same name that were
-/// compiled with the same `-C metadata`. rustc refuses to load both, but the original crate can use one and the verified crate the other.
-///
-/// SOUNDNESS (G328): the items of this crate are noted too. `foo::f` can be the fn f of a crate foo or that of this crate's module foo. Which of
-/// this crate's items it is, is not said: the refinement checker compares those itself.
-fn note_item<'tcx>(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId, path: &str) {
-    let identity = if def_id.is_local() {
-        "an item of the crate itself".to_string()
-    } else {
-        format!(
-            "{}[{:016x} {}]{}",
-            tcx.crate_name(def_id.krate),
-            tcx.stable_crate_id(def_id.krate).as_u64(),
-            tcx.crate_hash(def_id.krate),
-            tcx.def_path(def_id).to_string_no_crate_verbose()
-        )
-    };
-    let namespace = format!("{:?}", tcx.def_kind(def_id).ns());
-    EXTERN_ITEMS.with_borrow_mut(|items| items.insert((path.to_string(), namespace, identity)));
-}
-
-/// The path of an item other than a fn or closure (for those, see unique_path), for the message.
-fn item_path<'tcx>(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId) -> String {
-    let path = tcx.def_path_str(def_id);
-    note_item(tcx, def_id, &path);
-    path
 }
 
 /// The path of a fn or closure, unique in the crate. rustc gives the fns of different impls the same path if the impls' self
@@ -585,9 +556,7 @@ fn item_path<'tcx>(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId) -> Strin
 /// items with the same printed path. `extern ` keeps it apart from the paths of this crate. VeriFast uses it only to tell closures apart.
 /// The path of a fn of another crate stays as it is: the fn's spec is found by it.
 fn unique_path<'tcx>(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId) -> String {
-    let path = unique_path_core(tcx, def_id);
-    note_item(tcx, def_id, &path);
-    path
+    identity::record(tcx, unique_path_core(tcx, def_id), def_id)
 }
 
 fn unique_path_core<'tcx>(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId) -> String {
@@ -1149,13 +1118,21 @@ use rustc_span::RemapPathScopeComponents;
             });
             drop(read_files);
             self.encode_mir(vf_mir_cpn.reborrow());
-            // Last: the rest of the message adds to these.
-            let extern_items = super::EXTERN_ITEMS.take();
-            vf_mir_cpn.fill_extern_items(&extern_items, |mut item_cpn, (path, namespace, identity)| {
-                item_cpn.set_extern_path(path);
-                item_cpn.set_extern_namespace(namespace);
-                item_cpn.set_extern_identity(identity);
+            // This comes last: it has the paths that were written above.
+            vf_mir_cpn.fill_written_paths(&crate::identity::written_paths(), |mut path_cpn, (path, namespace, identity)| {
+                path_cpn.set_path(path);
+                path_cpn.set_namespace(namespace);
+                path_cpn.set_identity(identity);
             });
+            vf_mir_cpn.fill_items(&crate::identity::items(tcx), |mut path_cpn, (path, identity)| {
+                path_cpn.set_path(path);
+                path_cpn.set_identity(identity);
+            });
+            vf_mir_cpn.fill_same_name_params(&crate::identity::same_name_params(tcx), |mut path_cpn, (path, name)| {
+                path_cpn.set_path(path);
+                path_cpn.set_identity(name);
+            });
+            vf_mir_cpn.fill_linked(crate::identity::linked(tcx).iter().map(|x| x.as_str()));
             msg_cpn
         }
 
@@ -1442,10 +1419,11 @@ use rustc_span::RemapPathScopeComponents;
                     } else {
                         String::new()
                     };
-                    let path = super::unique_path(tcx, def_id.to_def_id());
+                    // Not recorded: e.g. two consts can be called `_`. If the MIR mentions the item, its path is recorded there.
+                    let path = super::unique_path_core(tcx, def_id.to_def_id());
                     nested_items.push((def_id, path, kind, enclosing_fns, const_block_text, fn_header));
                 } else if let Some(text) = body_texts.get(&def_id.to_def_id()) {
-                    const_bodies.push((super::unique_path(tcx, def_id.to_def_id()), text));
+                    const_bodies.push((crate::identity::identity(tcx, def_id.to_def_id()), text));
                 }
             }
             vf_mir_cpn.fill_const_bodies(&const_bodies, |mut const_body_cpn, (path, text)| {
@@ -1866,7 +1844,7 @@ use rustc_span::RemapPathScopeComponents;
                 }
                 let mut traits_cons_cpn = traits_cpn.init_cons();
                 let mut trait_cpn = traits_cons_cpn.reborrow().init_h();
-                let name = self.tcx.def_path_str(trait_def_id);
+                let name = crate::identity::recorded_path(self.tcx, trait_def_id);
                 trait_cpn.set_name(&name);
                 trait_cpn.set_is_unsafe(self.tcx.trait_def(trait_def_id).safety == hir::Safety::Unsafe);
                 Self::encode_visibility(
@@ -2226,7 +2204,7 @@ use rustc_span::RemapPathScopeComponents;
             adt_did: hir::def_id::DefId,
             mut adt_did_cpn: adt_def_id_cpn::Builder<'_>,
         ) {
-            adt_did_cpn.set_name(&super::item_path(enc_ctx.tcx, adt_did));
+            adt_did_cpn.set_name(&crate::identity::recorded_path(enc_ctx.tcx, adt_did));
         }
 
         fn encode_adt_def(
@@ -2510,7 +2488,7 @@ use rustc_span::RemapPathScopeComponents;
                             _ => todo!()
                         }
                     }));
-                    trait_cpn.set_def_id(&super::item_path(enc_ctx.tcx, trait_clause.trait_ref.def_id));
+                    trait_cpn.set_def_id(&crate::identity::recorded_path(enc_ctx.tcx, trait_clause.trait_ref.def_id));
                     trait_cpn.fill_args(trait_clause.trait_ref.args, |arg_cpn, arg| {
                         Self::encode_gen_arg(enc_ctx.tcx, enc_ctx, arg, arg_cpn);
                     });
@@ -2532,7 +2510,7 @@ use rustc_span::RemapPathScopeComponents;
                         }
                     }));
                     let mut proj_term_cpn = proj_cpn.reborrow().init_projection_term();
-                    proj_term_cpn.set_def_id(&super::item_path(enc_ctx.tcx, projection_clause.projection_term.expect_projection_def_id()));
+                    proj_term_cpn.set_def_id(&crate::identity::recorded_path(enc_ctx.tcx, projection_clause.projection_term.expect_projection_def_id()));
                     proj_term_cpn.fill_args(projection_clause.projection_term.args, |arg_cpn, arg| {
                         Self::encode_gen_arg(enc_ctx.tcx, enc_ctx, arg, arg_cpn);
                     });
@@ -2568,7 +2546,7 @@ use rustc_span::RemapPathScopeComponents;
             if generic_param.is_anonymous_lifetime() {
                 generic_param_cpn.set_name(&Self::anonymous_early_bound_lifetime_name(generic_param.index));
             } else {
-                generic_param_cpn.set_name(generic_param.name.as_str());
+                generic_param_cpn.set_name(&crate::identity::type_param_name(generic_param.name, generic_param.index));
             }
             let mut kind_cpn = generic_param_cpn.init_kind();
             match generic_param.kind {
@@ -2741,7 +2719,7 @@ use rustc_span::RemapPathScopeComponents;
             // has no contract; here, that it can have none elsewhere (another crate's spec, or a default body's).
             if let Some(trait_fn) = tcx.opt_associated_item(def_id).and_then(|item| item.trait_item_def_id()) {
                 if trait_fn != def_id {
-                    body_cpn.set_implemented_trait_fn(&tcx.def_path_str(trait_fn));
+                    body_cpn.set_implemented_trait_fn(&crate::identity::recorded_path(tcx, trait_fn));
                     if !trait_fn.is_local() || tcx.defaultness(trait_fn).has_value() {
                         freeze_tparams.clear();
                     }
@@ -2958,7 +2936,14 @@ use rustc_span::RemapPathScopeComponents;
             match n {
                 hir::ParamName::Plain(ident) => {
                     let ident_cpn = n_cpn.init_plain();
-                    Self::encode_ident(enc_ctx, ident, ident_cpn);
+                    let mut ident = *ident;
+                    if ident.name.as_str().starts_with("impl ") {
+                        // The same name as in encode_ty
+                        let generics = enc_ctx.tcx.generics_of(enc_ctx.tcx.local_parent(def_id));
+                        let index = generics.param_def_id_to_index(enc_ctx.tcx, def_id.to_def_id()).expect("a type parameter");
+                        ident.name = rustc_span::Symbol::intern(&crate::identity::type_param_name(ident.name, index));
+                    }
+                    Self::encode_ident(enc_ctx, &ident, ident_cpn);
                 }
                 hir::ParamName::Fresh => {
                     let id_cpn = n_cpn.init_fresh();
@@ -3166,6 +3151,60 @@ use rustc_span::RemapPathScopeComponents;
             !ty.ty_adt_def().is_some_and(|adt_def| adt_def.is_unsafe_cell())
         }
 
+        /// Whether `rvalue`, which borrows a slice, makes a temporary whose only use is as the argument of `<[T]>::len` or `<[T]>::is_empty`,
+        /// as in `x.len()` for an `x: &mut [T]`. SOUNDNESS: VeriFast then asks for less (see create_slice_ref_for_len in aliasing.rsspec). So:
+        /// - the temporary is mentioned nowhere else in the body, not even in debug info. So it is not a variable of the program, and ghost code
+        ///   cannot name it;
+        /// - the call ends the basic block of the borrow, and nothing happens in between;
+        /// - the fn is the one of core, not one with the same name.
+        fn is_only_for_slice_len(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, rvalue: &mir::Rvalue<'tcx>) -> bool {
+            struct Mentions {
+                local: mir::Local,
+                count: usize,
+            }
+            impl<'tcx> mir::visit::Visitor<'tcx> for Mentions {
+                fn visit_local(&mut self, local: mir::Local, context: mir::visit::PlaceContext, _: mir::Location) {
+                    if local == self.local && !context.is_storage_marker() {
+                        self.count += 1;
+                    }
+                }
+            }
+            for block in body.basic_blocks.iter() {
+                for (i, statement) in block.statements.iter().enumerate() {
+                    let mir::StatementKind::Assign((lhs, rhs)) = &statement.kind else { continue };
+                    if !std::ptr::eq(rhs, rvalue) {
+                        continue;
+                    }
+                    let Some(local) = lhs.as_local() else { return false };
+                    if body.local_kind(local) != mir::LocalKind::Temp {
+                        return false;
+                    }
+                    let nothing_in_between = block.statements[i + 1..].iter().all(|s| {
+                        matches!(
+                            s.kind,
+                            mir::StatementKind::StorageLive(_) | mir::StatementKind::StorageDead(_) | mir::StatementKind::Nop
+                        )
+                    });
+                    let mir::TerminatorKind::Call { func, args, .. } = &block.terminator().kind else { return false };
+                    let Some((callee, _)) = func.const_fn_def() else { return false };
+                    let is_len = tcx.lang_items().sized_trait().is_some_and(|sized| sized.krate == callee.krate)
+                        && matches!(
+                            tcx.def_path_str(callee).as_str(),
+                            "std::slice::<impl [T]>::len"
+                                | "std::slice::<impl [T]>::is_empty"
+                                | "core::slice::<impl [T]>::len"
+                                | "core::slice::<impl [T]>::is_empty"
+                        );
+                    let is_argument = args.len() == 1 && args[0].node.place().and_then(|p| p.as_local()) == Some(local);
+                    let mut mentions = Mentions { local, count: 0 };
+                    mir::visit::Visitor::visit_body(&mut mentions, body);
+                    // Two mentions: the borrow and the argument.
+                    return nothing_in_between && is_len && is_argument && mentions.count == 2;
+                }
+            }
+            false
+        }
+
         fn encode_local_decl(
             tcx: TyCtxt<'tcx>,
             enc_ctx: &mut EncCtx<'tcx, 'a>,
@@ -3288,7 +3327,7 @@ use rustc_span::RemapPathScopeComponents;
                                 ty::ExistentialPredicate::Trait(trait_ref) => {
                                     if trait_ref.args.is_empty() {
                                         dynamic_ty_cpn.set_is_just_trait(true);
-                                        dynamic_ty_cpn.set_trait_def_id(&super::item_path(tcx, trait_ref.def_id));
+                                        dynamic_ty_cpn.set_trait_def_id(&crate::identity::recorded_path(tcx, trait_ref.def_id));
                                     }
                                 }
                                 _ => {}
@@ -3321,13 +3360,13 @@ use rustc_span::RemapPathScopeComponents;
                         ty::AliasTyKind::Free { def_id } => (crate::vf_mir_capnp::AliasTyKind::Free, def_id),
                     };
                     alias_ty_cpn.set_kind(kind_cpn);
-                    alias_ty_cpn.set_def_id(&super::item_path(tcx, alias_def_id));
+                    alias_ty_cpn.set_def_id(&crate::identity::recorded_path(tcx, alias_def_id));
                     alias_ty_cpn.fill_args(alias_ty.args, |arg_cpn, arg| {
                         Self::encode_gen_arg(tcx, enc_ctx, arg, arg_cpn);
                     });
                 }
                 ty::TyKind::Param(param_ty) => {
-                    ty_kind_cpn.set_param(&param_ty.to_string());
+                    ty_kind_cpn.set_param(&crate::identity::type_param_name(param_ty.name, param_ty.index));
                 }
                 ty::TyKind::Bound(_, _) => ty_kind_cpn.set_bound(()),
                 ty::TyKind::Placeholder(_) => ty_kind_cpn.set_placeholder(()),
@@ -3706,6 +3745,9 @@ use rustc_span::RemapPathScopeComponents;
                         .map_or(false, |(base, _)| !base.ty(&enc_ctx.body().local_decls, tcx).ty.is_ref());
                     ref_data_cpn.set_place_through_raw_ptr(last_deref_of_raw_ptr);
                     ref_data_cpn.set_place_in_labelled_immutable_local(Self::is_place_in_labelled_immutable_local(enc_ctx, place));
+                    ref_data_cpn.set_only_for_slice_len(
+                        place_ty.ty.is_slice() && Self::is_only_for_slice_len(tcx, enc_ctx.body(), rvalue),
+                    );
                 }
                 mir::Rvalue::ThreadLocalRef(def_id) => rvalue_cpn.set_thread_local_ref(()),
                 mir::Rvalue::RawPtr(raw_ptr_kind, place) => {
@@ -3838,6 +3880,8 @@ use rustc_span::RemapPathScopeComponents;
                     let adt_def = enc_ctx.tcx.adt_def(*def_id);
                     let variant = adt_def.variant(*variant_idx);
                     adt_data_cpn.set_variant_id(variant.name.as_str());
+                    // SOUNDNESS (G355): with macros, the names of two variants can print the same.
+                    crate::identity::recorded_path(enc_ctx.tcx, variant.def_id);
                     Self::encode_adt_kind(
                         adt_def.adt_kind(),
                         adt_data_cpn.reborrow().init_adt_kind(),
@@ -4233,7 +4277,7 @@ use rustc_span::RemapPathScopeComponents;
                         Self::encode_ty(tcx, enc_ctx, *ty, val_cpn.init_ty());
                     } else {
                         let mut unevaluated_cpn = const_cpn.init_unevaluated();
-                        let mut def = super::item_path(tcx, unevaluated_const.def);
+                        let mut def = crate::identity::recorded_path(tcx, unevaluated_const.def);
                         if let Some(promoted) = unevaluated_const.promoted {
                             // A part of the fn `def` that is a const, such as `X::A` in `&X::A`. It has no path of its own.
                             def = format!("{def}::{{promoted#{}}}", promoted.as_usize());
@@ -4362,7 +4406,7 @@ use rustc_span::RemapPathScopeComponents;
             match alloc {
                 rustc_middle::mir::interpret::GlobalAlloc::Function{..} => global_alloc_cpn.set_function(()),
                 rustc_middle::mir::interpret::GlobalAlloc::VTable(_, _) => global_alloc_cpn.set_v_table(()),
-                rustc_middle::mir::interpret::GlobalAlloc::Static(def_id) => global_alloc_cpn.set_static(&super::item_path(tcx, def_id)),
+                rustc_middle::mir::interpret::GlobalAlloc::Static(def_id) => global_alloc_cpn.set_static(&crate::identity::recorded_path(tcx, def_id)),
                 rustc_middle::mir::interpret::GlobalAlloc::Memory(allocation) => {
                     let mut allocation_cpn = global_alloc_cpn.init_memory();
                     let alloc_bytes = allocation.inner().get_bytes_unchecked(AllocRange {

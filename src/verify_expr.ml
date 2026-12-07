@@ -326,6 +326,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     if terminates && k <> Regular then static_error l "Terminates clause not allowed here." None;
     let tparams = List.map fst tparams_with_bounds in
     check_tparams l tparams0 tparams;
+    check_tparam_names l tenv0 tparams;
     let tparam_typeid_tenv = tparams |> flatmap @@ fun x ->
       if tparam_carries_typeid x then
         let paramName = x ^ "_typeid" in
@@ -391,6 +392,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           [] -> List.rev xm, const_params
         | (te, x)::xs ->
           if String.empty <> x && List.mem_assoc x xm then static_error l ("Duplicate parameter name '" ^ x ^ "'") None;
+          check_param_name l tparams1 x;
           if List.mem_assoc x tenv0 then static_error l ("Parameter '" ^ x ^ "' hides existing variable '" ^ x ^ "'.") None;
           let is_const_param = match te with ConstTypeExpr _ -> true | _ -> false in
           let t = check_pure_type (pn,ilist) tparams1 Ghost te in
@@ -2371,7 +2373,6 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         match from_params with
           Some c -> Some c
         | None ->
-          let func_lft_name = "'__vf_func_lft" in
           (* The function lifetime is not a type of the caller, so it is used only for a lifetime parameter that does
              not occur in the result type, through which it could escape the call, nor inside the pointee type of a
              parameter (e.g. 'y in `other: &'b &'y [u8]`): there it is part of the type of a chunk the callee requires
@@ -2386,9 +2387,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             (match tr with Some t -> occurs x t | None -> false) ||
             List.exists (fun (_, t) -> occurs_in_pointee t) ps
           in
-          if occurs_in_signature || List.mem func_lft_name !used then None else
-          match List.find_opt (fun (y, _) -> String.starts_with ~prefix:"func_lft" y) env with
-            Some (_, func_lft) when holds func_lft ->
+          match !function_lifetime with
+            Some (func_lft_name, func_lft) when not occurs_in_signature && not (List.mem func_lft_name !used) && holds func_lft ->
             extra_env := (func_lft_name ^ "_typeid", mk_app (get_pure_func_symb "typeid_of_lft") [func_lft]) :: !extra_env;
             Some func_lft_name
           | _ -> None
