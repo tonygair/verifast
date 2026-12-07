@@ -4,7 +4,7 @@
 //! VeriFast does not verify that constant. It takes the reference to be owned, so it takes `<S>.share` to hold. That is wrong if
 //! - S has explicit type predicates: they can ask for more than that the fields are valid, or
 //! - S is Copy and has only private fields, and no explicit type predicates: `<S>.own` and `<S>.share` are false then.
-//! For other structs, share is that of the fields, or true. The translator knows which structs have explicit type predicates.
+//! For other structs, share is shareable_place, with that of the fields if any is public. The translator knows which structs have explicit type predicates.
 //!
 //! unverified_code.rs has the first rule for the initializers of constants and statics. The second one is here for them too.
 

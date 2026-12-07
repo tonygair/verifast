@@ -7460,6 +7460,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     in
     sep loc field_share_asns
 
+  (* SOUNDNESS (G303, G307): `init_ref_share` makes a reference from a share. The shares of the fields say nothing about the alignment or the
+     padding of the struct, and there may be no fields to speak of. So each default share also says that there is a whole struct at `l`. *)
+  let shareable_place_asn loc =
+    Ast.CoefAsn
+      ( loc,
+        DummyPat,
+        CallExpr
+          (loc, "shareable_place", [], [], [ LitPat (Var (loc, "k")); LitPat (Var (loc, "l")) ], Static) )
+
   let translate_adt_def (ghost_decl_map : (string * Ast.decl) list)
       (ghost_decls : Ast.decl list) (trait_impls : trait_impl list)
       (adt_def_cpn : AdtDefRd.t) =
@@ -8028,9 +8037,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             else
               [
                 (let inputParamCount, body =
+                   let place_asn = shareable_place_asn def_loc in
                    if has_public_fields || others_can_make_it then
-                     (None, default_struct_share def_loc fds_no_zst "k" "t" "v")
-                   else (Some 3, if implements_copy then False def_loc else True def_loc)
+                     (None, Ast.Sep (def_loc, place_asn, default_struct_share def_loc fds_no_zst "k" "t" "v"))
+                   else (Some 3, if implements_copy then False def_loc else place_asn)
                  in
                  Ast.TypePredDef
                    ( def_loc,

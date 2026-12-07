@@ -22,10 +22,11 @@ lem no_share(k: lifetime_t, t: thread_id_t, l: *P)
 }
 @*/
 
-// P1 is not Copy: share is true, and nobody can get a P1 out of the reference. (For P, see copy_promoted.rs.)
+// P1 is not Copy: share is not false, and nobody can get a P1 out of the reference. (For P, see copy_promoted.rs.) But share has shareable_place, which
+// VeriFast does not give for a constant (G303), so this is refused although it is correct.
 pub struct P1 { x: i32 }
 
-pub fn get1() -> &'static P1 {
+pub fn get1() -> &'static P1 { //~should_fail
     let r: &'static P1 = &P1 { x: 0 };
     //@ leak <&'static P1>.own(_, _);
     r

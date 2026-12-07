@@ -65,7 +65,7 @@ lem close_closure_own<Id>(t: thread_id_t);
     req true;
     ens <std_closure_<Id>>.own(t, std_closure_::<Id> {});
 
-pred<T1, T2> <(T1, T2)>.share(k, t, l) = <T1>.share(k, t, &(*l).0) &*& <T2>.share(k, t, &(*l).1);
+pred<T1, T2> <(T1, T2)>.share(k, t, l) = [_]shareable_place(k, l) &*& <T1>.share(k, t, &(*l).0) &*& <T2>.share(k, t, &(*l).1);
 
 // PROTOTYPE (enum variant places). `enum_variant(l, i)`: the enum at `l` is of variant `i` (the index of the
 // variant in the enum's declaration); this chunk owns the enum's tag and padding while the variant's fields are

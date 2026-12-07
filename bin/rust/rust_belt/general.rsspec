@@ -278,6 +278,15 @@ lem init_ref_share_m<T>(k: lifetime_t, t: thread_id_t, p: *T);
     req type_interp::<T>() &*& atomic_mask(?mask) &*& mask_le(Nlft, mask) == true &*& ref_init_perm(p, ?x) &*& [_](<T>.share)(k, t, x) &*& [?q]lifetime_token(k);
     ens type_interp::<T>() &*& atomic_mask(mask) &*& [q]lifetime_token(k) &*& [_](<T>.share)(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
 
+// SOUNDNESS (G303, G307). There is a whole T at l until the end of k: l is not null, it is aligned, and the memory is there, padding included.
+// `init_ref_share` needs this of each share. If a share is defined in the program, `init_ref_S` has to be proved. If it isn't, this is part of the
+// default share. A share from `share_full_borrow`, or of a real reference, has it. Otherwise, make a reference to the place first.
+pred shareable_place<T>(k: lifetime_t, l: *T;);
+
+lem close_shareable_place<T>(k: lifetime_t, l: *T);
+    req [_]frac_borrow(k, ref_initialized_::<T>(l));
+    ens [_]shareable_place::<T>(k, l);
+
 fix is_Send(type_id: *_) -> bool;
 
 lem_auto is_Send_u8_def();
