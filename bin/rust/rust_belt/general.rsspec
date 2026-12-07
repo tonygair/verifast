@@ -416,7 +416,8 @@ pred share_Freeze_end_token<T>(k: lifetime_t, t: thread_id_t, l: *T, v: T);
 //   locks nothing. The share can then keep the full permission of `*l`, and T8 gives a read on top of it. That is no
 //   contradiction by itself: there are no bytes to write, and a full chunk of size zero can be made from nothing
 //   (from_u8s_). But nothing may conclude from two such chunks that their addresses differ, or that their fractions are at
-//   most 1 together. VeriFast does so for fields (G374), so T8 needs the repair of that too.
+//   most 1 together. VeriFast did so for fields until the repair of G374, so T8 relies on that repair
+//   (tests/rust/field_chunks_zero_sized.rs).
 // Residual assumptions:
 // - rustc's Freeze means no inline UnsafeCell, which is Rust's own guarantee.
 // - "Every lemma that makes `ref_initialized` has to lock a read", for types with bytes: from reading the lemmas, not proved.
