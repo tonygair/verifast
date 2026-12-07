@@ -3860,6 +3860,11 @@ use rustc_span::RemapPathScopeComponents;
                     match cast_kind {
                         mir::CastKind::PointerExposeProvenance => cast_kind_cpn.set_pointer_expose_provenance(()),
                         mir::CastKind::PointerWithExposedProvenance => cast_kind_cpn.set_pointer_with_exposed_provenance(()),
+                        mir::CastKind::PointerCoercion(ty::adjustment::PointerCoercion::Unsize, _) => {
+                            let operand_ty = operand.ty(&enc_ctx.body().local_decls, tcx);
+                            let types = ty::print::with_no_trimmed_paths!(format!("`{operand_ty}` to `{ty}`"));
+                            cast_kind_cpn.set_unsize(&types)
+                        }
                         mir::CastKind::PointerCoercion { .. } => cast_kind_cpn.set_pointer_coercion(()),
                         mir::CastKind::IntToInt => cast_kind_cpn.set_int_to_int(()),
                         mir::CastKind::FloatToInt => cast_kind_cpn.set_float_to_int(()),

@@ -205,6 +205,9 @@ verifast auto_lemma_prototype_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code fn_item_instances.rs
 verifast -allow_should_fail -allow_dead_code field_chunks_zero_sized.rs
 verifast -allow_should_fail -allow_dead_code field_chunks_negative_length.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsizing_coercions.rs
+verifast -ignore_unwind_paths -skip_specless_fns unsizing_coercions_skipped.rs
+verifast -ignore_unwind_paths -allow_should_fail unsizing_to_dyn.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code should_fail_assumptions.rs
 verifast -allow_should_fail -allow_dead_code recursive_lemma_zero_sized.rs
 verifast -allow_should_fail -allow_dead_code recursive_lemma_array_length.rs

@@ -648,7 +648,7 @@ struct CastKind {
     union {
         pointerExposeProvenance @0: Void;
         pointerWithExposedProvenance @1: Void;
-        pointerCoercion @2: Void; # TODO: Elaborate
+        pointerCoercion @2: Void; # All but unsizing. TODO: Elaborate
         intToInt @3: Void;
         floatToInt @4: Void;
         floatToFloat @5: Void;
@@ -657,6 +657,7 @@ struct CastKind {
         fnPtrToPtr @8: Void;
         transmute @9: Void;
         subtype @10: Void;
+        unsize @11: Text; # An unsizing coercion. The text names both types, for error messages only.
     }
 
 }

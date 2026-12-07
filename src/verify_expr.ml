@@ -3225,6 +3225,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end
     | WFunCall (l, "#verifast_unchecked_transmute", [], [], Static) ->
       assert_false h env l "This transmute is not supported: VeriFast cannot check that the result is a valid value of its type, or does not know which value it is" None
+    | WFunCall (l, "#verifast_unsupported_unsizing", [], [StringLit (_, types)], Static) ->
+      assert_false h env l (Printf.sprintf "The unsizing coercion from %s is not supported: VeriFast does not know the length or vtable of the result" types) None
     | WFunCall (l, "#verifast_call_with_unknown_trait_args", [], [], Static) ->
       assert_false h env l "This call of a trait fn is not supported: VeriFast cannot determine the lifetimes in the generic arguments of the trait, and the contract of the trait fn is known to hold only for the real ones" None
     | WFunCall (l, "#verifast_call_with_unknown_bounds", [], [], Static) ->

@@ -3963,7 +3963,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               begin match cast_data.kind with
               | PointerExposeProvenance -> "PointerExposeProvenance"
               | PointerWithExposedProvenance -> "PointerWithExposedProvenance"
-              | PointerCoercion -> "PointerCoercion"
+              | PointerCoercion | Unsize _ -> "PointerCoercion"
               | IntToInt -> "IntToInt"
               | FloatToInt -> "FloatToInt"
               | FloatToFloat -> "FloatToFloat"
@@ -3984,8 +3984,47 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             Rocq_writer.rocq_print_data TranslatorArgs.rocq_writer Vf_mir_rocq.rocq_print_ty
               cast_data.ty
           end;
+          (* An unsizing coercion from a pointer or reference to an array `[T; N]` (literal N) to one to the slice `[T]`:
+             the same address and provenance, with length N (`ptr_unsize_array` in bin/rust/prelude_core.rsspec). *)
+          let pointee (t : D.ty) = match t.kind with
+            | RawPtr { ty } -> Some ty
+            | Ref { ty } -> Some ty
+            | _ -> None
+          in
+          let array_len (t : D.ty) = match t.kind with
+            | Array { elem_ty; size = { kind = Value { val_tree = Leaf { data } } } } -> Some (elem_ty, data)
+            | _ -> None
+          in
+          let unsize_array =
+            match pointee cast_data.operand_ty, pointee cast_data.ty with
+            | Some src, Some { kind = Slice _ } -> array_len src
+            | _ -> None
+          in
           match cast_data with
-            {operand=Copy {local; projection=[BoxAsNonNull _]}} ->
+          | { kind = Unsize types } ->
+              begin match unsize_array, operand with
+              | Some (elem_ty, len),
+                (`TrOperandCopy expr | `TrOperandMove (expr, _)) ->
+                  let* elem_ty_info = translate_decoded_ty elem_ty loc in
+                  let len = IntAux.Uint128.to_big_int (DecoderAux.uint128_get len) in
+                  Ok
+                    (`TrRvalueExpr
+                       (Ast.CallExpr
+                          ( loc,
+                            "ptr_unsize_array",
+                            [ elem_ty_info.vf_ty ],
+                            [],
+                            [
+                              LitPat (Ast.CastExpr (loc, Ast.ManifestTypeExpr (loc, Ast.InductiveType ("pointer", [])), expr));
+                              LitPat (Ast.IntLit (loc, len, true, false, Ast.NoLSuffix));
+                            ],
+                            Static )))
+              | _ ->
+                  (* SOUNDNESS (G372): the coercion adds a length or a vtable to the pointer. A plain cast would not, so that two results would have the
+                     same one, whatever they were made from. The verifier reports an error if it gets here. *)
+                  Ok (`TrRvalueExpr (Ast.CallExpr (loc, "#verifast_unsupported_unsizing", [], [], [ LitPat (Ast.StringLit (loc, types)) ], Static)))
+              end
+          | {operand=Copy {local; projection=[BoxAsNonNull _]}} ->
             let id = translate_local_decl_id_ local.name in
             let e =
               ( Ast.CallExpr
@@ -4000,40 +4039,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           | { transmute_validity = Unknown } ->
               (* SOUNDNESS (G259). The verifier reports an error if it gets here. *)
               Ok (`TrRvalueExpr (Ast.CallExpr (loc, "#verifast_unchecked_transmute", [], [], [], Static)))
-          | _ ->
-          (* An unsizing coercion from a pointer or reference to an array `[T; N]` (literal N) to one to the slice `[T]`:
-             the same address and provenance, with length N (`ptr_unsize_array` in bin/rust/prelude_core.rsspec). *)
-          let pointee (t : D.ty) = match t.kind with
-            | RawPtr { ty } -> Some ty
-            | Ref { ty } -> Some ty
-            | _ -> None
-          in
-          let array_len (t : D.ty) = match t.kind with
-            | Array { elem_ty; size = { kind = Value { val_tree = Leaf { data } } } } -> Some (elem_ty, data)
-            | _ -> None
-          in
-          let unsize_array =
-            match cast_data.kind, pointee cast_data.operand_ty, pointee cast_data.ty with
-            | PointerCoercion, Some src, Some { kind = Slice _ } -> array_len src
-            | _ -> None
-          in
-          match unsize_array, operand with
-          | Some (elem_ty, len),
-            (`TrOperandCopy expr | `TrOperandMove (expr, _)) ->
-              let* elem_ty_info = translate_decoded_ty elem_ty loc in
-              let len = IntAux.Uint128.to_big_int (DecoderAux.uint128_get len) in
-              Ok
-                (`TrRvalueExpr
-                   (Ast.CallExpr
-                      ( loc,
-                        "ptr_unsize_array",
-                        [ elem_ty_info.vf_ty ],
-                        [],
-                        [
-                          LitPat (Ast.CastExpr (loc, Ast.ManifestTypeExpr (loc, Ast.InductiveType ("pointer", [])), expr));
-                          LitPat (Ast.IntLit (loc, len, true, false, Ast.NoLSuffix));
-                        ],
-                        Static )))
           | _ ->
           (* `transmute::<*const T, NonNull<T>>(p)` (and `*mut T`): NonNull<T> is `repr(transparent)` over `*const T`, and
              null is its only invalid value. So the result is NonNull::new_unchecked(p), and producing it is undefined

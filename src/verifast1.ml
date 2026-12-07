@@ -5737,6 +5737,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | CallExpr (l, ("#verifast_call_with_closure_genargs" | "#verifast_call_with_unknown_trait_args" | "#verifast_call_with_unknown_bounds" | "#verifast_unchecked_transmute" as g), _, _, _, Static) ->
       let rt = mk_inferred_type () in
       (WFunCall (l, g, [], [], Static), rt, None)
+    | CallExpr (l, ("#verifast_unsupported_unsizing" as g), [], [], [LitPat (StringLit _ as types)], Static) ->
+      (WFunCall (l, g, [], [types], Static), mk_inferred_type (), None)
     | ExprCallExpr (l, e, es) ->
       let es = List.map (function LitPat e -> e | _ -> static_error l "Patterns are not supported here" None) es in
       let (w, t, _) = check e in
