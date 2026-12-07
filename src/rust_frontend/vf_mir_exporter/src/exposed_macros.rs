@@ -14,6 +14,7 @@
 //! other crates must be able to use these too.
 //!
 //! A macro can also put such a word together, with `${concat(no_, mangle)}`. So the word `concat` is refused too, except in `concat!` and `.concat`.
+//! And it can take the code from a file, with `include!`. So `include` is refused too, except in `.include`.
 //!
 //! Not covered: the crate that uses the macro hands it the word, e.g. `m!(unsafe)` for `($u:tt) => { $u { .. } }`, or `m!(no_mangle)` for
 //! `($a:ident) => { #[$a] .. }`. rustc accepts that under `forbid(unsafe_code)` as well. Refusing it here would take a rule against variables in
@@ -32,9 +33,9 @@ const EXPOSED: &str = "A macro that other crates can use, and whose names are lo
     through it, safe code in another crate can use private fields and functions of this crate";
 
 const UNSAFE: &str = "A macro that other crates can use, and whose text has `unsafe`, `global_asm`, an attribute that chooses a symbol or \
-    a section, or `${concat(..)}`, is not supported: its output in another crate is not verified";
+    a section, `include`, or `${concat(..)}`, is not supported: its output in another crate is not verified";
 
-const RENAMED_ASM: &str = "Giving other crates `global_asm` under another name is not supported: a macro could use it there";
+const RENAMED: &str = "Giving other crates `global_asm` or `include` under another name is not supported: a macro could use it there";
 
 /// The words that the text of a macro that other crates can use must not have
 const UNSAFE_WORDS: [&str; 8] = [
@@ -70,6 +71,7 @@ fn has_unsafe_word(tokens: &TokenStream, linkage_counts: bool) -> bool {
         let is_unsafe = match tree {
             TokenTree::Token(token, _) => token.ident().is_some_and(|(ident, _)| match ident.name.as_str() {
                 "concat" => !is_token(trees.peek().copied(), TokenKind::Bang) && !is_token(previous, TokenKind::Dot),
+                "include" => !is_token(previous, TokenKind::Dot),
                 "linkage" => linkage_counts,
                 word => UNSAFE_WORDS.contains(&word),
             }),
@@ -83,13 +85,13 @@ fn has_unsafe_word(tokens: &TokenStream, linkage_counts: bool) -> bool {
     false
 }
 
-/// Whether this is a `use` that gives other crates `global_asm` under another name
-fn renames_global_asm(tcx: TyCtxt<'_>, item: &hir::Item<'_>) -> bool {
+/// Whether this is a `use` that gives other crates `global_asm` or `include` under another name
+fn renames_unsafe_macro(tcx: TyCtxt<'_>, item: &hir::Item<'_>) -> bool {
     let hir::ItemKind::Use(path, hir::UseKind::Single(name)) = item.kind else { return false };
     let Some(Res::Def(DefKind::Macro(..), def_id)) = path.res.macro_ns else { return false };
     tcx.visibility(item.owner_id.def_id).is_public()
-        && tcx.item_name(def_id).as_str() == "global_asm"
-        && name.name.as_str() != "global_asm"
+        && matches!(tcx.item_name(def_id).as_str(), "global_asm" | "include")
+        && name.name != tcx.item_name(def_id)
 }
 
 /// The macros of this crate that are refused, with the reason
@@ -98,7 +100,7 @@ pub fn exposed_macros(tcx: TyCtxt<'_>) -> Vec<(Span, &'static str)> {
     let linkage_counts = tcx.features().enabled(Symbol::intern("allow_internal_unstable"));
     for def_id in tcx.hir_crate_items(()).definitions() {
         match tcx.def_kind(def_id) {
-            DefKind::Use if renames_global_asm(tcx, tcx.hir_expect_item(def_id)) => result.push((tcx.def_span(def_id), RENAMED_ASM)),
+            DefKind::Use if renames_unsafe_macro(tcx, tcx.hir_expect_item(def_id)) => result.push((tcx.def_span(def_id), RENAMED)),
             DefKind::Macro(..) => {
                 // For macro_rules!, this is whether it has #[macro_export].
                 if !tcx.visibility(def_id).is_public() {

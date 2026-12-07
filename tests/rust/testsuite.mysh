@@ -208,6 +208,8 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_ow
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_own_transmute.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_default_own.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_default_own_ctor.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_field_ref_mut.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_field_read.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code symbol_export_name.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code symbol_link_section.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code foreign_safe.rs
@@ -220,6 +222,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_asm.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_symbol.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_concat.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_include.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_unsafe_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code public_struct_without_fields.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code public_struct_without_fields_own.rs
