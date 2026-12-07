@@ -464,11 +464,13 @@ verifast -allow_should_fail -allow_dead_code range_inclusive_nonzero.rs
 verifast -allow_should_fail -allow_dead_code slice_index_generic.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code raw_slice_get_unchecked.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_get_unchecked_range_to.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_get_unchecked_index.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_assume_init_ref.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_specs_no_std.rs
 verifast -allow_should_fail -allow_dead_code raw_slice_as_mut_ptr.rs
 verifast -allow_should_fail -allow_dead_code raw_slice_as_mut_ptr_own.rs
-verifast -ignore_unwind_paths -allow_should_fail slice_range_index.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_range_index.rs
+verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code slice_str_alive.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_searcher_std_specs.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_chars_as_str.rs
 verifast -allow_should_fail -allow_dead_code own_mono_param_free_fields.rs
