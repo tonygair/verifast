@@ -3482,13 +3482,20 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         set_rank ptr rank;
         let pred_ptrs = ptr::pred_ptrs in
         let rec check_ctor (ctorname, (_, (_, _, _, parameter_names_and_types, _))) =
-          let rec check_type negative pt =
+          (* SOUNDNESS (G385). Rust structs have no ghost fields, but their type arguments can be ghost types, e.g. in `S<F>` or `(F, u8)`, and then the fields
+             have these types. A projection can become one of its type arguments. So the type arguments count as if they were parameters of the constructor.
+             [in_targ]: within such a type argument. There, all types that Rust code can use as a type argument are allowed. *)
+          let rec check_type in_targ negative pt =
+            let check_targs negative = List.iter (fun t -> check_type true negative (unfold_inferred_type t)) in
             match pt with
+            | StaticLifetime | LiteralConstType _ | FuncType _ | InlineFuncType _ | UnionType _ when in_targ -> () (* These have no values that contain ghost values. *)
+            | GhostTypeParam x when in_targ && String.starts_with ~prefix:"_'" x -> () (* A lifetime parameter, renamed as above. *)
+            | Slice t | StaticArrayType (t, _) when in_targ -> check_targs negative [t]
             | Bool | Void | Int (_, _) | RustChar | RealType | PtrType _ | RustRefType _ | ObjType _ | ArrayType _ | BoxIdType | HandleIdType | AbstractType _ | Float | Double | LongDouble | Str -> ()
             | AnyType -> ec_contains_any ptr negative
             | GhostTypeParam _ -> if negative then static_error l "A type parameter may not appear in a negative position in an inductive datatype definition." None
             | InductiveType (i0, tps) ->
-              List.iter (fun t -> check_type negative t) tps;
+              List.iter (fun t -> check_type in_targ negative t) tps;
               begin match try_assoc i0 welldefined_map with
                 None ->
                 let (_, _, _, _, _, _, containsAny0, _, _) = List.assoc i0 inductivemap0 in
@@ -3515,16 +3522,16 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               end
             | PredType (tps, pts, _, _) ->
               assert (tps = []);
-              List.iter (fun t -> check_type true t) pts;
+              List.iter (fun t -> check_type in_targ true t) pts;
               ec_contains_any ptr negative
             | PureFuncType (t1, t2) ->
-              check_type true t1; check_type negative t2
-            | StructType (_, _) when dialect = Some Rust -> () (* We don't support ghost fields in Rust structs, so these cannot be recursive or contain 'any' or predicate values *)
-            | ProjectionType (_, _, _, _) -> ()  (* We don't support ghost fields in Rust structs, so Rust types cannot be recursive or contain 'any' or predicate values *)
+              check_type in_targ true t1; check_type in_targ negative t2
+            | StructType (_, targs) when dialect = Some Rust -> check_targs negative targs
+            | ProjectionType (t, _, traitArgs, _) -> check_targs negative (t::traitArgs)
             | t -> static_error l (Printf.sprintf "Type '%s' is not supported as an inductive constructor parameter type." (string_of_type t)) None
           in
           let (_, parameter_types) = List.split parameter_names_and_types in
-          List.iter (check_type false) parameter_types
+          List.iter (check_type false false) parameter_types
         in
         List.iter check_ctor ctors;
         (* If this node is the leader of an equivalence class, then this equivalence class has now been proven to be well-defined. *)
@@ -3663,14 +3670,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let rec type_satisfies_contains_any_constraint assumeTypeParamsContainAnyPositiveOnly allowContainsAnyPositive tp =
     match unfold_inferred_type tp with
       Bool | AbstractType _ | Int (_, _) | RustChar | Float | Double | LongDouble | RealType | FuncType _ | PtrType _ | InlineFuncType _ | RustRefType _ | ObjType _ | ArrayType _ | BoxIdType | HandleIdType | Str -> true
-    | RealTypeParam _ | GhostTypeParam _ -> assumeTypeParamsContainAnyPositiveOnly
+    | StaticLifetime | LiteralConstType _ -> true
+    | RealTypeParam x | GhostTypeParam x | BoundedGhostTypeParam (x, _) when String.starts_with ~prefix:"'" x -> true
+    | RealTypeParam _ | GhostTypeParam _ | BoundedGhostTypeParam _ -> assumeTypeParamsContainAnyPositiveOnly
     | AnyType | PredType (_, _, _, _) -> allowContainsAnyPositive
-    | StructType (_, _) -> allowContainsAnyPositive
-      (* We don't need to check the struct type type arguments because they are real and real types
-         do not contain any in negative positions. *)
-    | ProjectionType (_, _, _, _) -> allowContainsAnyPositive
-      (* We don't need to check the projection type type arguments because they are real and real types
-         do not contain any in negative positions. *)
+    | StructType (_, targs) -> allowContainsAnyPositive && type_args_contain_any_positive_only assumeTypeParamsContainAnyPositiveOnly targs
+    | ProjectionType (t, _, traitArgs, _) -> allowContainsAnyPositive && type_args_contain_any_positive_only assumeTypeParamsContainAnyPositiveOnly (t::traitArgs)
     | UnionType _ -> allowContainsAnyPositive
     | StaticArrayType (t, _) | Slice t -> type_satisfies_contains_any_constraint assumeTypeParamsContainAnyPositiveOnly allowContainsAnyPositive t
     | PureFuncType (t1, t2) -> type_satisfies_contains_any_constraint assumeTypeParamsContainAnyPositiveOnly false t1 && type_satisfies_contains_any_constraint assumeTypeParamsContainAnyPositiveOnly allowContainsAnyPositive t2
@@ -3682,6 +3687,21 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       stateRef := inferred_type_constraint_meet !stateRef (ContainsAnyConstraint allowContainsAnyPositive);
       true
     | t -> failwith ("type_satisfies_contains_any_constraint: " ^ string_of_type t)
+  (* SOUNDNESS (G385). The type arguments of a struct or a projection can be ghost types too. A type parameter that carries a typeid is fine there: types that
+     contain 'any' in a negative position have no typeid. *)
+  and type_args_contain_any_positive_only assumeTypeParamsContainAnyPositiveOnly targs =
+    let rec check t =
+      match unfold_inferred_type t with
+        RealTypeParam x | GhostTypeParam x | BoundedGhostTypeParam (x, _) when tparam_carries_typeid x -> true
+      | StructType (_, targs) -> List.for_all check targs
+      | ProjectionType (t, _, traitArgs, _) -> List.for_all check (t::traitArgs)
+      | StaticArrayType (t, _) | Slice t -> check t
+      | InductiveType (i, targs) ->
+        let (_, _, _, _, _, _, containsAny, _, _) = List.assoc i inductivemap in
+        containsAny <= 1 && List.for_all check targs
+      | t -> type_satisfies_contains_any_constraint assumeTypeParamsContainAnyPositiveOnly true t
+    in
+    List.for_all check targs
   and type_satisfies_inferred_type_constraint cnt tp =
     match cnt with
       Unconstrained -> true

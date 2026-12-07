@@ -161,6 +161,20 @@ verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail atomic_weak_or
 verifast -allow_should_fail -allow_dead_code zst_struct_size.rs
 verifast -allow_should_fail -allow_dead_code enum_size.rs
 verifast -allow_should_fail ghost_inductive_no_size.rs
+verifast -allow_should_fail datatype_in_struct.rs
+verifast -allow_should_fail datatype_in_struct_array.rs
+verifast -allow_should_fail datatype_in_struct_domain.rs
+verifast -allow_should_fail datatype_in_struct_generic.rs
+verifast -allow_should_fail datatype_in_struct_pred.rs
+verifast -allow_should_fail datatype_in_tuple.rs
+verifast -allow_should_fail datatype_in_enum_struct.rs
+verifast -allow_should_fail datatype_in_maybe_uninit.rs
+verifast -allow_should_fail datatype_in_projection.rs
+verifast -allow_should_fail datatype_in_projection_domain.rs
+verifast -allow_should_fail -allow_dead_code any_in_struct.rs
+verifast -allow_should_fail any_in_struct_option.rs
+verifast -allow_should_fail any_in_struct_pred_ctor.rs
+verifast datatype_in_struct_ok.rs
 verifast -allow_should_fail -allow_dead_code repr_c_layout.rs
 verifast -skip_specless_fns const_generic_param.rs
 verifast -allow_should_fail -allow_dead_code const_param_array_len.rs
