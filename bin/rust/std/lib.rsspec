@@ -419,6 +419,12 @@ mod num {
         //@ ens match result { Option::None => true, Option::Some(nz) => nz.get() == n };
         //@ on_unwind_ens false;
 
+        // TRUSTED, pending a ruling (Ch18 S19). "Returns the contained value as a primitive type."
+        fn get(self: NonZero<T>) -> T;
+        //@ req true;
+        //@ ens result == self.get();
+        //@ on_unwind_ens false;
+
     }
 
 }
