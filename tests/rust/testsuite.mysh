@@ -239,6 +239,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code same_type_path
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code same_type_path_blocks.rs
 verifast -allow_should_fail -allow_dead_code init_ref_frozen.rs
 verifast -allow_should_fail -allow_dead_code init_ref_frozen_slice.rs
+verifast -allow_should_fail -allow_dead_code share_ref_read_after.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike_macro.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike_enum.rs
