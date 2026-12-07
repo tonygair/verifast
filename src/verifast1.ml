@@ -4078,6 +4078,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | Signed, Unsigned -> false
     | _, _ -> definitely_width_le (width_of_rank r) (width_of_rank r0)
 
+  (* SOUNDNESS (G413): whether integer type t has all values of Rust's char, 0 to 0x10FFFF. *)
+  let char_definitely_fits t =
+    match t with
+      Int (Signed, FixedWidthRank 2) -> true
+    | _ -> definitely_is_upcast (Some (FixedWidthRank 2, Unsigned)) (int_rank_and_signedness t)
+
   let rec expect_type_core l msg (inAnnotation: bool option) t t0 =
     match (unfold_inferred_type t, unfold_inferred_type t0) with
       (ObjType ("null", _), ObjType _) -> ()
@@ -4095,7 +4101,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | (Int (Unsigned, m), Int (Unsigned, n)) when definitely_width_le (width_of_rank m) (width_of_rank n) -> ()
     | (Int (Unsigned, m), Int (Signed, n)) when definitely_width_lt (width_of_rank m) (width_of_rank n) -> ()
     | (Int (_, _), Int (_, _)) when inAnnotation = Some true -> ()
-    | (Int (_, _), RustChar)| (RustChar, Int (_, _)) -> ()
+    | (Int (_, _), RustChar) -> ()
+    | (RustChar, (Int (_, _) as t0)) when inAnnotation = Some true || char_definitely_fits t0 -> ()
     | (ObjType (x, _), ObjType (y, _)) when is_subtype_of x y -> ()
     | PtrType (StructType (derived, [])), PtrType (StructType (base, [])) when dialect = Some Cxx && is_derived_of_base derived base -> ()
     | StructType (derived, []), StructType (base, []) when dialect = Some Cxx && is_derived_of_base derived base -> ()
@@ -5543,12 +5550,14 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end
     | TruncatingExpr (l, (CastExpr (_, _, e0) as e)) when is_rust ->
       (* Emitted by the Rust frontend for `e0 as T` (CastKind::IntToInt), which wraps instead of failing.
-         Keep the truncation only if both types are integers and the cast is not a definite upcast;
+         Keep the truncation only if both types are integers (or the source is a char) and the cast is not a definite upcast;
          otherwise (e.g. `bool as u8`, `u8 as u32`) the plain cast is value-preserving. *)
       let (_, t0, _) = check e0 in
       let (w, t, _) = check e in
       begin match unfold_inferred_type t0, unfold_inferred_type t with
         (Int (_, _) as t0), (Int (_, _) as t) when not (definitely_is_upcast (int_rank_and_signedness t0) (int_rank_and_signedness t)) ->
+        (TruncatingExpr (l, w), t, None)
+      | RustChar, (Int (_, _) as t) when not (char_definitely_fits t) ->
         (TruncatingExpr (l, w), t, None)
       | _ -> (w, t, None)
       end
@@ -6497,6 +6506,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           else
             Upcast (w, t, t0)
         | (Int (_, _)), (Int (_, _)) when isCast -> if definitely_is_upcast (int_rank_and_signedness t) (int_rank_and_signedness t0) then Upcast (w, t, t0) else w
+        | RustChar, Int (_, _) when isCast -> if char_definitely_fits t0 then Upcast (w, t, t0) else w
         | (PtrType _), (Int (Unsigned, PtrRank)) when isCast -> WReadInductiveField (expr_loc w, w, "pointer", "pointer_ctor", "address", [], PtrType Void, PtrType Void)
         | (PtrType _), (Int (Unsigned, m)) when isCast && definitely_is_upcast (int_rank_and_signedness t) (int_rank_and_signedness t0) -> WReadInductiveField (expr_loc w, w, "pointer", "pointer_ctor", "address", [], PtrType Void, PtrType Void)
         | (Int (_, _)), (PtrType _) when isCast && (inAnnotation = Some true || definitely_is_upcast (int_rank_and_signedness t) (int_rank_and_signedness t0)) ->
