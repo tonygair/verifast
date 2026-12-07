@@ -206,6 +206,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_un
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_closure.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_own.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_own_transmute.rs
+verifast -ignore_unwind_paths -allow_should_fail initializer_copy_transmute.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_default_own.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_default_own_ctor.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_field_ref_mut.rs
@@ -262,6 +263,7 @@ verifast -ignore_unwind_paths -allow_assume -allow_should_fail -allow_dead_code 
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code copy_own_without_share.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code copy_promoted.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code promoted_own.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code promoted_share.rs
 verifast -ignore_unwind_paths -skip_specless_fns -rustc_args "--crate-type lib" -allow_should_fail -allow_dead_code share_variance_fail.rs
 verifast -allow_should_fail -allow_dead_code zst_array_fraction.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code extern_trait_assoc_type.rs
