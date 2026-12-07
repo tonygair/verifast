@@ -2912,12 +2912,15 @@ let specialized_ty_arg genv1 (body0: body) (body1: body) x =
 let unspecialize_callee bodies0 bodies1 genv1 (func1: operand) =
   match func1 with
     Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name}; substs}}}} ->
-    let name = canonicalize_item_name name in
     begin match specialized_fn_of name with
       None -> None
-    | Some name0 ->
-      match List.assoc_opt name0 bodies0, List.assoc_opt name bodies1 with
-        Some (body0: body), Some (body1: body) ->
+    | Some _ ->
+      (* The def paths are unique; the keys of the bodies are what is compared with each other. *)
+      let body1_with_key = List.find_opt (fun (_, (body1: body)) -> body1.def_path = name) bodies1 in
+      let body0 = Option.bind body1_with_key (fun (key, _) -> Option.bind (specialized_fn_of key) (fun key0 -> List.assoc_opt key0 bodies0)) in
+      match body0, body1_with_key with
+        Some (body0: body), Some (_, (body1: body)) ->
+        let name0 = body0.def_path in
         let args1 = List.map (decode_gen_arg genv1) substs in
         (* The parameters of the impl block come first, as in the generic arguments of a call. *)
         let generics0 = body0.impl_block_generics @ body0.generics in
@@ -3241,7 +3244,7 @@ let check_body_refines_body ?(is_specialized=false) bodies0 bodies1 def_path bod
           | Some (name, args) ->
             match func0 with
               Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name=name0}; substs}}}}
-              when canonicalize_item_name name0 = name && List.map (decode_gen_arg i_bb0#genv) substs = args -> ()
+              when name0 = name && List.map (decode_gen_arg i_bb0#genv) substs = args -> ()
             | _ -> error (Printf.sprintf "The verified version calls a copy of %s specialized to [%s], but the original does not make the corresponding call" name (String.concat "; " (List.map string_of_gen_arg args)))
           end;
           if List.length call0.args <> List.length call1.args then error "The two calls have a different number of arguments";
