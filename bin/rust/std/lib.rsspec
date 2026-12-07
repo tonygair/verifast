@@ -249,7 +249,13 @@ mod num {
         //@ req true;
         //@ ens result == (if self < other { 0 } else { self - other });
         //@ on_unwind_ens false;
-        
+
+        // TRUSTED. std docs: "Returns `true` if `self` is an integer multiple of `rhs`, and false otherwise." Only 0 is a multiple of 0.
+        fn is_multiple_of(self: usize, rhs: usize) -> bool;
+        //@ req true;
+        //@ ens result == if rhs == 0 { self == 0 } else { self % rhs == 0 };
+        //@ on_unwind_ens false;
+
     }
     
     impl std::cmp::Ord for usize {
