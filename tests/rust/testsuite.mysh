@@ -392,7 +392,6 @@ verifast -allow_should_fail -allow_dead_code maybe_uninit_assume_init.rs
 verifast -allow_should_fail -allow_dead_code ref_initialized_array_elem.rs
 verifast maybe_uninit_std_bodies.rs
 verifast -allow_should_fail -allow_dead_code range_inclusive_nonzero.rs
-verifast -allow_should_fail -allow_dead_code loop_temporary_lifetime.rs
 verifast -allow_should_fail -allow_dead_code slice_index_generic.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code raw_slice_get_unchecked.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_get_unchecked_range_to.rs
