@@ -8762,6 +8762,49 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 false (*virtual*),
                 [] (*overrides*) )
           in
+          (* SOUNDNESS (G258): only if there is no UnsafeCell in the struct. close_ref_initialized_S does not ask for the memory of an UnsafeCell. So
+             then a reference's evidence, lent for k, does not show that the memory is there until the end of k. *)
+          let close_shareable_place_lemmas =
+            if not (is_freeze_get adt_def_cpn) then []
+            else
+              let ref_initialized_expr =
+                Ast.CallExpr (def_loc, "ref_initialized_", [], [], [ LitPat (Var (def_loc, "l")) ], Static)
+              in
+              let pre =
+                Ast.CoefAsn
+                  ( def_loc,
+                    DummyPat,
+                    CallExpr
+                      ( def_loc,
+                        "frac_borrow",
+                        [],
+                        [],
+                        [ LitPat (Var (def_loc, "k")); LitPat ref_initialized_expr ],
+                        Static ) )
+              in
+              [
+                Ast.Func
+                  ( def_loc,
+                    Lemma (false, None),
+                    vf_tparams_with_bounds (*type parameters*),
+                    None (*return type*),
+                    qualified_derived_name "close_shareable_place_%s" name,
+                    [
+                      (IdentTypeExpr (def_loc, None, "lifetime_t"), "k");
+                      (PtrTypeExpr (def_loc, StructTypeExpr (def_loc, Some name, None, [], tparams_targs)), "l");
+                    ],
+                    false (*nonghost_callers_only*),
+                    (None, None),
+                    Some (pre, ("result", shareable_place_asn def_loc)) (*contract*),
+                    false (*terminates*),
+                    Some
+                      ( [ ExprStmt (CallExpr (def_loc, "#assume", [], [], [ LitPat (False def_loc) ], Static)) ],
+                        def_loc )
+                    (*body*),
+                    false (*virtual*),
+                    [] (*overrides*) );
+              ]
+          in
           let open_ref_initialized_lemma =
             let pre =
               Ast.CoefAsn
@@ -8866,7 +8909,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               upcast_lemmas
               @ send_lemmas @ send_def_lemmas @ sync_lemmas @ sync_def_lemmas @ open_ref_init_perm_lemma :: init_ref_padding_lemma
                 :: close_ref_initialized_lemma :: open_ref_initialized_lemma
-                :: end_ref_padding_lemma :: type_pred_defs ))
+                :: end_ref_padding_lemma :: close_shareable_place_lemmas @ type_pred_defs ))
         else Ok (None, [], [], [])
       in
       Ok

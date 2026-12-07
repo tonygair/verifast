@@ -297,6 +297,8 @@ struct AdtDef {
     hasExplicitAlign @14: Bool;
     isPacked @15: Bool;
     implementsCopy @16: Bool; # Whether there is an impl of Copy for at least some instances
+    # The type has no type parameters, and there is no UnsafeCell in its own bytes.
+    isFreeze @17: Bool;
 }
 
 enum AliasTyKind {

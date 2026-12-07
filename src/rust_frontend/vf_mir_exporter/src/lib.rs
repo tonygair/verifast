@@ -2291,6 +2291,21 @@ use rustc_span::RemapPathScopeComponents;
             adt_def_cpn.set_has_explicit_align(repr.align.is_some() || repr.simd() || repr.scalable());
             adt_def_cpn.set_is_packed(repr.packed());
             adt_def_cpn.set_implements_copy(crate::constant_structs::implements_copy(tcx, *adt_def));
+            adt_def_cpn.set_is_freeze(Self::is_adt_freeze(tcx, adt_def));
+        }
+
+        /// Whether there is no UnsafeCell in the bytes of a type without type parameters. (VeriFast does not distinguish `S<UnsafeCell<T>>` from
+        /// `S<T>`, so this says nothing about types with type parameters.)
+        fn is_adt_freeze(tcx: TyCtxt<'tcx>, adt_def: &ty::AdtDef<'tcx>) -> bool {
+            let Some(freeze_did) = tcx.lang_items().freeze_trait() else { return false };
+            // An `unsafe impl Freeze for M {}` is a claim that VeriFast does not check. See trait_implies_freeze.
+            tcx.all_impls(freeze_did).all(|impl_did| impl_did.krate == freeze_did.krate)
+                && !tcx.generics_of(adt_def.did()).own_params.iter().any(|param| matches!(param.kind, ty::GenericParamDefKind::Type { .. }))
+                && tcx
+                    .type_of(adt_def.did())
+                    .instantiate_identity()
+                    .skip_normalization()
+                    .is_freeze(tcx, ty::TypingEnv::post_analysis(tcx, adt_def.did()))
         }
 
         /// For a struct that rustc lays out by the plain `repr(C)` algorithm: the `N` of `repr(C, align(N))`,

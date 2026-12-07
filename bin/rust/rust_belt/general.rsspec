@@ -281,11 +281,12 @@ lem init_ref_share_m<T>(k: lifetime_t, t: thread_id_t, p: *T);
 // SOUNDNESS (G303, G307). There is a whole T at l until the end of k: l is not null, it is aligned, and the memory is there, padding included.
 // `init_ref_share` needs this of each share. If a share is defined in the program, `init_ref_S` has to be proved. If it isn't, this is part of the
 // default share. A share from `share_full_borrow`, or of a real reference, has it. Otherwise, make a reference to the place first.
+// For each struct S without type parameters and without an UnsafeCell in its bytes, VeriFast generates this lemma:
+//     lem close_shareable_place_S(k: lifetime_t, l: *S);
+//         req [_]frac_borrow(k, ref_initialized_(l));
+//         ens [_]shareable_place(k, l);
+// Not for other structs (G258): ref_initialized does not show that the memory of an UnsafeCell is there.
 pred shareable_place<T>(k: lifetime_t, l: *T;);
-
-lem close_shareable_place<T>(k: lifetime_t, l: *T);
-    req [_]frac_borrow(k, ref_initialized_::<T>(l));
-    ens [_]shareable_place::<T>(k, l);
 
 fix is_Send(type_id: *_) -> bool;
 
