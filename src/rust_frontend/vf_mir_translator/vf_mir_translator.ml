@@ -9787,7 +9787,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           Rocq_writer.rocq_print_big_list_element Args.rocq_writer @@ fun () ->
           let* body_loc = translate_span_data (BodyRd.fn_sig_span_get body_cpn) in
           check_not_in_other_crate body_loc (BodyRd.def_path_get body_cpn);
-          (* `#[may_dangle]` on a Drop impl (G222): lifetimes in the marked parameters can be over when drop runs. *)
+          (* `#[may_dangle]` on a Drop impl (G222): lifetimes in the marked parameters can be over when drop, or a fn that it can reach (G255), runs. *)
           let* () =
             match BodyRd.may_dangle_problem_get body_cpn with
             | "" -> Ok ()

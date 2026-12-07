@@ -9,26 +9,30 @@
 //!
 //! What `drop` can reach is an allowlist: the code of this crate is followed, and everything that it uses must be of a known kind (see
 //! `Reach`). Anything else is refused.
+//!
+//! The fns, closures and other destructors that such a `drop` can reach are verified without that assumption, too, for those of their type
+//! parameters that can stand for a type that involves T, whoever else calls them (G255).
 
 use rustc_hir::def_id::{CrateNum, DefId, LocalDefId};
 use rustc_middle::mir;
 use rustc_middle::mir::visit::Visitor;
 use rustc_middle::ty::{self, GenericArgKind, GenericArgsRef, Ty, TyCtxt};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-/// The names of the type parameters of `impl_did` (a Drop impl) that are marked `#[may_dangle]`.
-pub fn type_params(tcx: TyCtxt<'_>, impl_did: DefId) -> Vec<String> {
-    tcx.generics_of(impl_did)
-        .own_params
-        .iter()
-        .filter(|p| p.pure_wrt_drop && matches!(p.kind, ty::GenericParamDefKind::Type { .. }))
-        .map(|p| p.name.to_string())
-        .collect()
+/// The names of the type parameters of `did` (a fn or closure, with those of its parents) whose lifetimes can be over when it runs, because
+/// it is, or can be called by, a `drop` with `#[may_dangle]` parameters. To be called after `analyze`.
+pub fn type_params(tcx: TyCtxt<'_>, did: DefId) -> Vec<String> {
+    let generics = tcx.generics_of(did);
+    REACHED.with(|r| match r.borrow().get(&did) {
+        None => vec![],
+        Some(params) => params.iter().map(|i| generics.param_at(*i as usize, tcx).name.to_string()).collect(),
+    })
 }
 
 thread_local! {
     static PROBLEMS: RefCell<HashMap<DefId, String>> = RefCell::new(HashMap::new());
+    static REACHED: RefCell<HashMap<DefId, BTreeSet<u32>>> = RefCell::new(HashMap::new());
 }
 
 /// Computes `problem` for the destructors among `fns`. To be called before their MIR bodies, and those of the fns they call, are stolen.
@@ -335,11 +339,19 @@ impl<'tcx> Reach<'tcx> {
         let mut seen: HashSet<(LocalDefId, Marked)> = HashSet::new();
         while let Some((did, marked)) = reach.todo.pop() {
             if seen.insert((did, marked.clone())) {
+                REACHED.with(|r| r.borrow_mut().entry(did.to_def_id()).or_default().extend(reach.type_params_among(did, &marked)));
                 // Recursion with ever larger types has finitely many sets of marked parameters.
                 reach.check_body(did, &marked)?;
             }
         }
         Ok(())
+    }
+
+    /// The marked parameters of `did` that are type parameters it declares or inherits. (A closure's arguments also include its signature and
+    /// the types of what it captures, after those of its parents.)
+    fn type_params_among(&self, did: LocalDefId, marked: &Marked) -> Vec<u32> {
+        let generics = self.tcx.generics_of(self.tcx.typeck_root_def_id(did.to_def_id()));
+        marked.0.iter().copied().filter(|i| (*i as usize) < generics.count()).collect()
     }
 
     fn check_body(&mut self, did: LocalDefId, marked: &Marked) -> Result<(), String> {

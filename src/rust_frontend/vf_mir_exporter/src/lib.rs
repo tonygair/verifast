@@ -2334,6 +2334,9 @@ use rustc_span::RemapPathScopeComponents;
                 Self::encode_span_data(tcx, &span.data(), problem_cpn.init_span());
             }
 
+            let may_dangle_params = crate::may_dangle::type_params(tcx, def_id);
+            body_cpn.fill_may_dangle_type_params(may_dangle_params.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter());
+
             let kind = tcx.def_kind(def_id);
             let is_closure = match kind {
                 hir::def::DefKind::Fn | hir::def::DefKind::AssocFn => {
@@ -2349,11 +2352,6 @@ use rustc_span::RemapPathScopeComponents;
                                     if let Some(drop_did) = tcx.lang_items().drop_trait() {
                                         if trait_did == drop_did {
                                             body_cpn.set_is_drop_fn(true);
-                                            let impl_did = tcx.impl_of_assoc(def_id).expect("drop fn of an impl");
-                                            let params = crate::may_dangle::type_params(tcx, impl_did);
-                                            body_cpn.fill_may_dangle_type_params(
-                                                params.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter(),
-                                            );
                                             if let Some(problem) = crate::may_dangle::problem(def_id) {
                                                 body_cpn.set_may_dangle_problem(&problem);
                                             }

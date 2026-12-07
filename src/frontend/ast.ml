@@ -2,8 +2,8 @@ open Big_int
 open Num
 open Util
 
-(** Set by the Rust frontend: for each drop fn of an impl with type parameters marked #[may_dangle], its name (without the path of its
-    module) and these parameters. Their lifetimes can be over when the fn runs, so it is verified without assuming that they are alive. *)
+(** Set by the Rust frontend: for each drop fn of an impl with type parameters marked #[may_dangle], and each fn that such a drop fn can
+    reach, its name (without the path of its module) and the parameters that are marked or can stand for a type that involves a marked one. Their lifetimes can be over when the fn runs, so it is verified without assuming that they are alive. *)
 let rust_may_dangle_type_params: (string * string list) list ref = ref []
 
 (* Region: Locations *)
