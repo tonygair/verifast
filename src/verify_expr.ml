@@ -1763,19 +1763,20 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   (* Whether this is full permission for a field that has bytes. If a lemma keeps such a chunk when it calls itself, there is less memory for the call, so the
      recursion ends.
      SOUNDNESS (G379): in Rust, a field can have size 0. A chunk for such a field can be made from nothing, as often as one likes, so it does not count. The size
-     must be known not to be 0: if it cannot be written, the chunk does not count either. *)
+     must be known not to be 0: if it cannot be written, the chunk does not count either.
+     In ghost code, the length of an array type can be negative, and then so is its size; with two such lengths, as in [[u8; K]; M], the size is more than 0 again.
+     So for an array, the length must be known to be more than 0, and its elements must have bytes. *)
   let is_full_chunk_with_bytes l env = function
     Chunk ((p, true), targs, coef, _, _) when coef == real_unit ->
+    let rec has_bytes t =
+      match unfold_inferred_type t with
+        InlineFuncType _ -> true
+      | StaticArrayType (elemTp, n) -> has_bytes elemTp && ctxt#query (ctxt#mk_lt int_zero_term (eval_const_type l env n))
+      | t -> type_has_nonzero_size l env t || ctxt#query (ctxt#mk_not (ctxt#mk_eq (sizeof_core l env t) int_zero_term))
+    in
     begin match try_assq p nonempty_pred_symbs with
       None -> false
-    | Some (tparams, t) ->
-      not is_rust ||
-      match unfold_inferred_type (instantiate_type (List.combine tparams targs) t) with
-        InlineFuncType _ -> true
-      | t ->
-        try
-          type_has_nonzero_size l env t || ctxt#query (ctxt#mk_not (ctxt#mk_eq (sizeof_core l env t) int_zero_term))
-        with StaticError _ -> false
+    | Some (tparams, t) -> not is_rust || (try has_bytes (instantiate_type (List.combine tparams targs) t) with StaticError _ -> false)
     end
   | _ -> false
 

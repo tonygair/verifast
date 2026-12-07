@@ -194,6 +194,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code fn_item_instan
 verifast -allow_should_fail -allow_dead_code field_chunks_zero_sized.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code should_fail_assumptions.rs
 verifast -allow_should_fail -allow_dead_code recursive_lemma_zero_sized.rs
+verifast -allow_should_fail -allow_dead_code recursive_lemma_array_length.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code func_lft_local_pred.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code func_lft_names.rs
 verifast -allow_should_fail -allow_dead_code typeid_param_name.rs
