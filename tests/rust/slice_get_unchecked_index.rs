@@ -46,10 +46,11 @@ fn freed()
         //@ close array::<u8>(p + 1, 0, _);
         //@ close array::<u8>(p, 1, _);
         let m = std::slice::from_raw_parts_mut(p, 1);
-        //@ open array::<u8>(p, 1, _);
-        //@ points_to_limits(p);
-        //@ let r = precreate_slice_ref::<u8>(p, 1);
-        //@ open slice_ref_init_perm::<u8>(r, p, 1);
+        //@ let q = m as *u8;
+        //@ open array::<u8>(q, 1, _);
+        //@ points_to_limits(q);
+        //@ let r = precreate_slice_ref::<u8>(q, 1);
+        //@ open slice_ref_init_perm::<u8>(r, q, 1);
         //@ init_ref_readonly::<u8>(r, 1/2);
         //@ points_to_limits(r);
         //@ close slice_ref_initialized::<u8>(r + 1, 0);
@@ -61,7 +62,8 @@ fn freed()
         //@ open [1/2]array::<u8>(r, 1, _);
         //@ open slice_ref_initialized::<u8>(r, 1);
         //@ end_ref_readonly::<u8>(r);
-        //@ close array::<u8>(p, 1, _);
+        //@ close array::<u8>(q, 1, _);
+        //@ end_slice_mut::<u8>(q, p, 1);
         dealloc(p, layout);
         s.get_unchecked(0); //~should_fail
     }
@@ -80,10 +82,11 @@ fn not_freed()
         //@ close array::<u8>(p + 1, 0, _);
         //@ close array::<u8>(p, 1, _);
         let m = std::slice::from_raw_parts_mut(p, 1);
-        //@ open array::<u8>(p, 1, _);
-        //@ points_to_limits(p);
-        //@ let r = precreate_slice_ref::<u8>(p, 1);
-        //@ open slice_ref_init_perm::<u8>(r, p, 1);
+        //@ let q = m as *u8;
+        //@ open array::<u8>(q, 1, _);
+        //@ points_to_limits(q);
+        //@ let r = precreate_slice_ref::<u8>(q, 1);
+        //@ open slice_ref_init_perm::<u8>(r, q, 1);
         //@ init_ref_readonly::<u8>(r, 1/2);
         //@ points_to_limits(r);
         //@ close slice_ref_initialized::<u8>(r + 1, 0);
@@ -95,9 +98,10 @@ fn not_freed()
         //@ open [1/2]array::<u8>(r, 1, _);
         //@ open slice_ref_initialized::<u8>(r, 1);
         //@ end_ref_readonly::<u8>(r);
-        //@ close array::<u8>(p, 1, _);
+        //@ close array::<u8>(q, 1, _);
+        //@ end_slice_mut::<u8>(q, p, 1);
         //@ open slice_ref_initialized::<u8>(r + 1, 0);
-        //@ open slice_ref_init_perm::<u8>(r + 1, p + 1, 0);
+        //@ open slice_ref_init_perm::<u8>(r + 1, q + 1, 0);
         dealloc(p, layout);
     }
 }
