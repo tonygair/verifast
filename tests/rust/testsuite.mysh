@@ -217,6 +217,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_ok
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_foreign.rs
 verifast -ignore_unwind_paths -allow_dead_code initializer_own_true.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_own_true_field.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_internal_unsafe.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_field.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_field_indirect.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_nothing.rs

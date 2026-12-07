@@ -131,7 +131,13 @@ impl<'tcx, 'b> InitializerVisitor<'tcx, 'b> {
 impl<'tcx, 'b> hir::intravisit::Visitor<'tcx> for InitializerVisitor<'tcx, 'b> {
     fn visit_block(&mut self, block: &'tcx hir::Block<'tcx>) {
         let is_unsafe = matches!(block.rules, hir::BlockCheckMode::UnsafeBlock(hir::UnsafeSource::UserProvided));
-        if is_unsafe && !block.span.allows_unsafe() {
+        // SOUNDNESS (G261): #[allow_internal_unsafe] only tells rustc's lints that the unsafe code in a macro's output is fine. Trust that for the macros
+        // of the standard library, and not for others.
+        let is_from_std = || {
+            let macro_def_id = block.span.ctxt().outer_expn_data().macro_def_id;
+            block.span.allows_unsafe() && macro_def_id.is_some_and(|did| crate::is_sysroot_crate(self.tcx, did.krate))
+        };
+        if is_unsafe && !is_from_std() {
             if self.is_plain {
                 for did in &self.local_adts {
                     self.result.add_local_adt(self.tcx, *did, block.span, true);
