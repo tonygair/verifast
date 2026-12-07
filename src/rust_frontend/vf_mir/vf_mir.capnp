@@ -1024,6 +1024,7 @@ struct Trait {
         argNames @3: List(Text);
         contract @5: List(Annotation);
         span @8: SpanData; # The whole declaration, from its first keyword to its `;`
+        isFromExpansion @11: Bool; # Whether the declaration, or the trait around it, comes from a macro
     }
 
     struct AssocType {
