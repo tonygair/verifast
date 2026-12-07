@@ -90,35 +90,35 @@ lem auto_close_empty_array(p: *u32)
 }
 
 lem close_empty_struct(p: *Empty)
-    req p as usize != 0 &*& p as usize % std::mem::align_of::<Empty>() == 0;
+    req is_valid_ref_address(p) == true;
     ens false;
 {
     close_points_to(p, m1()); //~should_fail
 }
 
 lem close_empty_struct_positive(p: *Empty, f: real)
-    req p as usize != 0 &*& p as usize % std::mem::align_of::<Empty>() == 0 &*& 0 < f;
+    req is_valid_ref_address(p) == true &*& 0 < f;
     ens [f](*p |-> ?v);
 {
     close_points_to(p, f);
 }
 
 lem ref_initialized_phantom(p: *std::marker::PhantomData<u8>)
-    req true;
+    req is_valid_ref_address(p) == true;
     ens false;
 {
     std::marker::close_ref_initialized_PhantomData::<u8>(p, m1()); //~should_fail
 }
 
 lem ref_initialized_cell(p: *Cell32)
-    req true;
+    req is_valid_ref_address(p) == true;
     ens false;
 {
     close_ref_initialized_Cell32(p, m1()); //~should_fail
 }
 
 lem ref_initialized_positive(p: *std::marker::PhantomData<u8>, q: *Cell32, f: real)
-    req 0 < f;
+    req 0 < f &*& is_valid_ref_address(p) == true &*& is_valid_ref_address(q) == true;
     ens [f]ref_initialized::<std::marker::PhantomData<u8>>(p) &*& [f]ref_initialized::<Cell32>(q);
 {
     std::marker::close_ref_initialized_PhantomData::<u8>(p, f);
