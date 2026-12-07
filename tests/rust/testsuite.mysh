@@ -521,6 +521,7 @@ verifast -allow_should_fail -allow_dead_code thin_pointers_ghost.rs
 verifast -allow_should_fail -allow_dead_code nonnull_ghost_metadata.rs
 verifast -allow_should_fail -allow_dead_code struct_bytes_uninit.rs
 verifast -allow_should_fail -allow_dead_code upcast_types.rs
+verifast -allow_should_fail -allow_dead_code nonnull_address_zero.rs
 verifast -allow_should_fail -allow_dead_code bitand_const_mask.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code loop_temporaries.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_char_boundary_specs.rs

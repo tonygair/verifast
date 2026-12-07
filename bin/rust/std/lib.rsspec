@@ -1128,16 +1128,17 @@ mod ptr {
     
     // SOUNDNESS (G391). A ghost `*u8` can have metadata, e.g. the length of a slice, but the pointer of a NonNull<u8> has none (NonNull_Sized_as_ptr). So `ptr` must
     // have none either, except for slices and str.
+    // SOUNDNESS (G395). `ptr != 0` would not do: it compares the metadata too, so it is true of a slice pointer with address 0 and a length.
     lem_auto(NonNull::new(ptr).as_ptr()) NonNull_as_ptr_new<T: ?Sized>(ptr: *T);
-        req ptr != 0 && pointer_within_limits(ptr) && (ptr as pointer).metadata == pointer_metadata_none;
+        req ptr as usize != 0 && pointer_within_limits(ptr) && (ptr as pointer).metadata == pointer_metadata_none;
         ens NonNull::new(ptr).as_ptr() == ptr;
 
     lem_auto(NonNull::new::<[T]>(ptr).as_ptr()) NonNull_as_ptr_new_slice<T: ?Sized>(ptr: *[T]);
-        req ptr != 0 && pointer_within_limits(ptr);
+        req ptr as usize != 0 && pointer_within_limits(ptr);
         ens NonNull::new::<[T]>(ptr).as_ptr() == ptr;
 
     lem_auto(NonNull::new::<str>(ptr).as_ptr()) NonNull_as_ptr_new_str(ptr: *str);
-        req ptr != 0 && pointer_within_limits(ptr);
+        req ptr as usize != 0 && pointer_within_limits(ptr);
         ens NonNull::new::<str>(ptr).as_ptr() == ptr;
     
     lem NonNull_Sized_as_ptr<T>(v: NonNull<T>);
