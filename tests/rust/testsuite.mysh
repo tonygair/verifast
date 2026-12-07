@@ -351,6 +351,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_values.r
 verifast -ignore_unwind_paths -wrapping_arithmetic -allow_should_fail -allow_dead_code array_values.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_bound.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_bound_refused.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_bound_own_share.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_bound_explicit_impl.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_bound_explicit_impl_macro.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_bound_explicit_impl_module.rs

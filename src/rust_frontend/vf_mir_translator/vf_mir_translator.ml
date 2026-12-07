@@ -7730,7 +7730,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                                   false, (None, None), None, false, None, false, [] )))
                 |> List.flatten
             in
-            (* DRAFT (Ch28), TRUSTED: `is_Freeze(typeid(E)) == true` for an enum E of this crate (see is_Freeze in rust_belt/general.rsspec).
+            (* DRAFT (Ch28), TRUSTED: `is_Freeze_default_share(typeid(E)) == true` for an enum E of this crate (see rust_belt/general.rsspec).
                This looks at rustc's types of the fields, where UnsafeCell is still there. Only for an enum without type or const parameters,
                whose fields are all integers, bool, char, raw pointers or shared references: not a type whose share a crate can define. *)
             let freeze_lemmas =
@@ -7747,7 +7747,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 let freeze_expr =
                   let targs = List.map (fun x -> Ast.IdentTypeExpr (def_loc, None, x)) vf_tparams in
                   Ast.CallExpr
-                    ( def_loc, "is_Freeze", [], [],
+                    ( def_loc, "is_Freeze_default_share", [], [],
                       [ LitPat (Typeid (def_loc, TypeExpr (ConstructedTypeExpr (def_loc, name, targs)))) ],
                       Static )
                 in
@@ -7756,7 +7756,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       Lemma (true, Some freeze_expr),
                       Ast.unbounded_tparams vf_tparams,
                       None,
-                      qualified_derived_name "is_Freeze_%s_lemma" name,
+                      qualified_derived_name "is_Freeze_default_share_%s_lemma" name,
                       [],
                       false,
                       (None, None),

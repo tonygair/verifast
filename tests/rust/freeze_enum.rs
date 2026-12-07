@@ -1,6 +1,6 @@
 // verifast_options{ignore_unwind_paths}
 
-// is_Freeze for an enum of the crate whose fields are all integers, bool, char, raw pointers or shared references, and
+// is_Freeze_default_share for an enum of the crate whose fields are all integers, bool, char, raw pointers or shared references, and
 // share_full_borrow_Freeze: a share from a part of the permission.
 
 #![allow(dead_code)]
@@ -33,67 +33,73 @@ unsafe fn mention(_: *const Plain, _: *const S, _: *const WithStruct, _: *const 
 
 lem part<'a>()
     req true;
-    ens is_Freeze(typeid(Part<'a>)) == true;
+    ens is_Freeze_default_share(typeid(Part<'a>)) == true;
 {}
 
 lem plain()
     req true;
-    ens is_Freeze(typeid(Plain)) == true;
+    ens is_Freeze_default_share(typeid(Plain)) == true;
 {}
 
 lem with_struct()
     req true;
-    ens is_Freeze(typeid(WithStruct)) == true; //~should_fail
+    ens is_Freeze_default_share(typeid(WithStruct)) == true; //~should_fail
 {}
 
 lem with_enum()
     req true;
-    ens is_Freeze(typeid(WithEnum)) == true; //~should_fail
+    ens is_Freeze_default_share(typeid(WithEnum)) == true; //~should_fail
 {}
 
 lem with_unsafe_cell()
     req true;
-    ens is_Freeze(typeid(WithUnsafeCell)) == true; //~should_fail
+    ens is_Freeze_default_share(typeid(WithUnsafeCell)) == true; //~should_fail
 {}
 
 lem with_cell()
     req true;
-    ens is_Freeze(typeid(WithCell)) == true; //~should_fail
+    ens is_Freeze_default_share(typeid(WithCell)) == true; //~should_fail
 {}
 
 lem with_mut<'a>()
     req true;
-    ens is_Freeze(typeid(WithMut<'a>)) == true; //~should_fail
+    ens is_Freeze_default_share(typeid(WithMut<'a>)) == true; //~should_fail
 {}
 
 lem with_tuple()
     req true;
-    ens is_Freeze(typeid(WithTuple)) == true; //~should_fail
+    ens is_Freeze_default_share(typeid(WithTuple)) == true; //~should_fail
 {}
 
 lem with_alias()
     req true;
-    ens is_Freeze(typeid(WithAlias)) == true; //~should_fail
+    ens is_Freeze_default_share(typeid(WithAlias)) == true; //~should_fail
 {}
 
 lem generic()
     req true;
-    ens is_Freeze(typeid(Generic<u8>)) == true; //~should_fail
+    ens is_Freeze_default_share(typeid(Generic<u8>)) == true; //~should_fail
 {}
 
 lem a_struct()
     req true;
-    ens is_Freeze(typeid(S)) == true; //~should_fail
+    ens is_Freeze_default_share(typeid(S)) == true; //~should_fail
+{}
+
+// A struct cannot get the fact from an enum either: their typeids are not known to be equal.
+lem struct_is_enum()
+    req true;
+    ens typeid(S) == typeid(Plain); //~should_fail
 {}
 
 lem generic_const()
     req true;
-    ens is_Freeze(typeid(GenericConst<1>)) == true; //~should_fail
+    ens is_Freeze_default_share(typeid(GenericConst<1>)) == true; //~should_fail
 {}
 
 lem an_integer()
     req true;
-    ens is_Freeze(typeid(u8)) == true; //~should_fail
+    ens is_Freeze_default_share(typeid(u8)) == true; //~should_fail
 {}
 
 // Half of the permission is enough for a share.
@@ -115,6 +121,21 @@ lem without_the_fact<T>(k: lifetime_t, t: thread_id_t, l: *T)
     share_full_borrow_Freeze::<T>(k, t, l, 1/2); //~should_fail
 }
 
+// is_Freeze, which a `T: Freeze` bound gives, is not enough.
+lem with_is_Freeze_only<T>(k: lifetime_t, t: thread_id_t, l: *T)
+    nonghost_callers_only
+    req type_interp::<T>() &*& is_Freeze(typeid(T)) == true &*& [?q]lifetime_token(k) &*& full_borrow(k, Freeze_borrow_content::<T>(t, l, 1/2));
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*& [_](<T>.share)(k, t, l);
+{
+    share_full_borrow_Freeze::<T>(k, t, l, 1/2); //~should_fail
+}
+
+// And the other way round: T8 still needs a bound.
+lem no_is_Freeze<'a>()
+    req true;
+    ens is_Freeze(typeid(Part<'a>)) == true; //~should_fail
+{}
+
 lem no_permission<'a>(k: lifetime_t, t: thread_id_t, l: *Part<'a>)
     nonghost_callers_only
     req type_interp::<Part<'a>>() &*& [?q]lifetime_token(k) &*& full_borrow(k, Freeze_borrow_content::<Part<'a>>(t, l, 0));
@@ -126,7 +147,7 @@ lem no_permission<'a>(k: lifetime_t, t: thread_id_t, l: *Part<'a>)
 @*/
 
 unsafe fn needs_freeze<T>(_x: *const T)
-//@ req is_Freeze(typeid(T)) == true;
+//@ req is_Freeze_default_share(typeid(T)) == true;
 //@ ens true;
 {}
 
