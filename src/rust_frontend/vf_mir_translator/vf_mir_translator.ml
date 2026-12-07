@@ -7753,9 +7753,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let own_proof_obligs =
             match send_preds with
             | Some xs when
+                (* SOUNDNESS (G272). S_send can be left out only if <S>.own clearly does not depend on the thread. In `type_pred_def <S>.own = S_own`, the
+                   body is elsewhere, so S_send is needed. *)
                 match user_provided_own_defs with
-                  [ Right ([ t; v ], _, body) ] -> variable_occurs_in_expr t body
-                | _ -> false
+                | [] -> false
+                | [ Right ([ t; v ], _, body) ] -> variable_occurs_in_expr t body
+                | _ -> true
               ->
                 [
                   gen_send_proof_oblig def_loc name tparams vf_tparams_with_bounds
