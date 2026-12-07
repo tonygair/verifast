@@ -409,8 +409,10 @@ lem Sync::sync<T>(k: lifetime_t, t0: thread_id_t, t1: thread_id_t, l: *T);
 //
 // DRAFT (Ch28), TRUSTED, one exception: an enum of the verified crate without type or const parameters whose fields are all
 // integers, bool, char, raw pointers or shared references (`freeze_lemmas` in the MIR translator). A crate cannot define the
-// share of an enum or of those fields. The fact also holds for `UnsafeCell<E>`, which is the same type for VeriFast: its share
-// is then that of E, which gives nobody permission to write.
+// share of an enum or of those fields.
+// LIMIT: the fact also holds for `UnsafeCell<E>`, which rustc does not call Freeze, because it is the same type as E for VeriFast.
+// Its share is then that of E, which gives nobody permission to write. When UnsafeCell gets a type of its own (G266, stage 3),
+// `UnsafeCell<E>` must not have the fact: turn round unsafe_cell_of_part in tests/rust/freeze_enum.rs.
 fix is_Freeze(type_id: *_) -> bool;
 
 pred share_Freeze_end_token<T>(k: lifetime_t, t: thread_id_t, l: *T, v: T);
