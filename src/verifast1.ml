@@ -2201,6 +2201,14 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     function_lifetime := Some (name, func_lft);
     Fun.protect ~finally:(fun () -> function_lifetime := function_lifetime0) cont
 
+  (* SOUNDNESS (G361). The types that were made for left-out types while a declaration is checked; see settle_new_inferred_types. *)
+  let new_inferred_types: type_ list ref option ref = ref None
+
+  let mk_inferred_type () =
+    let t = InferredType (object end, ref Unconstrained) in
+    Option.iter (fun ts -> ts := t::!ts) !new_inferred_types;
+    t
+
   (* Region: check_pure_type: checks validity of type expressions *)
   (* The lifetimes of the TiedLifetimeTypeExprs in the generic arguments of the call being checked *)
   let tied_lifetimes: (string, type_) Hashtbl.t = Hashtbl.create 4
@@ -2402,14 +2410,14 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       in
       normalize_concrete_projection t traitName traitArgs assocTypeName
     | InferredTypeExpr l ->
-      let t = InferredType (object end, ref Unconstrained) in
+      let t = mk_inferred_type () in
       reportInferredType l t;
       t
     | TiedLifetimeTypeExpr (l, x) ->
       begin match Hashtbl.find_opt tied_lifetimes x with
         Some t -> t
       | None ->
-        let t = InferredType (object end, ref Unconstrained) in
+        let t = mk_inferred_type () in
         reportInferredType l t;
         Hashtbl.replace tied_lifetimes x t;
         t
@@ -4935,7 +4943,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         if tparams = [] then
           ([], pts, t)
         else begin
-          let tpenv = List.map (fun x -> (x, InferredType (object end, ref Unconstrained))) tparams in
+          let tpenv = List.map (fun x -> (x, mk_inferred_type ())) tparams in
           let typeid_types = tpenv |> flatmap @@ fun (x, tp) -> if tparam_carries_typeid x then [tp] else [] in
           (typeid_types, List.map (instantiate_type tpenv) pts, instantiate_type tpenv t)
         end
@@ -5463,7 +5471,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let tp = instantiate_type tpenv tp in
       (WFunCall (l, "#inductive_projection", [t], [w; i1; i2], Static), tp, None)
     | CallExpr (l, ("#verifast_call_with_closure_genargs" | "#verifast_call_with_unknown_trait_args" | "#verifast_call_with_unknown_bounds" as g), _, _, _, Static) ->
-      let rt = InferredType (object end, ref Unconstrained) in
+      let rt = mk_inferred_type () in
       (WFunCall (l, g, [], [], Static), rt, None)
     | ExprCallExpr (l, e, es) ->
       let es = List.map (function LitPat e -> e | _ -> static_error l "Patterns are not supported here" None) es in
@@ -5497,7 +5505,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let es = List.map (function LitPat e -> e | _ -> static_error l "Patterns are not allowed in this position" None) pats in
       let process_targes callee_tparams =
         if callee_tparams <> [] && targes = [] then
-          let targs = List.map (fun _ -> InferredType (object end, ref Unconstrained)) callee_tparams in
+          let targs = List.map (fun _ -> mk_inferred_type ()) callee_tparams in
           let Some tpenv = zip callee_tparams targs in
           (targs, tpenv)
         else
@@ -6145,6 +6153,34 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let check_expr (pn,ilist) tparams tenv (inAnnotation: bool option) e = check_expr_core [] [] [] [] (pn,ilist) tparams tenv inAnnotation e
   let check_condition (pn,ilist) tparams tenv (inAnnotation: bool option) e = check_condition_core [] [] [] [] (pn,ilist) tparams tenv inAnnotation e
   let check_expr_t (pn,ilist) tparams tenv (inAnnotation: bool option) e tp = check_expr_t_core [] [] [] [] (pn,ilist) tparams tenv inAnnotation e tp
+
+  (* SOUNDNESS (G361). Runs [check], which checks a part of a declaration (a predicate body, a contract, a loop invariant, a fixpoint body). A type that was left
+     out there, and that is still not known at the end, becomes `unit`, at any depth: also if it is in a pointer type, or only in the type of a subexpression.
+     Otherwise the use of the declaration in one lemma could make it the type parameter A of that lemma, and in the next lemma it would be taken for the A of
+     that one. (The left-out type arguments of predicates become `unit` in fix_inferred_types.)
+     In the body of a function, the type of a variable of [tenv] can be unknown too, and can have been made equal to a new one. Such a type stays unknown: it
+     belongs to the function. *)
+  let settle_new_inferred_types tenv check =
+    let outer = !new_inferred_types in
+    let mine = ref [] in
+    new_inferred_types := Some mine;
+    let result = Fun.protect ~finally:(fun () -> new_inferred_types := outer) check in
+    let rec unknowns state t =
+      match unfold_inferred_type t with
+        InferredType (_, r) -> r::state
+      | t -> type_fold_open state unknowns t
+    in
+    let unknowns_of_tenv = lazy (List.fold_left (fun state (x, t) -> unknowns state t) [] tenv) in
+    !mine |> List.iter begin function
+      InferredType (obj, ({contents=Unconstrained|ContainsAnyConstraint _} as r)) as t ->
+      if List.memq r (Lazy.force unknowns_of_tenv) then
+        Option.iter (fun ts -> ts := t::!ts) outer
+      else
+        resolve_inferred_type obj r (InductiveType ("unit", []))
+    | _ -> ()
+    end;
+    result
+
   
   (* Region: Type checking of fixpoint function bodies *)
 
@@ -6221,7 +6257,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 [ReturnStmt (lret, Some e)] -> (lret, e)
               | _ -> static_error lc "Body of switch clause must be a return statement with a result expression." None
             in
-            let wbody = check_expr_t (pn,ilist) tparams tenv (Some true) body rt in
+            let wbody = settle_new_inferred_types tenv (fun () -> check_expr_t (pn,ilist) tparams tenv (Some true) body rt) in
             let rec iter0 components e =
               let rec iter () e =
                 let iter1 e = iter () e in
@@ -6312,7 +6348,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 [ReturnStmt (lret, Some e)] -> (lret, e)
               | _ -> static_error lc "Body of switch clause must be a return statement with a result expression." None
             in
-            let wbody = check_expr_t (pn,ilist) tparams pmap (Some true) body rt in
+            let wbody = settle_new_inferred_types pmap (fun () -> check_expr_t (pn,ilist) tparams pmap (Some true) body rt) in
             let expr_is_ok e =
               match e with
                 WPureFunCall (l, g', targs, args) ->
@@ -6335,7 +6371,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         (g, (l, tparams, rt, pmap, Some index, SwitchExpr (ls, Var (lx, x), wcs, None), pn, ilist, fsym))
       | (None, ReturnStmt (lr, Some e)) ->
         let tenv = pmap in
-        let w = check_expr_t (pn,ilist) tparams tenv (Some true) e rt in
+        let w = settle_new_inferred_types tenv (fun () -> check_expr_t (pn,ilist) tparams tenv (Some true) e rt) in
         let rec iter0 e =
           let rec iter () e =
             let iter1 e = iter () e in
@@ -6604,7 +6640,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               Some (_, (ld, _, _, param_names_types, symb)) ->
               reportUseSite DeclKind_InductiveCtor ld l;
               let (_, ts0) = List.split param_names_types in
-              let targs = List.map (fun _ -> InferredType (object end, ref Unconstrained)) inductive_tparams in
+              let targs = List.map (fun _ -> mk_inferred_type ()) inductive_tparams in
               let Some tpenv = zip inductive_tparams targs in
               let ts = List.map (instantiate_type tpenv) ts0 in
               let t0 = InductiveType (i, targs) in
@@ -6650,7 +6686,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             Some (_, (ld, _, _, param_names_types, symb)) ->
             reportUseSite DeclKind_InductiveCtor ld l;
             let (_, ts0) = List.split param_names_types in
-            let targs = List.map (fun _ -> InferredType (object end, ref Unconstrained)) inductive_tparams in
+            let targs = List.map (fun _ -> mk_inferred_type ()) inductive_tparams in
             let Some tpenv = zip inductive_tparams targs in
             let ts = List.map (instantiate_type tpenv) ts0 in
             let t0 = InductiveType (i, targs) in
@@ -7804,7 +7840,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let fix_inferred_types rs = List.iter fix_inferred_type rs
   
   let check_asn (pn,ilist) tparams tenv p =
-    let (wpred, tenv, infTypes) = check_asn_core (pn,ilist) tparams tenv p in
+    let (wpred, tenv, infTypes) = settle_new_inferred_types tenv (fun () -> check_asn_core (pn,ilist) tparams tenv p) in
     fix_inferred_types infTypes;
     (wpred, tenv)
   
@@ -7817,8 +7853,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let amap =
         List.map
           (fun (an, (l, action_pred_sym, pmap, pre, post)) ->
-             let pre = check_expr_t (pn,ilist) [] ([("actionHandles", list_type HandleIdType)] @ pmap @ boxvarmap) None pre boolt in
-             let post = check_expr_t (pn,ilist) [] ([("actionHandles", list_type HandleIdType)] @ pmap @ boxvarmap @ old_boxvarmap) None post boolt in
+             let pre = settle_new_inferred_types [] (fun () -> check_expr_t (pn,ilist) [] ([("actionHandles", list_type HandleIdType)] @ pmap @ boxvarmap) None pre boolt) in
+             let post = settle_new_inferred_types [] (fun () -> check_expr_t (pn,ilist) [] ([("actionHandles", list_type HandleIdType)] @ pmap @ boxvarmap @ old_boxvarmap) None post boolt) in
              (an, (l, action_pred_sym, pmap, pre, post))
           )
           amap

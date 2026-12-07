@@ -2873,12 +2873,35 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             check_predinst0 [] 0 ts psymb inputParamCount (pn, ilist) tparams tenv env l p [] [] xs body
           end
       in
+      (* SOUNDNESS (G361). The type of a variable that is declared outside a local lemma can still be unknown. It cannot become a type that mentions a type
+         parameter of the lemma: another local lemma would take that for its own type parameter of the same name. What is inferred is never undone, so it
+         is enough to look after each lemma. *)
+      let outer_vars_of_unknown_type =
+        let rec has_unknown b tp =
+          match unfold_inferred_type tp with
+            InferredType (_, _) -> true
+          | tp -> type_fold_open b has_unknown tp
+        in
+        if lems = [] then [] else List.filter (fun (x, tp) -> has_unknown false tp) tenv
+      in
+      let check_outer_vars l tparams' =
+        let rec mentions_tparam b tp =
+          match unfold_inferred_type tp with
+            GhostTypeParam x | RealTypeParam x | BoundedGhostTypeParam (x, _) when List.mem_assoc x tparams' -> true
+          | tp -> type_fold_open b mentions_tparam tp
+        in
+        outer_vars_of_unknown_type |> List.iter begin fun (x, tp) ->
+          if mentions_tparam false tp then
+            static_error l (Printf.sprintf "The type of variable '%s', which is declared outside this lemma, cannot mention a type parameter of the lemma. Inferred type: %s" x (string_of_type tp)) None
+        end
+      in
       let funcmap' =
         List.map
           begin fun (fn, (auto, trigger, fterm, l, tparams', rt, xs, nonghost_callers_only, functype_opt, contract_opt, terminates, body)) ->
             let (rt, xmap, const_params, functype_opt, pre, pre_tenv, post) =
               check_func_header pn ilist tparams tenv env l (Lemma(auto, trigger)) tparams' rt fn (Some fterm) xs nonghost_callers_only functype_opt contract_opt terminates (Some body)
             in
+            check_outer_vars l tparams';
             (fn, FuncInfo (env, fterm, l, Lemma(auto, trigger), tparams', rt, xmap, nonghost_callers_only, pre, pre_tenv, post, terminates, (functype_opt, (None, None)), Some (Some (const_params, body)), false, []))
           end
           lems
@@ -2889,6 +2912,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         List.fold_left
           begin fun lems0 (fn, FuncInfo (funenv, fterm, l, k, tparams', rt, xmap, nonghost_callers_only, pre, pre_tenv, post, terminates, functype_opt, Some (Some (const_params, (ss, closeBraceLoc))), _, _)) ->
             let gs', lems' = verify_func pn ilist [] lems0 boxes predinstmap funcmap tparams funenv l k tparams' rt fn xmap const_params nonghost_callers_only pre pre_tenv post terminates ss closeBraceLoc in
+            check_outer_vars l tparams';
             lems'
           end
           lems0
