@@ -3848,7 +3848,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
 
        It also sets State.handed_on_refs, and THAT has to be right: a reborrow from one of these is not tracked. A `&mut` r is only handed on if its only
        assignment is `r = &mut ...`, the next statement of the same basic block is `s = &mut *r` (or of a part of *r), and r has no other use. So no memory
-       is accessed between the two, and only s is used after that. (It is not enough that the borrow is the only use of r: r can be moved from a variable
+       is accessed between the two, and only s is used after that. Locals may go out of scope between the two, but only ones whose address is never taken:
+       r can't point to those. (It is not enough that the borrow is the only use of r: r can be moved from a variable
        that a raw pointer was made from, or ghost code can end r and the memory be written before the borrow. See round 68's whole_moved.rs and
        whole_ended.rs.) *)
     let find_ref_mut_ends (local_decls_cpn : LocalDeclRd.t list) (bblocks_cpn : BasicBlockRd.t list) : (string * string) list =
@@ -3856,13 +3857,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let assignments = Hashtbl.create 100 in
       let refs = ref [] in
       let dead = ref [] in
-      (* The local that the statement before this one assigned a `&mut` to *)
+      (* The local that the statement before this one assigned a `&mut` to, and the locals that went out of scope since *)
       let just_borrowed = ref None in
       let borrowed_from_at_once = ref [] in
+      let address_taken = ref [] in
       let local_of place = LocalDeclIdRd.name_get (PlaceRd.local_get place) in
       let elems_of place = List.map PlaceElementRd.get (PlaceRd.projection_get_list place) in
       let is_deref elem = match elem with PlaceElementRd.Deref -> true | _ -> false in
       let add_use place use = Hashtbl.add uses (local_of place) use in
+      let take_address place = if not (List.exists is_deref (elems_of place)) then address_taken := local_of place :: !address_taken in
       let access place =
         (* The index in `a[i]` is an integer, so it doesn't matter here *)
         match elems_of place with
@@ -3899,6 +3902,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         let before = !just_borrowed in
         (match StatementKindRd.get (StatementRd.kind_get statement_cpn) with
         | StorageLive _ | Nop -> ()
+        | StorageDead local_cpn ->
+            just_borrowed := Option.map (fun (local, gone) -> (local, LocalDeclIdRd.name_get local_cpn :: gone)) before
+        | Assign data -> (
+            just_borrowed := None;
+            match RvalueRd.get (StatementKindRd.AssignData.rhs_rvalue_get data) with
+            | Ref data -> take_address (RvalueRd.RefData.place_get data)
+            | RawPtr data -> take_address (RvalueRd.RawPtrData.place_get data)
+            | _ -> ())
         | _ -> just_borrowed := None);
         match StatementKindRd.get (StatementRd.kind_get statement_cpn) with
         | Assign data -> (
@@ -3910,11 +3921,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 let place = RvalueRd.RefData.place_get data in
                 let borrow_kind = RvalueRd.RefData.BorrowKind.get (RvalueRd.RefData.bor_kind_get data) in
                 let borrowed_from () =
-                  if before = Some (local_of place) then borrowed_from_at_once := local_of place :: !borrowed_from_at_once;
+                  (match before with
+                  | Some (local, gone) when local = local_of place -> borrowed_from_at_once := (local, gone) :: !borrowed_from_at_once
+                  | _ -> ());
                   add_use place (`BorrowedFrom (local_of lhs))
                 in
                 refs := (local_of lhs, data) :: !refs;
-                (match borrow_kind with Mut -> just_borrowed := Some (local_of lhs) | _ -> ());
+                (match borrow_kind with Mut -> just_borrowed := Some (local_of lhs, []) | _ -> ());
                 match (borrow_kind, elems_of place) with
                 | Mut, [ PlaceElementRd.Deref ] -> borrowed_from ()
                 | Mut, PlaceElementRd.Deref :: elems when TranslatorArgs.track_ref_mut && not (List.exists is_deref elems) -> borrowed_from ()
@@ -3949,7 +3962,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                        add_use place `PassedToCall
                    | _ -> operand arg);
             assign destination
-        | Drop data -> access (DropData.place_get data)
+        | Drop data ->
+            take_address (DropData.place_get data);
+            access (DropData.place_get data)
         | Assert data -> operand (AssertData.cond_get data)
         | _ -> ()
       in
@@ -3965,9 +3980,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       State.handed_on_refs :=
         if not TranslatorArgs.track_ref_mut then []
         else
-          List.filter
-            (fun local -> List.length (Hashtbl.find_all uses local) = 1 && List.length (Hashtbl.find_all assignments local) = 1)
-            !borrowed_from_at_once;
+          !borrowed_from_at_once
+          |> List.filter_map (fun (local, gone) ->
+                 if
+                   List.length (Hashtbl.find_all uses local) = 1
+                   && List.length (Hashtbl.find_all assignments local) = 1
+                   && not (List.exists (fun local' -> List.mem local' !address_taken) gone)
+                 then Some local
+                 else None);
       let rec holder visited local =
         if List.mem local visited || List.length (Hashtbl.find_all assignments local) <> 1 then None
         else
