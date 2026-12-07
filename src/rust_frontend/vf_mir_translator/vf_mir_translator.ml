@@ -1210,8 +1210,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                ],
                Static ))
     in
-    (* For a `&mut str` in-out parameter of a generated contract (see `gen_contract`): the bytes
-       and their UTF-8 validity, i.e. the body of `str_full_borrow_content` in
+    (* For a `&mut str` in-out parameter of a generated contract (see `gen_contract`): a valid address, the
+       bytes and their UTF-8 validity, i.e. the body of `str_full_borrow_content` in
        bin/rust/prelude_core.rsspec. Keep the two in sync. *)
     let pointee_fbc =
       match mut with
@@ -1220,27 +1220,33 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         Some (fun tid l suffix ->
           let value_id = Printf.sprintf "_v%s_%s" suffix l in
           let u8_ty_expr = ManifestTypeExpr (loc, Int (Unsigned, FixedWidthRank 0)) in
+          let bytes_ptr = CastExpr (loc, PtrTypeExpr (loc, u8_ty_expr), Var (loc, l)) in
+          let len = CallExpr (loc, "ptr_len", [], [], [ LitPat (Var (loc, l)) ], Static) in
+          let valid =
+            ExprAsn
+              ( loc,
+                CallExpr (loc, "slice_ptr_valid", [ u8_ty_expr ], [], [ LitPat bytes_ptr; LitPat len ], Static) )
+          in
           Ok
             (Sep
                ( loc,
-                 CallExpr
+                 valid,
+                 Sep
                    ( loc,
-                     "array",
-                     [ u8_ty_expr ],
-                     [],
-                     [
-                       LitPat (CastExpr (loc, PtrTypeExpr (loc, u8_ty_expr), Var (loc, l)));
-                       LitPat (CallExpr (loc, "ptr_len", [], [], [ LitPat (Var (loc, l)) ], Static));
-                       VarPat (loc, value_id);
-                     ],
-                     Static ),
-                 Operation
-                   ( loc,
-                     Eq,
-                     [
-                       CallExpr (loc, "is_valid_utf8", [], [], [ LitPat (Var (loc, value_id)) ], Static);
-                       True loc;
-                     ] ) )))
+                     CallExpr
+                       ( loc,
+                         "array",
+                         [ u8_ty_expr ],
+                         [],
+                         [ LitPat bytes_ptr; LitPat len; VarPat (loc, value_id) ],
+                         Static ),
+                     Operation
+                       ( loc,
+                         Eq,
+                         [
+                           CallExpr (loc, "is_valid_utf8", [], [], [ LitPat (Var (loc, value_id)) ], Static);
+                           True loc;
+                         ] ) ) )))
     in
     let ref_ty_name = match mut with Mir.Not -> "&str" | Mir.Mut -> "&mut str" in
     let shr lft tid l =
