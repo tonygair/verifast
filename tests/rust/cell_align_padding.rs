@@ -75,6 +75,22 @@ lem init_ref_Whole(p: *Whole)
     close_ref_initialized_Whole(p); //~should_fail
 }
 
+lem Whole_share_memory(k: lifetime_t, t: thread_id_t, l: *Whole)
+    req atomic_mask(MaskTop) &*& thread_token(t) &*& [?q]lifetime_token(k) &*& [_]Whole_share(k, t, l);
+    ens exists::<i32>(?i) &*& if i == 0 { place_has_memory(ref_origin(l)) } else { if i == 1 { field_has_memory(&(*ref_origin(l)).c) } else { false } };
+{
+    open <Whole>.share(k, t, l);
+    let m = MaskNshrSingle(ref_origin(l));
+    open thread_token(t);
+    thread_token_split(t, MaskTop, m);
+    open_nonatomic_borrow_m(k, t, m, q);
+    open <Whole>.full_borrow_content(t, ref_origin(l))();
+    close exists(false);
+    close place_has_memory(ref_origin(l));
+    close exists::<i32>(0);
+    leak atomic_mask(_) &*& partial_thread_token(_, _) &*& close_nonatomic_borrow_token(_, _, _, _, _) &*& <Whole>.own(_, _);
+}
+
 @*/
 
 // 2. A share that keeps the cell for writing, and lends the padding for reading: a new reference can lock a part of the padding.
@@ -163,6 +179,24 @@ lem init_ref_S(p: *S)
     }
     close <S>.share(k, t, p);
     leak <S>.share(k, t, p);
+}
+
+lem S_share_memory(k: lifetime_t, t: thread_id_t, l: *S)
+    req atomic_mask(MaskTop) &*& thread_token(t) &*& [?q]lifetime_token(k) &*& [_]S_share(k, t, l);
+    ens exists::<i32>(?i) &*& if i == 0 { place_has_memory(ref_origin(l)) } else { if i == 1 { field_has_memory(&(*ref_origin(l)).c) } else { false } };
+{
+    open <S>.share(k, t, l);
+    let m = MaskNshrSingle(ref_origin(l));
+    open thread_token(t);
+    thread_token_split(t, MaskTop, m);
+    open_nonatomic_borrow_m(k, t, m, q);
+    open S_cell(ref_origin(l))();
+    let c = &(*ref_origin(l)).c;
+    close exists(false);
+    close place_has_memory(c);
+    close field_has_memory(c);
+    close exists::<i32>(1);
+    leak atomic_mask(_) &*& partial_thread_token(_, _) &*& close_nonatomic_borrow_token(_, _, _, _, _) &*& [_]frac_borrow(_, _);
 }
 
 @*/
