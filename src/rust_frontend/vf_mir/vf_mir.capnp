@@ -1072,7 +1072,7 @@ struct NestedItem {
     # the text of the block. Otherwise empty.
     constBlockText @3: Text;
     # For a fn: what its header and attributes say: the visibility, the ABI, whether it can be called as a method, the attributes
-    # other than doc comments, lint levels and cfg, and its generic params, type and where-clauses (see comparison_text.rs).
+    # other than doc comments, lint levels and cfg. For its types, see fnSignature.
     # For a closure: "closure", followed by its attributes other than those and #[inline]. Otherwise empty.
     fnHeader @4: Text;
     # For a fn, closure, const or static with a body: its MIR, without source positions (see comparison_text.rs). Otherwise empty.
@@ -1084,6 +1084,7 @@ struct NestedItem {
     usedAsValue @7: Bool;
     # Its attributes, except for those that can matter only to code that uses it, or not at all. E.g. #[no_mangle], but not #[inline].
     unusualAttributes @8: Text;
+    fnSignature @9: Text; # For a fn: its generic params, type and where-clauses (see comparison_text.rs). Otherwise empty.
 }
 
 # A const, static, array length, discriminant, ... that is not inside a fn or closure. For the refinement checker.

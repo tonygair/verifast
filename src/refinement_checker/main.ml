@@ -405,10 +405,12 @@ let () =
 (* Name resolution and calls from other languages depend on these. The attributes of a fn are not in its span, so for a fn inside
    another fn their text is not compared. *)
 let check_fn_headers_match def_path (body: body) (verified_body: body) =
-  let header0 = (find_original_fn_item body.def_path).fn_header in
-  let header1 = (find_verified_fn_item verified_body.def_path).fn_header in
-  if header0 <> header1 then
-    failwith (Printf.sprintf "The two functions %s differ in their visibility, ABI, receiver, attributes, types or where-clauses:\n%s\n%s" def_path header0 header1)
+  let item0 = find_original_fn_item body.def_path in
+  let item1 = find_verified_fn_item verified_body.def_path in
+  if item0.fn_header <> item1.fn_header then
+    failwith (Printf.sprintf "The two functions %s differ in their visibility, ABI, receiver or attributes:\n%s\n%s" def_path item0.fn_header item1.fn_header);
+  if item0.fn_signature <> item1.fn_signature then
+    failwith (Printf.sprintf "The two functions %s differ in their types, lifetimes or where-clauses:\n%s\n%s" def_path item0.fn_signature item1.fn_signature)
 
 (* Soundness: only the type of a safe fn implements Fn, FnMut and FnOnce. With specialization, what a trait method does for a type that
    includes the fn's can depend on that. So if one of the two fns is unsafe, they must only be called. *)

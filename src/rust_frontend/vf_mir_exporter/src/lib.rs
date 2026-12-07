@@ -1221,13 +1221,12 @@ use rustc_span::RemapPathScopeComponents;
             let sig = tcx.fn_sig(def_id).skip_binder();
             let is_method = tcx.opt_associated_item(def_id).is_some_and(|item| item.is_method());
             format!(
-                "{visibility} {:?}{}{} {:?} {} {}",
+                "{visibility} {:?}{}{} {:?} {}",
                 sig.abi(),
                 if sig.c_variadic() { " variadic" } else { "" },
                 if is_method { " method" } else { "" },
                 tcx.codegen_fn_attrs(def_id),
-                Self::attributes(tcx, def_id.expect_local()).join(" "),
-                crate::comparison_text::signature_text(tcx, def_id)
+                Self::attributes(tcx, def_id.expect_local()).join(" ")
             )
         }
 
@@ -1377,6 +1376,9 @@ use rustc_span::RemapPathScopeComponents;
                 item_cpn.set_text_matters(fns_whose_text_matters.contains(def_id));
                 item_cpn.set_used_as_value(fns_used_as_values.contains(&def_id.to_def_id()));
                 item_cpn.set_unusual_attributes(&Self::unusual_attributes(tcx, *def_id).join(" "));
+                if matches!(tcx.def_kind(*def_id), DefKind::Fn | DefKind::AssocFn) {
+                    item_cpn.set_fn_signature(&crate::comparison_text::signature_text(tcx, def_id.to_def_id()));
+                }
                 item_cpn.set_fn_header(fn_header);
                 item_cpn.set_const_block_text(const_block_text);
                 item_cpn.set_item_path(def_path);
