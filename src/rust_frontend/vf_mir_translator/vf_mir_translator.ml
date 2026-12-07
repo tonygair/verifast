@@ -8285,6 +8285,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   [] (*overrides*) )
             ]
           in
+          let has_unsafe_cell_field =
+            List.exists (function `Adt ("std::cell::UnsafeCell", _, _) -> true | _ -> false) field_types_no_zst
+          in
+          (* Whether the lemmas below for references to this struct speak of its padding. A struct with one field has none, unless it has
+             repr(align(N)).
+             SOUNDNESS (G281): with repr(align(N)), the field says nothing about the alignment of the struct, or about the memory after the
+             field. The padding chunk does. If the field is an UnsafeCell, close_ref_initialized_S asks for the alignment itself (see there),
+             and not for the memory. *)
+          let has_ref_padding =
+            match fds_no_zst with
+              [_] -> has_explicit_align_get adt_def_cpn && not has_unsafe_cell_field
+            | _ -> true
+          in
           let open_ref_init_perm_lemma =
             let pre =
               Ast.CallExpr
@@ -8328,7 +8341,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                            ])
               in
               let ref_padding_init_perm_asn =
-                match fds_no_zst with [_] -> Ast.EmpAsn def_loc | _ ->
+                if not has_ref_padding then Ast.EmpAsn def_loc else
                 Ast.CallExpr
                   ( def_loc,
                     "ref_padding_init_perm",
@@ -8617,8 +8630,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let close_ref_initialized_lemma =
             let pre =
               let ref_padding_initialized_asn =
-                match fds_no_zst with
-                | [_] ->
+                if not has_ref_padding then
                   (* Here `f` is a parameter. If the field is an UnsafeCell, no chunk shows that `f` is positive. *)
                   Ast.ExprAsn
                     ( def_loc,
@@ -8629,7 +8641,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                             IntLit (def_loc, Big_int.zero_big_int, true, false, NoLSuffix);
                             Var (def_loc, "f");
                           ] ) )
-                | _ ->
+                else
                 Ast.CoefAsn
                   ( def_loc,
                     VarPat (def_loc, "f"),
@@ -8672,9 +8684,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               in
               (* SOUNDNESS (G258): nothing is asked for the UnsafeCell fields, so the rest may be nothing at all. But a reference is never
                  null or misaligned. *)
-              let has_unsafe_cell_field =
-                List.exists (function `Adt ("std::cell::UnsafeCell", _, _) -> true | _ -> false) field_types_no_zst
-              in
               let valid_address_asn =
                 if has_unsafe_cell_field then
                   Ast.ExprAsn
@@ -8708,7 +8717,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       (def_loc, Some name, None, [], tparams_targs) ),
                 "p" )
             in
-            let params = match fds_no_zst with [_] -> [p_param; Ast.ManifestTypeExpr (def_loc, RealType), "f"] | _ -> [p_param] in
+            let params = if has_ref_padding then [p_param] else [p_param; Ast.ManifestTypeExpr (def_loc, RealType), "f"] in
             Ast.Func
               ( def_loc,
                 Lemma
@@ -8784,7 +8793,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                            ])
               in
               let ref_padding_initialized_asn =
-                match fds_no_zst with [_] -> Ast.EmpAsn def_loc | _ ->
+                if not has_ref_padding then Ast.EmpAsn def_loc else
                 Ast.CoefAsn
                   ( def_loc,
                     LitPat (Var (def_loc, "f")),
