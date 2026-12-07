@@ -389,7 +389,8 @@ lem Sync::sync<T>(k: lifetime_t, t0: thread_id_t, t1: thread_id_t, l: *T);
 // Freeze sharing.
 //
 // `is_Freeze(typeid(T)) == true` means: rustc's `T: Freeze` holds (T has no `UnsafeCell` in its inline bytes,
-// outside indirection), and T's share predicate is not one defined by the verified crate.
+// outside indirection). It says nothing about T's share predicate: a Freeze bound on a safe fn gives this fact (G81),
+// and T can be a struct for which the verified crate defines its own share.
 //
 // No fact about any concrete type is given, on purpose:
 // - VeriFast erases `UnsafeCell<U>` (and `ManuallyDrop<U>`) to `U`, so `typeid(UnsafeCell<u8>) == typeid(u8)`; a
@@ -404,12 +405,16 @@ pred share_Freeze_end_token<T>(k: lifetime_t, t: thread_id_t, l: *T, v: T);
 
 // TRUSTED (T8). For T with is_Freeze(typeid(T)), owning `*l |-> v` and `T.own(t, v)` can be split for lifetime k
 // into a share of l and a fractional borrow of the bytes themselves, and the same value comes back when k ends.
-// Why this holds: T's share is not crate-defined, so it is VeriFast's default interpretation, which writes T's
-// inline bytes only through an `UnsafeCell`; and T: Freeze means T has none inline. So during k nobody can write
-// `*l`, a fractional read of it can coexist with the share, and `*l` still holds v when k ends. (This is what
-// share_full_borrow plus borrow_end gives, keeping v and adding the read.) A crate that defines its own share
-// predicate for a type is verified and must itself prove is_Freeze for it, which it cannot (no facts exist).
-// Residual assumption: rustc's Freeze means no inline UnsafeCell, which is Rust's own guarantee.
+// Why this should hold: during k nobody can write `*l`, so a fractional read of it can coexist with the share, and
+// `*l` still holds v when k ends. (This is what share_full_borrow plus borrow_end gives, keeping v and adding the read.)
+// - If T's share is VeriFast's default interpretation, it writes T's inline bytes only through an `UnsafeCell`, and
+//   T: Freeze means that T has none inline.
+// - If the crate defines T's share itself, the crate has to prove init_ref for it. Without an `UnsafeCell`, that takes a
+//   read of the bytes that lasts for k, so such a share cannot keep the full permission that a write needs.
+// Residual assumptions: rustc's Freeze means no inline UnsafeCell, which is Rust's own guarantee; and the second case
+// above, which is an argument and not a proof.
+// The FULL permission of `*l` is needed. A crate-defined share can need more than a part: with `[f](*l |-> v)` instead,
+// a struct whose share holds half of `*l` in a nonatomic borrow gives a proof of false.
 lem share_Freeze_begin<T>(k: lifetime_t, t: thread_id_t, l: *T);
     nonghost_callers_only
     req type_interp::<T>() &*& is_Freeze(typeid(T)) == true &*& [?q]lifetime_token(k) &*& *l |-> ?v &*& (<T>.own)(t, v);
