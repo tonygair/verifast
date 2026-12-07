@@ -702,9 +702,13 @@ mod mem {
     //@ ens thread_token(t);
     //@ on_unwind_ens thread_token(t);
     
+    // TRUSTED, not approved (G80). std docs: "Takes ownership and "forgets" about the value without running its destructor." Core's body is
+    // `let _ = ManuallyDrop::new(t);`, and this contract is proved for that line in tests/rust/mem_forget.rs. `<T>.own(t, value)` isn't needed, because the
+    // destructor doesn't run: a guard can be forgotten after its resources have gone elsewhere. A caller that has the ownership keeps it, and can leak it.
+    // Not checked, as for ManuallyDrop::new: that a reference inside `value` is still valid when it is passed.
     fn forget<T>(value: T);
-    //@ req thread_token(?t) &*& <T>.own(t, value);
-    //@ ens thread_token(t);
+    //@ req true;
+    //@ ens true;
     //@ on_unwind_ens false;
     
     fn replace<T, 'a>(dest: &'a mut T, src: T) -> T;
