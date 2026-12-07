@@ -154,12 +154,14 @@ fn is_harmless<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, uses: &Uses<'tcx
 }
 
 /// Whether the place is in a local, or behind a parameter `p: &mut T`, and no pointer to any of it is made in this fn. In the second case, it is
-/// undefined behavior to make another `&mut` to it until the fn returns. But that is only so if T is Unpin.
+/// undefined behavior to make another `&mut` to it until the fn returns. But that is only so if T is Unpin and UnsafeUnpin.
 fn is_private<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, uses: &Uses<'tcx>, place: Place<'tcx>) -> bool {
     let fields = match place.projection[..] {
         [ProjectionElem::Deref, ref fields @ ..] => {
             let ty::Ref(_, pointee, ty::Mutability::Mut) = body.local_decls[place.local].ty.kind() else { return false };
-            if !is_param(body, place.local) ||uses.is_used_itself[place.local.as_usize()] || !pointee.is_unpin(tcx, body.typing_env(tcx)) {
+            // SOUNDNESS: Unpin alone is not enough, because safe code can implement it for a type with a PhantomPinned or an UnsafePinned in it.
+            let is_protected = pointee.is_unpin(tcx, body.typing_env(tcx)) && pointee.is_unsafe_unpin(tcx, body.typing_env(tcx));
+            if !is_param(body, place.local) || uses.is_used_itself[place.local.as_usize()] || !is_protected {
                 return false;
             }
             fields

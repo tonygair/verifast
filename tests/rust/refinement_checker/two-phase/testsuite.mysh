@@ -10,6 +10,9 @@ refinement-checker param-twin_orig.rs param-twin_verified.rs
 refinement-checker wrapper_orig.rs wrapper_verified.rs
 refinement-checker tuple_orig.rs tuple_verified.rs
 refinement-checker loop_verified_bad.rs loop_orig.rs
+refinement-checker unpin-by-hand-twin_orig.rs unpin-by-hand-twin_verified.rs
+!refinement-checker unpin-by-hand_orig.rs unpin-by-hand_verified_bad.rs
+!refinement-checker unpin-param_orig.rs unpin-param_verified_bad.rs
 !refinement-checker read_orig.rs read_verified_bad.rs
 !refinement-checker older_orig.rs older_verified_bad.rs
 !refinement-checker param_orig.rs param_verified_bad.rs
