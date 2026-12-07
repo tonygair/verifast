@@ -45,6 +45,7 @@ extern crate rustc_trait_selection;
 
 mod callee_bounds;
 mod comparison_text;
+mod constant_structs;
 mod exposed_macros;
 mod fn_ptrs;
 mod hir_utils;
@@ -1098,7 +1099,12 @@ use rustc_span::RemapPathScopeComponents;
                 adt_cpn.set_name(&tcx.def_path_str(*adt_did));
                 Self::encode_span_data(tcx, &span.data(), adt_cpn.init_span());
             });
-            vf_mir_cpn.fill_rewrite_errors(&self.rewrite_errors, |mut error_cpn, (span, message)| {
+            vf_mir_cpn.fill_constant_structs(&crate::constant_structs::find_constant_structs(tcx), |mut struct_cpn, constant| {
+                struct_cpn.set_name(&tcx.def_path_str(constant.def_id));
+                struct_cpn.set_is_never_owned(constant.is_never_owned);
+                Self::encode_span_data(tcx, &constant.span.data(), struct_cpn.init_span());
+            });
+            vf_mir_cpn.fill_rewrite_errors(&self.rewrite_errors,|mut error_cpn, (span, message)| {
                 error_cpn.set_message(message);
                 Self::encode_span_data(tcx, &span.data(), error_cpn.init_span());
             });
@@ -2271,6 +2277,7 @@ use rustc_span::RemapPathScopeComponents;
             let repr = adt_def.repr();
             adt_def_cpn.set_has_explicit_align(repr.align.is_some() || repr.simd() || repr.scalable());
             adt_def_cpn.set_is_packed(repr.packed());
+            adt_def_cpn.set_implements_copy(crate::constant_structs::implements_copy(tcx, *adt_def));
         }
 
         /// For a struct that rustc lays out by the plain `repr(C)` algorithm: the `N` of `repr(C, align(N))`,

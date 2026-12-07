@@ -6976,6 +6976,49 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         false (*virtual*),
         [] (*overrides*) )
 
+  (* For a struct S that implements Copy (G274, G280):
+
+         lem S_copy(k: lifetime_t, t: thread_id_t, l: *S)
+             nonghost_callers_only
+             req [?q]lifetime_token(k) &*& [_]S_share(k, t, l);
+             ens [q]lifetime_token(k) &*& exists::<S>(?v) &*& [_]frac_borrow(k, mk_points_to::<S>(l, v)) &*& S_own(t, v);
+
+     A copy is made by real code, hence nonghost_callers_only. *)
+  let gen_copy_proof_oblig loc name lft_params tparams =
+    let open Ast in
+    let vf_tparams = unbounded_tparams lft_params @ tparams in
+    let targs = List.map (fun (x, _) -> IdentTypeExpr (loc, None, x)) vf_tparams in
+    let struct_ty = StructTypeExpr (loc, Some name, None, [], targs) in
+    let param ty x = (IdentTypeExpr (loc, None, ty), x) in
+    let var x = LitPat (Var (loc, x)) in
+    let pred_kind = if vf_tparams = [] then PredFamCall else PredCtorCall in
+    let call g targs args = CallExpr (loc, g, targs, [], args, Static) in
+    let lifetime_token coef = CoefAsn (loc, coef, call "lifetime_token" [] [ var "k" ]) in
+    let share = CoefAsn (loc, DummyPat, CallExpr (loc, name ^ "_share", targs, [], [ var "k"; var "t"; var "l" ], pred_kind)) in
+    let value = call "exists" [ struct_ty ] [ VarPat (loc, "v") ] in
+    let readable =
+      CoefAsn (loc, DummyPat, call "frac_borrow" [] [ var "k"; LitPat (call "mk_points_to" [ struct_ty ] [ var "l"; var "v" ]) ])
+    in
+    let own = CallExpr (loc, name ^ "_own", targs, [], [ var "t"; var "v" ], pred_kind) in
+    let (&*&) a1 a2 = Sep (loc, a1, a2) in
+    let contract asn = add_type_interp_asns loc (List.map fst tparams) asn in
+    let pre = contract (lifetime_token (VarPat (loc, "q")) &*& share) in
+    let post = contract (lifetime_token (var "q") &*& (value &*& (readable &*& own))) in
+    Func
+      ( loc,
+        Lemma (false, None),
+        vf_tparams,
+        None (*return type*),
+        name ^ "_copy",
+        [ param "lifetime_t" "k"; param "thread_id_t" "t"; (PtrTypeExpr (loc, struct_ty), "l") ],
+        true (*nonghost_callers_only*),
+        (None, None),
+        Some (pre, ("result", post)),
+        false (*terminates*),
+        None (*body*),
+        false (*virtual*),
+        [] (*overrides*) )
+
   let gen_share_proof_obligs adt_def lft_params tparams_with_bounds send_tparams sync_preds
       =
     let open Ast in
@@ -7909,8 +7952,25 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               Ok [ gen_sync_proof_oblig def_loc name lft_params tparams_with_bounds ]
             else Ok []
           in
-          let share_proof_obligs = share_variance_proof_obligs @ share_proof_obligs in
-          let structTypeExpr = Ast.StructTypeExpr (def_loc, Some name, None, [], tparams_targs) in
+          (* SOUNDNESS (G274, G280). Safe code can copy a value of a Copy type out of a shared reference, and it proves nothing for the copy. So share must
+             give the permission to read the value, and own for it, as often as one likes. That is what S_copy says. It also covers a copy of an owned value:
+             S_share_full turns the value into a shared one for as long as the copy takes.
+             If own and share are those of the fields, nothing has to be proved: the fields are Copy too. If there are only private fields and the program
+             defines neither, then own is false, and so must share be. It can't be true, as it is for other types: a constant `&S { x: 0 }` then gives a
+             shared reference to a value for which own does not hold. *)
+          let implements_copy = implements_copy_get adt_def_cpn in
+          if implements_copy && user_provided_own_defs <> [] && user_provided_share_defs = [] then
+            Ast.static_error def_loc
+              "A struct that implements Copy and has a user-provided .own predicate needs a user-provided .share predicate too, from which lemma S_copy can \
+               be proved (where S is the name of the struct)"
+              None;
+          let copy_proof_obligs =
+            if implements_copy && user_provided_share_defs <> [] then
+              [ gen_copy_proof_oblig def_loc name lft_params tparams_with_bounds ]
+            else []
+          in
+          let share_proof_obligs = share_variance_proof_obligs @ share_proof_obligs @ copy_proof_obligs in
+          let structTypeExpr =Ast.StructTypeExpr (def_loc, Some name, None, [], tparams_targs) in
           let type_pred_defs =
             (if user_provided_own_defs <> [] then []
              else
@@ -7942,7 +8002,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 (let inputParamCount, body =
                    if has_public_fields || others_can_make_it then
                      (None, default_struct_share def_loc fds_no_zst "k" "t" "v")
-                   else (Some 3, True def_loc)
+                   else (Some 3, if implements_copy then False def_loc else True def_loc)
                  in
                  Ast.TypePredDef
                    ( def_loc,
@@ -9649,6 +9709,20 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             | _ -> []
         in
         let types_with_preds = types_with_preds "" ghost_decls in
+        (* SOUNDNESS (G274, G280). Also under -skip_specless_fns: verified code relies on these constants. *)
+        let* _ =
+          VfMirRd.VfMir.constant_structs_get_list vf_mir_cpn |> ListAux.try_map @@ fun struct_cpn ->
+            let name = VfMirRd.ConstantStruct.name_get struct_cpn in
+            if VfMirRd.ConstantStruct.is_never_owned_get struct_cpn || List.mem name types_with_preds then
+              let* loc = translate_span_data (VfMirRd.ConstantStruct.span_get struct_cpn) in
+              Ast.static_error loc
+                (Printf.sprintf
+                   "This makes a constant of type '%s' (for example because a reference to it is made here), and VeriFast does not verify constants. That is \
+                    not supported for a struct with explicit type predicates, or that implements Copy and has only private fields. Use a variable or a fn."
+                   name)
+                None
+            else Ok ()
+        in
         VfMirRd.VfMir.initializer_adts_get_list vf_mir_cpn |> ListAux.try_map @@ fun adt_cpn ->
           let name = VfMirRd.RootName.name_get adt_cpn in
           if List.mem name types_with_preds then

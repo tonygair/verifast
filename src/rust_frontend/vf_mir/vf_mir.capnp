@@ -296,6 +296,7 @@ struct AdtDef {
     # Whether the alignment can be more than that of the fields: repr(align(N)) or repr(simd)
     hasExplicitAlign @14: Bool;
     isPacked @15: Bool;
+    implementsCopy @16: Bool; # Whether there is an impl of Copy for at least some instances
 }
 
 enum AliasTyKind {
@@ -1151,6 +1152,13 @@ struct VfMir {
     sameNameParams @23: List(ItemPath);
     # What is linked with this crate: the other crates, in rustc's order, this crate's native libraries, and whether there is a global allocator
     linked @24: List(Text);
+    constantStructs @25: List(ConstantStruct); # See constant_structs.rs
+}
+
+struct ConstantStruct {
+    name @0: Text;
+    span @1: SpanData;
+    isNeverOwned @2: Bool;
 }
 
 # A path with what it stands for. For the refinement checker.
