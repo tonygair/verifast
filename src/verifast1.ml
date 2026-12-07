@@ -6064,7 +6064,16 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | _ ->
         match resolve Ghost (callee_pn,callee_ilist) l g purefuncmap with
           Some (g, (lg, callee_tparams, t0, param_names_types, _)) ->
-          if is_rust_code && not (String.contains g ':') && not (List.mem g rust_translator_pure_funcs) then
+          (* SOUNDNESS (G420): code also uses the constructors of enums, which have a path. But a path can be that of a real function without a contract as
+             well. A fixpoint function with that name would take its place, and no precondition would be checked. *)
+          let is_enum_ctor () =
+            match t0 with
+              InductiveType (i, _) when Hashtbl.mem rust_enum_names i ->
+              let (_, _, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in
+              List.exists (fun (_, (full_cn, _)) -> full_cn = g) ctormap
+            | _ -> false
+          in
+          if is_rust_code && not (List.mem g rust_translator_pure_funcs) && not (is_enum_ctor ()) then
             static_error l (Printf.sprintf "Pure function %s cannot be used in the code of a function body." g) None;
           reportUseSite DeclKind_PureFunction lg l;
           let (_, ts) = List.split param_names_types in

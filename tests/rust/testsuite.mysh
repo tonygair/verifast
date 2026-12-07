@@ -122,6 +122,8 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/loc
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/lemma.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/pure_func_pred_name.rs
 verifast -ignore_unwind_paths spec_names/fn_ok.rs
+verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code spec_names/fix_as_fn.rs
+verifast -ignore_unwind_paths spec_names/fix_ok.rs
 verifast -allow_should_fail -allow_dead_code spec_names/fn_closure_value.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/struct_opaque_closure.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/own_opaque_closure.rs
