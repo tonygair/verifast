@@ -2829,6 +2829,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 match (substs, args_cpn) with
                 | [ Mir.GenArgType gen_arg_ty_info ], [ arg_cpn ] ->
                     let [ arg ] = args in
+                    (* SOUNDNESS (G395). As in std, only the thin pointer is compared. `arg == 0` would compare the metadata too, so a
+                       slice pointer with address 0 and a length would not be null. If T is Sized, the cast changes nothing. *)
+                    let arg =
+                      Ast.CastExpr
+                        (fn_loc, PtrTypeExpr (fn_loc, ManifestTypeExpr (fn_loc, Int (Unsigned, FixedWidthRank 0))), arg)
+                    in
                     Ok
                       ( tmp_rvalue_binders,
                         FnCallResult
