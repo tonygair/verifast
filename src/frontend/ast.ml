@@ -188,6 +188,10 @@ type type_ = (* ?type_ *)
   | ProjectionType of type_ * string (* trait name *) * type_ list (* trait generic args *) * string (* associated type name *) (* In Rust: <T as X<GArgs>>::Y *)
   | Slice of type_  (* Rust slice type [T] *)
   | Str (* Rust's `str` type *)
+  | ConstPointee of type_
+    (* Not a type of its own: it occurs only directly below PtrType. `PtrType (ConstPointee t)` is Rust's `*const t`; `PtrType t` is `*mut t`, which ghost
+       code can also write as `*t`. The two are different types, for which a trait can have different impls, so they have different typeids (G266).
+       An InferredType is never resolved to a ConstPointee. *)
 and inferred_type_state =
     Unconstrained
   | ContainsAnyConstraint of bool (* allow the type to contain 'any' in positive positions *)
@@ -207,6 +211,19 @@ let rec unfold_inferred_type t =
     end
   | _ -> t
 
+(** The pointee type, given the argument of a PtrType. *)
+let strip_const_pointee t =
+  match t with
+    ConstPointee t -> t
+  | _ -> t
+
+(** Replaces `*const` by `*mut` at the head of the type and directly below raw pointers, but not inside structs, enums, references, arrays or slices.
+    The resulting type has the same layout and the same values: Rust promises this for raw pointers, but e.g. not for `S<*const T>` and `S<*mut T>`. *)
+let rec forget_raw_ptr_constness t =
+  match unfold_inferred_type t with
+    PtrType t -> PtrType (forget_raw_ptr_constness (strip_const_pointee t))
+  | t -> t
+
 (** Checks whether `t2` is an instance of `t1`, treating the type parameters of `t2` as opaque.
     Returns `Some subs` where `subs` associates each type parameter of `t1` with the type that, when substituted for that parameter, yields `t2`.
     Returns `None` if no such substitution is found. *)
@@ -214,7 +231,9 @@ let is_instance (l: loc) (t1: type_) (t2: type_) =
   let open Ocaml_aux.ListAux in
   let rec iter substs t1 t2 =
     match t1, t2 with
-      Bool, Bool -> Some substs
+      ConstPointee t1, ConstPointee t2 -> iter substs t1 t2
+    | ConstPointee _, _ | _, ConstPointee _ -> None (* A type parameter does not stand for a ConstPointee. *)
+    | Bool, Bool -> Some substs
     | Void, Void -> Some substs
     | Int _, Int _ -> if t1 = t2 then Some substs else None
     | RustChar, RustChar -> Some substs
@@ -277,6 +296,7 @@ let type_fold_open state f = function
 | BoundedGhostTypeParam (tp, {eqs}) -> List.fold_left (fun state (_, tp) -> f state tp) state eqs
 | ProjectionType (tp, _, targs, _) -> List.fold_left f (f state tp) targs
 | Slice tp -> f state tp
+| ConstPointee tp -> f state tp
 
 let is_ptr_type tp =
   match tp with

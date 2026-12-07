@@ -1269,10 +1269,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           { size; own; shr; full_bor_content; points_to; pointee_fbc };
     }
 
-  and str_ptr_ty_info loc = (* *const/mut str *)
+  (* `*const pointee_ty` or `*mut pointee_ty`. These are two types, with two typeids (G266). *)
+  and raw_ptr_ty_expr loc mutability pointee_ty =
+    match mutability with
+    | Mir.Not -> Ast.PtrTypeExpr (loc, Ast.ConstTypeExpr (loc, pointee_ty))
+    | Mir.Mut -> Ast.PtrTypeExpr (loc, pointee_ty)
+
+  and str_ptr_ty_info loc mutability = (* *const/mut str *)
     let open Ast in
     let vf_ty =
-      PtrTypeExpr (loc, ManifestTypeExpr (loc, Str))
+      raw_ptr_ty_expr loc mutability (ManifestTypeExpr (loc, Str))
     in
     let size = SizeofExpr (loc, TypeExpr vf_ty) in
     let own tid vs =
@@ -1297,10 +1303,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           { size; own; shr; full_bor_content; points_to; pointee_fbc = None };
     }
 
-  and slice_ptr_ty_info loc elem_ty_info = (* *const/mut [T] *)
+  and slice_ptr_ty_info loc mutability elem_ty_info = (* *const/mut [T] *)
     let open Ast in
     let vf_ty =
-      PtrTypeExpr (loc, SliceTypeExpr (loc, elem_ty_info.Mir.vf_ty))
+      raw_ptr_ty_expr loc mutability (SliceTypeExpr (loc, elem_ty_info.Mir.vf_ty))
     in
     let size = SizeofExpr (loc, TypeExpr vf_ty) in
     let own tid vs =
@@ -1596,18 +1602,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       (loc : Ast.loc) =
     let open Ast in
     let mut_cpn = raw_ptr_ty_cpn.mutability in
-    let mutability = mut_cpn in
+    let mutability = match mut_cpn with Mut -> Mir.Mut | Not -> Mir.Not in
     let ty_cpn = raw_ptr_ty_cpn.ty in
     match ty_cpn with
       {kind=Slice elem_ty_cpn} ->
       let* elem_ty_info = translate_ty elem_ty_cpn loc in
-      Ok (slice_ptr_ty_info loc elem_ty_info)
+      Ok (slice_ptr_ty_info loc mutability elem_ty_info)
     | {kind=Str} ->
-      Ok (str_ptr_ty_info loc)
+      Ok (str_ptr_ty_info loc mutability)
     | _ ->
     let* pointee_ty_info = translate_ty ty_cpn loc in
     let pointee_ty = pointee_ty_info.vf_ty in
-    let vf_ty = PtrTypeExpr (loc, pointee_ty) in
+    let vf_ty = raw_ptr_ty_expr loc mutability pointee_ty in
     let size_expr = SizeofExpr (loc, TypeExpr vf_ty) in
     let own tid vs = Ok (True loc) in
     let fbc_name = "raw_ptr_full_borrow_content" in
@@ -6667,7 +6673,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     in
     let init_for_fd ({ name = f; ty; loc = l; _ } : Mir.field_def_tr) =
       let e =
-        match ty.vf_ty with
+        match
+          match ty.vf_ty with
+          | PtrTypeExpr (l, ConstTypeExpr (_, te)) -> PtrTypeExpr (l, te) (* Only the value matters here. *)
+          | te -> te
+        with
         | PtrTypeExpr (_, SliceTypeExpr (_, IdentTypeExpr (_, None, x)))
         | RustRefTypeExpr (_, _, _, SliceTypeExpr (_, IdentTypeExpr (_, None, x)))
           when List.mem_assoc x tparam_renaming ->
@@ -8911,8 +8921,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | _ -> None
 
   (* Whether two translated types, with the type parameters of two impls, can have an instance in common (G190). VeriFast does
-     not tell some Rust types apart (e.g. `*const T` and `*mut T`, or `UnsafeCell<T>` and `T`), so this is about the types as
-     VeriFast sees them. `SameIfParams`: only if a type parameter is instantiated accordingly. Lifetimes are ignored, and
+     not tell some Rust types apart (e.g. `UnsafeCell<T>` and `T`), so this is about the types as VeriFast sees them. `*const T` and
+     `*mut T` still count as one type here, though they have different typeids (G266). `SameIfParams`: only if a type parameter is instantiated accordingly. Lifetimes are ignored, and
      type expressions that are not handled count as `Same`. *)
   type vf_types_comparison = Different | SameIfParams | Same
 
@@ -8951,7 +8961,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         if sn1 <> sn2 then Different else compare_vf_type_lists targs1 targs2
     | ConstructedTypeExpr (_, n1, targs1), ConstructedTypeExpr (_, n2, targs2) ->
         if n1 <> n2 then Different else compare_vf_type_lists targs1 targs2
-    | PtrTypeExpr (_, te1), PtrTypeExpr (_, te2) -> compare_vf_types te1 te2
+    | PtrTypeExpr (_, te1), PtrTypeExpr (_, te2) ->
+        let strip_const = function ConstTypeExpr (_, te) -> te | te -> te in
+        compare_vf_types (strip_const te1) (strip_const te2)
     | RustRefTypeExpr (_, _, kind1, te1), RustRefTypeExpr (_, _, kind2, te2) ->
         if kind1 <> kind2 then Different else compare_vf_types te1 te2
     | SliceTypeExpr (_, te1), SliceTypeExpr (_, te2) -> compare_vf_types te1 te2

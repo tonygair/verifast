@@ -1774,7 +1774,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let has_points_to_chunk () = (* There is such a chunk only at an aligned address. *)
       h |> List.exists begin function
         Chunk ((g, true), [tp'], _, [addr'; _], _) ->
-        (g == generic_points_to_symb () || g == generic_points_to__symb ()) && unify tp tp' && definitely_equal addr' addr
+        (g == generic_points_to_symb () || g == generic_points_to__symb ()) && unify_place_types tp tp' && definitely_equal addr' addr
       | _ -> false
       end
     in
@@ -2070,7 +2070,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let has_init_chunk =
           h |> List.exists begin function
             Chunk ((g, true), [elemTp'], _, [addr'; count'; _], _) ->
-            g == array_symb_ && unify elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' elemCountTerm
+            g == array_symb_ && unify_place_types elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' elemCountTerm
           | _ -> false
           end
         in
@@ -2357,7 +2357,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           GhostTypeParam y | RealTypeParam y | BoundedGhostTypeParam (y, _) -> x = y
         | StructType (_, ts) | InductiveType (_, ts) -> List.exists (occurs x) ts
         | RustRefType (lft, _, t) -> occurs x lft || occurs x t
-        | PtrType t | Slice t -> occurs x t
+        | PtrType t | ConstPointee t | Slice t -> occurs x t
         | StaticArrayType (t, n) -> occurs x t || occurs x n
         | Bool | Int _ | RustChar | Float | Double | LongDouble | Str | Void | StaticLifetime | LiteralConstType _ | InferredType _ -> false
         | _ -> true

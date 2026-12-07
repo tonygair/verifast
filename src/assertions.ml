@@ -305,7 +305,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         match htodo with
           [] -> cont (Chunk (g_symb, targs, coef, ts, size)::h)
         | Chunk (g_symb', targs', coef', ts', size') as chunk::htodo ->
-          if predname_eq g_symb g_symb' && List.for_all2 unify targs targs' && for_all_take2 definitely_equal n ts ts' then
+          if predname_eq g_symb g_symb' && unify_chunk_targs (fst g_symb) targs targs' && for_all_take2 definitely_equal n ts ts' then
             let assume_all_eq ts ts' cont =
               let rec iter ts ts' =
                 match (ts, ts') with
@@ -787,7 +787,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | SrcPat DummyVarPat ->
         static_error l "Consuming a dummy variable pattern fraction is not yet supported" None
     in
-    if not (predname_eq g g' && List.for_all2 unify targs targs0) then cont None else
+    if not (predname_eq g g' && unify_chunk_targs (fst g) targs targs0) then cont None else
     let inputParamCount = match inputParamCount with None -> max_int | Some n -> n in
     match_pats h l ghostenv env env' inputParamCount 0 pats tps0 tps ts0 (fun () -> cont None) $. fun ghostenv env env' ->
     cont (match_coef ghostenv env $. fun chunk ghostenv env coef0 newChunks -> Some (chunk, coef0, ts0, size0, ghostenv, env, env', newChunks))
@@ -796,8 +796,8 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let rec iter h =
       match h with
         [] -> None
-      | Chunk ((g, true), targs', coef, [t0; v], _)::_ when g == f_symb && List.for_all2 unify targs targs' && definitely_equal t0 t -> Some v
-      | Chunk ((g, false), targs', coef, [t0; v], _):: _ when definitely_equal g f_symb && List.for_all2 unify targs targs' && definitely_equal t0 t -> Some v
+      | Chunk ((g, true), targs', coef, [t0; v], _)::_ when g == f_symb && unify_chunk_targs f_symb targs targs' && definitely_equal t0 t -> Some v
+      | Chunk ((g, false), targs', coef, [t0; v], _):: _ when definitely_equal g f_symb && unify_chunk_targs f_symb targs targs' && definitely_equal t0 t -> Some v
       | _::h -> iter h
     in
     iter h0
@@ -839,7 +839,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           let array_symb = array_symb () in
           h |> head_flatmap_option begin function
             Chunk ((g, true), [elemTp'], _, [addr'; count'; elems], _)
-              when g == array_symb && unify elemTp' elemTp && definitely_equal addr' addr && definitely_equal count' count ->
+              when g == array_symb && unify_place_types elemTp' elemTp && definitely_equal addr' addr && definitely_equal count' count ->
             Some (array_of_elems elems)
           | _ -> None
           end
@@ -963,7 +963,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           Chunk (g, [tp'], coef, [a'; n'; vs'], _)
             when
               predname_eq g (array_symb, true) &&
-              unify tp' tp &&
+              unify_place_types tp' tp &&
               definitely_equal a' a &&
               ctxt#query (ctxt#mk_and (ctxt#mk_le (ctxt#mk_intlit 0) i) (ctxt#mk_lt i n')) ->
             [mk_nth tp i vs']

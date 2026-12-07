@@ -603,6 +603,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   let pointer_typeid_func_symb = mk_symbol "pointer_typeid" [type_info_type_node] type_info_type_node Uninterp
   let mk_pointer_typeid pointee_typeid = ctxt#mk_app pointer_typeid_func_symb [pointee_typeid]
+  (* SOUNDNESS (G266, G313). `*const T` has a typeid of its own. If it had that of `*mut T`, then so would each type made from the two, and a trait
+     with an impl for each would give one projection two values. *)
+  let const_pointer_typeid_func_symb = mk_symbol "const_pointer_typeid" [type_info_type_node] type_info_type_node Uninterp
+  let mk_const_pointer_typeid pointee_typeid = ctxt#mk_app const_pointer_typeid_func_symb [pointee_typeid]
   let void_pointer_typeid_term = mk_typeid_term "void_ptr"
   let rust_mutable_ref_typeid_func_symb = mk_symbol "ref_mut_typeid" [type_info_type_node; type_info_type_node] type_info_type_node Uninterp
   let rust_shared_ref_typeid_func_symb = mk_symbol "ref_typeid" [type_info_type_node; type_info_type_node] type_info_type_node Uninterp
@@ -685,7 +689,21 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         ctxt#mk_eq app (width_size_term ptr_width)
     in
     ctxt#end_formal;
-    ctxt#assume_forall "sizeof_pointer" [app] [type_info_type_node] rel
+    ctxt#assume_forall "sizeof_pointer" [app] [type_info_type_node] rel;
+    if is_rust then begin
+      (* TRUSTED. `*const T` and `*mut T` have the same size and the same alignment, also if T is not Sized (Rust reference, Type layout, Pointers and
+         references layout: mutability does not change the layout). *)
+      let assume_same name f =
+        ctxt#begin_formal;
+        let t = ctxt#mk_bound 0 type_info_type_node in
+        let app = f (mk_const_pointer_typeid t) in
+        let eq = ctxt#mk_eq app (f (mk_pointer_typeid t)) in
+        ctxt#end_formal;
+        ctxt#assume_forall name [app] [type_info_type_node] eq
+      in
+      assume_same "sizeof_const_pointer" mk_sizeof;
+      assume_same "alignof_const_pointer" mk_alignof
+    end
 
   let union_size_partial umap l un =
     match try_assoc un umap with
@@ -2058,7 +2076,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
            anywhere in the self type (G75: `<P<C> as Trait>::Assoc`). *)
         let rec iter bindings t0 t =
           match t0, unfold_inferred_type t with
-            (GhostTypeParam p | BoundedGhostTypeParam (p, _) | RealTypeParam p), t when List.mem p params ->
+            ConstPointee t0, ConstPointee t -> iter bindings t0 t
+          | ConstPointee _, _ | _, ConstPointee _ -> None
+          | (GhostTypeParam p | BoundedGhostTypeParam (p, _) | RealTypeParam p), t when List.mem p params ->
             begin match List.assoc_opt p bindings with
               None -> Some ((p, t)::bindings)
             | Some t' -> if t' = t then Some bindings else None
@@ -2119,7 +2139,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             RustRefType (InferredType _, kk, tk), RustRefType (_, ka, ta) -> kk = ka && key_matches tk ta
           | RustRefType (lk, kk, tk), RustRefType (la, ka, ta) -> lk = la && kk = ka && key_matches tk ta
           | PtrType tk, PtrType ta -> key_matches tk ta
-          | Slice tk, Slice ta -> key_matches tk ta
+          | Slice tk, Slice ta | ConstPointee tk, ConstPointee ta -> key_matches tk ta
           | StructType (sk, tks), StructType (sa, tas) -> sk = sa && key_matches_list tks tas
           | InductiveType (ik, tks), InductiveType (ia, tas) -> ik = ia && key_matches_list tks tas
           | (GhostTypeParam xk | BoundedGhostTypeParam (xk, _)), (GhostTypeParam xa | BoundedGhostTypeParam (xa, _)) -> xk = xa
@@ -2135,6 +2155,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | _ -> normalize_concrete_projection t traitName traitArgs assocTypeName
       end
     | Slice t -> Slice (instantiate_type tpenv t)
+    | ConstPointee t -> ConstPointee (instantiate_type tpenv t)
     | _ -> t
 
   let () = instantiate_type_fwd := instantiate_type
@@ -2500,7 +2521,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       static_error l "An enum type with a body is not supported in this position." None
     | EnumTypeExpr (l, Some en, None) ->
       intType
-    | PtrTypeExpr (l, FuncTypeExpr (_, _, _)) -> PtrType Void
+    | PtrTypeExpr (l, ConstTypeExpr (_, te)) when is_rust -> PtrType (ConstPointee (check te))
+    | PtrTypeExpr (l, FuncTypeExpr (_, _, _)) when not is_rust -> PtrType Void
     | FuncTypeExpr (l, rt, []) when dialect = Some Rust -> InlineFuncType (check rt)
     | FuncTypeExpr (_, _, _) -> PtrType Void
     | PtrTypeExpr (l, te) -> PtrType (check te)
@@ -2572,7 +2594,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         end else
           match t1, t2 with
             StructType (s1, ts1), StructType (s2, ts2) | InductiveType (s1, ts1), InductiveType (s2, ts2) -> s1 = s2 && same_lists ts1 ts2
-          | PtrType t1, PtrType t2 | Slice t1, Slice t2 | InlineFuncType t1, InlineFuncType t2 -> same t1 t2
+          | PtrType t1, PtrType t2 | ConstPointee t1, ConstPointee t2 | Slice t1, Slice t2 | InlineFuncType t1, InlineFuncType t2 -> same t1 t2
           | RustRefType (lft1, kind1, t1), RustRefType (lft2, kind2, t2) -> same lft1 lft2 && kind1 = kind2 && same t1 t2
           | StaticArrayType (t1, n1), StaticArrayType (t2, n2) -> same t1 t2 && same n1 n2
           | ProjectionType (t1, tr1, ts1, x1), ProjectionType (t2, tr2, ts2, x2) -> same t1 t2 && tr1 = tr2 && same_lists ts1 ts2 && x1 = x2
@@ -3591,9 +3613,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   let inductivemap = inductivemap1 @ inductivemap0
 
+  (* For finding the field that an expression of type [t] denotes: it does not matter there whether a raw pointer is a `*const`. *)
   let rec unfold_inferred_type_deep t =
     match unfold_inferred_type t with
-      PtrType t -> PtrType (unfold_inferred_type_deep t)
+      PtrType t -> PtrType (unfold_inferred_type_deep (strip_const_pointee t))
     | RustRefType (lft, mut, t) -> RustRefType (lft, mut, unfold_inferred_type_deep t)
     | t -> t
 
@@ -3644,6 +3667,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let rec normalize_pointee_type t =
     match t with
       StaticArrayType (t, _) when not is_rust -> normalize_pointee_type t
+    | ConstPointee t -> t (* As values, a `*const T` and a `*mut T` are the same. *)
     | _ -> t
 
   let inferred_type_typeids = Hashtbl.create 100
@@ -3669,6 +3693,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     end
 
   let resolve_inferred_type obj state tp =
+    begin match tp with ConstPointee _ -> failwith "resolve_inferred_type: ConstPointee" | _ -> () end;
     Option.iter (fun names -> restrict_inferred_types names tp) (lifetimes_of_inferred_type obj);
     state := EqConstraint tp;
     match Hashtbl.find_opt inferred_type_typeids obj with
@@ -3715,6 +3740,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end;
       compatible_pointees t1 t2
     | ((PtrType t1 | RustRefType (_, _, t1)), (PtrType t2 | RustRefType (_, _, t2))) -> compatible_pointees t1 t2
+    | (InlineFuncType rt1, InlineFuncType rt2) -> unify_relaxed rt1 rt2
     | (InlineFuncType _, PtrType _) -> true
     | (PtrType _, InlineFuncType _) -> true
     | (StaticLifetime, _) | (_, StaticLifetime) -> true
@@ -3732,7 +3758,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let rec unify_strict t1 t2 =
     t1 == t2 ||
     match (unfold_inferred_type t1, unfold_inferred_type t2) with
-      (InferredType (obj1, state1), InferredType (obj2, state2)) ->
+      (ConstPointee t1, ConstPointee t2) -> unify_strict t1 t2
+    | (ConstPointee _, _) | (_, ConstPointee _) -> false (* `*const T` and `*mut T` have different typeids. *)
+    | (InferredType (obj1, state1), InferredType (obj2, state2)) ->
       if state1 == state2 then true else begin
         if inferred_type_constraint_le !state1 !state2 then
           resolve_inferred_type obj2 state2 t1
@@ -4936,7 +4964,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   
   let rec sizedness_of_type t =
     match unfold_inferred_type t with
-      Bool | Void | Int _ | RustChar | Float | Double | LongDouble
+      ConstPointee t -> sizedness_of_type t
+    | Bool | Void | Int _ | RustChar | Float | Double | LongDouble
     | UnionType _ | PtrType _ | RustRefType _ | FuncType _ | InlineFuncType _
     | InductiveType _
     | StaticArrayType _
@@ -4970,7 +4999,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         end
       | t -> t
     in
-    match tail t1, tail t2 with
+    match tail (strip_const_pointee t1), tail (strip_const_pointee t2) with
       (GhostTypeParam x | BoundedGhostTypeParam (x, _)), (GhostTypeParam y | BoundedGhostTypeParam (y, _)) -> x = y
     | _ -> false
 
@@ -4989,13 +5018,25 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | WRead (l, _, _, _, _, _, _, _, _, _) | WReadArray (l, _, _, _) -> AddressOf (l, w)
     | _ -> w
 
+  (* Rust: the type of an expression, given the type of the place, parameter, etc. that its value comes from. As values, a `*const T` and a `*mut T` are the
+     same, so type arguments that are inferred from values get `*mut T` for both. This includes the values in ghost data structures, e.g. the list of the
+     elements of an array, and the parameters of ghost functions and predicates, but not the type arguments of Rust's structs and enums: these are part of
+     the type of a place or of a trait's argument. This is about inference only: what type arguments match is up to unify_strict. *)
+  let rec type_of_value t =
+    match unfold_inferred_type t with
+      PtrType (ConstPointee t) -> PtrType t
+    | InductiveType (i, targs) when targs <> [] && not (Hashtbl.mem rust_enum_names i) -> InductiveType (i, List.map type_of_value targs)
+    | PredType ([], ts, inputParamCount, inductiveness) -> PredType ([], List.map type_of_value ts, inputParamCount, inductiveness)
+    | PureFuncType (t1, t2) -> PureFuncType (type_of_value t1, type_of_value t2)
+    | t -> t
+
   let rec check_expr_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv (inAnnotation: bool option) e: (expr (* typechecked expression *) * type_ (* expression type *) * big_int option (* constant integer expression => value*)) =
     let (w, t, v) = check_expr_core_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv inAnnotation e in
     let t = unfold_inferred_type t in
     let t =
       match t with
         StaticArrayType (elemTp, s) when not is_rust -> PtrType elemTp
-      | _ -> t
+      | _ -> if is_rust then type_of_value t else t
     in
     (w, t, v)
   and check_expr_core_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv (inAnnotation: bool option) e: (expr (* typechecked expression *) * type_ (* expression type *) * big_int option (* constant integer expression => value*)) =
@@ -7071,6 +7112,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   | PtrType Void -> void_pointer_typeid_term
   | PtrType _ when fno_strict_aliasing && not is_rust (* fat pointers *) -> void_pointer_typeid_term
   | InlineFuncType _ when fno_strict_aliasing -> void_pointer_typeid_term
+  | PtrType (ConstPointee t0) -> mk_const_pointer_typeid (typeid_of_core_core l msg env t0)
   | PtrType t0 -> mk_pointer_typeid (typeid_of_core_core l msg env t0)
   | RustRefType (lft, kind, t0) ->
     let lft_typeid = typeid_of_core_core l msg env lft in
@@ -7515,6 +7557,22 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let generic_points_to_symb = lazy_predfamsymb (if dialect = Some Rust then "points_to" else "generic_points_to")
   let array__symb = lazy_predfamsymb "array_"
   let array_symb = lazy_predfamsymb "array"
+
+  (* Whether the types match as the type argument of a points_to, points_to_, array or array_ chunk of Rust. A place that holds a `*const T` can be used as
+     one that holds a `*mut T`, and the other way round. *)
+  let unify_place_types t1 t2 =
+    match unfold_inferred_type t1, unfold_inferred_type t2 with
+      (PtrType _ as t1), (PtrType _ as t2) when is_rust -> unify (forget_raw_ptr_constness t1) (forget_raw_ptr_constness t2)
+    | t1, t2 -> unify t1 t2
+
+  (* Whether the type arguments of two chunks of the predicate with symbol [g] match *)
+  let unify_chunk_targs g targs1 targs2 =
+    match targs1, targs2 with
+      [t1], [t2] when is_rust && is_ptr_type (unfold_inferred_type t1) && is_ptr_type (unfold_inferred_type t2)
+        && (g == generic_points_to_symb () || g == generic_points_to__symb () || g == array_symb () || g == array__symb ()) ->
+      unify_place_types t1 t2
+    | _ -> List.for_all2 unify targs1 targs2
+
   let alloc_block_symb = lazy_predfamsymb "std::alloc::alloc_block"
   let layout_new_symb = lazy_purefuncsymb "std::alloc::Layout::new"
 

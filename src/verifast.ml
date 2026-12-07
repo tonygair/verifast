@@ -178,7 +178,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let count = eval_const_type dummy_loc [] count in
     h |> List.exists begin function
       Chunk ((g, true), [elemTp'], _, [addr'; count'; _], _) ->
-      g == symb && unify elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' count
+      g == symb && unify_place_types elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' count
     | _ -> false
     end
 
@@ -188,7 +188,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let rec iter = function
       [] -> []
     | (Chunk ((g, true), [elemTp'], _, [addr'; count'; _], _) as c)::h ->
-      if g == symb && unify elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' int_zero_term then h
+      if g == symb && unify_place_types elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' int_zero_term then h
       else c::iter h
     | c::h -> c::iter h
     in
@@ -1879,7 +1879,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             cont (Chunk (g_symb, targs, coef, inargs @ outargs, None)::hdone) env
           end
         | Chunk (g_symb1, targs1, coef1, ts1, _) as c::htodo ->
-          if predname_eq g_symb g_symb1 && List.for_all2 unify targs targs1 then
+          if predname_eq g_symb g_symb1 && unify_chunk_targs (fst g_symb) targs targs1 then
             let (inargs1, outargs1) = take_drop inputParamCount ts1 in
             if List.for_all2 definitely_equal inargs inargs1 then
               match outargs with
