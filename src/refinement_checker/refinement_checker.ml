@@ -2100,7 +2100,9 @@ let closure_generic_params bodies path: generic_param_def list =
      Such a call is inlined if that is impossible: see is_given_unshared_local.
    The others run no code of other crates, apart from the closure that they are given (see is_closure_not_to_inline):
    - NonNull::as_ref and Box::as_ptr are given one shared reference. They read all that it points to, and write nothing.
-   - Option::map and unwrap_or_else, and Result::map and map_err, only move values and call the closure. *)
+   - Option::map and unwrap_or_else, and Result::map and map_err, move values and call the closure. KNOWN HOLE (G352): that is not enough. Moving a
+     reference requires that it is valid, and this checker does not treat the move of a local as a step. So the closure can return a reference that is
+     no longer valid. *)
 let fns_not_to_inline_in_original = ["std::boxed::Box::<T, A>::into_inner"; "std::ptr::NonNull::<T>::as_mut"]
 
 (* Whether the block ends with a call that is only given `&mut x`, for a local x whose address is taken nowhere else in the fn. Then the value of x, which
@@ -2244,6 +2246,8 @@ let rec process_commands is_call_not_to_inline bodies (local_tys: local_tys) (en
       let funcName = canonicalize_item_name funcName in
       let substs = List.map (decode_gen_arg i_bb#genv) substs in
       if funcName = "std::ops::FnOnce::call_once--VeriFast" then
+        (* SOUNDNESS: this pattern match fails if, say, Option::map is given a fn instead of a closure. Before that can be supported, the checks of G330
+           (see vf_mir_exporter/src/inlined.rs) must be done for fns, too. They are only done for closures. *)
         let [Type (Closure (closureName, closureGenArgs)); Type (Tuple paramTypes)] = substs in
         let body = find_body_to_inline bodies closureName in
         if !verbosity >= verbosity_call then Printf.printf "======== Inlined function ========\n%s" (Stringifier.string_of_body body);
