@@ -974,6 +974,7 @@ struct Body {
     implementedTraitFn @28: Text; # The path of the trait fn that this fn of a trait impl implements; "" for other fns
     isTraitFn @12: Bool;
     isDropFn @13: Bool; # Implements std::ops::Drop::drop
+    isDerived @37: Bool; # In a trait impl that one of rustc's own derive macros made
     # The type parameters whose lifetimes can be over when this fn runs: those of a drop fn's impl that are marked #[may_dangle], and those that
     # can stand for a type that involves one in a fn that such a drop fn can reach. And, for a drop fn, if VeriFast cannot accept the impl's
     # #[may_dangle] attributes, why not (else empty). See vf_mir_exporter/src/may_dangle.rs.

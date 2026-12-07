@@ -2790,6 +2790,7 @@ use rustc_span::RemapPathScopeComponents;
             if let Some(trait_fn) = tcx.opt_associated_item(def_id).and_then(|item| item.trait_item_def_id()) {
                 if trait_fn != def_id {
                     body_cpn.set_implemented_trait_fn(&crate::identity::recorded_path(tcx, trait_fn));
+                    body_cpn.set_is_derived(tcx.is_builtin_derived(tcx.parent(def_id)));
                     if !trait_fn.is_local() || tcx.defaultness(trait_fn).has_value() {
                         freeze_tparams.clear();
                     }
