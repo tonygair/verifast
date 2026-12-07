@@ -45,16 +45,17 @@ unsafe fn floor(s: &str, i: usize) -> usize
     s.floor_char_boundary(i)
 }
 
-fn tail_len(s: &str, i: usize) -> usize
-//@ req true;
-//@ ens result == s.len() - i &*& i <= s.len();
+// Range indexing needs the bytes (valid UTF-8), and gives them back cut at the bound (G338; see slice_str_alive.rs).
+unsafe fn tail_len(s: &str, i: usize) -> usize
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
+//@ ens [f](s as *u8)[..i] |-> take(i, bs) &*& [f](s as *u8 + i)[..s.len() - i] |-> drop(i, bs) &*& result == s.len() - i &*& i <= s.len();
 {
     s[i..].len()
 }
 
-fn head_len(s: &str, i: usize) -> usize
-//@ req true;
-//@ ens result == i &*& i <= s.len();
+unsafe fn head_len(s: &str, i: usize) -> usize
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
+//@ ens [f](s as *u8)[..i] |-> take(i, bs) &*& [f](s as *u8 + i)[..s.len() - i] |-> drop(i, bs) &*& result == i &*& i <= s.len();
 {
     s[..i].len()
 }
