@@ -113,6 +113,13 @@ fn create_ref_UnsafeCell_raw<T>(x: *T) -> *T;
 //@ ens [f](*x |-?-> v) &*& ref_origin(result) == ref_origin(x);
 //@ on_unwind_ens false;
 
+// SOUNDNESS (G258). The same for a struct with an UnsafeCell in it. This is create_ref with one more condition: close_ref_initialized_S does not ask for the
+// memory of the UnsafeCell, so ref_initialized(p) does not show that the memory is there.
+fn create_ref_cell_struct_raw<T>(x: *T) -> *T;
+//@ req ref_precreated_token(x, ?p) &*& [?f]ref_initialized(p) &*& [?g](*x |-?-> ?v);
+//@ ens [f]ref_initialized(p) &*& [g](*x |-?-> v) &*& result == p &*& ref_origin(result) == ref_origin(x);
+//@ on_unwind_ens false;
+
 /*@
 // SOUNDNESS (G249, G323). A shared slice that is made from anything but a shared slice is a new pointer, set up beforehand, as for a single value
 // (see precreate_ref). Each element has its own ref_init_perm, so init_ref_readonly, init_ref_share and the other lemmas for a single value set it up.

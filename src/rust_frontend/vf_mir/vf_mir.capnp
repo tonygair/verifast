@@ -741,6 +741,8 @@ struct Rvalue {
         placeInLabelledImmutableLocal @7: Bool; # See RawPtrData
         # A slice is borrowed, and the only use of the reference is as the argument of `<[T]>::len` or `<[T]>::is_empty`, right after the borrow.
         onlyForSliceLen @8: Bool;
+        # The place is a struct for which close_ref_initialized_S does not ask for all of the memory, because of an UnsafeCell in it.
+        placeIsCellStruct @9: Bool;
     }
 
     struct CastData {

@@ -3731,6 +3731,28 @@ use rustc_span::RemapPathScopeComponents;
             }
         }
 
+        /// Whether `ty` is a struct with an UnsafeCell among its fields, or among those of a field that is a struct, and so on. The lemmas
+        /// close_ref_initialized_S do not ask for the memory of such a cell (G258).
+        /// This does not look into structs of the standard library, which have no such lemma, nor into arrays, tuples and enums: ref_initialized of those
+        /// takes a fraction of all of their memory.
+        fn has_unsafe_cell_field(tcx: TyCtxt<'tcx>, typing_env: ty::TypingEnv<'tcx>, ty: ty::Ty<'tcx>) -> bool {
+            let ty::TyKind::Adt(def, args) = ty.kind() else { return false };
+            if def.is_manually_drop() {
+                return Self::is_or_has_unsafe_cell(tcx, typing_env, args.type_at(0));
+            }
+            def.is_struct()
+                && (def.did().is_local() || !Self::is_sysroot_crate(tcx, def.did().krate))
+                && def.all_fields().any(|field| {
+                    let field_ty = field.ty(tcx, args);
+                    let field_ty = tcx.try_normalize_erasing_regions(typing_env, field_ty).unwrap_or(field_ty.skip_norm_wip());
+                    Self::is_or_has_unsafe_cell(tcx, typing_env, field_ty)
+                })
+        }
+
+        fn is_or_has_unsafe_cell(tcx: TyCtxt<'tcx>, typing_env: ty::TypingEnv<'tcx>, ty: ty::Ty<'tcx>) -> bool {
+            ty.ty_adt_def().is_some_and(|def| def.is_unsafe_cell()) || Self::has_unsafe_cell_field(tcx, typing_env, ty)
+        }
+
         fn encode_rvalue(
             tcx: TyCtxt<'tcx>,
             enc_ctx: &mut EncCtx<'tcx, 'a>,
@@ -3776,6 +3798,7 @@ use rustc_span::RemapPathScopeComponents;
                         .last()
                         .map_or(false, |(base, _)| !base.ty(&enc_ctx.body().local_decls, tcx).ty.is_ref());
                     ref_data_cpn.set_place_through_raw_ptr(last_deref_of_raw_ptr);
+                    ref_data_cpn.set_place_is_cell_struct(Self::has_unsafe_cell_field(tcx, typing_env, place_ty.ty));
                     ref_data_cpn.set_place_in_labelled_immutable_local(Self::is_place_in_labelled_immutable_local(enc_ctx, place));
                     ref_data_cpn.set_only_for_slice_len(
                         place_ty.ty.is_slice() && Self::is_only_for_slice_len(tcx, enc_ctx.body(), rvalue),

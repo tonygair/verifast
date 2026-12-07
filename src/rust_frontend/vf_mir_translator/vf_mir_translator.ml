@@ -3852,6 +3852,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   "create_ref_UnsafeCell_raw"
               | `Adt ("std::cell::UnsafeCell", _, _), Shared, _, _ ->
                   "create_ref_UnsafeCell"
+              | _, Shared, _, _ when place_through_raw_ptr_get ref_data_cpn && place_is_cell_struct_get ref_data_cpn ->
+                  (* SOUNDNESS (G258): the memory can be gone, and ref_initialized does not show that it is there. *)
+                  "create_ref_cell_struct_raw"
               | _, Mut, MutableRef, true -> "reborrow_ref_mut_implicit"
               | _, Mut, MutableRef, _ -> "reborrow_ref_mut"
               | _, Mut, _, _ -> "create_ref_mut"
