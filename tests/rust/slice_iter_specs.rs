@@ -135,8 +135,18 @@ unsafe fn advance_after_free()
         handle_alloc_error(layout);
     }
     p.write(7);
-    let xs: &[u8] = &*std::ptr::slice_from_raw_parts_mut(p, 1);
+    let x = std::ptr::slice_from_raw_parts_mut(p, 1);
+    //@ let r = precreate_slice_ref::<u8>(x as *u8, 1);
+    //@ open slice_ref_init_perm::<u8>(r, _, 1);
+    //@ open slice_ref_init_perm::<u8>(r + 1, _, 0);
+    //@ init_ref_readonly::<u8>(r, 1/2);
+    //@ close slice_ref_initialized::<u8>(r + 1, 0);
+    //@ close slice_ref_initialized::<u8>(r, 1);
+    let xs: &[u8] = &*x;
     let mut it = xs.iter();
+    //@ open slice_ref_initialized::<u8>(r, 1);
+    //@ open slice_ref_initialized::<u8>(r + 1, 0);
+    //@ end_ref_readonly::<u8>(r);
     dealloc(p, layout);
     let _r = it.advance_by(1); //~should_fail
 }
