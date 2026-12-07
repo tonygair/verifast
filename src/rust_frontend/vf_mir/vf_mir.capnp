@@ -748,6 +748,9 @@ struct Rvalue {
         onlyForSliceLen @8: Bool;
         # The place is a struct, array or tuple with an UnsafeCell in it, so ref_initialized does not show that all of its memory is there.
         placeIsCellStruct @9: Bool;
+        isTwoPhase @10: Bool; # Only for Mut: the borrow of e.g. the receiver of a method call
+        # Only for a two-phase borrow: an ordinary `&mut` would do the same here. See two_phase.rs.
+        isSameAsOrdinary @11: Bool;
     }
 
     struct CastData {
