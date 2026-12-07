@@ -262,6 +262,7 @@ verifast -allow_should_fail -allow_dead_code recursive_lemma_zero_sized.rs
 verifast -allow_should_fail -allow_dead_code recursive_lemma_array_length.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code func_lft_local_pred.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code func_lft_names.rs
+verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code func_lft_held_back.rs
 verifast -allow_should_fail -allow_dead_code typeid_param_name.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code typeid_outer_var_name.rs
 verifast -allow_should_fail typeid_pattern_name.rs
