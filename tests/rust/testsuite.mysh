@@ -7,6 +7,7 @@ verifast -target LP64 -ignore_unwind_paths -allow_should_fail -allow_dead_code v
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code box_zero_size.rs
 verifast -target LP64 -allow_should_fail -allow_dead_code realloc_size.rs
 verifast -allow_should_fail -allow_dead_code layout_repeat_size.rs
+verifast -ignore_unwind_paths -allow_dead_code array_repeat_write.rs
 verifast -allow_should_fail unsized_cast.rs
 verifast -allow_should_fail size_of_ptr_unsized.rs
 verifast -allow_should_fail -allow_dead_code leaked_fraction_merge.rs
