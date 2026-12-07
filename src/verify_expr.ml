@@ -1746,6 +1746,15 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       fields |> flatmap (fun (f, (_, gh, t, _, _)) -> if gh = Real then [(f, instantiate_type tpenv t)] else [])
     | _ -> [] (* Its value is held as a points_to chunk. *)
 
+  (* Rust: a struct is at least as large as each of its fields, whatever its layout. *)
+  let rec type_has_nonzero_size l env tp =
+    match unfold_inferred_type tp with
+      RustChar -> true
+    | StaticArrayType (elemTp, n) -> type_has_nonzero_size l env elemTp && ctxt#query (ctxt#mk_lt int_zero_term (eval_const_type l env n))
+    | StructType (sn, targs) as tp ->
+      List.exists (fun (_, t) -> type_has_nonzero_size l env t) (struct_real_fields sn targs) || ctxt#query (ctxt#mk_lt int_zero_term (sizeof_core l env tp))
+    | tp -> type_definitely_has_nonzero_size tp || ctxt#query (ctxt#mk_lt int_zero_term (sizeof_core l env tp))
+
   (* Whether the chunks for a value of type [tp] do not imply that its address is aligned *)
   let rec alignment_is_open l env tp =
     match unfold_inferred_type tp with
@@ -1777,6 +1786,18 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         assert_term is_aligned h env l "The address of a struct with repr(align) must be aligned" None
       | _ ->
         assert_term is_aligned h env l "The address of an array that may be empty must be aligned" None
+
+  (* SOUNDNESS (G305). Ghost code can mention `[T; N]`, or a struct with such a field, for a negative N: a const argument of another type can be
+     negative, and a lemma's type parameter has no const type. If the size of T is 0, so is that of the array, and then `from_u8s_` can make a chunk of
+     such a type. [produce_c_object] would make an array chunk with N elements of it, and `false` follows. So ghost commands that lay out an object whose
+     type they chose themselves call this first. (The types of real variables and places were checked by rustc.) *)
+  let rec check_array_lengths l h env tp =
+    if dialect = Some Rust then
+      match unfold_inferred_type tp with
+        StaticArrayType (_, n) ->
+        assert_term (ctxt#mk_le int_zero_term (eval_const_type l env n)) h env l "The length of an array must not be negative" None
+      | StructType (sn, targs) -> struct_real_fields sn targs |> List.iter (fun (_, t) -> check_array_lengths l h env t)
+      | _ -> ()
 
   (** Used to produce malloc'ed, global, local, or nested C variables/objects.
     * If [tp] is a struct type, [producePaddingChunk] says whether the padding chunk for the outermost struct should be produced.
@@ -3107,6 +3128,9 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       assert (match args with [IntLit (_, n, _, _, _); _] -> eq_big_int n unit_big_int | _ -> true); (* Has to be true or the previous case would have matched. *)
       if pure then static_error l "Cannot call a non-pure function from a pure context." None;
       let t = type_of_expr es in
+      (* SOUNDNESS (G324). This rule stands for Rust's `alloc(Layout::new::<T>()) as *mut T`. As the spec of std::alloc::alloc says, the size must not be 0. *)
+      if is_rust && not (type_has_nonzero_size l env t) then
+        assert_term (ctxt#mk_lt int_zero_term (sizeof_core l env t)) h env l "The size of the allocated type must not be zero" None;
       let resultType = PtrType t in
       let result = get_unique_var_symb_non_ghost (match xo with None -> (match t with StructType (tn, _) -> tn | _ -> "address") | Some x -> x) resultType in
       let cont h = cont h env result in

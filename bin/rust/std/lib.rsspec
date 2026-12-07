@@ -1570,12 +1570,13 @@ mod alloc {
         req true;
         ens Layout::from_size_align(l.size(), l.align()) == l;
     
+    // std: `repeat` does not include padding after the last element.
     lem Layout_repeat_some(layout: Layout, n: usize);
         req layout.repeat(n) == some(pair(?result, ?stride));
         ens layout.size() <= stride &*&
             stride % layout.align() == 0 &*&
             stride - layout.size() < layout.align() &*&
-            result.size() == n * stride &*&
+            result.size() == (if n == 0 { 0 } else { (n - 1) * stride + layout.size() }) &*&
             result.align() == layout.align();
     
     lem Layout_repeat_some_size_aligned(layout: Layout, n: usize);
@@ -1651,7 +1652,7 @@ mod alloc {
             match result {
                 Result::Ok(r) =>
                     l.repeat(n) == some(pair(r.0, r.1)) &*&
-                    r.0.size() == n * r.1 &*&
+                    r.0.size() == (if n == 0 { 0 } else { (n - 1) * r.1 + l.size() }) &*& // no padding after the last element
                     l.size() <= r.1 &*&
                     r.1 % l.align() == 0 &*&
                     r.1 - l.size() < l.align() &*&
@@ -1818,7 +1819,11 @@ mod alloc {
     //@ terminates;
     
     fn realloc(buffer: *u8, layout: Layout, new_size: usize) -> *u8;
-    //@ req buffer[..?len] |-> ?vs1 &*& buffer[len..layout.size()] |-?-> ?vs2 &*& alloc_block(buffer, layout) &*& layout.size() <= new_size;
+    /*@
+    req buffer[..?len] |-> ?vs1 &*& buffer[len..layout.size()] |-?-> ?vs2 &*& alloc_block(buffer, layout) &*& layout.size() <= new_size &*&
+        // std: `new_size` is greater than zero and, rounded up to a multiple of `layout.align()`, at most `isize::MAX`.
+        1 <= new_size &*& new_size <= isize::MAX - isize::MAX % layout.align();
+    @*/
     /*@
     ens
         if result == 0 {
@@ -2013,13 +2018,14 @@ mod boxed {
         //@ on_unwind_ens thread_token(t);
         
         fn from_raw(x: *T) -> Box<T, std::alloc::Global>;
-        //@ req *x |-> ?value &*& std::alloc::alloc_block(x as *u8, std::alloc::Layout::new::<T>());
+        // A Box of a type of size 0 has no allocation.
+        //@ req *x |-> ?value &*& if std::mem::size_of::<T>() == 0 { true } else { std::alloc::alloc_block(x as *u8, std::alloc::Layout::new::<T>()) };
         //@ ens Box(result, value);
         //@ on_unwind_ens false;
         
         fn into_raw(b: Box<T, std::alloc::Global>) -> *T;
         //@ req Box(b, ?value);
-        //@ ens *result |-> value &*& std::alloc::alloc_block(result as *u8, std::alloc::Layout::new::<T>()) &*& result as usize != 0;
+        //@ ens *result |-> value &*& result as usize != 0 &*& if std::mem::size_of::<T>() == 0 { true } else { std::alloc::alloc_block(result as *u8, std::alloc::Layout::new::<T>()) };
         //@ on_unwind_ens false;
         
     }
@@ -2038,16 +2044,20 @@ mod boxed {
     
         fn leak<'a>(b: Box<T, A>) -> &'a mut T;
         //@ req Box_in::<T, A>(?t, b, ?alloc_id, ?value);
-        //@ ens points_to_at_lft(alloc_id.lft, result, value) &*& std::alloc::alloc_block_in(alloc_id, result as *u8, std::alloc::Layout::new::<T>()) &*& result as *_ as usize != 0;
+        //@ ens points_to_at_lft(alloc_id.lft, result, value) &*& result as *_ as usize != 0 &*& if std::mem::size_of::<T>() == 0 { true } else { std::alloc::alloc_block_in(alloc_id, result as *u8, std::alloc::Layout::new::<T>()) };
         //@ on_unwind_ens false;
     
         fn into_non_null_with_allocator(b: Box<T, A>) -> (std::ptr::NonNull<T>, A);
         //@ req Box_in::<T, A>(?t, b, ?alloc_id, ?value);
         /*@
         ens points_to_at_lft(alloc_id.lft, result.0.as_ptr(), value) &*&
-            std::alloc::alloc_block_in(alloc_id, result.0.as_ptr() as *u8, std::alloc::Layout::new::<T>()) &*&
             result.0.as_ptr() as usize != 0 &*&
-            std::alloc::Allocator(t, result.1, alloc_id);
+            std::alloc::Allocator(t, result.1, alloc_id) &*&
+            if std::mem::size_of::<T>() == 0 {
+                true
+            } else {
+                std::alloc::alloc_block_in(alloc_id, result.0.as_ptr() as *u8, std::alloc::Layout::new::<T>())
+            };
         @*/
         //@ on_unwind_ens false;
     
@@ -2318,9 +2328,10 @@ mod vec {
     
     /*@
     
+    // For elements of size 0, the capacity is usize::MAX.
     lem_auto Vec_inv<T: ?Sized, A: ?Sized>();
         req [?f]Vec::<T, A>(?vec, ?capacity, ?elems);
-        ens [f]Vec::<T, A>(vec, capacity, elems) &*& length(elems) <= capacity &*& capacity <= isize::MAX;
+        ens [f]Vec::<T, A>(vec, capacity, elems) &*& length(elems) <= capacity &*& capacity <= usize::MAX &*& std::mem::size_of::<T>() == 0 || capacity <= isize::MAX;
     
     lem Vec_separate_buffer<T, A>(self: Vec<T, A>) -> *T;
         req [?f]Vec::<T, A>(self, ?capacity, ?elems);
@@ -2509,8 +2520,9 @@ mod sync {
             //@ on_unwind_ens false;
 
             fn from_ptr<'a>(ptr: *mut usize) -> &'a AtomicUsize;
-            //@ req ptr as usize % std::mem::align_of::<AtomicUsize>() == 0;
-            //@ ens result as *mut usize == ptr;
+            // std: aligned, and valid for reads and writes during 'a. The spec asks for the memory at the call only; later accesses through the result need the chunk anyway.
+            //@ req ptr as usize % std::mem::align_of::<AtomicUsize>() == 0 &*& *ptr |-> ?v;
+            //@ ens *ptr |-> v &*& result as *mut usize == ptr;
             //@ on_unwind_ens false;
 
             fn fetch_add<'a>(self: &'a AtomicUsize, val: usize, order: Ordering) -> usize;

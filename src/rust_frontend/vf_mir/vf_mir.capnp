@@ -951,6 +951,13 @@ struct Body {
         span @1: SpanData;
     }
     mergedTypesProblem @31: Option(MergedTypesProblem);
+    # The const parameters of an integer type (the impl block's or trait's, and the fn's own). rustc guarantees that their values are within
+    # the limits of that type at every instantiation. Empty for a closure.
+    struct IntConstParam {
+        name @0: Text;
+        ty @1: Ty;
+    }
+    intConstParams @32: List(IntConstParam);
     visibility @22: Visibility;
 }
 

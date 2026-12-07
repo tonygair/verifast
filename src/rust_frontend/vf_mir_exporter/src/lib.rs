@@ -2555,6 +2555,21 @@ use rustc_span::RemapPathScopeComponents;
                 },
             );
 
+            if !is_closure {
+                let parent_params = generics.parent.map_or(&[][..], |parent| &tcx.generics_of(parent).own_params[..]);
+                let int_const_params: Vec<(rustc_span::Symbol, ty::Ty<'tcx>)> = parent_params
+                    .iter()
+                    .chain(generics.own_params.iter())
+                    .filter(|param| matches!(param.kind, GenericParamDefKind::Const { .. }))
+                    .map(|param| (param.name, tcx.type_of(param.def_id).skip_binder()))
+                    .filter(|(_, ty)| matches!(ty.kind(), ty::Int(_) | ty::Uint(_)))
+                    .collect();
+                body_cpn.reborrow().fill_int_const_params(&int_const_params, |mut param_cpn, (name, ty)| {
+                    param_cpn.set_name(name.as_str());
+                    Self::encode_ty(tcx, enc_ctx, *ty, param_cpn.init_ty());
+                });
+            }
+
             let clauses = tcx.clauses_of(def_id).clauses;
             trace!("Encoding clauses: {:?}", clauses);
             body_cpn
