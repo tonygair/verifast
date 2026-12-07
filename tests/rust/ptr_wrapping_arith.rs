@@ -128,7 +128,7 @@ unsafe fn add_to_wrapped(p: *const u8, k: usize) -> *const u8
     w.add(k) //~should_fail
 }
 
-// Nor from one that was wrapped to address 0 and back: the limits of the null provenance cover all addresses, but those of p do not.
+// Nor from one that was wrapped to address 0 and back: the limits of the null provenance are not those of p.
 unsafe fn add_via_zero(p: *const u8) -> *const u8
 //@ req p as usize + 1000 <= usize::MAX;
 //@ ens true;
