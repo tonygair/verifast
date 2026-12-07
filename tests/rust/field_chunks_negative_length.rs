@@ -5,6 +5,7 @@
 pub struct G<X> { v: X }
 pub struct Items<X, const N: usize> { v: [X; N] }
 pub struct Grid { v: [[u8; 4]; 3] }
+pub struct Pair { a: u32, b: u8 }
 
 /*@
 // Without bytes, a chunk can be made from nothing, as often as one likes.
@@ -53,7 +54,37 @@ lem sum_merge_fractions<K>(p: *G<[u8; K]>, q: *G<[u8; K]>)
     assert false; //~should_fail
 }
 
+// Here the type of the field is filled in only when the predicate is opened.
+pred field<X>(p: *G<X>;) = (*p).v |-> _;
+
+lem negative_opened<K>(p: *G<[u8; K]>, q: *G<[u8; K]>)
+    req int_of_const(typeid(K)) < 0 &*& field::<[u8; K]>(p) &*& field::<[u8; K]>(q) &*& p as usize == q as usize;
+    ens false;
+{
+    open field::<[u8; K]>(p);
+    open field::<[u8; K]>(q);
+    assert false; //~should_fail
+}
+
+// Written out, a field whose type is a struct is held as another chunk. The predicate holds the chunk for the field itself.
+lem negative_in_struct<K>(p: *G<Items<u8, K>>, q: *G<Items<u8, K>>)
+    req int_of_const(typeid(K)) < 0 &*& field::<Items<u8, K>>(p) &*& field::<Items<u8, K>>(q) &*& p as usize == q as usize;
+    ens false;
+{
+    open field::<Items<u8, K>>(p);
+    open field::<Items<u8, K>>(q);
+    assert false; //~should_fail
+}
+
 // These are still known.
+
+lem struct_ok(p: *G<Pair>, q: *G<Pair>)
+    req field::<Pair>(p) &*& field::<Pair>(q) &*& p as usize == q as usize;
+    ens false;
+{
+    open field::<Pair>(p);
+    open field::<Pair>(q);
+}
 
 lem length_known_ok<X, N>(p: *Items<X, N>, q: *Items<X, N>)
     req 0 < int_of_const(typeid(N)) &*& std::mem::size_of::<X>() != 0 &*& (*p).v |-> ?a &*& (*q).v |-> ?b;
