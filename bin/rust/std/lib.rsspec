@@ -833,7 +833,7 @@ mod mem {
 
     //@ fix MaybeUninit_is_init<T>(m: MaybeUninit<T>) -> bool { m.inner() != none }
 
-    // TRUSTED, pending a ruling. The spec of `[MaybeUninit<T>]::assume_init_ref` (the MIR translator maps it to this name). Safety (std
+    // TRUSTED. The spec of `[MaybeUninit<T>]::assume_init_ref` (the MIR translator maps it to this name). Safety (std
     // docs): "it is up to the caller to guarantee that every `MaybeUninit<T>` in the slice really is in an initialized state." The body is
     // a cast and a reborrow: the same address and length. The caller must show that it can read the whole slice. It gets that permission
     // back, and the result gives no new access, nor ownership of a T.
@@ -1418,7 +1418,7 @@ mod slice {
         //@ ens result as *T == self as *T + i;
         //@ on_unwind_ens false;
 
-        // TRUSTED, pending a ruling. get_unchecked with `..end`: the subslice, as `get` returns it in bounds. The caller must show that it
+        // TRUSTED. get_unchecked with `..end`: the subslice, as `get` returns it in bounds. The caller must show that it
         // can read the whole slice, so `self` cannot be a reference to memory that was freed (G338). It gets that permission back, and
         // the result gives no new access.
         impl<I> for I = std::ops::RangeTo<usize> {
