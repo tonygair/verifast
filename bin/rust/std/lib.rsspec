@@ -913,13 +913,15 @@ mod ptr {
         //@ on_unwind_ens false;
         
         unsafe fn as_mut<'a, 'b>(self: &'b mut NonNull<T>) -> &'a mut T;
-        //@ req *self |-> ?v;
-        //@ ens *self |-> v &*& result == v.as_ptr();
+        // SOUNDNESS (G270). The result is a new reference, with the contract of create_ref_mut; it is not the pointer itself. (`&mut *p` itself is still not checked: G235.)
+        //@ req *self |-> ?v &*& *v.as_ptr() |-> ?x;
+        //@ ens *self |-> v &*& *(result as *T) |-> x &*& ref_mut_end_token(result as *T, v.as_ptr());
         //@ on_unwind_ens false;
 
         unsafe fn as_ref<'a, 'b>(self: &'b NonNull<T>) -> &'a T;
-        //@ req [?q](*self) |-> ?v;
-        //@ ens [q](*self) |-> v &*& result == v.as_ptr();
+        // SOUNDNESS (G270). The result is a new reference, as for `&*p` (create_ref); it is not the pointer itself.
+        //@ req [?q](*self) |-> ?v &*& ref_precreated_token::<T>(v.as_ptr(), ?p) &*& [?f]ref_initialized::<T>(p);
+        //@ ens [q](*self) |-> v &*& [f]ref_initialized::<T>(p) &*& result as *T == p &*& ref_origin(p) == ref_origin(v.as_ptr());
         //@ on_unwind_ens false;
 
         fn as_ptr(self: NonNull<T>) -> *mut T;

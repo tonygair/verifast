@@ -41,15 +41,21 @@ unsafe fn roundtrip_null<T: ?Sized>(q: *mut T) -> *mut T
     unsafe { NonNull::new_unchecked(q).as_ptr() } //~should_fail
 }
 
-unsafe fn via_mut<T: ?Sized>(p: &mut NonNull<Inner<T>>) -> *mut Inner<T>
-//@ req *p |-> ?v;
-//@ ens *p |-> v &*& result == v.as_ptr();
+unsafe fn via_mut<'a, T: ?Sized>(p: &mut NonNull<Inner<T>>) -> &'a mut Inner<T>
+//@ req *p |-> ?v &*& *v.as_ptr() |-> ?x;
+//@ ens *p |-> v &*& *(result as *Inner<T>) |-> x &*& ref_mut_end_token(result as *Inner<T>, v.as_ptr());
 {
-    let r: &mut Inner<T> = unsafe { p.as_mut() };
-    r as *mut Inner<T>
+    unsafe { p.as_mut() }
 }
 
-// Fat-pointer metadata goes through new_unchecked / as_ptr / as_mut unchanged: neither lost nor invented.
+unsafe fn via_mut_no_memory<'a, T: ?Sized>(p: &mut NonNull<Inner<T>>) -> &'a mut Inner<T>
+//@ req *p |-> ?v;
+//@ ens true;
+{
+    unsafe { p.as_mut() } //~should_fail
+}
+
+// Fat-pointer metadata goes through new_unchecked / as_ptr unchanged: neither lost nor invented.
 unsafe fn slice_roundtrip(q: *mut [u8]) -> *mut [u8]
 //@ req q as *u8 as usize != 0;
 //@ ens result.len() == q.len();
@@ -71,12 +77,11 @@ unsafe fn slice_metadata_invented(q: *mut [u8]) -> *mut [u8]
     unsafe { NonNull::new_unchecked(q).as_ptr() }
 }
 
-unsafe fn slice_via_mut(p: &mut NonNull<[u8]>) -> *mut [u8]
+unsafe fn slice_via_mut_no_memory<'a>(p: &mut NonNull<[u8]>) -> &'a mut [u8]
 //@ req *p |-> ?v;
-//@ ens *p |-> v &*& result.len() == v.as_ptr().len();
+//@ ens true;
 {
-    let r: &mut [u8] = unsafe { p.as_mut() };
-    r as *mut [u8]
+    unsafe { p.as_mut() } //~should_fail
 }
 
 fn main() {}

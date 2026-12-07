@@ -200,7 +200,7 @@ impl<T> std::ops::Deref for Rc<T> {
             //@ assert [_]exists::<std::ptr::NonNull<RcBox<T>>>(?nnp);
             //@ open_frac_borrow('a, Rc_frac_bc(self, nnp), _q_a);
             //@ open [?qp]Rc_frac_bc::<T>(self, nnp)();
-            let r = &self.ptr.as_ref().value;
+            let r = &(&*self.ptr.as_ptr()).value;
             //@ close [qp]Rc_frac_bc::<T>(self, nnp)();
             //@ close_frac_borrow(qp, Rc_frac_bc(self, nnp));
             //@ assert [_]exists::<real>(?frac) &*& [_]exists::<lifetime_t>(?dk);
@@ -235,7 +235,7 @@ impl<T> Clone for Rc<T> {
             //@ assert [_]exists::<std::ptr::NonNull<RcBox<T>>>(?nnp);
             //@ open_frac_borrow('a, Rc_frac_bc(self, nnp), _q_a/2);
             //@ open [?qp]Rc_frac_bc::<T>(self, nnp)();
-            let strong = self.ptr.as_ref().strong.get();
+            let strong = (&*self.ptr.as_ptr()).strong.get();
             //@ assert [_]exists::<lifetime_t>(?dk) &*& [_]exists::<usize>(?gid) &*& [?df]exists::<real>(?frac);
             //@ open_frac_borrow('a, ticket_(dk, gid, frac), _q_a/4);
             //@ open [?qp_t]ticket_(dk, gid, frac)();
