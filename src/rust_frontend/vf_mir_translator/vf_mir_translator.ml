@@ -2232,9 +2232,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         | None -> failwith (Printf.sprintf "No ghost command (left) on line %d for a ghost tag" line)
       let body_tr_defs_ctx = Args.body_tr_defs_ctx
 
-      (* -track_raw_ref_mut: when the first local (MIR name) goes out of scope, end_ref_mut is called for the reference in the second, which refers
-         to a place of this type. And the `&mut` locals from which a reborrow is not tracked. See find_ref_mut_ends. *)
-      let raw_ref_mut_ends : (string * (string * TyRd.t)) list ref = ref []
+      (* -track_raw_ref_mut: when the first local (MIR name) goes out of scope, end_ref_mut is called for the reference in the second. And the `&mut` locals from which a reborrow is not tracked. See find_ref_mut_ends. *)
+      let raw_ref_mut_ends : (string * string) list ref = ref []
       let handed_on_refs : string list ref = ref []
 
       let fetch_ghost_stmts_before (l : Ast.loc0) =
@@ -3825,11 +3824,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | `Str | `Slice _ -> false
       | _ -> true
 
-    (* Whether a value of this type could hold the reference that was passed to the call that returned it. Only used to choose where to insert an end. *)
+    (* Whether a value of this type could hold the reference that was passed to the call that returned it, or a pointer made from it. Only used to choose
+       where to insert an end. "No" only for types without a lifetime, a pointer or a type parameter. The fields of a struct or enum are not looked at,
+       so for those the answer is "yes", except for the two that hold nothing but their type arguments. *)
     let rec ty_may_hold_ref ({ kind } : D.ty) =
       match kind with
-      | Bool | Int _ | UInt _ | Char | Float _ | Param _ | Never | Str | FnDef _ | FnPtr _ -> false
-      | Adt { substs } ->
+      | Bool | Int _ | UInt _ | Char | Float _ | Never -> false
+      | Adt { id = { name = "std::option::Option" | "core::option::Option" | "std::result::Result" | "core::result::Result" }; substs } ->
           List.exists
             (fun (arg : D.generic_arg) -> match arg.kind with Type ty -> ty_may_hold_ref ty | Lifetime _ -> true | Const _ -> false)
             substs
@@ -3837,7 +3838,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | Tuple tys -> List.exists ty_may_hold_ref tys
       | _ -> true
 
-    (* Where to call end_ref_mut for the proof: (local that goes out of scope, local that holds the tracked reference, type of the place). A tracked
+    (* Where to call end_ref_mut for the proof: (local that goes out of scope, local that holds the tracked reference). A tracked
        reference is followed through the locals that it is moved or reborrowed into: in MIR, `let r = &mut *p;` is a tracked borrow into a temporary
        and a reborrow of that into r, and the temporary goes out of scope at once. If each of them has one assignment and no other use, and the last
        one is only used in place (`*r` is read or written), then the reference ends where the last one goes out of scope. With -track_ref_mut, the last
@@ -3846,9 +3847,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        That part of this search need not be complete or right: end_ref_mut is an ordinary lemma call, which is checked.
 
        It also sets State.handed_on_refs, and THAT has to be right: a reborrow from one of these is not tracked. A `&mut` r is only handed on if
-       `&mut *r` (or of a part of *r) is the only use of its value: r has no other use, r does not come from a copy (as in the temporaries that rustc
-       makes for a place behind two pointers), and control cannot come back to this use without a new value for r. Then r and the new reference are never both used. *)
-    let find_ref_mut_ends (local_decls_cpn : LocalDeclRd.t list) (bblocks_cpn : BasicBlockRd.t list) : (string * (string * TyRd.t)) list =
+       `&mut *r` (or of a part of *r) is the only use of its value: r has no other use, r is not the return place (returning is a use that is not in the
+       list), r does not come from a copy (as in the temporaries that rustc makes for a place behind two pointers), and control cannot come back to this
+       use without a new value for r. Then r and the new reference are never both used. *)
+    let find_ref_mut_ends (local_decls_cpn : LocalDeclRd.t list) (bblocks_cpn : BasicBlockRd.t list) : (string * string) list =
       let uses = Hashtbl.create 100 in
       let assignments = Hashtbl.create 100 in
       let successors = Hashtbl.create 100 in
@@ -3961,6 +3963,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              current_block := translate_basic_block_id (BasicBlockRd.id_get bblock_cpn);
              List.iter statement (BasicBlockRd.statements_get_list bblock_cpn);
              terminator (BasicBlockRd.terminator_get bblock_cpn));
+      (* Returning is a use of the return place, the first local. *)
+      (match local_decls_cpn with
+      | ret_place :: _ -> Hashtbl.add uses (LocalDeclIdRd.name_get (LocalDeclRd.id_get ret_place)) (`Other, "")
+      | [] -> ());
       (* Unwind edges are left out: they lead to cleanup blocks, which never lead back. *)
       let comes_back use_block def_blocks =
         let visited = Hashtbl.create 100 in
@@ -3999,8 +4005,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       in
       !refs
       |> List.filter (fun (_, data) -> is_tracked_raw_ref_mut data)
-      |> List.filter_map (fun (local, data) ->
-             Option.map (fun last -> (last, (local, RvalueRd.RefData.place_ty_get data))) (holder [] local))
+      |> List.filter_map (fun (local, _) -> Option.map (fun last -> (last, local)) (holder [] local))
 
     let translate_rvalue (rvalue_cpn : RvalueRd.t) (loc : Ast.loc) =
       let open RvalueRd in
@@ -4586,9 +4591,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           (* FIXME https://github.com/verifast/verifast/issues/947 *)
           (* The list has the last reference first, and that one has to end first. *)
           List.filter (fun (last, _) -> last = LocalDeclIdRd.name_get local_cpn) !State.raw_ref_mut_ends
-          |> ListAux.try_map (fun (_, (holder, ty_cpn)) ->
-                 let* ty_info = translate_decoded_ty (D.decode_ty ty_cpn) loc in
-                 let reference = Ast.CastExpr (loc, PtrTypeExpr (loc, ty_info.vf_ty), Var (loc, translate_local_decl_id_ holder)) in
+          |> ListAux.try_map (fun (_, holder) ->
+                 (* No type is written here. rustc erases the lifetimes in MIR's types, so a type written here could not name them. VeriFast takes the
+                    type, lifetimes included, from the variable, as it did for create_ref_mut's result, which is in that variable. *)
+                 let reference = Ast.Var (loc, translate_local_decl_id_ holder) in
                  Ok (Ast.PureStmt (loc, ExprStmt (CallExpr (loc, "end_ref_mut", [], [], [ LitPat reference ], Static))))))
       | PlaceMention _ -> failwith "TODO: StatementKind::PlaceMention"
       | Assume operand_cpn ->
