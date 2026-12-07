@@ -627,18 +627,19 @@ let tokens_outside_spans vf_mir path spans =
   in
   iter 0 "" (outermost ranges) [] (List.map2 (fun (text, start, end_) in_macro_args -> (text, start, end_, in_macro_args)) tokens (are_in_macro_args tokens))
 
-(* Soundness: a wrapper fn in the verified crate can hide another item with its name, e.g. from a `use m::*`. *)
+(* Soundness: a wrapper fn or specialized copy in the verified crate can hide another item with its name, e.g. from a `use m::*`. *)
 let () =
-  let has_marker text = try ignore (Str.search_forward (Str.regexp_string "__VeriFast_wrapper") text 0); true with Not_found -> false in
   if wrapper_fn_spans <> [] then
     (* G369: the name can come from another crate or from a macro, and not be in the text. *)
     original_vf_mir.verifast_names |> List.iter (fun name ->
-      if has_marker name then
-        failwith (Printf.sprintf "The name of a wrapper function ends in __VeriFast_wrapper, but the original crate has the name %s too, from a macro or a `use` with `*`" name));
+      ["__VeriFast_wrapper"; specialized_marker] |> List.iter (fun marker ->
+        if try ignore (Str.search_forward (Str.regexp_string marker) name 0); true with Not_found -> false then
+          failwith (Printf.sprintf "The verified crate has wrapper functions or specialized copies, but the original crate has the name %s too, from a macro or a `use` with `*`" name)));
     original_vf_mir.read_files |> List.iter (fun (file: read_file) ->
       let contents, _ = load_file file.read_path in
-      if has_marker contents then
-        failwith (Printf.sprintf "The name of a wrapper function ends in __VeriFast_wrapper, but the original crate uses such a name too, in %s" file.read_path))
+      ["__VeriFast_wrapper"; specialized_marker] |> List.iter (fun marker ->
+        if try ignore (Str.search_forward (Str.regexp_string marker) contents 0); true with Not_found -> false then
+          failwith (Printf.sprintf "The verified crate has wrapper functions or specialized copies, but the original crate uses a name with %s too, in %s" marker file.read_path)))
 
 (* Checks that the two files have the same tokens, apart from the functions checked by the refinement checker *)
 let check_files_match (path0, path1) =
@@ -687,8 +688,19 @@ let check_bodies () =
 
 (* Check each specialized copy of a generic function against that function (see specialized_marker) *)
 let check_specialized_fns () =
-  if List.exists (fun (fn, _) -> specialized_fn_of fn <> None) original_bodies then
-    failwith (Printf.sprintf "The original crate has a function with %s in its name" specialized_marker);
+  (* A header (see NestedItem.fnHeader) without the visibility, which is `pub` or `pub(in PATH)` *)
+  let without_visibility header =
+    let n = String.length header in
+    let rec skip depth i =
+      if i >= n then failwith (Printf.sprintf "Internal error: unexpected fn header: %s" header) else
+      match header.[i] with
+        '(' -> skip (depth + 1) (i + 1)
+      | ')' -> skip (depth - 1) (i + 1)
+      | ' ' when depth = 0 -> String.sub header i (n - i)
+      | _ -> skip depth (i + 1)
+    in
+    skip 0 0
+  in
   verified_bodies |> List.iter @@ fun (fn, (verified_body: body)) ->
     match specialized_fn_of fn with
       None -> ()
@@ -697,6 +709,15 @@ let check_specialized_fns () =
         None -> failwith (Printf.sprintf "%s is a specialized copy of a function that is not in the original crate" fn)
       | Some body ->
         if verified_body.is_from_expansion then failwith (Printf.sprintf "Specialized copy %s comes from a macro expansion; that is not supported" fn);
+        (* Soundness: an impl can have its own version of the fn, and not of the copy, or the other way around. *)
+        if verified_body.def_kind = AssocFn && verified_body.impl_self_ty = Nothing then
+          failwith (Printf.sprintf "Specialized copy %s is declared in a trait; that is not supported" fn);
+        (* Soundness: e.g. a panic does not leave an `extern "C"` fn, and #[track_caller] decides what Location::caller() gives. The
+           visibility can differ: the copy must be private. *)
+        let header0 = without_visibility (find_original_fn_item body.def_path).fn_header in
+        let header1 = without_visibility (find_verified_fn_item verified_body.def_path).fn_header in
+        if header0 <> header1 then
+          failwith (Printf.sprintf "Function %s and its specialized copy %s differ in their ABI, receiver or attributes:\n%s\n%s" fn0 fn header0 header1);
         Refinement_checker.check_body_refines_body ~is_specialized:true original_bodies verified_bodies fn0 body verified_body
 
 (* Compare the text of a checked fn or closure after all if
