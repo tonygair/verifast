@@ -1,5 +1,6 @@
 begin_parallel
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code unknown_types_in_decls.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unknown_types_workarounds.rs
 verifast -allow_should_fail -allow_dead_code alloc_zero_size.rs
 verifast -allow_should_fail -allow_dead_code const_param_limits.rs
 verifast -allow_should_fail -allow_dead_code negative_array_length.rs
@@ -135,6 +136,18 @@ verifast -skip_specless_fns -allow_should_fail -allow_dead_code hrtb_projection_
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code ptr_copy_offset_bound.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code ptr_copy_offset_bound_neg.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ptr_copy_alignment.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code let_lft_names.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code let_lft_loop.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code let_lft_unknown_types.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code let_lft_outer_chunks.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code let_lft_local_lemmas.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code func_lft_local_pred.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code func_lft_names.rs
+verifast -allow_should_fail -allow_dead_code typeid_param_name.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code typeid_outer_var_name.rs
+verifast -allow_should_fail typeid_pattern_name.rs
+verifast -allow_should_fail typeid_match_name.rs
+verifast -allow_should_fail typeid_match_asn_name.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code -disable_overflow_check reborrow_immutable_local.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail drop_explicit_spec.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail drop_explicit_spec_no_std.rs
@@ -263,7 +276,6 @@ verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dea
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code erased_lifetime_trait_param.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code erased_lifetime_trait_param_arg.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code loop_func_lft_token.rs
-verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code func_lft_names.rs
 verifast -ignore_unwind_paths -ignore_ref_creation -disable_overflow_check -skip_specless_fns -allow_should_fail -allow_dead_code loop_call_pointee_lifetime.rs
 verifast -allow_should_fail -allow_dead_code lemma_without_body.rs
 verifast -allow_should_fail -allow_dead_code assume_stmt.rs
@@ -277,6 +289,7 @@ verifast -ignore_unwind_paths -allow_should_fail slice_index_bad_post.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_index_bad_const.rs
 verifast -allow_should_fail -allow_dead_code slice_get.rs
 verifast -allow_should_fail -allow_dead_code field_named_ghost_keyword.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code loop_temporary_lifetime.rs
 verifast -ignore_unwind_paths -allow_should_fail slice_range_index.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_searcher_std_specs.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_chars_as_str.rs

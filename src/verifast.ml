@@ -2835,7 +2835,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               let fterm = get_unique_var_symb fn (PtrType Void) in
               ((fn, (auto, trigger, fterm, l, tparams_with_bounds, rt, xs, nonghost_callers_only, functype_opt, contract_opt, terminates, body))::lems, predinsts, localpreds, localpredinsts, typedecls)
             | TypeWithTypeidDecl (l, tn, e) ->
-              if List.mem tn tparams || List.mem_assoc tn typedecls then static_error l "Duplicate type parameter name" None;
+              if find_tparam (List.map fst typedecls @ tparams) tn <> None then static_error l "Duplicate type parameter name" None;
+              let tn = unique_name_of_lifetime_decl decl tn in
               let w = check_expr_t_pure tenv e voidPtrType in
               let typeid_term = eval_non_pure true h env w in
               (lems, predinsts, localpreds, localpredinsts, (tn, (l, typeid_term))::typedecls)
@@ -2845,7 +2846,25 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           ds
       in
       let tparams = List.map fst typedecls @ tparams in
-      let env = List.map (fun (tn, (l, typeid_term)) -> tn ^ "_typeid", typeid_term) typedecls @ env in
+      let typeid_env = List.map (fun (tn, (l, typeid_term)) -> tn ^ "_typeid", typeid_term) typedecls in
+      let rec type_mentions_typedecl_type b tp =
+        match unfold_inferred_type tp with
+          GhostTypeParam x when List.mem_assoc x typedecls -> true
+        | tp -> type_fold_open b type_mentions_typedecl_type tp
+      in
+      (* SOUNDNESS (G320): no chunk from outside the block of a `let_lft 'k` may have a type argument that mentions 'k. Chunks that do are dropped, both when
+         the block begins (they are from an earlier execution of it) and when it ends. See inferred_type_lifetimes. *)
+      let without_typedecl_types h =
+        if typedecls = [] then h else begin
+          let h = h |> List.filter (fun (Chunk (_, targs, _, _, _)) -> not @@ List.fold_left type_mentions_typedecl_type false targs) in
+          let names = List.filter (fun x -> not (List.mem_assoc x typeid_env)) !lifetime_decls_in_scope in
+          h |> List.iter (fun (Chunk (_, targs, _, _, _)) -> List.iter (restrict_inferred_types names) targs);
+          h
+        end
+      in
+      let h = without_typedecl_types h in
+      with_lifetime_decls_on_path l typeid_env @@ fun () ->
+      let env = typeid_env @ env in
       let tenv = List.map (fun (tn, (l, typeid_term)) -> tn ^ "_typeid", voidPtrType) typedecls @ tenv in
       let (lems, predinsts, localpreds, localpredinsts) = (List.rev lems, List.rev predinsts, List.rev localpreds, List.rev localpredinsts) in
       let funcnameterms' =
@@ -2859,6 +2878,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let env = List.map (fun (p, (l, ts, inputParamCount, ptype, psymb)) -> (p, psymb)) localpreds @ env in
       let ghostenv = List.map fst localpreds @ ghostenv in
       let tenv = List.map (fun (p, (l, ts, inputParamCount, ptype, psymb)) -> (p, ptype)) localpreds @ tenv in
+      let check_bodies check = if predinsts = [] && localpredinsts = [] then check () else with_restricted_inferred_types tenv check in
+      let (predinstmap', localpredinsts) = check_bodies @@ fun () ->
       let predinstmap' =
         List.map
           begin fun ((p, (li, i)), (l, predinst_tparams, xs, body)) ->
@@ -2872,6 +2893,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           begin fun (p, (l, ts, inputParamCount, ptype, psymb, xs, body)) ->
             check_predinst0 [] 0 ts psymb inputParamCount (pn, ilist) tparams tenv env l p [] [] xs body
           end
+      in
+      (predinstmap', localpredinsts)
       in
       (* SOUNDNESS (G361). The type of a variable that is declared outside a local lemma can still be unknown. It cannot become a type that mentions a type
          parameter of the lemma: another local lemma would take that for its own type parameter of the same name. What is inferred is never undone, so it
@@ -2892,7 +2915,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         in
         outer_vars_of_unknown_type |> List.iter begin fun (x, tp) ->
           if mentions_tparam false tp then
-            static_error l (Printf.sprintf "The type of variable '%s', which is declared outside this lemma, cannot mention a type parameter of the lemma. Inferred type: %s" x (string_of_type tp)) None
+            static_error l (Printf.sprintf "The type of variable '%s', which is declared outside this lemma, cannot mention a type parameter of the lemma. Inferred type: %s. Write the type arguments where the lemma uses the variable, or make its type known before the lemma." x (string_of_type tp)) None
         end
       in
       let funcmap' =
@@ -2950,20 +2973,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           in
           consume_lifetime_tokens [] h typedecls
       end @@ fun h consumed_lifetime_token_chunks ->
-      let rec type_mentions_typedecl_type b tp =
-        match unfold_inferred_type tp with
-          GhostTypeParam x when List.mem_assoc x typedecls -> true
-        | tp -> type_fold_open b type_mentions_typedecl_type tp
-      in
       let produce_consumed_lifetime_token_chunks h cont =
-        let h =
-          if typedecls <> [] then
-            h |> List.filter (fun (Chunk (_, targs, _, _, _)) -> not @@ List.fold_left type_mentions_typedecl_type false targs)
-          else
-            h
-        in
+        let h = without_typedecl_types h in
         let rec iter h = function
-          [] -> cont h
+          [] -> after_lifetime_decls typeid_env (fun () -> cont h)
         | Chunk (symb, targs, coef, ts, size)::chunks ->
           produce_chunk h symb targs coef (Some 1) ts size $. fun h ->
           iter h chunks
@@ -3645,7 +3658,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     in
     let tparam_typeid_tenv = tparam_typeid_env |> List.map (fun (x, t) -> (x, voidPtrType)) in
     let pre_tenv = tparam_typeid_tenv @ pre_tenv in
-    let env = env @ tparam_typeid_env in
+    (* `env` has the variables of the block that a local lemma is declared in. None of them may be taken for a typeid (see also check_tparam_names). *)
+    let env = tparam_typeid_env @ env in
     let penv, heapy_ps, varargsLastParam = compute_heapy_params l k ps const_params pre_tenv ss in
     let sizemap, indinfo = compute_size_info penv ss in
     let prolog, ss = partition_ss k ss in
@@ -3661,7 +3675,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         (false, RealFuncInfo (gs, g, terminates), g::gs, lems, [])
     in
     let env = [(current_thread_name, get_unique_var_symb current_thread_name current_thread_type)] @ penv @ env in
-    (* One name for all paths: the types of locals are shared by the paths. *)
+    (* One name for all paths, as for `let_lft` declarations: the types of locals are shared by the paths. *)
     let func_lft_type_name = unique_function_lifetime_name () in
     let _ =
       check_focus l closeBraceLoc $. fun () ->
@@ -3735,7 +3749,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               consume_chunk rules h env [] [] [] l (lifetime_token_pred_symb, true) [] real_unit real_unit_pat (Some 1) [TermPat func_lft] $. fun _ h _ _ _ _ _ _ ->
               cont h
             in
-            with_function_lifetime func_lft_type_name func_lft @@ fun () ->
+            with_function_lifetime l func_lft_type_name func_lft (mk_app (get_pure_func_symb "typeid_of_lft") [func_lft]) @@ fun () ->
             cont h tenv env ghostenv consume_func_lft_token
           end else
             cont h tenv env ghostenv (fun h cont -> cont h)

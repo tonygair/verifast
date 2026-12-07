@@ -2184,9 +2184,121 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let bounds = lookup_tparam_bounds x in
     tparam_bounds_table := (x, {bounds with sized = true}) :: !tparam_bounds_table
   
+  (* Types refer to type parameters by name, and they outlive the block they were made in: in the type arguments of chunks, in
+     the types of variables and in inferred types. So each `let_lft 'k` declaration gets a name of its own, 'k@N ('@' cannot
+     occur in a lifetime's name). Otherwise the 'k of one block would be taken for the 'k of another (G320). Only
+     `find_tparam` maps the name in the source to the type parameter in scope. *)
+  let source_name_of_tparam x =
+    if String.starts_with ~prefix:"'" x then
+      match String.index_opt x '@' with Some i -> String.sub x 0 i | None -> x
+    else
+      x
+  
+  let find_tparam tparams id = List.find_opt (fun x -> source_name_of_tparam x = id) tparams
+  
+  let lifetime_decl_names: (decl * string) list ref = ref []
+  
+  (* One name per declaration, not per symbolic execution path: the types of locals are shared by the paths. *)
+  let unique_name_of_lifetime_decl d x =
+    match List.assq_opt d !lifetime_decl_names with
+      Some x' -> x'
+    | None ->
+      let x' = Printf.sprintf "%s@%d" x (List.length !lifetime_decl_names + 1) in
+      lifetime_decl_names := (d, x')::!lifetime_decl_names;
+      x'
+  
+  (* The `let_lft` declarations that were executed on the current path, also those whose block has ended, with the typeid of each. *)
+  let lifetime_decls_on_path: (string * termnode) list ref = ref []
+
+  (* The names (with _typeid) of those whose block has not ended on the current path. *)
+  let lifetime_decls_in_scope: string list ref = ref []
+
+  let with_lifetime_decls_in_scope names cont =
+    let names0 = !lifetime_decls_in_scope in
+    lifetime_decls_in_scope := names;
+    Fun.protect ~finally:(fun () -> lifetime_decls_in_scope := names0) cont
+
+  (* Executes the rest of the path (`cont` returns when all its branches are done). *)
+  let with_lifetime_decls_on_path l decls cont =
+    let decls0 = !lifetime_decls_on_path in
+    decls |> List.iter begin fun (x, _) ->
+      if List.mem_assoc x decls0 then static_error l (Printf.sprintf "The declaration of lifetime %s is executed twice on this path" (source_name_of_tparam x)) None
+    end;
+    lifetime_decls_on_path := decls @ decls0;
+    Fun.protect ~finally:(fun () -> lifetime_decls_on_path := decls0) @@ fun () ->
+    with_lifetime_decls_in_scope (List.map fst decls @ !lifetime_decls_in_scope) cont
+
+  (* Executes the rest of the path after the end of the block of these declarations. *)
+  let after_lifetime_decls decls cont =
+    with_lifetime_decls_in_scope (List.filter (fun x -> not (List.mem_assoc x decls)) !lifetime_decls_in_scope) cont
+
+  (* SOUNDNESS (G320): a type that is inferred may not become one that mentions a `let_lft` lifetime whose block has ended. At the end of
+     the block, the chunks whose types mention the lifetime are dropped, but a chunk whose type is not known yet is kept. If the type
+     could become known after the block, the chunk could go round a loop, to where the same declaration stands for another lifetime.
+     If the type is still not known when the path ends, what was verified on the path holds for every type. *)
+  let mentions_only_lifetimes names t =
+    let rec mentions_other b t =
+      match unfold_inferred_type t with
+        GhostTypeParam x | BoundedGhostTypeParam (x, _) ->
+        b || String.starts_with ~prefix:"'" x && String.contains x '@' && not (List.mem (x ^ "_typeid") names)
+      | t -> type_fold_open b mentions_other t
+    in
+    not (mentions_other false t)
+
+  let lifetimes_in_scope t = mentions_only_lifetimes !lifetime_decls_in_scope t
+
+  (* SOUNDNESS (G320): the type arguments of a chunk that exists before or after the block of a `let_lft 'k` may not mention 'k: the block can be executed
+     more than once (in a loop, or in a lemma), each time with another 'k, whereas the chunk stays (perhaps with a caller, or an outer loop). If such a
+     type is not known yet when the block begins or ends, it may not become one that mentions 'k either, also not on another path. The same goes for
+     the types in the body of a local predicate that is declared outside the block, since its chunks do not have these as type arguments.
+     For each unknown type of which this has been recorded: the names (with _typeid) of the `let_lft` lifetimes that it may mention. *)
+  let inferred_type_lifetimes: (< >, string list) Hashtbl.t = Hashtbl.create 100
+
+  (* The same for all unknown types that were made between two moments: (the Oo.id of an object made before, of one made after, names). *)
+  let inferred_type_lifetimes_by_id: (int * int * string list) list ref = ref []
+
+  let lifetimes_of_inferred_type obj =
+    let meet names_opt names =
+      match names_opt with
+        None -> Some names
+      | Some names0 -> Some (List.filter (fun x -> List.mem x names) names0)
+    in
+    let id = Oo.id obj in
+    List.fold_left
+      (fun names_opt (id1, id2, names) -> if id1 < id && id < id2 then meet names_opt names else names_opt)
+      (Hashtbl.find_opt inferred_type_lifetimes obj)
+      !inferred_type_lifetimes_by_id
+
+  let rec restrict_inferred_types names t =
+    match unfold_inferred_type t with
+      InferredType (obj, _) ->
+      let names =
+        match Hashtbl.find_opt inferred_type_lifetimes obj with
+          None -> names
+        | Some names0 -> List.filter (fun x -> List.mem x names) names0
+      in
+      Hashtbl.replace inferred_type_lifetimes obj names
+    | t -> type_fold_open () (fun () t -> restrict_inferred_types names t) t
+
+  (* Checks the bodies of the predicates that are declared in a block. Their types are those of the variables in scope and the ones made by `check`. *)
+  let with_restricted_inferred_types tenv check =
+    List.iter (fun (_, t) -> restrict_inferred_types !lifetime_decls_in_scope t) tenv;
+    let id1 = Oo.id (object end) in
+    let result = check () in
+    inferred_type_lifetimes_by_id := (id1, Oo.id (object end), !lifetime_decls_in_scope)::!inferred_type_lifetimes_by_id;
+    result
+
+  (* Whether the unknown type `obj` may become t. If so, what is still unknown in t is from now on part of this type. *)
+  let check_inferred_type_lifetimes obj t =
+    lifetimes_in_scope t &&
+    match lifetimes_of_inferred_type obj with
+      None -> true
+    | Some names -> mentions_only_lifetimes names t && (restrict_inferred_types names t; true)
+
   (* SOUNDNESS (G356): the function lifetime of the Rust function or lemma being verified, with the name that it has in types. It is not looked up
      by the name of its ghost variable, since ghost code can have other variables with such a name. The name in types is different for each
-     function (a local lemma is verified inside another function), and cannot be written in the source, because of the '@'. *)
+     function (a local lemma is verified inside another function), and cannot be written in the source: the '@' is as in the names of `let_lft`
+     declarations, and the declaration is on the path and in scope like one of those. *)
   let function_lifetime: (string * termnode) option ref = ref None
 
   let function_lifetime_count = ref 0
@@ -2195,11 +2307,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     incr function_lifetime_count;
     Printf.sprintf "'func_lft@fn%d" !function_lifetime_count
 
-  (* Executes the rest of the path (`cont` returns when all its branches are done). *)
-  let with_function_lifetime name func_lft cont =
+  (* Executes the rest of the path. *)
+  let with_function_lifetime l name func_lft typeid_term cont =
     let function_lifetime0 = !function_lifetime in
     function_lifetime := Some (name, func_lft);
-    Fun.protect ~finally:(fun () -> function_lifetime := function_lifetime0) cont
+    Fun.protect ~finally:(fun () -> function_lifetime := function_lifetime0) @@ fun () ->
+    with_lifetime_decls_on_path l [name ^ "_typeid", typeid_term] cont
 
   (* SOUNDNESS (G361). The types that were made for left-out types while a declaration is checked; see settle_new_inferred_types. *)
   let new_inferred_types: type_ list ref option ref = ref None
@@ -2209,6 +2322,15 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     Option.iter (fun ts -> ts := t::!ts) !new_inferred_types;
     t
 
+  (* `env` may be from another path, where a `let_lft` declaration can have another value. *)
+  let env_on_current_path env =
+    env |> List.filter_map begin fun (x, t) ->
+      if String.starts_with ~prefix:"'" x && String.contains x '@' then
+        Option.map (fun t -> (x, t)) (List.assoc_opt x !lifetime_decls_on_path)
+      else
+        Some (x, t)
+    end
+  
   (* Region: check_pure_type: checks validity of type expressions *)
   (* The lifetimes of the TiedLifetimeTypeExprs in the generic arguments of the call being checked *)
   let tied_lifetimes: (string, type_) Hashtbl.t = Hashtbl.create 4
@@ -2229,11 +2351,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       LiteralConstType n
     | IdentTypeExpr (l, None, id) ->
       begin
-      if List.mem id tpenv then begin match envType with
+      match find_tparam tpenv id with
+        Some id -> begin match envType with
       | Real when language = Java -> RealTypeParam id
       | _ -> match lookup_tparam_bounds_opt id with None -> GhostTypeParam id | Some bounds -> BoundedGhostTypeParam (id, bounds)
       end
-      else
+      | None ->
       match resolve2' Ghost (pn,ilist) l id typedefmap0 typedefmap1 with
         Some (id, (ld, tparams, t)) ->
         reportUseSite DeclKind_Typedef ld l;
@@ -2439,10 +2562,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         if is_lifetime t1 || is_lifetime t2 then begin
           is_lifetime t1 && is_lifetime t2 && begin
             match t1, t2 with
-              InferredType (_, state), _ -> if t1 != t2 then state := EqConstraint t2; true
+              InferredType (obj, state), _ -> t1 == t2 || check_inferred_type_lifetimes obj t2 && (state := EqConstraint t2; true)
             (* A lifetime that is not erased is one for which a trait is implemented. The impl that runs is checked against
                the trait fn's contract for that one only, so ghost code cannot choose another one (G242). *)
-            | _, InferredType (_, state) -> state := EqConstraint t1; true
+            | _, InferredType (obj, state) -> check_inferred_type_lifetimes obj t1 && (state := EqConstraint t1; true)
             | StaticLifetime, StaticLifetime -> true
             | _ -> match tparam_name t1, tparam_name t2 with Some x1, Some x2 -> x1 = x2 | _ -> false
           end
@@ -2987,12 +3110,25 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   
   (* Region: type-checking of inductive datatypes and fixpoint functions*)
   
+  (* The typeid of type parameter T is a variable named T_typeid in the same environment as the parameters (`typeid_of_core_core`),
+     so a parameter of that name would be taken for it. *)
+  let check_param_name l tparams x =
+    if List.exists (fun tparam -> x = tparam ^ "_typeid") tparams then
+      static_error l (Printf.sprintf "Parameter '%s' has the name of the typeid of a type parameter." x) None
+
+  (* The other way round: a lemma or predicate instance that is declared in a block where a variable T_typeid is in scope (G346). *)
+  let check_tparam_names l tenv tparams =
+    tparams |> List.iter begin fun tparam ->
+      if List.mem_assoc (tparam ^ "_typeid") tenv then
+        static_error l (Printf.sprintf "The typeid of type parameter '%s' has the name of the existing variable '%s_typeid'." tparam tparam) None
+    end
+
   let check_tparams l tparams0 tparams =
     let rec iter tparams =
       match tparams with
         [] -> ()
       | x::xs ->
-        if List.mem x tparams0 then static_error l (Printf.sprintf "Type parameter '%s' hides existing type parameter '%s'." x x) None;
+        if find_tparam tparams0 x <> None then static_error l (Printf.sprintf "Type parameter '%s' hides existing type parameter '%s'." x x) None;
         if List.mem x xs then static_error l (Printf.sprintf "Duplicate type parameter '%s'." x) None;
         iter xs
     in
@@ -3130,6 +3266,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               [] -> List.rev pmap, List.rev param_requires_map
             | (te, p)::ps ->
               let _ = if List.mem_assoc p pmap then static_error l "Duplicate parameter name." None in
+              check_param_name l tparams p;
               let te, param_requires_map =
                 match te with
                   PureFuncTypeExpr (l, ps, Some requires) ->
@@ -3510,7 +3647,29 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | _ -> t
 
   let inferred_type_typeids = Hashtbl.create 100
+
+  (* SOUNDNESS (G320): for each of these placeholders, the typeids of the type parameters that were known everywhere its typeid was taken. The type
+     can only become one whose typeid follows from these. E.g. if a typeid was taken before a loop, the type cannot mention a `let_lft` lifetime of
+     the loop's body, which can be another one in each iteration. That also goes for an unknown type that it is made equal to, or that occurs in what
+     it becomes: the typeid of that one is then taken in the environment of the first. *)
+  let inferred_type_typeid_envs: (< >, (string * termnode) list) Hashtbl.t = Hashtbl.create 100
+
+  let typeids_in_env env =
+    List.fold_left begin fun typeids (x, t) ->
+      (* The first one hides the others. *)
+      if String.ends_with ~suffix:"_typeid" x && not (List.mem_assoc x typeids) then (x, t)::typeids else typeids
+    end [] env
+
+  (* A `let_lft` lifetime can have another value on another path (see env_on_current_path). *)
+  let common_typeids typeids env =
+    typeids |> List.filter begin fun (x, t) ->
+      match List.assoc_opt x env with
+        None -> false
+      | Some t' -> t' == t || String.starts_with ~prefix:"'" x && String.contains x '@'
+    end
+
   let resolve_inferred_type obj state tp =
+    Option.iter (fun names -> restrict_inferred_types names tp) (lifetimes_of_inferred_type obj);
     state := EqConstraint tp;
     match Hashtbl.find_opt inferred_type_typeids obj with
       None -> ()
@@ -3535,7 +3694,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           resolve_inferred_type obj1 state1 t2;
         true
       end
-    | (t, InferredType (obj0, t0)) | (InferredType (obj0, t0), t) -> type_satisfies_inferred_type_constraint !t0 t && (resolve_inferred_type obj0 t0 t; true)
+    | (t, InferredType (obj0, t0)) | (InferredType (obj0, t0), t) -> type_satisfies_inferred_type_constraint !t0 t && check_inferred_type_lifetimes obj0 t && (resolve_inferred_type obj0 t0 t; true)
     | (InductiveType (i1, args1), InductiveType (i2, args2)) ->
       i1=i2 && List.for_all2 unify_relaxed args1 args2
     | (StructType (s1, args1), StructType (s2, args2)) ->
@@ -3581,7 +3740,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           resolve_inferred_type obj1 state1 t2;
         true
       end
-    | (t, InferredType (obj0, t0)) | (InferredType (obj0, t0), t) -> type_satisfies_inferred_type_constraint !t0 t && (resolve_inferred_type obj0 t0 t; true)
+    | (t, InferredType (obj0, t0)) | (InferredType (obj0, t0), t) -> type_satisfies_inferred_type_constraint !t0 t && check_inferred_type_lifetimes obj0 t && (resolve_inferred_type obj0 t0 t; true)
     | (InductiveType (i1, args1), InductiveType (i2, args2)) ->
       i1=i2 && List.for_all2 unify_strict args1 args2
     | (StructType (s1, args1), StructType (s2, args2)) ->
@@ -3677,8 +3836,16 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | (InductiveType (i1, args1), InductiveType (i2, args2)) when i1 = i2 ->
       List.iter2 (expect_type_core l msg inAnnotation) args1 args2
     | (_, Void) -> ()
-    | _ -> if unify_relaxed t t0 then () else static_error l (msg ^ "Type mismatch. Actual: " ^ string_of_type t ^ ". Expected: " ^ string_of_type t0 ^ ".") None
-  
+    | _ ->
+      if unify_relaxed t t0 then () else
+        let no_lft t = mentions_only_lifetimes [] t in
+        let hint =
+          if not (lifetimes_in_scope t && lifetimes_in_scope t0) then " (A type mentions a let_lft lifetime whose block has ended, so no type can be inferred from it.)"
+          else if not (no_lft t && no_lft t0) then " (The type of a chunk or local predicate from outside the block of a let_lft cannot be inferred to be one that mentions its lifetime.)"
+          else ""
+        in
+        static_error l (msg ^ "Type mismatch. Actual: " ^ string_of_type t ^ ". Expected: " ^ string_of_type t0 ^ "." ^ hint) None
+
   let expect_type l (inAnnotation: bool option) t t0 = expect_type_core l "" inAnnotation t t0
   
   let is_assignable_to (inAnnotation: bool option) t t0 =
@@ -3746,6 +3913,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               [] -> List.rev xm
             | (te, x)::xs ->
               if List.mem_assoc x xm then static_error l "Duplicate function type parameter name." None;
+              check_param_name l tparams x;
               let t = check_pure_type (pn,ilist) tparams Ghost te in
               iter ((x, t)::xm) xs
           in
@@ -3757,6 +3925,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               [] -> List.rev xm
             | (te, x)::xs ->
               if List.mem_assoc x xm || List.mem_assoc x ftxmap then static_error l "Duplicate parameter name." None;
+              check_param_name l tparams x;
               let t = check_pure_type (pn,ilist) tparams Ghost te in
               iter ((x, t)::xm) xs
           in
@@ -4354,6 +4523,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           in
           iter ps1 [] ps2
         in
+        List.iter (fun (x, _) -> check_param_name l tparams x) (ps1 @ ps2);
         let funcsym = mk_func_symbol p (List.map (fun tparam -> provertype_of_type voidPtrType) tparams @ List.map (fun (x, t) -> provertype_of_type t) ps1) ProverInductive Proverapi.Uninterp in
         (* predicate constructors do not support coinductive predicates yet. *)
         let pf = (p, (l, tparams, PredType ([], List.map (fun (x, t) -> t) ps2, inputParamCount, Inductiveness_Inductive), List.map (fun (x, t) -> (x, t)) ps1, funcsym)) in
@@ -5786,6 +5956,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                         | ([], _) -> static_error lc "Too many pattern variables." None
                         | (t::ts, x::xs) ->
                           if List.mem_assoc x tenv then static_error lc ("Pattern variable '" ^ x ^ "' hides existing local variable '" ^ x ^ "'.") None;
+                          check_param_name lc tparams x;
                           if List.mem_assoc x xenv then static_error lc "Duplicate pattern variable." None;
                           iter2 ts xs ((x, instantiate_type tpenv t)::xenv)
                       in
@@ -6244,6 +6415,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                   ([], []) -> xmap
                 | (t::ts, x::xs) ->
                   if List.mem_assoc x pmap then static_error lc "Pattern variable hides parameter." None;
+                  check_param_name lc tparams x;
                   let _ = if List.mem_assoc x xmap then static_error lc "Duplicate pattern variable." None in
                   iter ((x, instantiate_type tpenv t)::xmap) ts xs
                 | ([], _) -> static_error lc "Too many pattern variables." None
@@ -6664,6 +6836,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end
     | VarPat (l, x) ->
       if List.mem_assoc x tenv then static_error l ("Pattern variable '" ^ x ^ "' hides existing local variable '" ^ x ^ "'.") None;
+      check_param_name l tparams x;
       (p, [(x, t)])
     | DummyPat|DummyVarPat -> (p, [])
     | CtorPat (l, g, pats) ->
@@ -6865,6 +7038,18 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     mk_app (get_pure_func_symb g) (traitArg_typeids @ [t0_typeid])
 
   let rec typeid_of_core_core l msg env t =
+  (* If the typeid of an inferred type was needed before the type was known, a placeholder was used (see the case InferredType below).
+     resolve_inferred_type then assumes that the placeholder equals the typeid of the type. But the prover forgets that at the end of
+     the branch being verified, whereas the type stays resolved. E.g. the type of a temporary is resolved in the body of a loop, and
+     then the branch that leaves the loop is verified. So assume it again. *)
+  begin match t with
+    InferredType (obj, {contents=EqConstraint t'}) ->
+    begin match Hashtbl.find_opt inferred_type_typeids obj with
+      Some (_, resolve) -> ignore (resolve t')
+    | None -> ()
+    end
+  | _ -> ()
+  end;
   match unfold_inferred_type t with
     Int (Signed, CharRank) -> char_typeid_term
   | Int (Signed, ShortRank) -> short_typeid_term
@@ -6932,10 +7117,15 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     begin match Hashtbl.find_opt inferred_type_typeids obj with
       None ->
       let typeid_term = mk_typeid_term (Printf.sprintf "placeholder_%d" (Oo.id obj)) in
-      let resolve tp = ctxt#assert_term (ctxt#mk_eq typeid_term (typeid_of_core_core l msg env tp)) in
+      Hashtbl.replace inferred_type_typeid_envs obj (typeids_in_env env);
+      let resolve tp =
+        let env = env_on_current_path (Hashtbl.find inferred_type_typeid_envs obj) in
+        ctxt#assert_term (ctxt#mk_eq typeid_term (typeid_of_core_core l msg env tp))
+      in
       Hashtbl.replace inferred_type_typeids obj (typeid_term, resolve);
       typeid_term
     | Some (typeid_term, _) ->
+      Hashtbl.replace inferred_type_typeid_envs obj (common_typeids (Hashtbl.find inferred_type_typeid_envs obj) env);
       typeid_term
     end
   | tp -> static_error l (Printf.sprintf "%sTaking the typeid of type '%s' is not yet supported" (msg ()) (string_of_type tp)) None
@@ -7703,7 +7893,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let (wpat, tenv) = check_pat (pn,ilist) tparams tenv t pat in
         (WMatchAsn (l, w1, wpat, t), tenv, [])
       | LetTypeAsn (l, x, t, p) ->
-        if List.mem x tparams then static_error l "Duplicate type parameter" None;
+        if find_tparam tparams x <> None then static_error l "Duplicate type parameter" None;
         let (p, tenv, infTps) = check_asn_core (pn,ilist) (x::tparams) tenv p in
         let tpenv = (x, t)::List.map (fun x -> (x, GhostTypeParam x)) tparams in
         let tenv = List.map (fun (x, t) -> (x, instantiate_type tpenv t)) tenv in
@@ -7755,6 +7945,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                         ([], []) -> (xmap, List.rev xsInfo)
                       | (t::ts, x::xs) ->
                         if List.mem_assoc x tenv then static_error lc ("Pattern variable '" ^ x ^ "' hides existing local variable '" ^ x ^ "'.") None;
+                        check_param_name lc tparams x;
                         let _ = if List.mem_assoc x xmap then static_error lc "Duplicate pattern variable." None in
                         let xInfo = match unfold_inferred_type t with GhostTypeParam x -> Some (provertype_of_type (List.assoc x tpenv)) | _ -> None in
                         iter ((x, instantiate_type tpenv t)::xmap) (xInfo::xsInfo) ts xs
@@ -7774,7 +7965,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | _ -> static_error l "Switch operand is not an inductive value." None
         end
       | EmpAsn l -> (p, tenv, [])
-      | ForallAsn (l, te, i, e) -> 
+      | ForallAsn (l, te, i, e) ->
+        check_param_name l tparams i;
         begin match try_assoc i tenv with
           None -> 
             let t = check_pure_type (pn,ilist) tparams Ghost te in
@@ -8114,6 +8306,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       x
     in
     check_tparams l tparams predinst_tparams;
+    check_tparam_names l tenv predinst_tparams;
     let tpenv =
       match zip predfam_tparams (List.map (fun x -> GhostTypeParam x) predinst_tparams) with
         None -> static_error l "Number of type parameters does not match predicate family." None
@@ -8134,6 +8327,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           let t = check_pure_type (pn,ilist) tparams' Ghost te in
           expect_type l (Some true) t (instantiate_type tpenv t0);
           if List.mem_assoc x tenv then static_error l ("Parameter '" ^ x ^ "' hides existing local variable '" ^ x ^ "'.") None;
+          check_param_name l tparams' x;
           if List.mem_assoc x xm then static_error l "Duplicate parameter name." None;
           iter2 ((x, t)::xm) xs
       in

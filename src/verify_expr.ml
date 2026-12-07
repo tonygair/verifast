@@ -326,6 +326,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     if terminates && k <> Regular then static_error l "Terminates clause not allowed here." None;
     let tparams = List.map fst tparams_with_bounds in
     check_tparams l tparams0 tparams;
+    check_tparam_names l tenv0 tparams;
     let tparam_typeid_tenv = tparams |> flatmap @@ fun x ->
       if tparam_carries_typeid x then
         let paramName = x ^ "_typeid" in
@@ -391,6 +392,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           [] -> List.rev xm, const_params
         | (te, x)::xs ->
           if String.empty <> x && List.mem_assoc x xm then static_error l ("Duplicate parameter name '" ^ x ^ "'") None;
+          check_param_name l tparams1 x;
           if List.mem_assoc x tenv0 then static_error l ("Parameter '" ^ x ^ "' hides existing variable '" ^ x ^ "'.") None;
           let is_const_param = match te with ConstTypeExpr _ -> true | _ -> false in
           let t = check_pure_type (pn,ilist) tparams1 Ghost te in
