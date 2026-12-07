@@ -6,7 +6,8 @@
 //! One would then get the other's spec, type or value. This finds such pairs, for VeriFast to refuse. `core::` and `std::` are the same here, as in
 //! canonicalize_item_name in the translator.
 //!
-//! For this crate, all items count, also those that nothing uses. The fns go by the path that unique_path gives them. For other crates, those count
+//! For this crate, all items count, also those that nothing uses, but two consts or statics inside bodies may have the same path (see
+//! is_inner_constant). The fns go by the path that unique_path gives them. For other crates, those count
 //! whose paths were written for VeriFast, and those in the self types and traits of this crate's impls, whose paths are parts of other paths.
 //!
 //! A spec file for another crate can describe one item while this crate uses only another one with the same path. The items that share their path
@@ -35,24 +36,27 @@ fn canonical(path: &str) -> String {
     }
 }
 
+fn has_body(tcx: TyCtxt<'_>, def_id: DefId) -> bool {
+    matches!(
+        tcx.def_kind(def_id),
+        DefKind::Fn
+            | DefKind::AssocFn
+            | DefKind::Closure
+            | DefKind::Const { .. }
+            | DefKind::AssocConst { .. }
+            | DefKind::Static { .. }
+            | DefKind::AnonConst
+    )
+}
+
 /// Whether another item of the same crate can have the same path as this item of another crate
 fn can_have_twin(tcx: TyCtxt<'_>, def_id: DefId) -> bool {
     let mut is_named = false;
     let mut ancestor = def_id;
     loop {
         let key = tcx.def_key(ancestor);
-        let has_body = matches!(
-            tcx.def_kind(ancestor),
-            DefKind::Fn
-                | DefKind::AssocFn
-                | DefKind::Closure
-                | DefKind::Const { .. }
-                | DefKind::AssocConst { .. }
-                | DefKind::Static { .. }
-                | DefKind::AnonConst
-        );
         // An opaque type or a closure of a fn is also inside it, but has no name.
-        if has_body && is_named {
+        if has_body(tcx, ancestor) && is_named {
             return true;
         }
         if let DefPathData::TypeNs(_) | DefPathData::ValueNs(_) = key.disambiguated_data.data {
@@ -64,6 +68,18 @@ fn can_have_twin(tcx: TyCtxt<'_>, def_id: DefId) -> bool {
         let Some(parent) = key.parent else { return false };
         ancestor = DefId { krate: ancestor.krate, index: parent };
     }
+}
+
+/// Whether this is a const or static of this crate inside a body, such as the `static` that a logging macro makes at each use. Two of them can have
+/// the same path, since VeriFast does not go by it. It gets the value of a const, or an unknown value at each use if rustc cannot compute it here.
+/// For a static, it gets a reference to an unknown place. Specs and ghost code cannot name them. Not for an associated const, which a type can mention, or a static in an `extern` block.
+///
+/// What is inside such an item counts on its own: e.g. types with the same path in the initializers of two statics are refused.
+fn is_inner_constant(tcx: TyCtxt<'_>, def_id: DefId) -> bool {
+    def_id.is_local()
+        && matches!(tcx.def_kind(def_id), DefKind::Const { .. } | DefKind::Static { .. })
+        && !tcx.is_foreign_item(def_id)
+        && std::iter::successors(tcx.opt_parent(def_id), |ancestor| tcx.opt_parent(*ancestor)).any(|ancestor| has_body(tcx, ancestor))
 }
 
 struct Finder<'tcx> {
@@ -97,7 +113,7 @@ impl<'tcx> Finder<'tcx> {
         };
         for class in classes {
             let other = *self.items.entry((*class, canonical(path))).or_insert(item);
-            if other != item {
+            if other != item && !(is_inner_constant(tcx, other) && is_inner_constant(tcx, item)) {
                 let local = [item, other].into_iter().find(|def_id| def_id.is_local());
                 let span = tcx.def_span(local.unwrap_or(CRATE_DEF_ID.to_def_id()));
                 let message = format!(
