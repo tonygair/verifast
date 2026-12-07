@@ -951,6 +951,15 @@ mod ptr {
     //@ ens result as pointer == ptr_add(p as pointer, -count);
     //@ on_unwind_ens false;
 
+    // TRUSTED. The spec of the methods `<*const [T]>::get_unchecked` and `<*mut [T]>::get_unchecked_mut`, for a usize index only (the
+    // MIR translator maps them to this name, and refuses the other index types). std docs: "Calling this method with an out-of-bounds
+    // index or when `self` is not dereferenceable is undefined behavior even if the resulting pointer is not used." So the caller must
+    // show that it can read the whole slice. It gets that permission back, and the result gives no new access.
+    unsafe fn slice_get_unchecked_usize<T>(p: *[T], index: usize) -> *T;
+    //@ req [?f](p as *T)[..p.len()] |-> ?vs &*& 0 < f &*& 0 <= index &*& index < p.len();
+    //@ ens [f](p as *T)[..p.len()] |-> vs &*& result == p as *T + index;
+    //@ on_unwind_ens false;
+
     unsafe fn drop_in_place<T: ?Sized>(to_drop: *mut T);
     //@ req thread_token(?t) &*& *to_drop |-> ?v &*& <T>.own(t, v);
     //@ ens thread_token(t) &*& *to_drop |-> _;

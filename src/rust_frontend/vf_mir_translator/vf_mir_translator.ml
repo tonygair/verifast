@@ -2841,6 +2841,37 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       (fn_loc, "fn_outcome_result", [], [], [ LitPat call ], Static)
                 in
                 Ok (tmp_rvalue_binders, FnCallResult result)
+            (* Soundness: only for a usize index. For the other index types the result is a slice. *)
+            | "std::ptr::const_ptr::<impl *const [T]>::get_unchecked"
+            | "std::ptr::mut_ptr::<impl *mut [T]>::get_unchecked_mut" -> (
+                match (substs, args) with
+                | ( [
+                      Mir.GenArgType elem_ty_info;
+                      Mir.GenArgType
+                        { vf_ty = Ast.ManifestTypeExpr (_, Int (Unsigned, PtrRank)) };
+                    ],
+                    [ arg1; arg2 ] ) ->
+                    let call =
+                      Ast.CallExpr
+                        ( fn_loc,
+                          "std::ptr::slice_get_unchecked_usize",
+                          [ elem_ty_info.vf_ty ],
+                          [],
+                          [ LitPat arg1; LitPat arg2 ],
+                          Static )
+                    in
+                    (* It never unwinds (its spec has `on_unwind_ens false`) *)
+                    let result =
+                      if TranslatorArgs.ignore_unwind_paths then call
+                      else
+                        Ast.CallExpr
+                          (fn_loc, "fn_outcome_result", [], [], [ LitPat call ], Static)
+                    in
+                    Ok (tmp_rvalue_binders, FnCallResult result)
+                | _ ->
+                    Ast.static_error fn_loc
+                      (Printf.sprintf "%s is supported only for an index of type usize" fn_name)
+                      None)
             | "std::ptr::const_ptr::<impl *const T>::cast"
             | "std::ptr::mut_ptr::<impl *mut T>::cast" ->
                 let [ _; Mir.GenArgType gen_arg_ty_info ], [ arg_cpn ] =
