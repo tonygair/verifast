@@ -11,8 +11,13 @@
 //!   - each of them is valid when the call starts, in the inlined version too: it is a capture that is borrowed right before the call, or the body
 //!     always reads all the memory that it points to; and
 //!   - the body writes to no memory but its own locals. Then nothing conflicts with a shared reference. The fns that it calls must do the same.
+//!     The body must not panic either, because the panic hook can be any code. And it must not make or move a mutable reference or a box, because in
+//!     Stacked Borrows that is like a write to what it points to.
 //! It does not matter here through what the body would write: a write through another reference is as bad as one through a raw pointer, because the
 //! protected reference need not be used after it.
+//!
+//! In each case, the fn that is given the closure must not be given any other references than those that it passes on to the closure. That fn is
+//! inlined, too, so its own arguments are not checked: for example, the reference in the Err value that Result::map just returns.
 //!
 //! Also, the closure must not need to be dropped (G332).
 //!
@@ -105,6 +110,7 @@ impl<'tcx, 'b> Analysis<'tcx, 'b> {
         if captures.len() != upvar_tys.len() {
             return Err("its captures are not known".to_owned());
         }
+        self.check_other_arguments(def_id)?;
         for (capture, ty) in captures.iter().zip(upvar_tys.iter()) {
             match (self.refs_in(env, ty, 0), capture.info.capture_kind) {
                 (Refs::None, _) => {}
@@ -166,8 +172,49 @@ impl<'tcx, 'b> Analysis<'tcx, 'b> {
         false
     }
 
-    /// The closure must be created in one place only, for a call that ends the same block. From the first borrow of a capture on, the block must not
-    /// do anything that could make the borrows invalid.
+    /// The fns that are given the closure are also given an Option or a Result. The references in it must be valid, too. In the inlined version that is
+    /// only checked for what the closure is given (see `always_reads_all`). So nothing else in it may contain a reference: not the Err value for
+    /// Result::map, the Ok value for map_err, or the Some value for unwrap_or_else.
+    fn check_other_arguments(&self, closure: DefId) -> Result<(), String> {
+        let is_closure = |ty: Ty<'tcx>| matches!(ty.kind(), ty::Closure(did, _) if *did == closure);
+        for body in self.bodies.values() {
+            let env = body.typing_env(self.tcx);
+            for data in body.basic_blocks.iter() {
+                let TerminatorKind::Call { func, args, .. } = &data.terminator().kind else { continue };
+                let arg_tys: Vec<_> = args.iter().map(|arg| arg.node.ty(&body.local_decls, self.tcx)).collect();
+                if !arg_tys.iter().any(|ty| is_closure(*ty)) {
+                    continue;
+                }
+                let given_to_closure = self.inlined_fn(func.ty(&body.local_decls, self.tcx)).flatten();
+                for ty in arg_tys.into_iter().filter(|ty| !is_closure(*ty)) {
+                    let has_refs = |ty: Ty<'tcx>| self.refs_in(env, ty, 0) != Refs::None;
+                    let is_ok = !has_refs(ty)
+                        || match (ty.kind(), given_to_closure) {
+                            (ty::Adt(_, args), Some(i)) => args.types().enumerate().all(|(j, ty)| i == j || !has_refs(ty)),
+                            _ => false,
+                        };
+                    if !is_ok {
+                        return Err("a fn that is given the closure is also given a value that can contain a reference, and not for the closure".to_owned());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// If this is one of INLINED_FNS: which type argument of its first argument's type is that of the value for the closure
+    fn inlined_fn(&self, func: Ty<'tcx>) -> Option<Option<usize>> {
+        let ty::FnDef(def_id, _) = func.kind() else { return None };
+        if self.tcx.lang_items().sized_trait().is_none_or(|sized| sized.krate != def_id.krate) {
+            return None;
+        }
+        let path = self.tcx.def_path_str(*def_id);
+        let path = path.split_once("::").map_or("", |(_, path)| path);
+        INLINED_FNS.iter().find(|(name, _)| *name == path).map(|(_, i)| *i)
+    }
+
+    /// The closure must be created in one place only, for a call of one of INLINED_FNS that ends the same block. From the first borrow of a capture on,
+    /// the block must do nothing but borrow the captures and create the closure. In particular, it must not copy the closure.
     fn check_borrowed_right_before_call(&self, closure: DefId) -> Result<(), String> {
         let error = || Err("it captures a reference that is not borrowed right before the call".to_owned());
         let mut creations = Vec::new();
@@ -185,12 +232,15 @@ impl<'tcx, 'b> Analysis<'tcx, 'b> {
             }
         }
         let [(body, data, creation, closure_place, operands)] = creations[..] else { return error() };
-        let TerminatorKind::Call { args, .. } = &data.terminator().kind else { return error() };
+        let TerminatorKind::Call { func, args, .. } = &data.terminator().kind else { return error() };
+        if self.inlined_fn(func.ty(&body.local_decls, self.tcx)).is_none() {
+            return error();
+        }
         if !closure_place.projection.is_empty() || !args.iter().any(|arg| matches!(arg.node, Operand::Move(place) if place == closure_place)) {
             return error();
         }
         let env = body.typing_env(self.tcx);
-        let mut first = creation;
+        let mut borrows = HashSet::new();
         for operand in operands.iter() {
             if self.refs_in(env, operand.ty(&body.local_decls, self.tcx), 0) == Refs::None {
                 continue;
@@ -200,20 +250,17 @@ impl<'tcx, 'b> Analysis<'tcx, 'b> {
                 matches!(&statement.kind, StatementKind::Assign(assign) if assign.0 == *place && matches!(assign.1, Rvalue::Ref(_, mir::BorrowKind::Shared, _)))
             });
             let Some(borrow) = borrow else { return error() };
-            first = first.min(borrow);
+            borrows.insert(borrow);
         }
-        let address_taken = address_taken_locals(body);
-        for statement in &data.statements[first..] {
+        let first = borrows.iter().copied().min().unwrap_or(creation);
+        for (i, statement) in data.statements.iter().enumerate().skip(first) {
             let is_harmless = match &statement.kind {
-                StatementKind::Assign(assign) => {
-                    let (lhs, rvalue) = &**assign;
-                    !lhs.is_indirect()
-                        && !address_taken.contains(&lhs.local)
-                        && mutably_borrowed_place(rvalue).is_none()
-                }
                 StatementKind::StorageLive(_) | StatementKind::Nop => true,
-                StatementKind::StorageDead(local) => !address_taken.contains(local),
-                _ => false,
+                // The temporaries that have been moved into the closure
+                StatementKind::StorageDead(local) => {
+                    i > creation && operands.iter().any(|operand| matches!(operand, Operand::Move(place) if place.as_local() == Some(*local)))
+                }
+                _ => i == creation || borrows.contains(&i),
             };
             if !is_harmless {
                 return error();
@@ -244,6 +291,10 @@ impl<'tcx, 'b> Analysis<'tcx, 'b> {
                         if mutably_borrowed_place(rvalue).is_some_and(|place| place.is_indirect()) {
                             return Err(format!("{} makes a mutable reference or raw pointer to memory", name()));
                         }
+                        // In Stacked Borrows, a copy of a mutable reference or a box is like a write to what it points to.
+                        if self.refs_in(env, lhs.ty(&body.local_decls, tcx).ty, 0) == Refs::Mutable {
+                            return Err(format!("{} makes or moves a value that can contain a mutable reference or a box", name()));
+                        }
                     }
                     StatementKind::SetDiscriminant { place, .. } if !place.is_indirect() => {}
                     StatementKind::StorageLive(_)
@@ -264,15 +315,19 @@ impl<'tcx, 'b> Analysis<'tcx, 'b> {
                 | TerminatorKind::Unreachable
                 | TerminatorKind::UnwindResume
                 | TerminatorKind::UnwindTerminate(_)
-                | TerminatorKind::Assert { .. }
                 | TerminatorKind::FalseEdge { .. }
                 | TerminatorKind::FalseUnwind { .. } => {}
+                TerminatorKind::Assert { .. } => return Err(format!("{} can panic, and the panic hook could be any code", name())),
                 TerminatorKind::Drop { place, .. } if !place.ty(&body.local_decls, tcx).ty.needs_drop(tcx, env) => {}
                 TerminatorKind::Call { func, args, destination, .. } => {
                     if destination.is_indirect() {
                         return Err(format!("{} writes to memory", name()));
                     }
                     let arg_tys: Vec<_> = args.iter().map(|arg| arg.node.ty(&body.local_decls, tcx)).collect();
+                    let result_ty = destination.ty(&body.local_decls, tcx).ty;
+                    if arg_tys.iter().chain([&result_ty]).any(|ty| self.refs_in(env, *ty, 0) == Refs::Mutable) {
+                        return Err(format!("{} makes or moves a value that can contain a mutable reference or a box", name()));
+                    }
                     self.check_callee_writes_nothing(env, func.ty(&body.local_decls, tcx), &arg_tys, visited)
                         .map_err(|message| format!("{} {}", name(), message))?;
                 }
@@ -324,9 +379,9 @@ impl<'tcx, 'b> Analysis<'tcx, 'b> {
             return Ok(());
         }
         if tcx.lang_items().sized_trait().is_some_and(|sized| sized.krate == callee.krate) {
-            // A safe fn of core that is given only numbers, such as `usize::from(x)`
+            // `from` between numbers, such as `usize::from(x)`. Other fns of numbers can panic.
             let is_scalar = |ty: Ty<'tcx>| ty.is_integral() || ty.is_floating_point() || ty.is_bool() || ty.is_char();
-            if tcx.fn_sig(callee).skip_binder().safety().is_safe() && args.types().all(is_scalar) && arg_tys.iter().all(|ty| is_scalar(*ty)) {
+            if from.is_some() && tcx.trait_of_assoc(*def_id) == from && args.types().all(is_scalar) && arg_tys.iter().all(|ty| is_scalar(*ty)) {
                 return Ok(());
             }
             // TRUSTED: these write to no memory, and they run no code of other crates.
@@ -346,29 +401,19 @@ const TRUSTED_CORE_FNS: &[&str] = &[
     "str::<impl str>::get_unchecked",
 ];
 
+/// The fns in the refinement checker's `fns_to_be_inlined` that are given a closure (the paths after `core::` or `std::`), and which type argument of
+/// the Option or Result is the type of the value that they give to the closure
+const INLINED_FNS: &[(&str, Option<usize>)] = &[
+    ("option::Option::<T>::map", Some(0)),
+    ("option::Option::<T>::unwrap_or_else", None),
+    ("result::Result::<T, E>::map", Some(0)),
+    ("result::Result::<T, E>::map_err", Some(1)),
+];
+
 /// Making a mutable reference or a `*mut` raw pointer to a place can make other references to it invalid, like a write.
 fn mutably_borrowed_place<'tcx>(rvalue: &Rvalue<'tcx>) -> Option<Place<'tcx>> {
     match rvalue {
         Rvalue::Ref(_, mir::BorrowKind::Mut { .. }, place) | Rvalue::RawPtr(mir::RawPtrKind::Mut, place) => Some(*place),
         _ => None,
     }
-}
-
-/// The locals that a reference or raw pointer is made to
-fn address_taken_locals(body: &mir::Body<'_>) -> HashSet<mir::Local> {
-    let mut result = HashSet::new();
-    for data in body.basic_blocks.iter() {
-        for statement in &data.statements {
-            if let StatementKind::Assign(assign) = &statement.kind {
-                let place: Option<Place<'_>> = match &assign.1 {
-                    Rvalue::Ref(_, _, place) | Rvalue::RawPtr(_, place) => Some(*place),
-                    _ => None,
-                };
-                if let Some(place) = place.filter(|place| !place.is_indirect()) {
-                    result.insert(place.local);
-                }
-            }
-        }
-    }
-    result
 }

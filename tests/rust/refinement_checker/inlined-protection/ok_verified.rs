@@ -3,12 +3,12 @@
 #[derive(Clone, Copy)]
 pub struct P { a: u32, b: u16 }
 
-impl P { fn half(&self) -> u32 { self.a / 2 } }
+impl P { fn flip(&self) -> u32 { self.a ^ 1 } }
 
 // The capture is borrowed right before the call.
 pub fn capture(o: Option<usize>, p: &P) -> Option<(u32, usize)> {
     let p = &*p;
-    match o { None => None, Some(x) => Some((p.half(), x)) }
+    match o { None => None, Some(x) => Some((p.flip(), x)) }
 }
 
 pub unsafe fn trusted<'a>(o: Option<(usize, usize)>, s: &'a str) -> Option<&'a str> {

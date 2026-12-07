@@ -16,4 +16,17 @@ begin_parallel
   !refinement-checker --rustc-args "--edition 2021" drop-map-err_orig.rs drop-map-err_verified_bad.rs
   refinement-checker --rustc-args "--edition 2021" into_orig.rs into_verified.rs
   !refinement-checker --rustc-args "--edition 2021" into-write_orig.rs into-write_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" given-one_orig.rs given-one_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" given-cell_orig.rs given-cell_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" given-changed_orig.rs given-changed_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" tail-call_orig.rs tail-call_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" panic_orig.rs panic_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021" zst_orig.rs zst_verified.rs
+  !refinement-checker --rustc-args "--edition 2021" other-variant_orig.rs other-variant_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" other-variant-map-err_orig.rs other-variant-map-err_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" other-variant-unwrap_orig.rs other-variant-unwrap_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" other-call_orig.rs other-call_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" panic-hook_orig.rs panic-hook_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" panic-in-core_orig.rs panic-in-core_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" union_orig.rs union_verified_bad.rs
 end_parallel
