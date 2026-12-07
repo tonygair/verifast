@@ -1824,7 +1824,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       )
     | MergeFractionsStmt (l, a) ->
       let (a, _, _) = check_asn_core (pn,ilist) tparams tenv a in
-      let (g_symb, inputParamCount, targs, pats, is_field) =
+      let (g_symb, inputParamCount, targs, pats, field_type_opt) =
         match a with
           WPredAsn (_, p, is_global, targs, pats0, pats) ->
           if not is_global then static_error l "Local predicates are not yet supported here." None;
@@ -1844,7 +1844,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               None -> static_error l "Not a precise predicate." None
             | Some n -> n
           in
-          ((g_symb, true), inputParamCount, targs, pats, false)
+          ((g_symb, true), inputParamCount, targs, pats, None)
         | WPointsTo (_, WRead (_, e, fparent, tparams, fname, frange, targs, fstatic, fvalue, fghost), _, kind, rhs) ->
           let (p, (_, _, _, _, symb, _, _)), _ = List.assoc (fparent, fname) field_pred_map in
           let pats, inputParamCount =
@@ -1853,7 +1853,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             else
               [LitPat e; rhs], 1
           in
-          ((symb, true), inputParamCount, targs, pats, true)
+          ((symb, true), inputParamCount, targs, pats, Some (instantiate_type (List.combine tparams targs) frange))
         | _ -> static_error l "Only predicate assertions and field-points-to assertions are supported here at this time." None
       in
       let (inpats, outpats) = take_drop inputParamCount pats in
@@ -1870,10 +1870,11 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               match totalCoef with
                 None -> cont (get_dummy_frac_term ())
               | Some coef ->
-                if is_field then
-                  assume (ctxt#mk_real_le coef real_unit) $. fun () ->
+                match field_type_opt with
+                  Some t ->
+                  assume (mk_unless_zero_sized l env t (ctxt#mk_real_le coef real_unit)) $. fun () ->
                   cont coef
-                else
+                | None ->
                   cont coef
             end $. fun coef ->
             cont (Chunk (g_symb, targs, coef, inargs @ outargs, None)::hdone) env

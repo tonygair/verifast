@@ -151,6 +151,7 @@ verifast -allow_should_fail auto_lemma_prototype.rs
 verifast -allow_should_fail auto_lemma_prototype_mutual.rs
 verifast auto_lemma_prototype_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code fn_item_instances.rs
+verifast -allow_should_fail -allow_dead_code field_chunks_zero_sized.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code func_lft_local_pred.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code func_lft_names.rs
 verifast -allow_should_fail -allow_dead_code typeid_param_name.rs
