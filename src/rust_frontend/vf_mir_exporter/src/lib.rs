@@ -3746,12 +3746,18 @@ use rustc_span::RemapPathScopeComponents;
             }
         }
 
-        /// Whether `ty` is a struct with an UnsafeCell among its fields, or among those of a field that is a struct, and so on. The lemmas
-        /// close_ref_initialized_S do not ask for the memory of such a cell (G258).
-        /// This does not look into structs of the standard library, which have no such lemma, nor into arrays, tuples and enums: ref_initialized of those
-        /// takes a fraction of all of their memory.
+        /// Whether `ty` is a struct, an array or a tuple with an UnsafeCell among its fields or elements, or among those of a field or element that is
+        /// itself a struct, array or tuple, and so on. ref_initialized of such a type does not show that the memory of the cell is there (G258): the
+        /// lemmas close_ref_initialized_S do not ask for it, and init_ref_share makes the evidence for an array or a tuple from the shares of its parts.
+        /// This does not look into structs of the standard library, which have no such lemma, nor into enums. Nobody can define or take apart the share
+        /// of an enum, and init_ref_Option_Some keeps a fraction of the tag until the reference ends.
         fn has_unsafe_cell_field(tcx: TyCtxt<'tcx>, typing_env: ty::TypingEnv<'tcx>, ty: ty::Ty<'tcx>) -> bool {
-            let ty::TyKind::Adt(def, args) = ty.kind() else { return false };
+            let (def, args) = match ty.kind() {
+                ty::TyKind::Adt(def, args) => (def, args),
+                ty::TyKind::Array(elem_ty, _) => return Self::is_or_has_unsafe_cell(tcx, typing_env, *elem_ty),
+                ty::TyKind::Tuple(tys) => return tys.iter().any(|ty| Self::is_or_has_unsafe_cell(tcx, typing_env, ty)),
+                _ => return false,
+            };
             if def.is_manually_drop() {
                 return Self::is_or_has_unsafe_cell(tcx, typing_env, args.type_at(0));
             }

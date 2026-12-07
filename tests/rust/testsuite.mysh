@@ -60,6 +60,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ghost_int_rang
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code phantom_data_ref.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_struct_ref.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_struct_ref_memory.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_array_ref_freed.rs
 verifast -ignore_unwind_paths unsafecell_struct_ref_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_assume -allow_dead_code align_struct_ref.rs
 verifast -ignore_unwind_paths -allow_dead_code align_struct_ref_ok.rs
@@ -72,6 +73,9 @@ verifast -allow_should_fail type_pred_overlap/std_array.rs
 verifast -allow_should_fail type_pred_overlap/std_ref.rs
 verifast -allow_should_fail type_pred_overlap/any_type.rs
 verifast -allow_should_fail type_pred_overlap/both_generic.rs
+verifast -allow_should_fail type_pred_overlap/fn_ptr_alias.rs
+verifast -allow_should_fail type_pred_overlap/fn_ptr_alias_array.rs
+verifast -allow_should_fail type_pred_overlap/fn_ptr_alias_struct.rs
 verifast type_pred_overlap/ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code share_place.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code share_place_array.rs
