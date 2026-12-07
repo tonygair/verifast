@@ -45,8 +45,8 @@ fn iter_len(s: &[u8]) -> usize
 
 // get_unchecked requires the index to be in bounds.
 unsafe fn get_unchecked_oob(s: &[u8]) -> *const u8
-//@ req true;
-//@ ens true;
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs;
+//@ ens [f](s as *u8)[..s.len()] |-> bs;
 {
     s.get_unchecked(s.len()) //~should_fail
 }

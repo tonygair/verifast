@@ -1538,11 +1538,12 @@ mod slice {
 
         }
 
-        // Safety (std docs): "Calling this method with an out-of-bounds index is undefined behavior even if
-        // the resulting reference is not used."
+        // TRUSTED. Safety (std docs): "Calling this method with an out-of-bounds index is undefined behavior even if
+        // the resulting reference is not used." As for `..end` below, the caller must show that it can read the whole slice, so `self`
+        // cannot be a reference to memory that was freed (G338). It gets that permission back, and the result gives no new access.
         unsafe fn get_unchecked<I, 'a>(self: &'a [T], index: I) -> &'a T;
-        //@ req slice_index_usize::<I>(index) == some(?i) &*& i < self.len();
-        //@ ens result as *T == self as *T + i;
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f &*& slice_index_usize::<I>(index) == some(?i) &*& 0 <= i &*& i < self.len();
+        //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as *T == self as *T + i;
         //@ on_unwind_ens false;
 
         // TRUSTED. get_unchecked with `..end`: the subslice, as `get` returns it in bounds. The caller must show that it
