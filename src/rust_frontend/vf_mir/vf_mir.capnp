@@ -1130,12 +1130,13 @@ struct VfMir {
     externItems @21: List(ExternItem);
 }
 
-# An item of another crate that the message refers to by its path. For the refinement checker: the path does not say which version of
-# the crate the item is from.
+# An item that the message refers to by its path. For the refinement checker: the path does not say which version of a crate the item is
+# from, nor whether it is from a crate foo or from this crate's module foo.
 struct ExternItem {
     externPath @0: Text;
     externNamespace @1: Text; # rustc's namespace of the item. E.g. a tuple struct and its constructor have the same path.
-    # The crate's name, stable id and hash, and the item's definition path with its disambiguators
+    # For an item of another crate: the crate's name, stable id and hash, and the item's definition path with its disambiguators.
+    # For all items of this crate: the same text.
     externIdentity @2: Text;
 }
 

@@ -69,8 +69,9 @@ let () =
     if vf_mir.std_lookalikes <> [] then
       failwith (Printf.sprintf "%s: an item has a path that starts with std:: or core::, though it is not from the standard library" path)
 
-(* Soundness (G314): items of other crates are compared by their paths, and two versions of a crate have the same paths. So a path must
-   mean the same item wherever it is used, in both crates. *)
+(* Soundness (G314, G328): items are compared by their paths, and the body of a fn or closure to be inlined is found by its path. But two
+   versions of a crate have the same paths, and so can a crate foo and a module foo of this crate. So a path must mean the same item of
+   another crate, or an item of the crate itself, wherever it is used, in both crates. *)
 let () =
   let identities = Hashtbl.create 1000 in
   [original_path, original_vf_mir; verified_path, verified_vf_mir] |> List.iter @@ fun (crate, (vf_mir: vf_mir)) ->
@@ -80,7 +81,7 @@ let () =
         None -> Hashtbl.add identities key (crate, extern_identity)
       | Some (crate0, identity0) ->
         if identity0 <> extern_identity then
-          failwith (Printf.sprintf "The path %s is used for two different items of other crates: %s in %s, and %s in %s" extern_path identity0 crate0 extern_identity crate)
+          failwith (Printf.sprintf "The path %s is used for two different items: %s in %s, and %s in %s" extern_path identity0 crate0 extern_identity crate)
 
 let ensure_unique_keys kvs =
   let keys_seen = Hashtbl.create (List.length kvs) in

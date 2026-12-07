@@ -543,17 +543,21 @@ thread_local! {
 /// refinement checker must know which item is meant.
 /// The crate's hash depends on its contents. It is needed besides the stable id: that is the same for two crates with the same name that were
 /// compiled with the same `-C metadata`. rustc refuses to load both, but the original crate can use one and the verified crate the other.
-fn note_extern_item<'tcx>(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId, path: &str) {
-    if def_id.is_local() {
-        return;
-    }
-    let identity = format!(
-        "{}[{:016x} {}]{}",
-        tcx.crate_name(def_id.krate),
-        tcx.stable_crate_id(def_id.krate).as_u64(),
-        tcx.crate_hash(def_id.krate),
-        tcx.def_path(def_id).to_string_no_crate_verbose()
-    );
+///
+/// SOUNDNESS (G328): the items of this crate are noted too. `foo::f` can be the fn f of a crate foo or that of this crate's module foo. Which of
+/// this crate's items it is, is not said: the refinement checker compares those itself.
+fn note_item<'tcx>(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId, path: &str) {
+    let identity = if def_id.is_local() {
+        "an item of the crate itself".to_string()
+    } else {
+        format!(
+            "{}[{:016x} {}]{}",
+            tcx.crate_name(def_id.krate),
+            tcx.stable_crate_id(def_id.krate).as_u64(),
+            tcx.crate_hash(def_id.krate),
+            tcx.def_path(def_id).to_string_no_crate_verbose()
+        )
+    };
     let namespace = format!("{:?}", tcx.def_kind(def_id).ns());
     EXTERN_ITEMS.with_borrow_mut(|items| items.insert((path.to_string(), namespace, identity)));
 }
@@ -561,7 +565,7 @@ fn note_extern_item<'tcx>(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId, p
 /// The path of an item other than a fn or closure (for those, see unique_path), for the message.
 fn item_path<'tcx>(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId) -> String {
     let path = tcx.def_path_str(def_id);
-    note_extern_item(tcx, def_id, &path);
+    note_item(tcx, def_id, &path);
     path
 }
 
@@ -577,26 +581,29 @@ fn item_path<'tcx>(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId) -> Strin
 /// items with the same printed path. `extern ` keeps it apart from the paths of this crate. VeriFast uses it only to tell closures apart.
 /// The path of a fn of another crate stays as it is: the fn's spec is found by it.
 fn unique_path<'tcx>(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId) -> String {
+    let path = unique_path_core(tcx, def_id);
+    note_item(tcx, def_id, &path);
+    path
+}
+
+fn unique_path_core<'tcx>(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId) -> String {
     use rustc_hir::def::DefKind;
     if !def_id.is_local() {
-        let path = if let DefKind::Closure = tcx.def_kind(def_id) {
-            format!(
+        if let DefKind::Closure = tcx.def_kind(def_id) {
+            return format!(
                 "extern {}[{:016x}]{}",
                 tcx.crate_name(def_id.krate),
                 tcx.stable_crate_id(def_id.krate).as_u64(),
                 tcx.def_path(def_id).to_string_no_crate_verbose()
-            )
-        } else {
-            tcx.def_path_str(def_id)
-        };
-        note_extern_item(tcx, def_id, &path);
-        return path;
+            );
+        }
+        return tcx.def_path_str(def_id);
     }
     match tcx.def_kind(def_id) {
         DefKind::Closure => {
             let path = tcx.def_path_str(def_id);
             let i = path.rfind("::{closure#").expect("the path of a closure");
-            format!("{}{}", unique_path(tcx, tcx.parent(def_id)), &path[i..])
+            format!("{}{}", unique_path_core(tcx, tcx.parent(def_id)), &path[i..])
         }
         DefKind::Fn | DefKind::AssocFn => UNIQUE_FN_PATHS.with_borrow_mut(|paths| {
             paths
