@@ -27,8 +27,8 @@ const MAX_DEPTH: usize = 16;
 /// What a scalar or pointer value consists of.
 #[derive(Clone, Copy, PartialEq)]
 enum Repr {
-    /// A number, or an address without metadata
-    Number,
+    /// A number, or an address without metadata, of so many bytes
+    Number(u64),
     /// An address and a length
     AddressAndLength,
 }
@@ -104,11 +104,14 @@ impl<'tcx> Checker<'tcx> {
 
     /// `None` if in doubt. Not for floats: a cast between a float and an integer converts the number.
     fn repr(&self, ty: Ty<'tcx>) -> Option<Repr> {
+        // Not from the layout: the pointee can have type parameters.
+        let address = Repr::Number(self.tcx.data_layout.pointer_size().bytes());
         match ty.kind() {
-            ty::Int(_) | ty::Uint(_) | ty::Char | ty::Bool | ty::FnPtr(..) => Some(Repr::Number),
+            ty::Int(_) | ty::Uint(_) | ty::Char | ty::Bool => self.size_and_align(ty).map(|(size, _)| Repr::Number(size)),
+            ty::FnPtr(..) => Some(address),
             ty::RawPtr(pointee, _) | ty::Ref(_, pointee, _) => {
                 if pointee.is_sized(self.tcx, self.typing_env) {
-                    return Some(Repr::Number);
+                    return Some(address);
                 }
                 let pointee = self.peel_pointee(*pointee);
                 (pointee.is_slice() || pointee.is_str()).then_some(Repr::AddressAndLength)
@@ -117,8 +120,9 @@ impl<'tcx> Checker<'tcx> {
         }
     }
 
-    /// Whether a cast gives the value that the transmute gives. If in doubt, `false`. rustc has checked that the sizes are equal.
+    /// Whether a cast gives the value that the transmute gives. If in doubt, `false`.
     /// SOUNDNESS (G376): a cast from a pointer with metadata to an integer drops the metadata.
+    /// SOUNDNESS (G378): the sizes must be equal. rustc checks that for `transmute`, but not for `transmute_unchecked`.
     fn is_cast(&self, from: Ty<'tcx>, to: Ty<'tcx>, depth: usize) -> bool {
         if depth == 0 {
             return false;
