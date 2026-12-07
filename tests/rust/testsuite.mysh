@@ -147,6 +147,11 @@ verifast -allow_should_fail -allow_dead_code own_mono_generic_slice_field.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code trait_impl_routing.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code trait_impl_routing_generic_trait.rs
 verifast -allow_should_fail -allow_dead_code slice_iter_specs.rs
+verifast -allow_should_fail -allow_dead_code slice_iter_next.rs
+verifast -allow_should_fail -allow_dead_code slice_as_chunks.rs
+verifast -allow_should_fail -allow_dead_code nonzero_own.rs
+verifast -rustc_args "--edition 2021" -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code iter_map_sum.rs
+verifast -rustc_args "--edition 2021" -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code -trust_fn mk -trust_fn mk_of iter_map_sum_trusted.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_pattern_searcher_specs.rs
 verifast -allow_should_fail -allow_dead_code slice_as_mut_ptr.rs
 verifast -allow_should_fail -allow_dead_code slice_as_mut_ptr_freed.rs
