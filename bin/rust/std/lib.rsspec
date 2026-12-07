@@ -2520,8 +2520,9 @@ mod sync {
             //@ on_unwind_ens false;
 
             fn from_ptr<'a>(ptr: *mut usize) -> &'a AtomicUsize;
-            //@ req ptr as usize % std::mem::align_of::<AtomicUsize>() == 0;
-            //@ ens result as *mut usize == ptr;
+            // std: aligned, and valid for reads and writes during 'a. The spec asks for the memory at the call only; later accesses through the result need the chunk anyway.
+            //@ req ptr as usize % std::mem::align_of::<AtomicUsize>() == 0 &*& *ptr |-> ?v;
+            //@ ens *ptr |-> v &*& result as *mut usize == ptr;
             //@ on_unwind_ens false;
 
             fn fetch_add<'a>(self: &'a AtomicUsize, val: usize, order: Ordering) -> usize;
