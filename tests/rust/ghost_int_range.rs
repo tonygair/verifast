@@ -1,4 +1,4 @@
-// SOUNDNESS (G279). In ghost code, a usize can be negative and an address can be greater than usize::MAX. Trusted lemmas must not say anything false about them.
+// SOUNDNESS (G279, G304). In ghost code, a usize can be negative and an address can be greater than usize::MAX. Trusted lemmas must not say anything false about them.
 #![allow(dead_code)]
 pub struct Unit;
 /*@
@@ -25,6 +25,16 @@ lem address_too_large(q: *u8)
     let p = q + 1;
     ptr_wrapping_sub_in_limits(p, 1); //~should_fail
     ptr_wrapping_add_sub_address(p, 1);
+}
+
+// G304.
+lem outside_limits(q: *u8, n: usize)
+    req pointer_within_limits(q) == true &*& q as usize != 0 &*& 0 <= n &*& q as usize + n <= usize::MAX;
+    ens ptr_wrapping_add(q, n) == q + n;
+{
+    let p = q + n;
+    ptr_wrapping_sub_in_limits(p, n); //~should_fail
+    ptr_wrapping_add_sub(p, n);
 }
 
 // What stays possible.
