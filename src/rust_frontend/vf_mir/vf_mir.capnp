@@ -1118,6 +1118,7 @@ struct NestedItem {
     # For a closure: "closure", followed by its attributes other than those and #[inline]. Otherwise empty.
     fnHeader @4: Text;
     # For a fn, closure, const or static with a body: its MIR, without source positions (see comparison_text.rs). Otherwise empty.
+    # A fn or closure can have this text but no Body, if rustc has already optimized its MIR. That goes for async blocks.
     bodyText @5: Text;
     # For a fn or closure: whether more depends on its text than its own MIR. Something else can come from an attribute macro that sees
     # it, or it is in a struct, enum or union, so that a derive macro can see it.

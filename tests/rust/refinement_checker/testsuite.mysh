@@ -123,6 +123,10 @@ begin_parallel
   !refinement-checker nested-text-block_orig.rs nested-text-block_verified_bad.rs
   !refinement-checker nested-text-static_orig.rs nested-text-static_verified_bad.rs
   !refinement-checker nested-text-macro_orig.rs nested-text-macro_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021" async-static_orig.rs async-static_verified.rs
+  !refinement-checker --rustc-args "--edition 2021" async-static_orig.rs async-static_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" async-static_orig.rs async-fn_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" async-closure_orig.rs async-closure_verified_bad.rs
   refinement-checker raw-ptr_orig.rs raw-ptr_verified.rs
   !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad1.rs
   !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad2.rs

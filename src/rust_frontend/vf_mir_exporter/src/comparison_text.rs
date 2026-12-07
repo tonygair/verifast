@@ -65,6 +65,22 @@ pub fn body_text<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> String {
     printer.text
 }
 
+/// The same for a fn or closure whose MIR rustc has already optimized, so that only the result is left. For an async block, that is the code
+/// that polls it; the code that drops it before it is done is separate.
+pub fn optimized_body_text<'tcx>(tcx: TyCtxt<'tcx>, def_id: LocalDefId) -> String {
+    let body = tcx.optimized_mir(def_id);
+    let mut text = format!("optimized {}", body_text(tcx, body));
+    for drop_body in [body.coroutine_drop(), body.coroutine_drop_async()] {
+        let mut printer = Printer::new(tcx);
+        printer.push("drop");
+        if let Some(drop_body) = drop_body {
+            printer.body(drop_body);
+        }
+        text.push_str(&printer.text);
+    }
+    text
+}
+
 /// The same for a const, static, array length, discriminant, const block, ...
 pub fn const_body_text<'tcx>(tcx: TyCtxt<'tcx>, def_id: LocalDefId) -> String {
     if let Some((value, ty)) = tcx.trivial_const(def_id.to_def_id()) {
