@@ -325,6 +325,20 @@ begin_parallel
   refinement-checker identity-impl-args_orig.rs identity-impl-args_verified.rs
   !refinement-checker identity-impl-args-swapped_orig.rs identity-impl-args-swapped_verified_bad.rs
   !refinement-checker identity-variants_orig.rs identity-variants_verified_bad.rs
+  refinement-checker shared-reborrow_orig.rs shared-reborrow_verified.rs
+  !refinement-checker shared-reborrow-other_orig.rs shared-reborrow-other_verified_bad.rs
+  !refinement-checker shared-reborrow-bigger_orig.rs shared-reborrow-bigger_verified_bad.rs
+  !refinement-checker shared-reborrow-mut_orig.rs shared-reborrow-mut_verified_bad.rs
+  !refinement-checker shared-reborrow-dead_orig.rs shared-reborrow-dead_verified_bad.rs
+  !refinement-checker shared-reborrow-twice_orig.rs shared-reborrow-twice_verified_bad.rs
+  refinement-checker inline-const-arg_orig.rs inline-const-arg_verified.rs
+  !refinement-checker inline-const-arg_orig.rs inline-const-arg_verified_bad1.rs
+  !refinement-checker inline-const-arg_orig.rs inline-const-arg_verified_bad2.rs
+  refinement-checker byte-string_orig.rs byte-string_verified.rs
+  !refinement-checker byte-string_orig.rs byte-string_verified_bad1.rs
+  !refinement-checker byte-string_orig.rs byte-string_verified_bad2.rs
+  refinement-checker indirect-const_orig.rs indirect-const_verified.rs
+  !refinement-checker indirect-const_orig.rs indirect-const_verified_bad1.rs
 end_parallel
 begin_sequential
   cd crate-versions

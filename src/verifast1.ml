@@ -5659,14 +5659,15 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       w, t, None
     | AddressOf (l, CallExpr (_, "#inductive_projection", [], [], [LitPat e_enum; LitPat (WIntLit (_, ctor_index)); LitPat (WIntLit (_, arg_index))], Static)) when is_rust ->
       (* PROTOTYPE (enum variant places): `&(P as V).f` is `E#variant_i_field_ptr_j(&P)`. The translator declares
-         these functions only for enums whose layout keeps the tag apart from every variant field. The
-         points-to chunk of the field is obtained with the ghost command `open_enum_variant(&P)`. *)
+         these functions only for non-generic enums. Every use of the field through this address needs a points-to
+         chunk, which is obtained with the ghost command `open_enum_variant(&P)` (only if the enum's layout keeps the
+         tag apart from every variant field) or `open_enum_variant_shared(&P)` (read-only). *)
       let (w_addr, t_addr, _) = check (AddressOf (l, e_enum)) in
       begin match unfold_inferred_type t_addr with
         PtrType (InductiveType (i, [])) | RustRefType (_, _, InductiveType (i, [])) ->
         let g = Printf.sprintf "%s#variant_%s_field_ptr_%s" i (string_of_big_int ctor_index) (string_of_big_int arg_index) in
         if not (List.mem_assoc g purefuncmap) then
-          static_error l "Taking the address of a field of an enum variant is supported only for non-generic enums whose layout stores the tag apart from every variant's fields (rustc's direct tag encoding, no niche); this enum's layout may store the tag inside a field." None;
+          static_error l "Taking the address of a field of an enum variant is supported only for non-generic enums." None;
         let (_, _, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in
         let (_, (_, (_, _, _, param_names_types, _))) = List.nth ctormap (int_of_big_int ctor_index) in
         let (_, tp) = List.nth param_names_types (int_of_big_int arg_index) in
@@ -5706,7 +5707,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          fields can be split off (see open_enum_variant), also pass the place's address, so that the
          discriminant can be read from an enum_variant chunk when the fields are split off. *)
       let w_addr_opt =
-        if not is_rust || targs <> [] || not (List.exists (fun (g, _) -> String.starts_with ~prefix:(i ^ "#variant_") g) purefuncmap) then None
+        if not is_rust || targs <> [] || not (List.mem_assoc (i ^ "#tag_apart_from_fields") purefuncmap) then None
         else try let (w_addr, _, _) = check (AddressOf (l, e)) in Some w_addr with StaticError _ -> None
       in
       begin match w_addr_opt with
@@ -5718,13 +5719,24 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let (w, t, _) = check e in
       (WFunCall (l, "#rust_write_empty_array", [], [w], Static), t, None)
     | CallExpr (l, "#rust_neg", [], [], [LitPat e], Static) when is_rust ->
-      (* Emitted by the Rust frontend for `-e` under -wrapping_arithmetic. Rust has no integer promotion: -e has e's type. *)
+      (* Emitted by the Rust frontend for `-e`. Rust has no integer promotion: -e has e's type. *)
       let (w, t, _) = check e in
       begin match unfold_inferred_type t with
         Int (Signed, _) -> ()
       | _ -> static_error l "The operand of a negation must be of a signed integer type" None
       end;
       (WOperation (l, Sub, [WIntLit (l, zero_big_int); w], t), t, None)
+    | CallExpr (l, "#elems_ptr", [elem_te], [], [LitPat e], Static) when is_rust ->
+      (* The address of a place of type [T] or [T; N], as a *T. T is taken from the place's type, if known: `elem_te` is
+         MIR's type of the element, in which the lifetimes are erased. *)
+      let w, t, _ = check e in
+      let te =
+        match unfold_inferred_type_deep t with
+          PtrType (Slice elem_t | StaticArrayType (elem_t, _)) | RustRefType (_, _, (Slice elem_t | StaticArrayType (elem_t, _))) ->
+          ManifestTypeExpr (l, elem_t)
+        | _ -> elem_te
+      in
+      check (CastExpr (l, PtrTypeExpr (l, te), TypedExpr (w, t)))
     | CallExpr (l, "#inductive_projection", [], [], [LitPat e; LitPat (WIntLit (_, ctor_index) as i1); LitPat (WIntLit (_, arg_index) as i2)], Static) ->
       let w, t, _ = check e in
       let InductiveType (i, targs) = t in

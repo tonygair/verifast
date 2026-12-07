@@ -53,15 +53,23 @@ unsafe fn field_with_cell(p: *const Outer)
     //@ assume(false);
 }
 
-unsafe fn cell(p: *const C)
-//@ req p as usize != 0 &*& p as usize % 2 == 0 &*& pointer_within_limits(p) == true;
-//@ ens true;
+/*@
+
+// The padding is needed (G382, see cell_align_padding.rs), and the alignment as well.
+lem cell(r: *C)
+    req ref_padding_initialized::<C>(r) &*& r as usize != 0 &*& r as usize % 2 == 0 &*& pointer_within_limits(r) == true;
+    ens ref_initialized::<C>(r);
 {
-    //@ let r = precreate_ref(p);
-    //@ ref_init_perm_inv::<C>();
-    //@ close_ref_initialized_C(r, 1); //~should_fail
-    let _r: &C = &*p;
-    //@ assume(false);
+    close_ref_initialized_C(r); //~should_fail
 }
+
+lem cell_ok(r: *C)
+    req ref_padding_initialized::<C>(r) &*& r as usize != 0 &*& r as usize % std::mem::align_of::<C>() == 0 &*& pointer_within_limits(r) == true;
+    ens ref_initialized::<C>(r);
+{
+    close_ref_initialized_C(r);
+}
+
+@*/
 
 fn main() {}

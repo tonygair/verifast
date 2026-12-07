@@ -2133,13 +2133,27 @@ use rustc_span::RemapPathScopeComponents;
                     body_cpn.reborrow().init_fn_sig_span(),
                 );
                 let body_span = body.span.data();
+                // The annotations of a function nested in this one are that function's.
+                let nested_fn_spans: Vec<_> = self
+                    .bodies
+                    .iter()
+                    .filter(|(other, _)| {
+                        let other_span = other.span.data();
+                        matches!(
+                            self.tcx.def_kind(other.source.def_id()),
+                            hir::def::DefKind::Fn | hir::def::DefKind::AssocFn
+                        ) && body_span.contains(other_span)
+                            && (other_span.lo, other_span.hi) != (body_span.lo, body_span.hi)
+                    })
+                    .map(|(other, _)| other.span.data())
+                    .collect();
                 let in_body = |annot: &Box<GhostRange>| {
-                    body_span.contains(
-                        annot
-                            .span()
-                            .expect("Dummy annot found during serialization")
-                            .data(),
-                    )
+                    let annot_span = annot
+                        .span()
+                        .expect("Dummy annot found during serialization")
+                        .data();
+                    body_span.contains(annot_span)
+                        && !nested_fn_spans.iter().any(|nested| nested.contains(annot_span))
                 };
                 // Every instance of a function defined inside a macro has the same body span (inside
                 // the macro definition), so each instance gets its own copy of the annotations there;
@@ -4613,7 +4627,23 @@ use rustc_span::RemapPathScopeComponents;
                     });
                     const_value_cpn.set_slice(bytes);
                 }
-                CV::Indirect { alloc_id, offset } => const_value_cpn.set_indirect(()),
+                CV::Indirect { alloc_id, offset } => {
+                    // Only an allocation that holds exactly this value, has no pointers in it, and has no
+                    // uninitialized bytes is represented by its bytes.
+                    let allocation = tcx.global_alloc(*alloc_id).unwrap_memory().inner();
+                    let whole = AllocRange {
+                        start: rustc_abi::Size::ZERO,
+                        size: allocation.size(),
+                    };
+                    if *offset == rustc_abi::Size::ZERO
+                        && allocation.provenance().ptrs().is_empty()
+                        && allocation.init_mask().is_range_initialized(whole).is_ok()
+                    {
+                        const_value_cpn.set_indirect_bytes(allocation.get_bytes_unchecked(whole));
+                    } else {
+                        const_value_cpn.set_indirect(());
+                    }
+                }
             }
         }
 

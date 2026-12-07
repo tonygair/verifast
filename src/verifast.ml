@@ -722,8 +722,31 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (* Placeholders in traitArgs stand for the clause's late-bound lifetimes (lifetime wildcards; see instantiate_type).
          The typeid equality asserted below is then one instance (a fresh placeholder typeid per lifetime) of the clause,
          which holds for all lifetimes. *)
-      let traitArgs = List.map (fun te -> check_pure_type_core typedefmap (pn,ilist) tparams te Real allow_inferred_types) traitArgs in
+      let traitArgs_te = traitArgs in
+      let traitArgs = List.map (fun te -> check_pure_type_core typedefmap (pn,ilist) tparams te Real allow_inferred_types) traitArgs_te in
       ctxt#assert_term (ctxt#mk_eq (typeid_of_type_projection traitName (List.map (typeid_of_core l env) traitArgs) assocTypeName (List.assoc (x ^ "_typeid") env)) (typeid_of_core l env tp));
+      (* With late-bound lifetimes, also assert the typeid equality for all of them, so that e.g. the postcondition of a
+         call `f(x)` with `F: FnMut(&u8) -> bool`, `< <F as FnOnce<(&'x u8,)>>::Output>.own(t, r)`, is `<bool>.own(t, r)`.
+         `tp` does not mention the late-bound lifetimes: check_pure_type above rejects placeholders. *)
+      begin
+        let traitArgs' = List.map (fun te -> check_pure_type_core typedefmap (pn,ilist) tparams te Real allow_inferred_types) traitArgs_te in
+        let rec collect acc t =
+          match unfold_inferred_type t with
+            InferredType (obj, state) -> if List.exists (fun (_, state') -> state' == state) acc then acc else (obj, state)::acc
+          | t -> type_fold_open acc collect t
+        in
+        match List.fold_left collect [] traitArgs' with
+          [] -> ()
+        | placeholders ->
+          let tn = type_info_type_node in
+          let bound_lfts = List.mapi (fun i (obj, state) -> let x = Printf.sprintf "'#bound%d" i in resolve_inferred_type obj state (GhostTypeParam x); x) placeholders in
+          ctxt#begin_formal;
+          let env' = List.mapi (fun i x -> (x ^ "_typeid", ctxt#mk_bound i tn)) bound_lfts @ env in
+          let lhs = typeid_of_type_projection traitName (List.map (typeid_of_core l env') traitArgs') assocTypeName (List.assoc (x ^ "_typeid") env) in
+          let rhs = typeid_of_core l env tp in
+          ctxt#end_formal;
+          ctxt#assume_forall "type projection clause with late-bound lifetimes" [lhs] (List.map (fun _ -> tn) bound_lfts) (ctxt#mk_eq lhs rhs)
+      end;
       register_tparam_eq x ((traitName, traitArgs, assocTypeName), tp);
       cont h env
     | ExprStmt (CallExpr (l, "#register_concrete_type_projection_equality", ProjectionTypeExpr (_, te, traitName, traitArgs, assocTypeName)::tp::params, [], [], Static)) when dialect = Some Rust && params <> [] ->
@@ -767,6 +790,18 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       if List.mem x ghostenv then static_error l "The argument for this call must be a non-ghost variable." None;
       let (w, tp) = check_expr (pn,ilist) tparams tenv e in
       assume_is_of_type l (ev w) tp (fun () -> cont h env)
+    | ExprStmt (CallExpr (l, "produce_limits", [], [], [LitPat (CallExpr (_, "len", [], [], [LitPat (Var (lv, x) as e)], Instance) as elen)], Static)) when language = CLang && dialect = Some Rust ->
+      (* `produce_limits(x.len())`: the length in a slice or str (fat) pointer held by a program variable is a usize. As
+         for an integer variable, this holds only for program variables: a ghost pointer value can have any length. *)
+      if not pure then static_error l "This function may be called only from a pure context." None;
+      if List.mem x ghostenv then static_error l "The argument for this call must be the length of a non-ghost variable." None;
+      let (_, tp) = check_expr (pn,ilist) tparams tenv e in
+      begin match unfold_inferred_type_deep tp with
+        PtrType (Str|Slice _) | RustRefType (_, _, (Str|Slice _)) -> ()
+      | _ -> static_error lv "A variable of a slice or str pointer or reference type was expected." None
+      end;
+      let (wlen, tplen) = check_expr (pn,ilist) tparams tenv elen in
+      assume_is_of_type l (ev wlen) tplen (fun () -> cont h env)
     | ExprStmt (CallExpr (l, "produce_instanceof", [], [], [LitPat (Var (lv, x) as e)], Static)) when language = Java ->
       if not pure then static_error l "This function may be called only from a pure context." None;
       let (w, tp) = check_expr (pn,ilist) tparams tenv e in
@@ -870,12 +905,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let i = match tp with PtrType (InductiveType (i, [])) | RustRefType (_, _, InductiveType (i, [])) -> i | _ -> static_error l ("The argument of " ^ cmd ^ " must be a pointer to a non-generic enum.") None in
       let (_, _, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in
       let field_ptr_fun ci j = Printf.sprintf "%s#variant_%d_field_ptr_%d" i ci j in
-      ctormap |> List.iteri begin fun ci (_, (_, (_, _, _, pts, _))) ->
-        pts |> List.iteri begin fun j _ ->
-          if not (List.mem_assoc (field_ptr_fun ci j) purefuncmap) then
-            static_error l (cmd ^ " is supported only for non-generic enums whose layout stores the tag apart from every variant's fields (rustc's direct tag encoding, no niche).") None
-        end
-      end;
+      if not (List.mem_assoc (i ^ "#tag_apart_from_fields") purefuncmap) then
+        static_error l (cmd ^ " is supported only for non-generic enums whose layout stores the tag apart from every variant's fields (rustc's direct tag encoding, no niche).") None;
       let enum_variant_symb = get_pred_symb "enum_variant" in
       let enum_tp = InductiveType (i, []) in
       eval_h h env w $. fun h env p ->
@@ -903,6 +934,71 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         else
           with_context (Executing (h, env, l, "Consuming enum_variant chunk")) $. fun () ->
           consume_chunk rules h env ghostenv env [] l (enum_variant_symb, true) [enum_tp] real_unit dummypat None [TermPat p; SrcPat DummyPat] $. fun _ h coef [_; k] _ _ _ _ ->
+          assume (ctxt#mk_eq k (ctxt#mk_intlit ci)) $. fun () ->
+          let rec consume_fields h j pts vs =
+            match pts with
+              [] ->
+              produce_points_to_chunk l h enum_tp coef p (mk_app ctorsymb (List.rev vs)) $. fun h ->
+              cont h env
+            | (_, pt)::pts ->
+              consume_points_to_chunk rules h env ghostenv env [] l pt real_unit (TermPat coef) (field_ptr ci j) RegularPointsTo dummypat $. fun _ h _ v _ _ _ ->
+              consume_fields h (j + 1) pts (v::vs)
+          in
+          consume_fields h 0 pts []
+      in
+      iter 0 ctormap
+    | ExprStmt (CallExpr (l, ("open_enum_variant_shared" | "close_enum_variant_shared" as cmd), targs, [], args, Static)) when dialect = Some Rust ->
+      (* Read-only access to the fields of an enum's variant in place (`match *e { E::A(ref x) => .. }`).
+         open_enum_variant_shared(p):
+           [f]*p |-> V_i(x_0, .., x_n)  ~~>
+           [f/2]*p |-> V_i(x_0, .., x_n) &*& [f/2]enum_variant_shared::<E>(p, i) &*& [f/2]*E#variant_i_field_ptr_j(p) |-> x_j (each j)
+         close_enum_variant_shared(p): [c]enum_variant_shared::<E>(p, i) and the field chunks, at fraction c, become [c]*p |-> V_i(..).
+         Allowed for every non-generic enum, also if the layout stores the tag in a niche of a field. Each field of the
+         active variant is stored at a fixed offset, and holds a valid value of its type. The field chunks plus the
+         remaining chunk for *p never add up to more than the original fraction for the field's bytes, and the part
+         kept in *p |-> .. is never given up, so nobody gets full (write) permission for a field or the tag: neither
+         the variant nor the fields can change until the parts are merged again. *)
+      require_pure ();
+      let e = match (targs, args) with ([], [LitPat e]) -> e | _ -> static_error l (cmd ^ " expects no type arguments and one argument.") None in
+      let (w, tp) = check_expr (pn,ilist) tparams tenv e in
+      let i = match tp with PtrType (InductiveType (i, [])) | RustRefType (_, _, InductiveType (i, [])) -> i | _ -> static_error l ("The argument of " ^ cmd ^ " must be a pointer to a non-generic enum.") None in
+      let (_, _, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in
+      let field_ptr_fun ci j = Printf.sprintf "%s#variant_%d_field_ptr_%d" i ci j in
+      ctormap |> List.iteri begin fun ci (_, (_, (_, _, _, pts, _))) ->
+        pts |> List.iteri begin fun j _ ->
+          if not (List.mem_assoc (field_ptr_fun ci j) purefuncmap) then
+            static_error l (cmd ^ " is supported only for non-generic Rust enums.") None
+        end
+      end;
+      let token_symb = get_pred_symb "enum_variant_shared" in
+      let enum_tp = InductiveType (i, []) in
+      eval_h h env w $. fun h env p ->
+      let field_ptr ci j = mk_app (get_pure_func_symb (field_ptr_fun ci j)) [p] in
+      let rec iter ci ctormap =
+        match ctormap with
+          [] -> success ()
+        | (_, (_, (_, _, _, pts, ctorsymb)))::ctormap ->
+          branch (fun () -> cont_variant ci pts ctorsymb) (fun () -> iter (ci + 1) ctormap)
+      and cont_variant ci pts ctorsymb =
+        if cmd = "open_enum_variant_shared" then
+          with_context (Executing (h, env, l, "Consuming points_to chunk")) $. fun () ->
+          consume_points_to_chunk rules h env ghostenv env [] l enum_tp real_unit dummypat p RegularPointsTo dummypat $. fun _ h coef v _ _ _ ->
+          let half = real_mul l real_half coef in
+          let args = pts |> List.map (fun (x, pt) -> get_unique_var_symb (x ^ "_") pt) in
+          assume (ctxt#mk_eq v (mk_app ctorsymb args)) $. fun () ->
+          produce_points_to_chunk l h enum_tp half p v $. fun h ->
+          produce_chunk h (token_symb, true) [enum_tp] half None [p; ctxt#mk_intlit ci] None $. fun h ->
+          let rec produce_fields h j fields =
+            match fields with
+              [] -> cont h env
+            | ((_, pt), x)::fields ->
+              produce_points_to_chunk l h pt half (field_ptr ci j) x $. fun h ->
+              produce_fields h (j + 1) fields
+          in
+          produce_fields h 0 (List.combine pts args)
+        else
+          with_context (Executing (h, env, l, "Consuming enum_variant_shared chunk")) $. fun () ->
+          consume_chunk rules h env ghostenv env [] l (token_symb, true) [enum_tp] real_unit dummypat None [TermPat p; SrcPat DummyPat] $. fun _ h coef [_; k] _ _ _ _ ->
           assume (ctxt#mk_eq k (ctxt#mk_intlit ci)) $. fun () ->
           let rec consume_fields h j pts vs =
             match pts with
@@ -4740,6 +4836,7 @@ Qed.
             let ignore_ref_creation = Vfbindings.get Vfparam_ignore_ref_creation vfbindings
             let ignore_unwind_paths = Vfbindings.get Vfparam_ignore_unwind_paths vfbindings
             let wrapping_arithmetic = Vfbindings.get Vfparam_wrapping_arithmetic vfbindings
+            let trusted_fns = Vfbindings.get Vfparam_trusted_fns vfbindings
             let rocq_writer = rocq_writer
           end
         )

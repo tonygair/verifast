@@ -27,6 +27,9 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume 
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/every_type.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/std_enum_share.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/own_enum_share.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/own_enum_share_safe_fn.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/freeze_enum_share.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/slice_ref_share.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/struct_decoy.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code send_sync_obligations/left_own.rs
@@ -77,6 +80,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_arr
 verifast -ignore_unwind_paths unsafecell_struct_ref_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_assume -allow_dead_code align_struct_ref.rs
 verifast -ignore_unwind_paths -allow_dead_code align_struct_ref_ok.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code cell_align_padding.rs
 verifast -ignore_unwind_paths -allow_should_fail initializer_private.rs
 verifast -ignore_unwind_paths -allow_should_fail initializer_private_nested.rs
 verifast -ignore_unwind_paths -allow_should_fail unit_struct_own.rs
@@ -228,8 +232,14 @@ verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail drop_explici
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail drop_explicit_spec_no_std.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code drop_explicit_spec_pre.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code freeze_share.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_enum.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_enum_facts.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_enum_rule.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code same_type_path.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code same_type_path_blocks.rs
 verifast -allow_should_fail -allow_dead_code init_ref_frozen.rs
 verifast -allow_should_fail -allow_dead_code init_ref_frozen_slice.rs
+verifast -allow_should_fail -allow_dead_code share_ref_read_after.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike_macro.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike_enum.rs
@@ -238,6 +248,8 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike_
 !refinement-checker std_lookalike.rs std_lookalike.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_same_path.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_types.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_impl_lifetime.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_impl_lifetime_types.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_nested.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_drop.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_generic_size.rs
@@ -345,6 +357,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_values.r
 verifast -ignore_unwind_paths -wrapping_arithmetic -allow_should_fail -allow_dead_code array_values.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_bound.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_bound_refused.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_bound_own_share.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_bound_explicit_impl.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_bound_explicit_impl_macro.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_bound_explicit_impl_module.rs
@@ -378,6 +391,33 @@ verifast -wrapping_arithmetic -ignore_unwind_paths -allow_should_fail -allow_dea
 verifast -wrapping_arithmetic -ignore_unwind_paths -allow_should_fail -allow_dead_code unchecked_binops_limits.rs
 !verifast -wrapping_arithmetic wrapping_arithmetic_unwind.rs
 !verifast -wrapping_arithmetic wrapping_arithmetic_unwind_neg.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code enum_lifetime_args.rs
+verifast -allow_should_fail -allow_dead_code neg_small.rs
+verifast -allow_should_fail -allow_dead_code slice_len_limits.rs
+verifast -allow_should_fail -allow_dead_code nested_fn_spec.rs
+verifast -allow_should_fail -allow_dead_code indirect_const.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_elem_lifetimes.rs
+verifast -ignore_ref_creation -ignore_unwind_paths -allow_should_fail -allow_dead_code hrtb_output.rs
+verifast -ignore_ref_creation -ignore_unwind_paths -allow_should_fail -allow_dead_code enum_variant_shared.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code maybe_uninit_specs.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_specs.rs
+verifast -allow_should_fail -allow_dead_code slice_index_mut_unwind.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code u64_bit_specs.rs
+verifast -allow_should_fail -allow_dead_code ownership_lemmas.rs
+verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn one trust_fn/trust_fn.rs
+verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -allow_should_fail -trust_fn one trust_fn/result_value.rs
+!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code trust_fn/trust_fn.rs
+!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn other trust_fn/trust_fn.rs
+!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn one -trust_fn nothing trust_fn/trust_fn.rs
+!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn mk trust_fn/placeholder_generic.rs
+!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn mk trust_fn/placeholder_nested_own.rs
+!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn copy trust_fn/placeholder_share.rs
+!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn one -trust_fn not_safe trust_fn/trust_fn.rs
+!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn one -trust_fn with_spec trust_fn/trust_fn.rs
+!verifast -ignore_unwind_paths -allow_dead_code -trust_fn one trust_fn/trust_fn.rs
+verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn "<S as WithoutContract>::g" trust_fn/inherited_contract.rs
+!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn "<S as WithoutContract>::g" -trust_fn "<S as WithContract>::f" trust_fn/inherited_contract.rs
+!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn "<S as WithoutContract>::g" -trust_fn "<E as WithContract>::f" trust_fn/inherited_contract.rs
 verifast -allow_should_fail -allow_dead_code slice_ptr_field_facts.rs
 verifast -allow_should_fail -allow_dead_code transmute_nonnull_null.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code own_mono_generic_slice_fields2.rs

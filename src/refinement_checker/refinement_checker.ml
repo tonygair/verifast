@@ -212,6 +212,7 @@ let string_of_genv genv =
 
 let decode_lifetime genv: Vf_mir_decoder.region -> region = function
   {id="'<erased>"} -> Region "'<erased>"
+| {id="'static"} -> Region "'static" (* E.g. in the type of a constant; equal only to itself *)
 | {id} ->
   try List.assoc id genv.lifetimes
   with Not_found -> failwith (Printf.sprintf "No such lifetime: %s (known lifetimes: %s)" id (String.concat ", " (List.map fst genv.lifetimes)))
@@ -345,6 +346,7 @@ type term =
 | StaticPtr of string
 | ConstPtr of ty * allocation (* The type of the constant pointer and the memory it points to, with that which the pointers in it point to *)
 | SliceConstant of ty * string
+| IndirectConstant of ty * string (* A value of the type, as bytes (no pointers) *)
 | AddressOfNonMutLocal of < > * local_variable_path (* The object serves to ensure two AddressOfNonMutLocal values do not compare equal even if their variable names happen to match. *)
 | FieldTerm of term * int
 | DowncastTerm of term * int (* The variant with the given index of the given enum value *)
@@ -363,6 +365,7 @@ let rec string_of_term = function
 | ConstPtr (ty, {bytes; pointers}) -> Printf.sprintf "ConstPtr (%s) %s with %d pointers inside" (string_of_ty ty) bytes (List.length pointers)
 | StaticPtr def_id -> Printf.sprintf "StaticPtr %s" def_id
 | SliceConstant (ty, bytes) -> Printf.sprintf "SliceConstant %s %s" (string_of_ty ty) bytes
+| IndirectConstant (ty, bytes) -> Printf.sprintf "IndirectConstant %s %s" (string_of_ty ty) (String.escaped bytes)
 | Closure (id, args, ts) -> Printf.sprintf "Closure %s [%s] %s" id (String.concat "; " (List.map string_of_gen_arg args)) (string_of_terms ts)
 | AddressOfNonMutLocal (_, lv_path) -> Printf.sprintf "AddressOfNonMutLocal %s" (string_of_lv_path lv_path)
 | FieldTerm (term, i) -> Printf.sprintf "FieldTerm %s %d" (string_of_term term) i
@@ -427,8 +430,13 @@ let eval_mir_const genv mir_const_cpn =
         Int scalar_int_cpn -> ScalarInt (decode_scalar_int ty scalar_int_cpn)
       | Ptr {provenance; offset} ->
         assert (offset = Stdint.Uint64.zero);
-        assert (provenance.immutable);
-        assert (provenance.shared_ref);
+        (* rustc does not set these flags for a byte string literal, but by its type `&[u8; N]` (no interior mutability)
+           nobody can write through it, or through any other pointer to the constant. *)
+        let is_byte_string_literal =
+          match ty, provenance.alloc with Ref (_, Array (UInt (FixedWidth 0), _), Not), Memory _ -> true | _ -> false
+        in
+        assert (provenance.immutable || is_byte_string_literal);
+        assert (provenance.shared_ref || is_byte_string_literal);
         match provenance.alloc with
           Function -> failwith "TODO: GlobalAlloc::Function"
         | VTable -> failwith "TODO: GlobalAlloc::VTable"
@@ -451,6 +459,8 @@ let eval_mir_const genv mir_const_cpn =
       | _ -> failwith (Printf.sprintf "Zero-sized constants of type %s are not yet supported" (string_of_ty ty))
       end
     | Slice bytes -> SliceConstant (ty, bytes)
+    | IndirectBytes bytes -> IndirectConstant (ty, bytes)
+    | Indirect -> failwith "Indirect constants with pointers or uninitialized bytes are not yet supported"
     end
   | Unevaluated {def; args; ty} when (try ignore (Str.search_forward (Str.regexp_string "::{promoted#") def 0); true with Not_found -> false) ->
     (* Soundness: a promoted const is an expression in the fn's own body, such as `X::A` in `&X::A`, with a body of its own that is
@@ -2324,7 +2334,10 @@ let rec process_commands is_call_not_to_inline has_mapped_fn bodies (local_tys: 
   in
   let inline_call0 funcName generic_params substs call (body: body) =
     let {args; destination; target; unwind_action} = call in
-    let args = args |> List.map @@ fun arg ->
+    let args = args |> List.map @@ fun (arg: operand) ->
+      match arg with
+        Constant constant -> eval_const_operand i_bb#genv constant
+      | _ ->
       eval_operand arg (fun msg -> failwith (msg ^ " are not yet supported as arguments of inlined calls")) (fun v -> v)
     in
     let caller = Some i_bb#id in
@@ -2632,6 +2645,13 @@ let check_operand_refines_operand i genv0 env0 span0 caller0 operand0 genv1 env1
     let term0 = eval_const_operand genv0 const_operand_cpn0 in
     let term1 = eval_const_operand genv1 const_operand_cpn1 in
     if term0 <> term1 then failwith (Printf.sprintf "The constants %s at %s and %s at %s are not equal" (string_of_term term0) (string_of_span span0) (string_of_term term1) (string_of_span span1))
+  | Constant const_operand_cpn0, (Move {local={name=x1}; projection=[]}|Copy {local={name=x1}; projection=[]}) ->
+    (* E.g. a parameter of an inlined function whose argument is a constant: the local must hold that constant. *)
+    let term0 = eval_const_operand genv0 const_operand_cpn0 in
+    begin match List.assoc_opt {lv_caller=caller1; lv_name=x1} env1 with
+      Some (Value term1) when term0 = term1 -> ()
+    | _ -> failwith (Printf.sprintf "The constant %s at %s and the operand at %s are not equal" (string_of_term term0) (string_of_span span0) (string_of_span span1))
+    end
   | RuntimeChecks checks0, RuntimeChecks checks1 ->
     begin match checks0, checks1 with
     | UbChecks, UbChecks -> ()
@@ -3751,7 +3771,20 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
           else
             error (Printf.sprintf "In function %s, cannot prove that statement %d of basic block %s in the original version refines the terminator of basic block %s in the verified version" def_path i_s0 i_bb0#to_string i_bb1#to_string)
         end
-      | Ref {place={projection=[Deref]}}::_, _ -> check_command_refines_command ()
+      | Ref {bor_kind=bor_kind0; place={projection=[Deref]; local={name=x0}}}::_, _
+        when
+          (* If the verified program's next command is a reborrow of another kind or of another pointer, it is not the
+             counterpart of this one but an inserted one: see the next case. This one still needs a counterpart. *)
+          begin match ss_i1 with
+            Ref {bor_kind=bor_kind1; place={projection=[Deref]; local={name=x1}}}::_ ->
+            bor_kind0 = bor_kind1 &&
+            begin match List.assoc_opt {lv_caller=caller0; lv_name=x0} env0, List.assoc_opt {lv_caller=caller1; lv_name=x1} env1 with
+              Some (Value v0), Some (Value v1) -> values_equal env0 env1 v0 v1
+            | _ -> true
+            end
+          | _ -> true
+          end ->
+        check_command_refines_command ()
       | _, Ref {place={projection=[Deref]; local={name=rhsPlaceLocalName1}}}::ss_i1_plus_1 ->
         (* Process assignments of the form `x = &*y;` where x and y are locals whose address is not taken.
           * We are here using the property that inserting such statements can only cause a program to have more UB, so if it verifies, the original program is also safe.

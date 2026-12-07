@@ -225,7 +225,7 @@ type_pred_def <u64>.share = u64_share;
 type_pred_def <u128>.share = u128_share;
 type_pred_def <usize>.share = usize_share;
 
-lem close_ref_mut_own<'a, T>(t: thread_id_t, l: &'a mut T);
+lem close_ref_mut_own<'a, T: ?Sized>(t: thread_id_t, l: &'a mut T);
     req full_borrow('a, <T>.full_borrow_content(t, l));
     ens <&'a mut T>.own(t, l);
 
@@ -443,6 +443,28 @@ lem share_Freeze_end<T>(k: lifetime_t, t: thread_id_t, l: *T);
     req [_]lifetime_dead_token(k) &*& share_Freeze_end_token::<T>(k, t, l, ?v);
     ens *l |-> v &*& (<T>.own)(t, v);
 
+// TRUSTED (Ch28). `is_plain_enum(typeid(T)) == true` means: T is an enum of the verified crate without type or const
+// parameters, whose fields are all integers, bool, char, raw pointers or shared references. The MIR translator gives the fact for
+// each such enum (`freeze_lemmas`), and nothing else gives it. In particular a `T: Freeze` bound does not.
+// LIMIT: the fact also holds for `UnsafeCell<E>` and `ManuallyDrop<E>` of such an enum E, because they are the same type as E for
+// VeriFast. rustc does not call `UnsafeCell<E>` Freeze. Its share is then that of E, which gives nobody permission to write. When
+// UnsafeCell gets a type of its own (G266, stage 3), `UnsafeCell<E>` must not have the fact: turn round unsafe_cell_of_part in
+// tests/rust/freeze_enum.rs.
+fix is_plain_enum(type_id: *_) -> bool;
+
+// TRUSTED (Ch28). share_full_borrow for a part f of the permission, only for T with is_plain_enum(typeid(T)).
+// Why this holds: the share of an enum is abstract. VeriFast has no definition of it, and a crate cannot write one (G262). What it
+// stands for is: during k the inline bytes of the enum can be read, and the `own` of its fields holds. Those bytes are only plain
+// values and pointers, and the `own` of such fields can be duplicated. During k the borrow holds a part f > 0 of the permission for
+// those bytes, which is enough to read them. Nobody can write them meanwhile, because the rest is not the full permission.
+// This does not rest on share_Freeze_begin or on is_Freeze. is_Freeze is not enough: see tests/rust/freeze_bound_own_share.rs.
+pred_ctor Freeze_borrow_content<T>(t: thread_id_t, l: *T, f: real)() = [f](*l |-> ?v) &*& (<T>.own)(t, v);
+
+lem share_full_borrow_Freeze<T>(k: lifetime_t, t: thread_id_t, l: *T, f: real);
+    nonghost_callers_only
+    req type_interp::<T>() &*& is_plain_enum(typeid(T)) == true &*& 0 < f &*& full_borrow(k, Freeze_borrow_content::<T>(t, l, f)) &*& [?q]lifetime_token(k);
+    ens type_interp::<T>() &*& [_](<T>.share)(k, t, l) &*& [q]lifetime_token(k);
+
 // TRUSTED. Sets up a new shared reference p to a place x that has both a share and a read for k, so that p has both too.
 // Each half is there already: init_ref_share gives the share, and init_ref_readonly_points_to_shared (proved, in lem_aux.rsspec) gives the read. But each uses
 // up ref_init_perm. What is trusted here is only that one reference p gets both.
@@ -464,6 +486,34 @@ lem init_ref_frozen<T>(k: lifetime_t, t: thread_id_t, p: *T, v: T);
         [_](<T>.share)(k, t, x) &*& [_]frac_borrow(k, mk_points_to(x, v)) &*& [?q]lifetime_token(k);
     ens type_interp::<T>() &*& [q]lifetime_token(k) &*&
         [_](<T>.share)(k, t, p) &*& [_]frac_borrow(k, mk_points_to(p, v)) &*& [_]frac_borrow(k, ref_initialized_(p));
+
+// TRUSTED (Ch8): reading through a shared reference after the lending has ended, for every T, also with an `UnsafeCell` inside.
+// `share_ref_begin` lends `*l` for k and sets up the shared reference p to it. After k, `share_ref_end` gives `*l` back with p set up for reading, as
+// init_ref_readonly(p, 1/2) does. The value is the one at the end of k: a cell in it may have changed. end_ref_readonly(p) then gives up the read.
+// What is new here is one step: p gets its ref_init_perm a second time, when the loan comes back and before anyone can write `*l`. The rest is borrow,
+// share_full_borrow, init_ref_share, borrow_end and init_ref_readonly.
+// Why this should hold:
+// - Nobody writes a byte of `*l` outside an `UnsafeCell` from share_ref_begin to end_ref_readonly. After k, the token has all of `*l`, and then p has half of it.
+// - During k, that rests on an ASSUMPTION: every lemma that makes `ref_initialized` locks all bytes outside an `UnsafeCell`, padding included, until k ends,
+//   also for types with an `UnsafeCell` inside. Check it for each new lemma. It was false for a struct with repr(align(N)) around one UnsafeCell (G382).
+// - In Tree Borrows, p may still read the bytes inside an `UnsafeCell`, whoever wrote them.
+// This is meant for Tree Borrows. In Stacked Borrows, p loses that right if the cell is written through the variable itself, or through the original `&mut`.
+// The token has to take the loan's end token while k is alive: `borrow` also accepts a lifetime that has ended.
+
+// p is a shared reference to l, made ready while l was lent for k. The token keeps all of `*l` and the ownership of its value.
+pred share_ref_end_token<T>(k: lifetime_t, t: thread_id_t, l: *T, p: *T);
+
+lem share_ref_begin<T>(k: lifetime_t, t: thread_id_t, p: *T);
+    nonghost_callers_only
+    req type_interp::<T>() &*& ref_init_perm(p, ?l) &*& *l |-> ?v &*& (<T>.own)(t, v) &*& [?q]lifetime_token(k);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*&
+        [_](<T>.share)(k, t, l) &*& [_](<T>.share)(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p)) &*&
+        share_ref_end_token::<T>(k, t, l, p);
+
+lem share_ref_end<T>(k: lifetime_t, t: thread_id_t, p: *T);
+    nonghost_callers_only
+    req [_]lifetime_dead_token(k) &*& share_ref_end_token::<T>(k, t, ?l, p);
+    ens (<T>.own)(t, ?w) &*& [1/2](*l |-> w) &*& [1/2](*p |-> w) &*& ref_initialized(p) &*& ref_readonly_end_token(p, l, 1/2);
 
 fix typeid_of_lft(k: lifetime_t) -> *_;
 fix lft_of(type_id: *_) -> lifetime_t; // Lifetime value of a lifetime generic parameter

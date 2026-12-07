@@ -432,6 +432,8 @@ pub fn preprocess(
     let mut brace_depth = 0;
     let mut bracket_depth = 0;
     let mut last_token_was_fn = false;
+    // Whether we are between a named `fn` and its body. Also inside a fn body: a ghost range there is (part of) the
+    // contract of a nested fn, not a ghost command of the enclosing fn.
     let mut next_block_is_fn_body = false;
     let mut fn_body_brace_depth = -1;
     // Whether the last `fn` keyword outside a fn body, and the fn body we are in, belong to a `const fn`:
@@ -566,7 +568,7 @@ pub fn preprocess(
                                         cs.pos.byte_pos -= 3;
                                         cs.pos.column -= 3;
                                         let start = cs.pos;
-                                        let in_fn_body = fn_body_brace_depth != -1;
+                                        let in_fn_body = fn_body_brace_depth != -1 && !next_block_is_fn_body;
                                         if !read_only {
                                             if in_fn_body {
                                                 let tag = ghost_tag(&input[cs.src_pos as usize..], false, ghost_follows_expression(&output, last_token_char) && !fn_body_is_const, &mut ghost_tail_name);
@@ -642,7 +644,7 @@ pub fn preprocess(
                                         cs.pos.byte_pos -= 3;
                                         cs.pos.column -= 3;
                                         let start = cs.pos;
-                                        let in_fn_body = fn_body_brace_depth != -1;
+                                        let in_fn_body = fn_body_brace_depth != -1 && !next_block_is_fn_body;
                                         let mut contents = String::new();
                                         output.push_str("//~");
                                         cs.pos.byte_pos += 3;
@@ -746,7 +748,7 @@ pub fn preprocess(
                                         cs.pos.column -= 3;
                                         cs.pos.byte_pos -= 3;
                                         is_ghost_range = true;
-                                        ghost_range.in_fn_body = fn_body_brace_depth != -1;
+                                        ghost_range.in_fn_body = fn_body_brace_depth != -1 && !next_block_is_fn_body;
                                         ghost_range.start = cs.pos;
                                         if ghost_range.in_fn_body {
                                             is_ghost_cmd = match cs.peek() {

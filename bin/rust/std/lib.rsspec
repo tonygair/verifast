@@ -222,6 +222,16 @@ mod cmp {
         Greater,
     }
     
+    /*@
+
+    // TRUSTED (definition). A fieldless enum is plain data: like the integer types, it is shared by sharing its bytes.
+    pred_ctor Ordering_full_borrow_content(t: thread_id_t, l: *Ordering)(;) = *l |-> ?_;
+    type_pred_def <Ordering>.full_borrow_content = Ordering_full_borrow_content;
+    pred Ordering_share(k: lifetime_t, t: thread_id_t, l: *Ordering) = [_]frac_borrow(k, Ordering_full_borrow_content(t, l));
+    type_pred_def <Ordering>.share = Ordering_share;
+
+    @*/
+
     impl<T> for T = usize {
     
         fn max<T>(self: usize, other: usize) -> usize;
@@ -253,6 +263,17 @@ mod num {
 
     impl u64 {
     
+        // TRUSTED (G122), as for u32 and usize.
+        fn checked_add(self: u64, other: u64) -> std::option::Option<u64>;
+        //@ req true;
+        //@ ens if self + other <= u64::MAX { result == std::option::Option::Some(self + other) } else { result == std::option::Option::None };
+        //@ on_unwind_ens false;
+
+        fn checked_sub(self: u64, other: u64) -> std::option::Option<u64>;
+        //@ req true;
+        //@ ens if self < other { result == std::option::Option::None } else { result == std::option::Option::Some(self - other) };
+        //@ on_unwind_ens false;
+
         fn wrapping_add(self: u64, other: u64) -> u64;
         //@ req true;
         //@ ens true;
@@ -263,6 +284,17 @@ mod num {
         //@ ens true;
         //@ on_unwind_ens false;
         
+        // TRUSTED: only that these return, without touching memory. Nothing is said about the result.
+        fn leading_zeros(self: u64) -> u32;
+        //@ req true;
+        //@ ens true;
+        //@ on_unwind_ens false;
+
+        fn carrying_mul(self: u64, rhs: u64, carry: u64) -> (u64, u64);
+        //@ req true;
+        //@ ens true;
+        //@ on_unwind_ens false;
+
     }
 
     /*@
@@ -756,17 +788,18 @@ mod mem {
         req true;
         ens MaybeUninit::new_maybe_uninit(v).inner() == v;
     
+    // TRUSTED (Ch28): the fraction f, here and in close_MaybeUninit.
     lem open_MaybeUninit<T>(self: *MaybeUninit<T>);
-        req *self |-> ?value;
-        ens *(self as *T) |-?-> value.inner();
+        req [?f](*self |-> ?value);
+        ens [f](*(self as *T) |-?-> value.inner());
     
     lem close_MaybeUninit_<T>(self: *MaybeUninit<T>);
         req *(self as *T) |-?-> ?value;
         ens *self |-> MaybeUninit::new_maybe_uninit(value);
         
     lem close_MaybeUninit<T>(self: *MaybeUninit<T>);
-        req *(self as *T) |-> ?value;
-        ens *self |-> MaybeUninit::new(value);
+        req [?f](*(self as *T) |-> ?value);
+        ens [f](*self |-> MaybeUninit::new(value));
     
     lem open_MaybeUninit_<T>(self: *MaybeUninit<T>);
         req *self |-?-> ?value;
@@ -807,8 +840,29 @@ mod mem {
         req true;
         ens std::mem::align_of::<MaybeUninit<T>>() == std::mem::align_of::<T>();
     
+    // TRUSTED (G82/G122). "A wrapper type to construct uninitialized instances of T": every value of the type is valid
+    // and it owns nothing (it never drops its content: "dropping a MaybeUninit<T> will never call T's drop code").
+    // RustBelt's ownership predicate of MaybeUninit<T> is true for every byte sequence of the right length.
+    lem close_MaybeUninit_own<T>(t: thread_id_t, v: MaybeUninit<T>);
+        req true;
+        ens <MaybeUninit<T>>.own(t, v);
+
     @*/
-    
+
+    // TRUSTED (G122). A slice method of `impl<T> [MaybeUninit<T>]` (for assume_init_ref, see slice_assume_init_ref). "Gets a mutable
+    // reference to the contained value. [...] it is up to the caller to guarantee that the MaybeUninit<T> elements really are in an
+    // initialized state." The elements' points-to chunks at type T say exactly that. As for
+    // `from_raw_parts_mut`, the result is the same pointer and the chunk stays with the caller. SOUNDNESS: the address has to be
+    // valid too, because an empty slice has no elements that show it.
+    impl<T> [MaybeUninit<T>] {
+
+        unsafe fn assume_init_mut<'a>(self: &'a mut [MaybeUninit<T>]) -> &'a mut [T];
+        //@ req (self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
+        //@ ens (self as *T)[..self.len()] |-> vs &*& result as *T == self as *T &*& result.len() == self.len();
+        //@ on_unwind_ens false;
+
+    }
+
     impl<T> MaybeUninit<T> {
     
         // TRUSTED, approved (G82). "Creates a new MaybeUninit<T> in an uninitialized state." Nothing is said about the result, so the
@@ -816,6 +870,19 @@ mod mem {
         fn uninit() -> MaybeUninit<T>;
         //@ req true;
         //@ ens true;
+        //@ on_unwind_ens false;
+
+        // "Creates a new MaybeUninit<T> initialized with the given value."
+        fn new(val: T) -> MaybeUninit<T>;
+        //@ req true;
+        //@ ens result == MaybeUninit::new(val);
+        //@ on_unwind_ens false;
+
+        // "Extracts the value from the MaybeUninit<T> container. [...] It is up to the caller to guarantee that the
+        // MaybeUninit<T> really is in an initialized state."
+        unsafe fn assume_init(self: MaybeUninit<T>) -> T;
+        //@ req MaybeUninit::inner(self) == some(?v);
+        //@ ens result == v;
         //@ on_unwind_ens false;
 
         fn write<'a>(self: &'a mut MaybeUninit<T>, value: T) -> &'a mut T;
@@ -1107,7 +1174,7 @@ mod ptr {
     // ... to sized types have the same size and alignment as usize", the Reference, Type layout). Reading a pointer's bytes at an
     // integer type gives its address; reading an integer's bytes at a pointer type gives a pointer with that address.
     // SOUNDNESS: nothing is said about the provenance of that pointer. If an integer was written, it has none, but if nothing was written
-    // it still has the old one, and then it is not true that it has none (whose limits are the whole address space).
+    // it still has the old one, and then it is not true that it has none (the limits would then be just its own address).
     lem ptr_place_to_usize<T>(p: **T);
         req *p |-> ?v;
         ens *(p as *usize) |-> (v as usize);
@@ -1140,7 +1207,7 @@ mod ptr {
         //@ on_unwind_ens false;
 
         // TRUSTED (Ch18 S8). "Subtracts an unsigned offset from a pointer." Safety: as for `add`. An allocation never
-        // contains the null address, but the limits of a pointer without provenance do, so non-null is checked too.
+        // contains the null address. Non-null is also checked; since the repair of G193 that follows from the limits.
         unsafe fn sub(self: NonNull<T>, count: usize) -> NonNull<T>;
         //@ req count * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(self.as_ptr() - count) == true &*& (self.as_ptr() - count) as usize != 0;
         //@ ens result.as_ptr() == self.as_ptr() - count;
@@ -1317,6 +1384,42 @@ mod slice {
     struct Iter<'a, T>;
     
     struct IterMut<'a, T>;
+
+    /*@
+
+    // The elements that an IterMut still has to yield: `IterMut_len(it)` elements starting at `IterMut_ptr(it)`.
+    fix IterMut_ptr<'a, T>(it: IterMut<'a, T>) -> *T;
+    fix IterMut_len<'a, T>(it: IterMut<'a, T>) -> usize;
+
+    @*/
+
+    // TRUSTED. `for x in &mut s`: "iter_mut: Returns an iterator that allows modifying each value. The iterator yields all
+    // items from start to end." SOUNDNESS: into_iter asks for the elements because `self` must be a valid reference when the call
+    // starts, and next asks for those that are still to come because it makes a reference to the first of them: without them, the
+    // slice's memory could be gone. The caller gets no more permission than it had.
+    impl<'a, T> std::iter::IntoIterator for &'a mut [T] {
+
+        fn into_iter(self: &'a mut [T]) -> std::slice::IterMut<'a, T>;
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
+        //@ ens [f](self as *T)[..self.len()] |-> vs &*& IterMut_ptr(result) == self as *T &*& IterMut_len(result) == self.len();
+        //@ on_unwind_ens false;
+
+    }
+
+    impl<'a, T> std::iter::Iterator for std::slice::IterMut<'a, T> {
+
+        fn next<'b>(self: &'b mut std::slice::IterMut<'a, T>) -> std::option::Option<&'a mut T>;
+        //@ req *self |-> ?it &*& [?f](IterMut_ptr(it))[..IterMut_len(it)] |-> ?vs;
+        /*@
+        ens *self |-> ?it1 &*& [f](IterMut_ptr(it))[..IterMut_len(it)] |-> vs &*&
+            match result {
+                Option::None => IterMut_len(it) == 0 &*& it1 == it,
+                Option::Some(x) => 0 < IterMut_len(it) &*& x as *T == IterMut_ptr(it) &*& IterMut_ptr(it1) == IterMut_ptr(it) + 1 &*& IterMut_len(it1) == IterMut_len(it) - 1
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
 
     /*@
 
@@ -1509,6 +1612,20 @@ mod slice {
         //@ ens [f](self as *T)[..self.len()] |-> vs &*& result == self as *T;
         //@ on_unwind_ens false;
 
+        // TRUSTED (G122). "Returns a mutable reference to the last item in the slice, or None if it is empty." SOUNDNESS: the
+        // elements are asked for because `self` must be a valid reference when the call starts: without them, the slice's memory
+        // could be gone. The caller gets no more permission than it had.
+        fn last_mut<'a>(self: &'a mut [T]) -> std::option::Option<&'a mut T>;
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
+        /*@
+        ens [f](self as *T)[..self.len()] |-> vs &*&
+            match result {
+                Option::None => self.len() == 0,
+                Option::Some(r) => 1 <= self.len() &*& r as *T == self as *T + (self.len() - 1)
+            };
+        @*/
+        //@ on_unwind_ens false;
+
         // "Returns a reference to an element [...] depending on the type of index. If given a position,
         // returns a reference to the element at that position or None if out of bounds."
         fn get<I, 'a>(self: &'a [T], index: I) -> std::option::Option<&'a T>;
@@ -1603,6 +1720,31 @@ mod slice {
         //@ req true;
         //@ ens index.end <= self.len() &*& result as *T == self as *T &*& result.len() == index.end;
         //@ on_unwind_ens true;
+
+    }
+
+    // TRUSTED (G122): as `index`, for `&mut s[..end]`. SOUNDNESS: the elements are asked for because `self` must be a valid
+    // reference when the call starts: without them, the slice's memory could be gone. The caller gets no more permission than it had,
+    // also if the call panics.
+    impl<T> std::ops::IndexMut<std::ops::RangeTo<usize>> for [T] {
+
+        fn index_mut<'a>(self: &'a mut [T], index: std::ops::RangeTo<usize>) -> &'a mut [T];
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
+        //@ ens [f](self as *T)[..self.len()] |-> vs &*& index.end <= self.len() &*& result as *T == self as *T &*& result.len() == index.end;
+        //@ on_unwind_ens [f](self as *T)[..self.len()] |-> vs;
+
+    }
+
+    // TRUSTED (G122): the same for `&mut s[start..end]`.
+    impl<T> std::ops::IndexMut<std::ops::Range<usize>> for [T] {
+
+        fn index_mut<'a>(self: &'a mut [T], index: std::ops::Range<usize>) -> &'a mut [T];
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
+        /*@
+        ens [f](self as *T)[..self.len()] |-> vs &*& index.start <= index.end &*& index.end <= self.len() &*&
+            result as *T == self as *T + index.start &*& result.len() == index.end - index.start;
+        @*/
+        //@ on_unwind_ens [f](self as *T)[..self.len()] |-> vs;
 
     }
 

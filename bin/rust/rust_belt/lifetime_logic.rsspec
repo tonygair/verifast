@@ -35,6 +35,11 @@ lem_auto lifetime_inclusion_refl(k: lifetime_t);
     req true;
     ens lifetime_inclusion(k, k) == true;
 
+// LftL-incl-static (TRUSTED, G123): 'static is the empty intersection, so every lifetime is included in it.
+lem lifetime_inclusion_static(k: lifetime_t);
+    req true;
+    ens lifetime_inclusion(k, 'static) == true;
+
 // LftL-incl-trans
 lem lifetime_inclusion_trans(k: lifetime_t, k1: lifetime_t, k2: lifetime_t);
     req lifetime_inclusion(k, k1) && lifetime_inclusion(k1, k2);
