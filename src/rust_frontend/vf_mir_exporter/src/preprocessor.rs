@@ -372,7 +372,8 @@ fn check_uses(output: &str, uses: &[HelperUse]) -> Vec<(HelperUse, &'static str)
         match text {
             "(" | "[" | "{" => {
                 let is_attribute = text == "[" && (last[2] == "#" || (last[1] == "#" && last[2] == "!"));
-                let is_macro = last[2] == "!" && last_is_name[1];
+                // In the rules of a macro, the name of another one can be `${concat(..)}` or a repetition such as `$($x)*`.
+                let is_macro = last[2] == "!" && (last_is_name[1] || matches!(last[1], "}" | "*" | "+" | "?"));
                 let is_macro_rules = last_is_name[2] && last[1] == "!" && last[0] == "macro_rules";
                 let is_decl_macro = last_is_name[2] && last[1] == "macro";
                 let group = match groups.last() {
@@ -394,7 +395,8 @@ fn check_uses(output: &str, uses: &[HelperUse]) -> Vec<(HelperUse, &'static str)
         }
         last = [last[1], last[2], text];
         let is_name = match token.kind {
-            TokenKind::Ident => !KEYWORDS.contains(&text),
+            // Soundness (G421): the variable of a macro can have a keyword as its name, as in `$match! { .. }`.
+            TokenKind::Ident => last[1] == "$" || !KEYWORDS.contains(&text),
             TokenKind::RawIdent => true,
             _ => false,
         };

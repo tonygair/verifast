@@ -60,6 +60,10 @@ begin_parallel
   !refinement-checker --rustc-args "--edition 2021" macro_rules_name_trait_orig.rs macro_rules_name_trait_verified_bad.rs
   !refinement-checker --rustc-args "--edition 2021" macro_rules_name_fn_orig.rs macro_rules_name_fn_verified_bad.rs
   refinement-checker --rustc-args "--edition 2021" macro_rules_name_ok_orig.rs macro_rules_name_ok_verified.rs
+  !refinement-checker --rustc-args "--edition 2021 --crate-type lib" macro-keyword-variable_orig.rs macro-keyword-variable_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021 --crate-type lib" macro-concat-name_orig.rs macro-concat-name_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021 --crate-type lib" macro-repeated-name_orig.rs macro-repeated-name_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021 --crate-type lib" macro-keyword-variable-ok_orig.rs macro-keyword-variable-ok_verified.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified0.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified2.rs
