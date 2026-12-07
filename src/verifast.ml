@@ -1082,6 +1082,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       cont h env
     | ExprStmt (CallExpr (l, ("close_struct" | "close_struct_zero" as name), targs, [], args, Static)) when language = CLang ->
       require_pure ();
+      if dialect = Some Rust && name = "close_struct_zero" then static_error l "close_struct_zero is not supported in Rust. Use close_struct instead." None;
       let e = match (targs, args) with ([], [LitPat e]) -> e | _ -> static_error l "close_struct expects no type arguments and one argument." None in
       let (w, tp) = check_expr (pn,ilist) tparams tenv e in
       let sn, targs = match tp with PtrType (StructType (sn, targs)) -> sn, targs | _ -> static_error l "The argument of close_struct must be of type pointer-to-struct." None in
@@ -1129,6 +1130,9 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let (w, tp) = check_expr (pn,ilist) tparams tenv e in
       let sn, targs = match tp with PtrType (StructType (sn, targs)) -> sn, targs | _ -> static_error l "The argument of open_struct must be of type pointer-to-struct." None in
       eval_h h env w $. fun h env pointerTerm ->
+      (* SOUNDNESS (G396). In Rust, a struct can have no bytes. Then maybe nothing is consumed, or only an empty array chunk, at any address. But the u8 array says that the address
+         is within its limits. *)
+      check_alignment l h env pointerTerm (StructType (sn, targs));
       consume_c_object_core_core l real_unit_pat pointerTerm (StructType (sn, targs)) h env true true @@ fun _ h (Some struct_value) ->
       assume_has_type l env pointerTerm (StructType (sn, targs)) @@ fun () ->
       let bytes_of_struct_term =
