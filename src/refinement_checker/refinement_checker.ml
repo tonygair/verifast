@@ -2202,8 +2202,26 @@ let closure_generic_params bodies path: generic_param_def list =
   | [] -> failwith (Printf.sprintf "Cannot inline %s: the expression that creates it was not found" path)
   | _ -> failwith (Printf.sprintf "Cannot inline %s: it is created with different generic arguments" path)
 
+(* Soundness (G321): generic parameters are looked up by name, but each `impl Tr` in a fn's parameters is one named `impl Tr`. *)
+let check_generic_names_distinct def_path names =
+  let rec iter = function
+    [] -> ()
+  | name::names ->
+    if List.mem name names then failwith (Printf.sprintf "%s has two generic parameters named %s; that is not supported" def_path name);
+    iter names
+  in
+  iter names
+
 (* Whether dropping a value of this type certainly does nothing. (For generic code, rustc generates a drop of each value that may need
-   one; for a specialized copy of it, it leaves it out if the type does not need it.) The ranges of std are structs without a Drop impl. *)
+   one; for a specialized copy of it, it leaves it out if the type does not need it.) The ranges of std are structs without a Drop impl.
+
+   Such drops are skipped in every body, not only in those of copies, and in both versions. That is sound. Drop elaboration is done in
+   this MIR, so `Drop` runs the drop glue of the place's type and goes to `target`. For these types the glue is empty: it reads and
+   writes nothing, runs no code of the crate, and cannot panic, so the unwind edge is never taken. So the program does the same with a
+   `Goto` to `target`, which is also skipped if it does not jump back. Not skipping the drop of a local does not keep its storage
+   alive either: StorageDead is a statement of its own. The type is that of the local after substitution of the generic arguments
+   of inlined calls, and a type parameter, an opaque type and any other Adt give false. A crate cannot add a Drop impl to one of
+   these types, and a crate with items that look like those of std is refused (see std_lookalikes). *)
 let rec drop_is_no_op = function
   Bool | Int _ | UInt _ | Char | Float _ | RawPtr _ | Ref _ | FnDef _ | FnPtr _ | Never -> true
 | Tuple tys -> List.for_all drop_is_no_op tys
@@ -2308,6 +2326,7 @@ let rec process_commands is_call_not_to_inline bodies (local_tys: local_tys) (en
       eval_operand arg (fun msg -> failwith (msg ^ " are not yet supported as arguments of inlined calls")) (fun v -> v)
     in
     let caller = Some i_bb#id in
+    check_generic_names_distinct funcName (generic_params |> List.filter_map (fun ({name; kind}: generic_param_def) -> if kind = Lifetime then None else Some name));
     let genv =
       let rec iter lifetimes types consts (generic_params: generic_param_def list) substs =
         match generic_params, substs with
@@ -2982,6 +3001,7 @@ let check_body_refines_body ?(is_specialized=false) bodies0 bodies1 def_path bod
   in
   let generics0 = generics_of bodies0 def_path body0 in
   let generics1 = generics_of bodies1 def_path body1 in
+  [generics0; generics1] |> List.iter (fun generics -> check_generic_names_distinct def_path (generics |> List.filter_map (fun (name, kind) -> if kind = Lifetime then None else Some name)));
   let specialized_params, generics0 =
     if is_specialized then generics0 |> List.partition (fun (x, kind) -> kind = Type && not (List.mem (x, kind) generics1)) else [], generics0
   in

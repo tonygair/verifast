@@ -466,8 +466,12 @@ let () =
     if item.fn_header <> "" && String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path item.item_path) && not item.is_plain_fn then
       failwith (Printf.sprintf "Wrapper function %s must be a plain function: not in a trait or impl, not const, async or extern, and without attributes: %s" item.item_path item.fn_header);
     item.enclosing_fns |> List.iter (fun enclosing_fn ->
-      if String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path enclosing_fn) || specialized_fn_of (canonicalize_def_path enclosing_fn) <> None then
-        check_nested_item_kind (Printf.sprintf "Function %s" enclosing_fn) verified_vf_mir item))
+      if String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path enclosing_fn) || specialized_fn_of (canonicalize_def_path enclosing_fn) <> None then begin
+        (* Nor are the attributes of a fn that it declares, e.g. #[no_mangle]. *)
+        if List.mem item.item_kind ["Fn"; "AssocFn"] then
+          failwith (Printf.sprintf "Function %s declares %s (%s); that is not supported" enclosing_fn item.item_path item.item_kind);
+        check_nested_item_kind (Printf.sprintf "Function %s" enclosing_fn) verified_vf_mir item
+      end))
 
 (* Name resolution and calls from other languages depend on these. The attributes of a fn are not in its span, so for a fn inside
    another fn their text is not compared. *)

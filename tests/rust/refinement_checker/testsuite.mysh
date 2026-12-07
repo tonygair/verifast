@@ -276,6 +276,13 @@ begin_parallel
   !refinement-checker nested-fn-in-const-closure_orig.rs nested-fn-in-const-closure_verified_bad.rs
   !refinement-checker nested-fn-VF_orig.rs nested-fn-VF_verified_bad.rs
   !refinement-checker nested-alias-named-as-fn_orig.rs nested-alias-named-as-fn_verified_bad.rs
+  !refinement-checker impl-trait-params_orig.rs impl-trait-params_verified_bad.rs
+  !refinement-checker specialized-impl-trait-params_orig.rs specialized-impl-trait-params_verified_bad.rs
+  !refinement-checker specialized-hides-concat_orig.rs specialized-hides-concat_verified_bad.rs
+  !refinement-checker wrapper-hides-concat_orig.rs wrapper-hides-concat_verified_bad.rs
+  !refinement-checker specialized-nested-no-mangle_orig.rs specialized-nested-no-mangle_verified_bad.rs
+  !refinement-checker wrapper-nested-no-mangle_orig.rs wrapper-nested-no-mangle_verified_bad.rs
+  !refinement-checker header-closure_orig.rs header-closure_verified_bad.rs
   !refinement-checker identity-fn-or-trait_orig.rs identity-fn-or-trait_verified_bad.rs
   !refinement-checker identity-fn-or-module_orig.rs identity-fn-or-module_verified_bad.rs
   !refinement-checker identity-statics_orig.rs identity-statics_verified_bad.rs
