@@ -1565,7 +1565,7 @@ mod slice {
     // Safety (std docs): `data` must be non-null, valid for both reads and writes for `len * size_of::<T>()`
     // many bytes, and properly aligned; it must point to `len` consecutive properly initialized values of
     // type `T`; the total size `len * size_of::<T>()` must be no larger than `isize::MAX`.
-    // TRUSTED, pending a ruling (G235). The result is a new pointer, and the elements move to it, as for a single value (see create_ref_mut).
+    // TRUSTED (G235). The result is a new pointer, and the elements move to it, as for a single value (see create_ref_mut).
     // `data` gets them back when the new slice ends, as a whole or element by element (see slice_mut_ends).
     // Not checked: a `&mut [T]` that is borrowed again or moved needs no permission. After any of its elements has ended, that is undefined
     // behaviour, and it is accepted. Elements that haven't ended can still be written through the slice.
