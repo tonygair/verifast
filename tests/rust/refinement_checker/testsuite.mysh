@@ -218,6 +218,14 @@ begin_parallel
   !refinement-checker header-opaque-bound-nested_orig.rs header-opaque-bound-nested_verified_bad.rs
   !refinement-checker macro-exported_orig.rs macro-exported_verified_bad.rs
   !refinement-checker macro-decl_orig.rs macro-decl_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021" lifetimes_orig.rs lifetimes_verified.rs
+  !refinement-checker lifetime-outlives_orig.rs lifetime-outlives_verified_bad.rs
+  !refinement-checker lifetime-for_orig.rs lifetime-for_verified_bad.rs
+  !refinement-checker lifetime-for-fnmut_orig.rs lifetime-for-fnmut_verified_bad.rs
+  !refinement-checker lifetime-fn-ptr_orig.rs lifetime-fn-ptr_verified_bad.rs
+  !refinement-checker lifetime-fn-ptr-bound_orig.rs lifetime-fn-ptr-bound_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" lifetime-nested-use_orig.rs lifetime-nested-use_verified_bad.rs
+  !refinement-checker lifetime-elided-name_orig.rs lifetime-elided-name_verified_bad.rs
   !refinement-checker fn-in-other-impl_orig.rs fn-in-other-impl_verified_bad.rs
   !refinement-checker wrapper-takes-attribute_orig.rs wrapper-takes-attribute_verified_bad.rs
   !refinement-checker wrapper-takes-must-use_orig.rs wrapper-takes-must-use_verified_bad.rs

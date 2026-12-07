@@ -356,7 +356,7 @@ let check_fn_headers_match def_path (body: body) (verified_body: body) =
   let header0 = header original_fn_headers body in
   let header1 = header verified_fn_headers verified_body in
   if header0 <> header1 then
-    failwith (Printf.sprintf "The two functions %s differ in their visibility, ABI, receiver, attributes or `impl Trait` bounds:\n%s\n%s" def_path header0 header1)
+    failwith (Printf.sprintf "The two functions %s differ in their visibility, ABI, receiver, attributes, types or where-clauses:\n%s\n%s" def_path header0 header1)
 
 let check_body_refines_body def_path body verified_body =
   check_fn_headers_match def_path body verified_body;

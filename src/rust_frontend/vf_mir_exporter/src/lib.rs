@@ -43,6 +43,7 @@ extern crate rustc_session;
 extern crate rustc_span;
 extern crate rustc_trait_selection;
 
+mod comparison_text;
 mod exposed_macros;
 mod hir_utils;
 mod may_dangle;
@@ -1226,7 +1227,7 @@ use rustc_span::RemapPathScopeComponents;
                 if is_method { " method" } else { "" },
                 tcx.codegen_fn_attrs(def_id),
                 Self::attributes(tcx, def_id.expect_local()).join(" "),
-                Self::impl_trait_bounds(tcx, sig.output().skip_binder())
+                crate::comparison_text::signature_text(tcx, def_id)
             )
         }
 
@@ -1241,7 +1242,7 @@ use rustc_span::RemapPathScopeComponents;
             header
         }
 
-        /// The attributes of a fn or closure, without doc comments, lint levels and cfg.The attributes that matter are not only those for code
+        /// The attributes of a fn or closure, without doc comments, lint levels and cfg. The attributes that matter are not only those for code
         /// generation: there is also e.g. #[rustc_intrinsic].
         fn attributes(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::LocalDefId) -> Vec<String> {
             let hir_tcx: &dyn rustc_hir::intravisit::HirTyCtxt<'_> = &tcx;
@@ -1260,44 +1261,6 @@ use rustc_span::RemapPathScopeComponents;
                 .map(|attribute| rustc_hir_pretty::attribute_to_string(&hir_tcx, attribute).trim().to_string())
                 .filter(|text| !["allow", "expect", "warn", "deny", "forbid"].iter().any(|level| text.starts_with(&format!("#[{level}("))))
                 .collect()
-        }
-
-        /// The bounds of each `impl Trait` in the output type of a fn, and in these bounds themselves, and which generic params it captures.
-        /// Callers can rely on these, but they are not in the type.
-        fn impl_trait_bounds(tcx: TyCtxt<'tcx>, output: ty::Ty<'tcx>) -> String {
-            let mut result = String::new();
-            let mut seen = Vec::new();
-            let mut todo: Vec<ty::GenericArg<'tcx>> = vec![output.into()];
-            while let Some(arg) = todo.pop() {
-                for arg in arg.walk() {
-                    let Some(ty) = arg.as_type() else { continue };
-                    let ty::Alias(_, alias) = *ty.kind() else { continue };
-                    let def_id = match alias.kind {
-                        ty::AliasTyKind::Opaque { def_id } => def_id,
-                        // In the declaration of a trait fn
-                        ty::AliasTyKind::Projection { def_id } if tcx.is_impl_trait_in_trait(def_id) => def_id,
-                        _ => continue,
-                    };
-                    if seen.contains(&def_id) {
-                        continue;
-                    }
-                    seen.push(def_id);
-                    result += &format!(" impl {:?} [", tcx.variances_of(def_id));
-                    for (clause, _) in tcx.explicit_item_bounds(def_id).skip_binder() {
-                        result += &ty::print::with_no_trimmed_paths!(format!("{clause}; "));
-                        match clause.kind().skip_binder() {
-                            ty::ClauseKind::Trait(clause) => todo.extend(clause.trait_ref.args.iter().skip(1)),
-                            ty::ClauseKind::Projection(clause) => {
-                                todo.extend(clause.projection_term.args.iter().skip(1));
-                                todo.extend(clause.term.as_type().map(|ty| ty::GenericArg::from(ty)));
-                            }
-                            _ => {}
-                        }
-                    }
-                    result += "]";
-                }
-            }
-            result
         }
 
         /// Exports all fns and closures, and whatever else is declared inside one. This goes by rustc's definitions, not by spans: the

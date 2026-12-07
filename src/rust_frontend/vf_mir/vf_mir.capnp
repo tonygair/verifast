@@ -1071,8 +1071,8 @@ struct NestedItem {
     # For a const block that does not come from a macro: the type and const params that are in scope, with the where-clauses, and
     # the text of the block. Otherwise empty.
     constBlockText @3: Text;
-    # For a fn: what its header and attributes say, apart from the types: the visibility, the ABI, whether it can be called as a
-    # method, the attributes other than doc comments, lint levels and cfg, and the bounds of each `impl Trait` in the output type.
+    # For a fn: what its header and attributes say: the visibility, the ABI, whether it can be called as a method, the attributes
+    # other than doc comments, lint levels and cfg, and its generic params, type and where-clauses (see comparison_text.rs).
     # For a closure: "closure", followed by its attributes other than those and #[inline]. Otherwise empty.
     fnHeader @4: Text;
 }
