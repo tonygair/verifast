@@ -151,6 +151,9 @@ verifast -ignore_unwind_paths -skip_specless_fns -allow_dead_code skipped_librar
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code trait_default_override_contra.rs
 verifast -allow_should_fail -allow_dead_code nonnull_unsized.rs
 verifast -allow_should_fail -allow_dead_code nonnull_as_ref.rs
+verifast -allow_should_fail -allow_dead_code nonnull_as_ref_neighbour.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code nonnull_as_ref_cells.rs
+verifast -ignore_unwind_paths nonnull_as_ref_cells_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_ref_creation.rs
 verifast -allow_should_fail -allow_dead_code slice_ref_for_len.rs
 verifast -allow_should_fail -allow_dead_code own_mono_generic_slice_field.rs

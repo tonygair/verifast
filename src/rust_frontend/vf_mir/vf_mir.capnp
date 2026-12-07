@@ -852,6 +852,7 @@ struct TerminatorKind {
         realSubsts @7: List(GenericArg);
         traitArgsUnknown @8: Bool; # A call of a trait fn for which those lifetimes could not be determined (see trait_args.rs)
         boundsUnknown @9: Bool; # The same for the trait bounds of the callee and of the types in its generic args (see callee_bounds.rs)
+        isAsRefOfCells @10: Bool; # A call of NonNull::<T>::as_ref, where T is or has an UnsafeCell, or is a slice of such elements
     }
 
     struct DropData {

@@ -3185,6 +3185,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let func_cpn = func_get fn_call_data_cpn in
       let fn_span_cpn = call_span_get fn_call_data_cpn in
       let* fn_loc = translate_span_data fn_span_cpn in
+      (* SOUNDNESS (G258): the memory can be gone, and the contract of as_ref does not ask for it. *)
+      if is_as_ref_of_cells_get fn_call_data_cpn then
+        Ast.static_error fn_loc
+          "NonNull::as_ref is not supported for a type that is or has an UnsafeCell, because its contract does not ask \
+           for the memory. Write `&*p.as_ptr()` instead of `p.as_ref()`."
+          None;
       let args_cpn = args_get_list fn_call_data_cpn in
       let ghost_generic_arg_list_opt_cpn =
         ghost_generic_arg_list_get fn_call_data_cpn

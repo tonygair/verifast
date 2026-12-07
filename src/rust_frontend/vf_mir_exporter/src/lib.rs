@@ -3961,6 +3961,36 @@ use rustc_span::RemapPathScopeComponents;
                 || Self::has_unsafe_cell_field_(tcx, typing_env, ty, unknown_types_count, seen)
         }
 
+        /// Whether this is NonNull::<T>::as_ref, for a T that is or has an UnsafeCell, or is a slice of such elements. SOUNDNESS (G258): the contract of as_ref
+        /// asks for ref_initialized, which does not show that the memory of such a T is there.
+        fn is_nonnull_as_ref_of_cells(
+            tcx: TyCtxt<'tcx>,
+            typing_env: ty::TypingEnv<'tcx>,
+            def_id: rustc_hir::def_id::DefId,
+            substs: ty::GenericArgsRef<'tcx>,
+        ) -> bool {
+            let is_as_ref = tcx.item_name(def_id).as_str() == "as_ref"
+                && tcx.inherent_impl_of_assoc(def_id).is_some_and(|impl_id| {
+                    // The path in the crate that defines it: it does not depend on how this crate names NonNull.
+                    tcx.type_of(impl_id).skip_binder().ty_adt_def().is_some_and(|adt| {
+                        tcx.lang_items().sized_trait().is_some_and(|sized| sized.krate == adt.did().krate)
+                            && tcx.def_path(adt.did()).to_string_no_crate_verbose() == "::ptr::non_null::NonNull"
+                    })
+                });
+            if !is_as_ref {
+                return false;
+            }
+            let ty = substs.type_at(0);
+            let ty = tcx
+                .try_normalize_erasing_regions(typing_env, ty::Unnormalized::new_wip(ty))
+                .unwrap_or(ty);
+            let ty = match ty.kind() {
+                ty::TyKind::Slice(elem_ty) => *elem_ty,
+                _ => ty,
+            };
+            Self::is_or_has_unsafe_cell(tcx, typing_env, ty, false, &mut std::collections::HashSet::new())
+        }
+
         fn encode_rvalue(
             tcx: TyCtxt<'tcx>,
             enc_ctx: &mut EncCtx<'tcx, 'a>,
@@ -4448,6 +4478,17 @@ use rustc_span::RemapPathScopeComponents;
 
             let call_span_data_cpn = fn_call_data_cpn.reborrow().init_call_span();
             Self::encode_span_data(tcx, &fn_span.data(), call_span_data_cpn);
+
+            // By its type, so that `let f = NonNull::<S>::as_ref; f(&p)` counts too.
+            if let ty::TyKind::FnDef(def_id, substs) = func.ty(&enc_ctx.body().local_decls, tcx).kind() {
+                let typing_env = enc_ctx.body().typing_env(tcx);
+                fn_call_data_cpn.set_is_as_ref_of_cells(Self::is_nonnull_as_ref_of_cells(
+                    tcx,
+                    typing_env,
+                    *def_id,
+                    substs.skip_binder(),
+                ));
+            }
 
             if let Some((def_id, substs)) = func.const_fn_def() {
                 let typing_env = enc_ctx.body().typing_env(tcx);
