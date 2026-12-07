@@ -229,6 +229,11 @@ lem close_ref_mut_own<'a, T: ?Sized>(t: thread_id_t, l: &'a mut T);
     req full_borrow('a, <T>.full_borrow_content(t, l));
     ens <&'a mut T>.own(t, l);
 
+// TRUSTED, pending a ruling (G235). The reverse, for a sized T: to own a `&'a mut T` is to have this borrow.
+lem open_ref_mut_own<'a, T>(t: thread_id_t, l: &'a mut T);
+    req <&'a mut T>.own(t, l);
+    ens full_borrow('a, <T>.full_borrow_content(t, l));
+
 lem close_ref_own<'a, T>(l: &'a T);
     req thread_token(?t) &*& [_](<T>.share('a, t, l));
     ens thread_token(t) &*& <&'a T>.own(t, l);
