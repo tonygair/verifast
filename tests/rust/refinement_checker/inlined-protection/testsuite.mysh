@@ -3,6 +3,10 @@ begin_parallel
   !refinement-checker --rustc-args "--edition 2021" raw_orig.rs raw_verified_bad.rs
   !refinement-checker --rustc-args "--edition 2021" cell_orig.rs cell_verified_bad.rs
   !refinement-checker --rustc-args "--edition 2021" entry_orig.rs entry_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" branch_orig.rs branch_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" part_orig.rs part_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" loop_orig.rs loop_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" unread_orig.rs unread_verified_bad.rs
   !refinement-checker --rustc-args "--edition 2021" capture_orig.rs capture_verified_bad.rs
   !refinement-checker --rustc-args "--edition 2021" field_orig.rs field_verified_bad.rs
   !refinement-checker --rustc-args "--edition 2021" unknown_orig.rs unknown_verified_bad.rs

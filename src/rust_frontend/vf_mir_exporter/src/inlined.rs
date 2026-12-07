@@ -203,7 +203,7 @@ impl<'tcx, 'b> Analysis<'tcx, 'b> {
                     let (lhs, rvalue) = &**assign;
                     !lhs.is_indirect()
                         && !address_taken.contains(&lhs.local)
-                        && !matches!(rvalue, Rvalue::Ref(_, mir::BorrowKind::Mut { .. }, _))
+                        && mutably_borrowed_place(rvalue).is_none()
                 }
                 StatementKind::StorageLive(_) | StatementKind::Nop => true,
                 StatementKind::StorageDead(local) => !address_taken.contains(local),
@@ -235,8 +235,8 @@ impl<'tcx, 'b> Analysis<'tcx, 'b> {
                         if lhs.is_indirect() {
                             return Err(format!("{} writes to memory", name()));
                         }
-                        if matches!(rvalue, Rvalue::Ref(_, mir::BorrowKind::Mut { .. }, place) if place.is_indirect()) {
-                            return Err(format!("{} makes a mutable reference to memory", name()));
+                        if mutably_borrowed_place(rvalue).is_some_and(|place| place.is_indirect()) {
+                            return Err(format!("{} makes a mutable reference or raw pointer to memory", name()));
                         }
                     }
                     StatementKind::SetDiscriminant { place, .. } if !place.is_indirect() => {}
@@ -317,6 +317,14 @@ const TRUSTED_CORE_FNS: &[&str] = &[
     "slice::<impl [T]>::get_unchecked",
     "str::<impl str>::get_unchecked",
 ];
+
+/// Making a mutable reference or a `*mut` raw pointer to a place can make other references to it invalid, like a write.
+fn mutably_borrowed_place<'tcx>(rvalue: &Rvalue<'tcx>) -> Option<Place<'tcx>> {
+    match rvalue {
+        Rvalue::Ref(_, mir::BorrowKind::Mut { .. }, place) | Rvalue::RawPtr(mir::RawPtrKind::Mut, place) => Some(*place),
+        _ => None,
+    }
+}
 
 /// The locals that a reference or raw pointer is made to
 fn address_taken_locals(body: &mir::Body<'_>) -> HashSet<mir::Local> {
