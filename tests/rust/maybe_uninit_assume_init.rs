@@ -84,8 +84,8 @@ unsafe fn elem_mut(s: &mut [u8], i: usize) -> *mut u8
 }
 
 unsafe fn elem_mut_oob(s: &mut [u8]) -> *mut u8
-//@ req true;
-//@ ens true;
+//@ req (s as *u8)[..s.len()] |-> ?vs &*& slice_ptr_valid::<u8>(s as *u8, s.len()) == true;
+//@ ens (s as *u8)[..s.len()] |-> vs;
 {
     let n = s.len();
     s.get_unchecked_mut(n) as *mut u8 //~should_fail
