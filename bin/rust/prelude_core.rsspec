@@ -323,8 +323,10 @@ lem ptr_wrapping_add_in_limits<T>(p: *T, n: usize);
     req p as usize != 0 &*& pointer_within_limits(p + n) == true;
     ens ptr_wrapping_add(p, n) == p + n;
 
+// SOUNDNESS (G279). In ghost code, the address of p can be greater than usize::MAX. No real pointer is like that. Without the first condition,
+// `ptr_wrapping_add_sub_address` would then say that adding to a real pointer can give such an address.
 lem ptr_wrapping_sub_in_limits<T>(p: *T, n: usize);
-    req pointer_within_limits(p - n) == true;
+    req p as usize <= usize::MAX &*& pointer_within_limits(p - n) == true;
     ens ptr_wrapping_sub(p, n) == p - n;
 
 lem points_to_bool_to_u8(p: *bool);
@@ -475,8 +477,9 @@ lem to_u8s_<T>(p: *T);
     req [?f](*p |-?-> ?v);
     ens [f](p as *u8)[..std::mem::size_of::<T>()] |-?-> ?bs &*& p as usize % std::mem::align_of::<T>() == 0 &*& v == of_u8s_(bs);
 
+// SOUNDNESS (G279). In ghost code, a usize can be negative. If T has size 0, the bytes say nothing about `size`, so the lemma has to ask.
 lem u8s__to_array_<T>(p: *T, size: usize);
-    req [?f](p as *u8)[..size * std::mem::size_of::<T>()] |-> _ &*& p as usize % std::mem::align_of::<T>() == 0 &*& size == 0 || std::mem::size_of::<T>() != 0 || p as usize != 0;
+    req 0 <= size &*& [?f](p as *u8)[..size * std::mem::size_of::<T>()] |-> _ &*& p as usize % std::mem::align_of::<T>() == 0 &*& size == 0 || std::mem::size_of::<T>() != 0 || p as usize != 0;
     ens [f]p[..size] |-> _;
 
 lem array__to_u8s_<T>(p: *T, size: usize);

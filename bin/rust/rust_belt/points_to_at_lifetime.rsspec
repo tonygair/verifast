@@ -124,8 +124,9 @@ lem close_points_to_at_lft_token_to_close_u8s_at_lft_token<T>(p: *T);
     req close_points_to_at_lft_token(?f, ?k, p, ?q);
     ens close_array_at_lft_token(f, k, p as *u8, std::mem::size_of::<T>(), q);
 
+// SOUNDNESS (G279): as for u8s__to_array_ in prelude_core.rsspec, `count` can be negative.
 lem u8s_at_lft__to_array_at_lft_<T>(p: *T, count: usize);
-    req [?f]array_at_lft_(?k, p as *u8, count * std::mem::size_of::<T>(), ?bs) &*& p as usize % std::mem::align_of::<T>() == 0 &*& count == 0 || std::mem::size_of::<T>() != 0 || p as usize != 0;
+    req 0 <= count &*& [?f]array_at_lft_(?k, p as *u8, count * std::mem::size_of::<T>(), ?bs) &*& p as usize % std::mem::align_of::<T>() == 0 &*& count == 0 || std::mem::size_of::<T>() != 0 || p as usize != 0;
     ens [f]array_at_lft_(k, p, count, vals__of_u8s_(bs, count));
 
 lem array_at_lft__to_u8s_at_lft_<T>(p: *T, count: usize);
