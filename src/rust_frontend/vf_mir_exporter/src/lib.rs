@@ -43,6 +43,7 @@ extern crate rustc_session;
 extern crate rustc_span;
 extern crate rustc_trait_selection;
 
+mod callee_bounds;
 mod comparison_text;
 mod exposed_macros;
 mod hir_utils;
@@ -3990,11 +3991,20 @@ use rustc_span::RemapPathScopeComponents;
                     // G43: a struct of this crate with a Drop impl and no field that needs drop is dropped by
                     // exactly a call of its `drop`. Rust requires Drop impls to be generic over all the ADT's
                     // parameters (E0366), so the ADT's arguments are the impl method's arguments.
-                    let place_ty = place.ty(&enc_ctx.body().local_decls, tcx).ty;
+                    let mut place_ty = place.ty(&enc_ctx.body().local_decls, tcx).ty;
+                    let typing_env = enc_ctx.body().typing_env(tcx);
+                    match crate::callee_bounds::real_ty(tcx, typing_env, place_ty) {
+                        None => drop_data_cpn.set_bounds_unknown(true),
+                        Some(real_ty) if real_ty != place_ty => {
+                            let real_ty_cpn = drop_data_cpn.reborrow().init_real_ty().init_something();
+                            Self::encode_ty(tcx, enc_ctx, real_ty, real_ty_cpn);
+                            place_ty = real_ty;
+                        }
+                        Some(_) => {}
+                    }
                     if let ty::TyKind::Adt(adt_def, args) = place_ty.kind() {
                         if adt_def.did().is_local() && adt_def.is_struct() {
                             if let Some(dtor) = tcx.adt_destructor(adt_def.did()) {
-                                let typing_env = enc_ctx.body().typing_env(tcx);
                                 let fields_need_no_drop = adt_def
                                     .all_fields()
                                     .all(|f| !f.ty(tcx, args).skip_normalization().needs_drop(tcx, typing_env));
@@ -4110,8 +4120,12 @@ use rustc_span::RemapPathScopeComponents;
 
             if let Some((def_id, substs)) = func.const_fn_def() {
                 let typing_env = enc_ctx.body().typing_env(tcx);
-                match crate::trait_args::real_args(tcx, typing_env, def_id, substs) {
-                    None => fn_call_data_cpn.set_trait_args_unknown(true),
+                let trait_substs = crate::trait_args::real_args(tcx, typing_env, def_id, substs);
+                if trait_substs.is_none() {
+                    fn_call_data_cpn.set_trait_args_unknown(true);
+                }
+                match crate::callee_bounds::real_fn_args(tcx, typing_env, def_id, trait_substs.unwrap_or(substs)) {
+                    None => fn_call_data_cpn.set_bounds_unknown(true),
                     Some(real_substs) if real_substs != substs => {
                         let real_substs_cpn = fn_call_data_cpn.reborrow().init_real_substs(real_substs.len());
                         Self::encode_ty_args(enc_ctx, real_substs, real_substs_cpn);

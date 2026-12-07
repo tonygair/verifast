@@ -2611,7 +2611,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
 
     let translate_fn_call_rexpr (callee_cpn : OperandRd.t)
         (args_cpn : OperandRd.t list) (call_loc : Ast.loc) (fn_loc : Ast.loc)
-        (ghost_generic_arg_list_opt_cpn : OptionRd.t) (real_substs : D.generic_arg list) (trait_args_unknown : bool) =
+        (ghost_generic_arg_list_opt_cpn : OptionRd.t) (real_substs : D.generic_arg list) (trait_args_unknown : bool) (bounds_unknown : bool) =
       let has_closure_substs =
         match D.decode_operand callee_cpn with
           Constant {const = Val {ty = {kind = FnDef { id = { name }; substs }}}} ->
@@ -2728,6 +2728,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               ( [],
                 FnCallResult
                   (Ast.CallExpr (fn_loc, "#verifast_call_with_unknown_trait_args", [], [], [], Static)) )
+          (* Soundness (G302): the callee is verified only for the lifetimes for which its trait bounds hold. *)
+          else if bounds_unknown then
+            Ok
+              ( [],
+                FnCallResult
+                  (Ast.CallExpr (fn_loc, "#verifast_call_with_unknown_bounds", [], [], [], Static)) )
           else
           let* substs =
             ListAux.try_map
@@ -3087,6 +3093,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let* fn_call_tmp_rval_ctx, fn_call_rexpr =
         translate_fn_call_rexpr func_cpn args_cpn loc fn_loc
           ghost_generic_arg_list_opt_cpn (List.map D.decode_generic_arg (real_substs_get_list fn_call_data_cpn)) (trait_args_unknown_get fn_call_data_cpn)
+          (bounds_unknown_get fn_call_data_cpn)
       in
       let unwind_stmts, unwind_targets =
         if TranslatorArgs.ignore_unwind_paths then ([], [])
@@ -3354,17 +3361,27 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              that impl's `drop`, verified against its (possibly explicit) spec. With unwind paths, keep the generic
              drop_in_place. *)
           let* drop_stmt =
+            (* Soundness (G302): a Drop impl is verified only for the lifetimes for which the trait bounds of the type hold. *)
+            let* real_targs =
+              match OptionRd.get (real_ty_get drop_data_cpn) with
+              | Nothing -> Ok []
+              | Something ptr_cpn ->
+                  let* ty_info = translate_decoded_ty (D.decode_ty (VfMirRd.of_pointer ptr_cpn)) loc in
+                  Ok [ ty_info.Mir.vf_ty ]
+            in
             let generic_drop =
               Ast.ExprStmt
                 (CallExpr
                    ( loc,
                      "std::ptr::drop_in_place",
-                     [],
+                     real_targs,
                      [],
                      [ LitPat (AddressOf (loc, place)) ],
                      Static ))
             in
-            if has_local_drop_fn_get drop_data_cpn && TranslatorArgs.ignore_unwind_paths then
+            if bounds_unknown_get drop_data_cpn then
+              Ok (Ast.ExprStmt (CallExpr (loc, "#verifast_call_with_unknown_bounds", [], [], [], Static)))
+            else if has_local_drop_fn_get drop_data_cpn && TranslatorArgs.ignore_unwind_paths then
               match (D.decode_ty (local_drop_fn_get drop_data_cpn)).kind with
               | FnDef fn_def_ty when List.mem fn_def_ty.id.name !explicit_drop_fn_paths ->
                   let fn_name = translate_fn_name fn_def_ty.id.name fn_def_ty.substs in
@@ -3383,7 +3400,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                     substs
                     |> Util.flatmap (function
                          | Mir.GenArgType ty -> [ ty.vf_ty ]
-                         | Mir.GenArgLifetime _ -> [ Ast.InferredTypeExpr loc ]
+                         | Mir.GenArgLifetime region -> [ targ_of_region loc region ]
                          | Mir.GenArgConst ty -> [ ty ])
                   in
                   Ok

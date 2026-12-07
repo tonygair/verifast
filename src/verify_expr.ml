@@ -3175,6 +3175,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       assert_false h env l "Function calls that pass closures are not yet supported" None
     | WFunCall (l, "#verifast_call_with_unknown_trait_args", [], [], Static) ->
       assert_false h env l "This call of a trait fn is not supported: VeriFast cannot determine the lifetimes in the generic arguments of the trait, and the contract of the trait fn is known to hold only for the real ones" None
+    | WFunCall (l, "#verifast_call_with_unknown_bounds", [], [], Static) ->
+      assert_false h env l "This call or drop is not supported: VeriFast cannot determine the lifetimes for which the trait bounds of the callee, or of the types in its generic arguments, hold, and the callee is verified only for those" None
     | WFunCall (l, "#inductive_discriminant_at", [InductiveType (i, targs) as t], w_addr::w::discrExprs, Static) ->
       (* PROTOTYPE (enum variant places): if the enum's fields are split off (an enum_variant chunk for its
          address is present), read the variant from that chunk, which owns the tag; otherwise read the value. *)

@@ -157,6 +157,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code specialized_im
 verifast -ignore_unwind_paths -allow_should_fail generic_required_fn_spec.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code generic_required_fn_spec_wrong_impl.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code trait_lifetime_args.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code callee_bounds.rs
 verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume -allow_should_fail -allow_dead_code ghost_generic_args.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ghost_generic_args_count.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code empty_array_alignment.rs
