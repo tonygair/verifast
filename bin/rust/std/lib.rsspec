@@ -788,17 +788,18 @@ mod mem {
         req true;
         ens MaybeUninit::new_maybe_uninit(v).inner() == v;
     
+    // DRAFT (Ch28), TRUSTED: the fraction f, here and in close_MaybeUninit.
     lem open_MaybeUninit<T>(self: *MaybeUninit<T>);
-        req *self |-> ?value;
-        ens *(self as *T) |-?-> value.inner();
+        req [?f](*self |-> ?value);
+        ens [f](*(self as *T) |-?-> value.inner());
     
     lem close_MaybeUninit_<T>(self: *MaybeUninit<T>);
         req *(self as *T) |-?-> ?value;
         ens *self |-> MaybeUninit::new_maybe_uninit(value);
         
     lem close_MaybeUninit<T>(self: *MaybeUninit<T>);
-        req *(self as *T) |-> ?value;
-        ens *self |-> MaybeUninit::new(value);
+        req [?f](*(self as *T) |-> ?value);
+        ens [f](*self |-> MaybeUninit::new(value));
     
     lem open_MaybeUninit_<T>(self: *MaybeUninit<T>);
         req *self |-?-> ?value;
@@ -846,17 +847,20 @@ mod mem {
         req true;
         ens <MaybeUninit<T>>.own(t, v);
 
+    fix MaybeUninit_is_init<T>(m: MaybeUninit<T>) -> bool { m.inner() != none }
+
     @*/
-    
+
     // TRUSTED (G122). The slice methods of `impl<T> [MaybeUninit<T>]`. "Gets a shared [mutable] reference to the
     // contained value. [...] it is up to the caller to guarantee that the MaybeUninit<T> elements really are in an
-    // initialized state." The elements' points-to chunks at type T say exactly that. As for `from_raw_parts_mut`, the
-    // result is the same pointer and the chunk stays with the caller.
+    // initialized state." For assume_init_mut, the elements' points-to chunks at type T say exactly that. As for
+    // `from_raw_parts_mut`, the result is the same pointer and the chunk stays with the caller.
     impl<T> [MaybeUninit<T>] {
 
+        // The contract is Ch4's (39a79aae).
         unsafe fn assume_init_ref<'a>(self: &'a [MaybeUninit<T>]) -> &'a [T];
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs;
-        //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as *T == self as *T &*& result.len() == self.len();
+        //@ req [?f](self as *MaybeUninit<T>)[..self.len()] |-> ?ms &*& 0 < f &*& forall(ms, MaybeUninit_is_init) == true;
+        //@ ens [f](self as *MaybeUninit<T>)[..self.len()] |-> ms &*& result as *T == self as *T &*& result.len() == self.len();
         //@ on_unwind_ens false;
 
         unsafe fn assume_init_mut<'a>(self: &'a mut [MaybeUninit<T>]) -> &'a mut [T];

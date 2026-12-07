@@ -21,14 +21,14 @@ unsafe fn not_known_to_be_init(m: MaybeUninit<u8>) -> u8
 }
 
 unsafe fn slice_ref<'a>(s: &'a [MaybeUninit<u8>]) -> &'a [u8]
-//@ req [?f](s as *u8)[..s.len()] |-> ?vs;
-//@ ens [f](s as *u8)[..s.len()] |-> vs &*& result as *u8 == s as *u8 &*& result.len() == s.len();
+//@ req [?f](s as *MaybeUninit<u8>)[..s.len()] |-> ?ms &*& 0 < f &*& forall(ms, std::mem::MaybeUninit_is_init) == true;
+//@ ens [f](s as *MaybeUninit<u8>)[..s.len()] |-> ms &*& result as *u8 == s as *u8 &*& result.len() == s.len();
 {
     s.assume_init_ref()
 }
 
 unsafe fn slice_ref_uninit<'a>(s: &'a [MaybeUninit<u8>]) -> &'a [u8]
-//@ req [?f](s as *MaybeUninit<u8>)[..s.len()] |-> ?vs;
+//@ req [?f](s as *MaybeUninit<u8>)[..s.len()] |-> ?vs &*& 0 < f;
 //@ ens [f](s as *MaybeUninit<u8>)[..s.len()] |-> vs;
 {
     s.assume_init_ref() //~should_fail
