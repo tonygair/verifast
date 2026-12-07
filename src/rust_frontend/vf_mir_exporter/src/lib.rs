@@ -1095,9 +1095,11 @@ use rustc_span::RemapPathScopeComponents;
                 error_cpn.set_message(message);
                 Self::encode_span_data(tcx, &span.data(), error_cpn.init_span());
             });
-            vf_mir_cpn.fill_initializer_adts(&self.unverified_code.adts, |mut adt_cpn, (adt_did, span)| {
-                adt_cpn.set_name(&tcx.def_path_str(*adt_did));
-                Self::encode_span_data(tcx, &span.data(), adt_cpn.init_span());
+            vf_mir_cpn.fill_initializer_adts(&self.unverified_code.adts, |mut adt_cpn, adt| {
+                adt_cpn.set_name(&tcx.def_path_str(adt.did));
+                adt_cpn.set_own_is_false_by_default(adt.own_is_false_by_default);
+                adt_cpn.set_is_fine_if_own_is_true(adt.is_fine_if_own_is_true);
+                Self::encode_span_data(tcx, &adt.span.data(), adt_cpn.init_span());
             });
             vf_mir_cpn.fill_constant_structs(&crate::constant_structs::find_constant_structs(tcx), |mut struct_cpn, constant| {
                 struct_cpn.set_name(&tcx.def_path_str(constant.def_id));

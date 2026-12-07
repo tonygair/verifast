@@ -1140,7 +1140,7 @@ struct VfMir {
     # Code that VeriFast does not verify, but that other code relies on
     unverifiedCode @16: List(RewriteError);
     # The structs and enums of this crate of which the initializer of a constant or static makes or changes a value by its fields
-    initializerAdts @17: List(RootName);
+    initializerAdts @17: List(InitializerAdt);
     nestedItems @18: List(NestedItem);
     readFiles @19: List(ReadFile);
     constBodies @20: List(ConstBody);
@@ -1184,6 +1184,15 @@ struct RewriteError {
 struct RootName {
     name @0: Text;
     span @1: SpanData;
+}
+
+struct InitializerAdt {
+    name @0: Text;
+    span @1: SpanData;
+    # Whether the type's own is false if none is written
+    ownIsFalseByDefault @2: Bool;
+    # Whether this is harmless if `<S>.own(t, s) = true` is written: it only makes a value, and the name is that of this type only
+    isFineIfOwnIsTrue @3: Bool;
 }
 #Todo @Nima: For Clarity write a struct fields on top and then inner type definitions
 #Todo @Nima: Use a uniform naming. def_path for Rust style definition paths and Name for their corresponding translated names.

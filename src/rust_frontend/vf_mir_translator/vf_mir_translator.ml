@@ -9723,10 +9723,26 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 None
             else Ok ()
         in
+        (* For each explicit type predicate: the type's path, and whether the predicate is `<S>.own(t, s) = true` *)
+        let rec type_preds modulePath decls =
+          decls |> Util.flatmap @@ function
+            | Ast.TypePredDef (_, _, (IdentTypeExpr (_, None, sn) | ConstructedTypeExpr (_, sn, _) | StructTypeExpr (_, Some sn, _, _, _)), pred_name, body) ->
+              [ (modulePath ^ sn, pred_name = "own" && (match body with Right (_, _, True _) -> true | _ -> false)) ]
+            | ModuleDecl (_, moduleName, _, decls') -> type_preds (modulePath ^ moduleName ^ "::") decls'
+            | _ -> []
+        in
+        let type_preds = type_preds "" ghost_decls in
         VfMirRd.VfMir.initializer_adts_get_list vf_mir_cpn |> ListAux.try_map @@ fun adt_cpn ->
-          let name = VfMirRd.RootName.name_get adt_cpn in
-          if List.mem name types_with_preds then
-            let* loc = translate_span_data (VfMirRd.RootName.span_get adt_cpn) in
+          let open VfMirRd.InitializerAdt in
+          let name = name_get adt_cpn in
+          (* Every value satisfies such an own. A .share that is written asks for more, so there must be none. *)
+          let own_is_true = List.filter (fun (name', _) -> name' = name) type_preds = [ (name, true) ] in
+          if is_fine_if_own_is_true_get adt_cpn && own_is_true then Ok ()
+          else if own_is_false_by_default_get adt_cpn then
+            let* loc = translate_span_data (span_get adt_cpn) in
+            Ok (refuse_unverified_code loc (Printf.sprintf "The initializer of a constant or static cannot make a value of '%s', a struct without public fields, by its fields, or use a field of one except to read a number, bool or char: VeriFast does not verify it, so nothing shows that the values satisfy their type's own. Use a const fn. To only make a value, `pred <%s>.own(t, s) = true;` is enough too." name name))
+          else if List.mem name types_with_preds then
+            let* loc = translate_span_data (span_get adt_cpn) in
             Ok (refuse_unverified_code loc (Printf.sprintf "The initializer of a constant or static cannot access the fields of '%s', which has explicit type predicates: VeriFast does not verify it. Use a const fn." name))
           else Ok ()
       in

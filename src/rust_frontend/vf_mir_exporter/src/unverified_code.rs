@@ -7,9 +7,12 @@
 //! - a closure in an initializer, whose body is not verified either.
 //! - code in an initializer that makes a value of a struct or enum of this crate by its fields, or uses a field of one: changes
 //!   it, borrows it, or takes a value out that the own of the struct may say nothing about. Only reading a number, bool or char
-//!   is fine. For a struct whose own is false by default, it is always refused (G354): fns that take such a value are verified
-//!   with that own. Otherwise it is harmless unless there is an explicit type predicate (e.g. `<S>.own`), so the translator
-//!   decides. The uses of fields are looked up in the MIR, where patterns, method calls and the like all have the same form.
+//!   is fine. For a struct whose own is false by default, it is harmful (G354): fns that take such a value are verified with
+//!   that own. Otherwise it is harmless unless there is an explicit type predicate (e.g. `<S>.own`). In both cases, only making
+//!   a value is harmless if that predicate is `<S>.own(t, s) = true`. So the translator decides. The uses of fields are looked
+//!   up in the MIR, where patterns, method calls and the like all have the same form.
+//! If the constant or static is plain, with no struct or enum of this crate in it, nothing else can come out of its initializer,
+//! so only closures are refused there.
 //! Also refuse
 //! - an item with a symbol name that is not mangled, or in a section of its own choice: it can be an entry point, or take the
 //!   place of a fn that other code calls,
@@ -22,11 +25,10 @@ use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;
 use rustc_middle::mir::visit::{NonMutatingUseContext, PlaceContext, Visitor as _};
 use rustc_middle::mir::{self, ProjectionElem};
 use rustc_middle::ty::{self, Ty, TyCtxt, TypeVisitableExt};
-use rustc_span::Span;
+use rustc_span::{Span, Symbol};
 
 const UNSAFE: &str = "Unsafe code is not supported in the initializer of a constant or static of this type: VeriFast does not verify it";
 const CLOSURE: &str = "A closure is not supported in the initializer of a constant or static: VeriFast does not verify it";
-const PRIVATE_FIELDS: &str = "The initializer of a constant or static cannot make a value of a struct without public fields by its fields, or use a field of one except to read a number, bool or char: VeriFast does not verify it, so nothing shows that the values satisfy their type's own. Use a const fn.";
 const SYMBOL: &str = "An item with its own symbol name or section is not supported: it can be called in ways that VeriFast does not check";
 const SAFE_FOREIGN: &str = "A foreign item that is declared safe is not supported: VeriFast cannot check that it is";
 const ASSEMBLY: &str = "Global and naked assembly code is not supported";
@@ -35,9 +37,16 @@ const ASSEMBLY: &str = "Global and naked assembly code is not supported";
 pub struct UnverifiedCode {
     /// What is refused, with the reason.
     pub errors: Vec<(Span, &'static str)>,
-    /// The structs and enums of this crate of which an initializer makes a value by its fields, or uses a field. Not those that
-    /// are refused whatever their type predicates are.
-    pub adts: Vec<(DefId, Span)>,
+    /// The structs and enums of this crate of which an initializer makes a value by its fields, or uses a field
+    pub adts: Vec<InitializerAdt>,
+}
+
+/// See vf_mir.capnp.
+pub struct InitializerAdt {
+    pub did: DefId,
+    pub span: Span,
+    pub own_is_false_by_default: bool,
+    pub is_fine_if_own_is_true: bool,
 }
 
 /// Whether the translator gives this struct an own that is false if none is written. This must agree with
@@ -50,18 +59,25 @@ fn default_own_is_false(tcx: TyCtxt<'_>, did: DefId) -> bool {
 }
 
 impl UnverifiedCode {
-    fn add_local_adt(&mut self, tcx: TyCtxt<'_>, did: DefId, span: Span) {
-        if default_own_is_false(tcx, did) {
-            self.errors.push((span, PRIVATE_FIELDS));
-        } else {
-            self.adts.push((did, span));
-        }
+    fn add_local_adt(&mut self, tcx: TyCtxt<'_>, did: DefId, span: Span, is_only_made: bool) {
+        self.adts.push(InitializerAdt {
+            did,
+            span,
+            own_is_false_by_default: default_own_is_false(tcx, did),
+            // The translator looks for the predicate by the type's path. A type inside a fn f can have the same path as one in a module f.
+            is_fine_if_own_is_true: is_only_made && tcx.def_kind(tcx.parent(did)) == DefKind::Mod && !tcx.def_span(did).from_expansion(),
+        });
     }
 }
 
+/// Whether this is core's NonZero. What it asks for is a range, which rustc checks.
+fn is_non_zero(tcx: TyCtxt<'_>, did: DefId) -> bool {
+    tcx.is_diagnostic_item(Symbol::intern("NonZero"), did) && tcx.lang_items().sized_trait().is_some_and(|sized| sized.krate == did.krate)
+}
+
 /// Whether a value of this type can be relied on for no more than rustc checks for the result of an initializer: a number,
-/// bool or char, or something made of these only. A struct of another crate can ask for more than that if it has private
-/// fields, e.g. Layout. But if it has only one field, e.g. NonZero, the range of that field is what rustc checks.
+/// bool or char, or something made of these only. A struct of another crate can ask for more than that if it has a private
+/// field, also if that is its only one (G354): e.g. OwnedFd, or a token that nobody can make. NonZero is an exception.
 /// The structs and enums of this crate in the type can have explicit type predicates; they are added to `local_adts`.
 fn is_plain<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, depth: usize, local_adts: &mut Vec<DefId>) -> bool {
     if depth == 0 {
@@ -72,12 +88,13 @@ fn is_plain<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, depth: usize, local_adts: &mu
         ty::Pat(base_ty, _) => is_plain(tcx, *base_ty, depth - 1, local_adts), // E.g. a range of numbers; rustc checks it.
         ty::Array(elem_ty, _) => is_plain(tcx, *elem_ty, depth - 1, local_adts),
         ty::Tuple(tys) => tys.iter().all(|ty| is_plain(tcx, ty, depth - 1, local_adts)),
+        ty::Adt(adt_def, args) if is_non_zero(tcx, adt_def.did()) => is_plain(tcx, args.type_at(0), depth - 1, local_adts),
         ty::Adt(adt_def, args) => {
             if adt_def.did().is_local() {
                 local_adts.push(adt_def.did());
             }
             let is_ok_shape = adt_def.did().is_local()
-                || (adt_def.is_struct() && adt_def.all_fields().count() <= 1)
+                || (adt_def.is_struct() && tcx.visibility(adt_def.did()).is_public() && adt_def.all_fields().all(|field| field.vis.is_public()))
                 || (adt_def.is_enum() && adt_def.all_fields().count() == 0);
             !adt_def.is_union()
                 && is_ok_shape
@@ -105,7 +122,7 @@ impl<'tcx, 'b> InitializerVisitor<'tcx, 'b> {
     fn add_adt(&mut self, ty: Ty<'tcx>, span: Span) {
         if let Some(adt_def) = ty.ty_adt_def() {
             if adt_def.did().is_local() {
-                self.result.add_local_adt(self.tcx, adt_def.did(), span);
+                self.result.add_local_adt(self.tcx, adt_def.did(), span, true);
             }
         }
     }
@@ -117,7 +134,7 @@ impl<'tcx, 'b> hir::intravisit::Visitor<'tcx> for InitializerVisitor<'tcx, 'b> {
         if is_unsafe && !block.span.allows_unsafe() {
             if self.is_plain {
                 for did in &self.local_adts {
-                    self.result.add_local_adt(self.tcx, *did, block.span);
+                    self.result.add_local_adt(self.tcx, *did, block.span, true);
                 }
             } else {
                 self.result.errors.push((block.span, UNSAFE));
@@ -175,7 +192,7 @@ impl<'tcx, 'b> mir::visit::Visitor<'tcx> for FieldUseVisitor<'tcx, 'b> {
         }
         let span = self.body.source_info(location).span;
         for did in adts {
-            self.result.add_local_adt(self.tcx, did, span);
+            self.result.add_local_adt(self.tcx, did, span, false);
         }
     }
 }
@@ -192,8 +209,14 @@ pub fn find_unverified_code<'tcx>(tcx: TyCtxt<'tcx>, is_helper: impl Fn(Span) ->
         let ty = typeck.expr_ty(body.value);
         let mut local_adts = Vec::new();
         let is_plain = is_plain(tcx, ty, 16, &mut local_adts);
+        let only_plain_comes_out = is_plain && local_adts.is_empty();
+        let adts_count = result.adts.len();
         let mut visitor = InitializerVisitor { tcx, typeck, is_plain, local_adts, result: &mut result };
         hir::intravisit::Visitor::visit_body(&mut visitor, body);
+        if only_plain_comes_out {
+            result.adts.truncate(adts_count);
+            continue;
+        }
         // The MIR of a trivial constant, such as a number, is not available, and it uses no field.
         if !tcx.is_trivial_const(def_id) {
             for body in std::iter::once(tcx.mir_for_ctfe(def_id)).chain(tcx.promoted_mir(def_id).iter()) {
