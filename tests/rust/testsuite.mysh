@@ -184,6 +184,10 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_asm.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_symbol.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_unsafe_ok.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code public_struct_without_fields.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code public_struct_without_fields_own.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code public_struct_without_fields_alias.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code struct_without_public_fields_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value_loop.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value_loop_enum.rs
