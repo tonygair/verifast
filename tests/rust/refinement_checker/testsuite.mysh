@@ -107,6 +107,13 @@ begin_parallel
   !refinement-checker specialized-foreign_orig.rs specialized-foreign_verified_bad.rs
   !refinement-checker specialized-static_orig.rs specialized-static_verified_bad.rs
   !refinement-checker specialized-no-mangle_orig.rs specialized-no-mangle_verified_bad.rs
+  refinement-checker unneeded-mut_orig.rs unneeded-mut_verified.rs
+  !refinement-checker unneeded-mut_orig.rs needed-mut-assign_verified_bad.rs
+  refinement-checker nested-text_orig.rs nested-text_verified.rs
+  !refinement-checker nested-text_orig.rs nested-text-inner_verified_bad.rs
+  !refinement-checker nested-text_orig.rs nested-text-outer_verified_bad.rs
+  !refinement-checker nested-text_orig.rs nested-text-decl_verified_bad.rs
+  !refinement-checker nested-text-include_orig/main.rs nested-text-include_verified_bad/main.rs
   refinement-checker raw-ptr_orig.rs raw-ptr_verified.rs
   !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad1.rs
   !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad2.rs
@@ -286,6 +293,10 @@ begin_parallel
   !refinement-checker specialized-nested-no-mangle_orig.rs specialized-nested-no-mangle_verified_bad.rs
   !refinement-checker wrapper-nested-no-mangle_orig.rs wrapper-nested-no-mangle_verified_bad.rs
   !refinement-checker header-closure_orig.rs header-closure_verified_bad.rs
+  !refinement-checker same-path-types_orig.rs same-path-types_verified_bad.rs
+  !refinement-checker same-path-traits_orig.rs same-path-traits_verified_bad.rs
+  !refinement-checker same-path-statics_orig.rs same-path-statics_verified_bad.rs
+  !refinement-checker same-path-assoc-types_orig.rs same-path-assoc-types_verified_bad.rs
   !refinement-checker identity-fn-or-trait_orig.rs identity-fn-or-trait_verified_bad.rs
   !refinement-checker identity-fn-or-module_orig.rs identity-fn-or-module_verified_bad.rs
   !refinement-checker identity-statics_orig.rs identity-statics_verified_bad.rs

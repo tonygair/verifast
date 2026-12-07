@@ -100,6 +100,62 @@ mod ops {
 
     }
 
+    // TRUSTED (G99). `start..=end`. The fields are private, and std does not fix what they are once the range is exhausted. So the specs
+    // only say which values are still to come: `first`, `first + 1`, ..., `past - 1`.
+    struct RangeInclusive<Idx>;
+
+    /*@
+
+    fix RangeInclusive::of<Idx>(start: Idx, end: Idx) -> RangeInclusive<Idx>;
+    fix RangeInclusive_first(r: RangeInclusive<usize>) -> i32;
+    fix RangeInclusive_past(r: RangeInclusive<usize>) -> i32;
+
+    lem_auto(RangeInclusive_first(RangeInclusive::of::<usize>(start, end))) RangeInclusive_first_of(start: usize, end: usize);
+        req true;
+        ens RangeInclusive_first(RangeInclusive::of::<usize>(start, end)) == start;
+
+    lem_auto(RangeInclusive_past(RangeInclusive::of::<usize>(start, end))) RangeInclusive_past_of(start: usize, end: usize);
+        req true;
+        ens RangeInclusive_past(RangeInclusive::of::<usize>(start, end)) == end + 1;
+
+    @*/
+
+    impl<Idx> RangeInclusive<Idx> {
+
+        // Only for usize, the one type for which the specs say what the range is.
+        fn new(start: Idx, end: Idx) -> RangeInclusive<Idx>;
+        //@ req typeid(Idx) == typeid(usize);
+        //@ ens result == RangeInclusive::of::<Idx>(start, end);
+        //@ on_unwind_ens false;
+
+    }
+
+    impl std::iter::IntoIterator for std::ops::RangeInclusive<usize> {
+
+        fn into_iter(self: RangeInclusive<usize>) -> RangeInclusive<usize>;
+        //@ req true;
+        //@ ens result == self;
+        //@ on_unwind_ens false;
+
+    }
+
+    impl std::iter::Iterator for std::ops::RangeInclusive<usize> {
+
+        fn next<'a>(self: &'a mut RangeInclusive<usize>) -> std::option::Option<usize>;
+        //@ req *self |-> ?self0;
+        /*@
+        ens *self |-> ?self1 &*&
+            if RangeInclusive_first(self0) < RangeInclusive_past(self0) {
+                RangeInclusive_first(self1) == RangeInclusive_first(self0) + 1 &*& RangeInclusive_past(self1) == RangeInclusive_past(self0) &*&
+                result == std::option::Option::Some(RangeInclusive_first(self0))
+            } else {
+                self1 == self0 &*& result == std::option::Option::None
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
     struct RangeTo<Idx> {
         end: Idx,
     }
@@ -338,8 +394,19 @@ mod num {
     lem NonZero_usize_limits(nz: NonZero<usize>);
         req true;
         ens 0 < nz.get() &*& nz.get() <= usize::MAX;
-    
+
     @*/
+
+    impl<T> NonZero<T> {
+
+        // TRUSTED (G99). "Creates a non-zero if the given value is not zero." Nothing is said about when the result is None.
+        // Only for usize.
+        fn new(n: T) -> std::option::Option<NonZero<T>>;
+        //@ req typeid(T) == typeid(usize);
+        //@ ens match result { Option::None => true, Option::Some(nz) => nz.get() == n };
+        //@ on_unwind_ens false;
+
+    }
 
 }
 
@@ -635,9 +702,15 @@ mod mem {
     //@ ens thread_token(t);
     //@ on_unwind_ens thread_token(t);
     
+    // TRUSTED, approved (G80). std docs: "Takes ownership and "forgets" about the value without running its destructor." Core's body is
+    // `let _ = ManuallyDrop::new(t);`, and this contract is proved for that line in tests/rust/mem_forget.rs. `<T>.own(t, value)` isn't needed, because the
+    // destructor doesn't run: a guard can be forgotten after its resources have gone elsewhere. A caller that has the ownership keeps it, and can leak it.
+    // Not checked, as for ManuallyDrop::new: a reference or `Box` in `value` must still be valid when it is passed, and the only one in use if it is a `Box` or
+    // `&mut`. Copies of it, and older pointers to the same memory, may not be usable after the call. The spec that asked for `<T>.own(t, value)` refused such
+    // programs as they were written, but that ownership need not imply these conditions.
     fn forget<T>(value: T);
-    //@ req thread_token(?t) &*& <T>.own(t, value);
-    //@ ens thread_token(t);
+    //@ req true;
+    //@ ens true;
     //@ on_unwind_ens false;
     
     fn replace<T, 'a>(dest: &'a mut T, src: T) -> T;
@@ -694,6 +767,13 @@ mod mem {
         req array_at_lft_(?k, self, ?n, ?elems_);
         ens array_at_lft(k, self as *MaybeUninit<T>, n, map(MaybeUninit::new_maybe_uninit, elems_));
     
+    // TRUSTED (G93). What is left of fraction `f` of the permission for the shared reference `p` after MaybeUninit::assume_init_ref.
+    pred ref_MaybeUninit_token<T>(p: *MaybeUninit<T>, f: real);
+    
+    lem close_ref_initialized_MaybeUninit<T>(p: *MaybeUninit<T>);
+        req ref_MaybeUninit_token::<T>(p, ?f) &*& [f]ref_initialized::<T>(p as *T);
+        ens [f]ref_initialized::<MaybeUninit<T>>(p);
+    
     lem_auto(std::mem::size_of::<MaybeUninit<T>>()) size_of_MaybeUninit<T: ?Sized>();
         req true;
         ens std::mem::size_of::<MaybeUninit<T>>() == std::mem::size_of::<T>();
@@ -706,13 +786,62 @@ mod mem {
     
     impl<T> MaybeUninit<T> {
     
+        // TRUSTED, approved (G82). "Creates a new MaybeUninit<T> in an uninitialized state." Nothing is said about the result, so the
+        // spec only promises that the call returns. The body is `MaybeUninit { uninit: () }`.
+        fn uninit() -> MaybeUninit<T>;
+        //@ req true;
+        //@ ens true;
+        //@ on_unwind_ens false;
+
         fn write<'a>(self: &'a mut MaybeUninit<T>, value: T) -> &'a mut T;
         //@ req *self |-> _;
         //@ ens *self |-> MaybeUninit::new(value);
         //@ on_unwind_ens false;
-        
+
+        // TRUSTED (G93). "Gets a mutable pointer to the contained value." The body is the cast `self as *mut _ as *mut T`.
+        // SOUNDNESS: the place is asked for because `self` must be a valid reference when the call starts: without it, the
+        // memory could be gone. It need not be initialized. The caller gets no more permission than it had.
+        fn as_mut_ptr<'a>(self: &'a mut MaybeUninit<T>) -> *mut T;
+        //@ req [?f](*self |-> ?m);
+        //@ ens [f](*self |-> m) &*& result == self as *T;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (G93). Safety of the three below (std docs): "It is up to the caller to guarantee that the
+        // MaybeUninit<T> really is in an initialized state." Ownership of the T (<T>.own) is not part of these
+        // specs: reading twice is the caller's problem, as the docs say for assume_init_read.
+        unsafe fn assume_init_read<'a>(self: &'a MaybeUninit<T>) -> T;
+        //@ req [?f](*self |-> ?m) &*& m.inner() == some(?v);
+        //@ ens [f](*self |-> m) &*& result == v;
+        //@ on_unwind_ens false;
+
+        // A shared reference made from a shared reference is the same pointer (see reborrow_ref in aliasing.rsspec).
+        // It covers the same bytes, so it can be reborrowed like `self`. The permission for `self` is exchanged for the one
+        // for the result: close_ref_initialized_MaybeUninit gives it back.
+        unsafe fn assume_init_ref<'a>(self: &'a MaybeUninit<T>) -> &'a T;
+        //@ req [?f](*self |-> ?m) &*& m.inner() == some(?v) &*& [?g]ref_initialized(self);
+        //@ ens [f](*self |-> m) &*& result == self as *T &*& [g]ref_initialized(result) &*& ref_MaybeUninit_token::<T>(self, g);
+        //@ on_unwind_ens false;
+
+        // The result is the same pointer, as for every `&mut` expression: the MIR translator does not track the
+        // creation of mutable references ("ignore &mut E for now"). Full permission is required all the same.
+        unsafe fn assume_init_mut<'a>(self: &'a mut MaybeUninit<T>) -> &'a mut T;
+        //@ req *self |-> ?m &*& m.inner() == some(?v);
+        //@ ens *self |-> m &*& result == self as *T;
+        //@ on_unwind_ens false;
+
     }
-    
+
+    //@ fix MaybeUninit_is_init<T>(m: MaybeUninit<T>) -> bool { m.inner() != none }
+
+    // TRUSTED. The spec of `[MaybeUninit<T>]::assume_init_ref` (the MIR translator maps it to this name). Safety (std
+    // docs): "it is up to the caller to guarantee that every `MaybeUninit<T>` in the slice really is in an initialized state." The body is
+    // a cast and a reborrow: the same address and length. The caller must show that it can read the whole slice. It gets that permission
+    // back, and the result gives no new access, nor ownership of a T.
+    unsafe fn slice_assume_init_ref<T, 'a>(s: &'a [MaybeUninit<T>]) -> &'a [T];
+    //@ req [?f](s as *MaybeUninit<T>)[..s.len()] |-> ?ms &*& 0 < f &*& forall(ms, MaybeUninit_is_init) == true;
+    //@ ens [f](s as *MaybeUninit<T>)[..s.len()] |-> ms &*& result as *T == s as *T &*& result.len() == s.len();
+    //@ on_unwind_ens false;
+
     struct Alignment;
     
     //@ fix Alignment::as_nonzero_usize(align: Alignment) -> std::num::NonZero<usize>;
@@ -845,6 +974,15 @@ mod ptr {
         ptr_within_limits(ptr_add(p as pointer, -count)) == true;
     @*/
     //@ ens result as pointer == ptr_add(p as pointer, -count);
+    //@ on_unwind_ens false;
+
+    // TRUSTED. The spec of the methods `<*const [T]>::get_unchecked` and `<*mut [T]>::get_unchecked_mut`, for a usize index only (the
+    // MIR translator maps them to this name, and refuses the other index types). std docs: "Calling this method with an out-of-bounds
+    // index or when `self` is not dereferenceable is undefined behavior even if the resulting pointer is not used." So the caller must
+    // show that it can read the whole slice. It gets that permission back, and the result gives no new access.
+    unsafe fn slice_get_unchecked_usize<T>(p: *[T], index: usize) -> *T;
+    //@ req [?f](p as *T)[..p.len()] |-> ?vs &*& 0 < f &*& 0 <= index &*& index < p.len();
+    //@ ens [f](p as *T)[..p.len()] |-> vs &*& result == p as *T + index;
     //@ on_unwind_ens false;
 
     unsafe fn drop_in_place<T: ?Sized>(to_drop: *mut T);
@@ -1040,6 +1178,22 @@ mod ptr {
     
 }
 
+mod array {
+
+    // TRUSTED (G97). "Returns a mutable slice containing the entire array. Equivalent to `&mut s[..]`." The body is `self`: an unsizing
+    // coercion, which VeriFast translates to the same function. SOUNDNESS: the elements are asked for because `self` must be a valid
+    // reference when the call starts: without them, the array's memory could be gone. The caller gets no more permission than it had.
+    impl<T, N> [T; N] {
+
+        fn as_mut_slice<'a>(self: &'a mut [T; N]) -> &'a mut [T];
+        //@ req [?f](self as *T)[..int_of_const(typeid(N))] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, int_of_const(typeid(N))) == true;
+        //@ ens [f](self as *T)[..int_of_const(typeid(N))] |-> vs &*& result == ptr_unsize_array::<T>(self as pointer, int_of_const(typeid(N)));
+        //@ on_unwind_ens false;
+
+    }
+
+}
+
 mod slice {
 
     struct Iter<'a, T>;
@@ -1166,6 +1320,17 @@ mod slice {
 
     /*@
 
+    @*/
+
+    // `Output` is the element type for an index, and the slice type for a range.
+    trait SliceIndex<T> {
+
+        type Output: ?Sized;
+
+    }
+
+    /*@
+
     // `some(i)` if `index` is the `usize` index `i`. Unspecified for other index types (ranges), so calls of
     // `[T]::get` / `[T]::get_unchecked` with those cannot be verified.
     fix slice_index_usize<I>(index: I) -> option<usize>;
@@ -1173,6 +1338,37 @@ mod slice {
     lem_auto(slice_index_usize::<usize>(i)) slice_index_usize_usize(i: usize);
         req true;
         ens slice_index_usize::<usize>(i) == some(i);
+
+    // TRUSTED (G97). What an index means, for each index type (std docs of `[T]::get_unchecked_mut` and of the impls of SliceIndex).
+    // Unspecified for the other index types.
+    // Whether `index` is in bounds of a slice of length `len`:
+    fix slice_index_in_bounds<I>(index: I, len: usize) -> bool;
+    // The pointer to the element or the subslice of the slice that starts at `p`:
+    fix slice_index_ptr<T, I>(p: *T, index: I) -> pointer;
+
+    lem_auto(slice_index_in_bounds::<usize>(index, len)) slice_index_in_bounds_usize(index: usize, len: usize);
+        req true;
+        ens slice_index_in_bounds::<usize>(index, len) == (0 <= index && index < len);
+
+    lem_auto(slice_index_ptr::<T, usize>(p, index)) slice_index_ptr_usize<T: ?Sized>(p: *T, index: usize);
+        req true;
+        ens slice_index_ptr::<T, usize>(p, index) == (p + index) as pointer;
+
+    lem_auto(slice_index_in_bounds::<std::ops::Range<usize>>(index, len)) slice_index_in_bounds_Range(index: std::ops::Range<usize>, len: usize);
+        req true;
+        ens slice_index_in_bounds::<std::ops::Range<usize>>(index, len) == (0 <= index.start && index.start <= index.end && index.end <= len);
+
+    lem_auto(slice_index_ptr::<T, std::ops::Range<usize>>(p, index)) slice_index_ptr_Range<T: ?Sized>(p: *T, index: std::ops::Range<usize>);
+        req true;
+        ens slice_index_ptr::<T, std::ops::Range<usize>>(p, index) == ptr_unsize_array::<T>((p + index.start) as pointer, index.end - index.start) as pointer;
+
+    lem_auto(slice_index_in_bounds::<std::ops::RangeTo<usize>>(index, len)) slice_index_in_bounds_RangeTo(index: std::ops::RangeTo<usize>, len: usize);
+        req true;
+        ens slice_index_in_bounds::<std::ops::RangeTo<usize>>(index, len) == (0 <= index.end && index.end <= len);
+
+    lem_auto(slice_index_ptr::<T, std::ops::RangeTo<usize>>(p, index)) slice_index_ptr_RangeTo<T: ?Sized>(p: *T, index: std::ops::RangeTo<usize>);
+        req true;
+        ens slice_index_ptr::<T, std::ops::RangeTo<usize>>(p, index) == ptr_unsize_array::<T>(p as pointer, index.end) as pointer;
 
     @*/
 
@@ -1221,6 +1417,42 @@ mod slice {
         //@ req slice_index_usize::<I>(index) == some(?i) &*& i < self.len();
         //@ ens result as *T == self as *T + i;
         //@ on_unwind_ens false;
+
+        // TRUSTED. get_unchecked with `..end`: the subslice, as `get` returns it in bounds. The caller must show that it
+        // can read the whole slice, so `self` cannot be a reference to memory that was freed (G338). It gets that permission back, and
+        // the result gives no new access.
+        impl<I> for I = std::ops::RangeTo<usize> {
+
+            unsafe fn get_unchecked<I, 'a>(self: &'a [T], index: std::ops::RangeTo<usize>) -> &'a [T];
+            //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f &*& 0 <= index.end &*& index.end <= self.len();
+            //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as *T == self as *T &*& result.len() == index.end;
+            //@ on_unwind_ens false;
+
+        }
+
+        // TRUSTED (G93, G97). Safety as for get_unchecked: the index must be in bounds. SOUNDNESS: the elements are asked for because
+        // `self` must be a valid reference when the call starts: without them, the slice's memory could be gone. The caller gets no
+        // more permission than it had.
+        unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: I) -> &'a mut <I as std::slice::SliceIndex<[T]>>::Output;
+        /*@
+        req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*&
+            slice_index_in_bounds::<I>(index, self.len()) == true;
+        @*/
+        //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as pointer == slice_index_ptr::<T, I>(self as *T, index);
+        //@ on_unwind_ens false;
+
+        // The same for `usize`, where `Output` is T.
+        impl<I> for I = usize {
+
+            unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: usize) -> &'a mut T;
+            /*@
+            req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*&
+                0 <= index &*& index < self.len();
+            @*/
+            //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as *T == self as *T + index;
+            //@ on_unwind_ens false;
+
+        }
 
         fn is_empty<'a>(self: &'a [T]) -> bool;
         //@ req true;
@@ -2911,6 +3143,42 @@ mod iter {
     
 }
 
+mod array {
+
+    // TRUSTED, approved (G79). By-value iteration over a [usize; 2] (`for x in [a, b]`). std docs, `impl IntoIterator for [T; N]`: "Creates a
+    // consuming iterator, that is, one that moves each value out of the array (from start to end)." `IntoIter` is a
+    // FusedIterator: after the last element, `next` keeps returning None. The iterator's `own` is what its drop needs.
+    // Only for this element type and length: a parameter N here would be a type parameter.
+    struct IntoIter<T, N>;
+
+    //@ fix IntoIter_rest<T, N>(it: IntoIter<T, N>) -> list<T>; // The elements still to come
+
+    impl std::iter::IntoIterator for [usize; 2] {
+
+        fn into_iter(self: [usize; 2]) -> std::array::IntoIter<usize, 2>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::array::IntoIter<usize, 2>>.own(t, result) &*& IntoIter_rest(result) == Array_elems(self);
+        //@ on_unwind_ens false;
+
+    }
+
+    impl std::iter::Iterator for std::array::IntoIter<usize, 2> {
+
+        fn next<'a>(self: &'a mut std::array::IntoIter<usize, 2>) -> std::option::Option<usize>;
+        //@ req thread_token(?t) &*& *self |-> ?it0 &*& <std::array::IntoIter<usize, 2>>.own(t, it0);
+        /*@
+        ens thread_token(t) &*& *self |-> ?it1 &*& <std::array::IntoIter<usize, 2>>.own(t, it1) &*&
+            match IntoIter_rest(it0) {
+                nil => IntoIter_rest(it1) == nil &*& result == std::option::Option::None,
+                cons(x, xs) => IntoIter_rest(it1) == xs &*& result == std::option::Option::Some(x)
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
+}
+
 mod fmt {
 
     struct Arguments<'a>;
@@ -2964,6 +3232,26 @@ mod convert {
         fn into(self: Self) -> T;
         //@ req thread_token(currentThread) &*& <Self>.own(currentThread, self);
         //@ ens thread_token(currentThread) &*& <T>.own(currentThread, result);
+
+    }
+
+    // TRUSTED (G93). `impl From<u16> for usize`: "Converts `u16` to `usize` losslessly."
+    impl std::convert::From<u16> for usize {
+
+        fn from(value: u16) -> usize;
+        //@ req true;
+        //@ ens result == value;
+        //@ on_unwind_ens false;
+
+    }
+
+    // TRUSTED (G99). `impl From<NonZero<T>> for T`: the body is `nonzero.get()`. (`into` goes through it.)
+    impl std::convert::Into<usize> for std::num::NonZero<usize> {
+
+        fn into(self: std::num::NonZero<usize>) -> usize;
+        //@ req true;
+        //@ ens result == self.get();
+        //@ on_unwind_ens false;
 
     }
 

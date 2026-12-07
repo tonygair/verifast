@@ -89,6 +89,21 @@ lem reborrow_ref_<T>(x: *T); // Creating a shared reference from a shared refere
     req [?f]ref_initialized(x);
     ens [f]ref_initialized(x) &*& ref_precreated_token(x, x);
 
+// TRUSTED (G96). A shared reference to an array covers its elements, as one to a struct covers its fields
+// (open_ref_initialized_S): `&r[i]` derived from `r: &[T; N]` is the same pointer, offset. A part of the array's permission
+// is exchanged for the same fraction of the element's, and only both the element's and the token give it back. So as long as
+// anything is left of the element's permission, the reference to the array cannot be ended. It gives no access (that needs the
+// element's points-to chunk at `p`), and it cannot end a reference to the element (that needs its ref_readonly_end_token).
+pred ref_Array_elem_token<T, N>(p: *[T; N], i: usize, f: real);
+
+lem open_ref_initialized_Array_elem<T, N>(p: *[T; N], i: usize, coef: real);
+    req [?f]ref_initialized::<[T; N]>(p) &*& 0 <= i &*& i < int_of_const(typeid(N)) &*& 0 < coef &*& coef < 1;
+    ens [f*(1-coef)]ref_initialized::<[T; N]>(p) &*& [f*coef]ref_initialized::<T>(p as *T + i) &*& ref_Array_elem_token::<T, N>(p, i, f*coef);
+
+lem close_ref_initialized_Array_elem<T, N>(p: *[T; N], i: usize);
+    req ref_Array_elem_token::<T, N>(p, i, ?f) &*& [f]ref_initialized::<T>(p as *T + i);
+    ens [f]ref_initialized::<[T; N]>(p);
+
 @*/
 
 fn create_ref<T>(x: *T) -> *T;

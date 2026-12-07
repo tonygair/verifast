@@ -142,4 +142,5 @@ pub fn g<T: Freeze + IsF>(x: T) {
         }
     }
     std::mem::forget(x);
+    //@ leak <T>.own(_, _);
 }
