@@ -32,10 +32,29 @@ unsafe fn two_closures()
 // The closures of different functions are different too.
 unsafe fn one_closure()
 //@ req thread_token(?t);
-//@ ens thread_token(t) &*& typeid(<std_closure_<0> as std::ops::FnOnce<()>>::Output) == typeid(u16); //~should_fail
+//@ ens thread_token(t) &*& typeid(<std_closure_<{closure 0}> as std::ops::FnOnce<()>>::Output) == typeid(u16);
 {
     //@ close_closure_own::<{closure 0}>(t);
     out_u16(|| 3u16);
+}
+
+unsafe fn another_closure()
+//@ req thread_token(?t);
+//@ ens thread_token(t);
+{
+    one_closure();
+    //@ close_closure_own::<{closure 0}>(t);
+    out_u8(|| 4u8);
+    //@ assert typeid(u8) == typeid(u16); //~should_fail
+}
+
+// A number is not the identity of any closure (G277).
+unsafe fn number()
+//@ req thread_token(?t);
+//@ ens thread_token(t);
+{
+    //@ close_closure_own::<0>(t);
+    out_u8(|| 5u8); //~should_fail
 }
 
 // A closure and `()`

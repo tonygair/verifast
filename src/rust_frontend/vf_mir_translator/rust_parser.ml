@@ -16,7 +16,15 @@ let impl_self_type_expr : type_expr option ref = ref None
    VeriFast's name for it: `'_` then denotes it, as in the fn's signature. *)
 let elided_lifetime : string option ref = ref None
 
-(* Each closure has its own VeriFast type, `std_closure_<N>`, where N is a number that identifies the closure by its path (G230). *)
+(* Each closure has its own VeriFast type, `std_closure_<Id>`, where Id identifies the closure by its path (G230). Id is the type
+   `std_closure_id#<N>`, where N is the closure's number in this run of VeriFast.
+   SOUNDNESS (G277): another crate's closures have other numbers when that crate is verified. So a spec file must not be able to say anything
+   about the closure with a given number. Hence the `#`: no identifier contains one, so only `{closure i}` can give such a type, and that
+   can be used only in the fn that contains the closure. *)
+let closure_id_struct_name = "std_closure_id#"
+
+let closure_id_struct_decl = Struct (dummy_loc, closure_id_struct_name, ["N"], Either.Right (Either.Left true), [])
+
 let closure_ids : (string, int) Hashtbl.t = Hashtbl.create 10
 
 let closure_id def_path =
@@ -27,9 +35,10 @@ let closure_id def_path =
     Hashtbl.add closure_ids def_path n;
     n
 
-let closure_id_type_expr l def_path = LiteralConstTypeExpr (l, Z.of_int (closure_id def_path))
+let closure_id_type_expr l def_path =
+  StructTypeExpr (l, Some closure_id_struct_name, None, [], [LiteralConstTypeExpr (l, Z.of_int (closure_id def_path))])
 
-(* While the translator parses the specs and ghost code of a fn: the fn's path. `{closure i}` then denotes the number of the
+(* While the translator parses the specs and ghost code of a fn: the fn's path. `{closure i}` then denotes the identity of the
    i'th closure of the fn's body, which rustc calls `{closure#i}`. *)
 let enclosing_fn_path : string option ref = ref None
 

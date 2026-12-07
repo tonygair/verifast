@@ -16,8 +16,9 @@ struct std_tuple_2_<T1, T2>(T1, T2)
 struct std_tuple_3_<T1, T2, T3>(T1, T2, T3)
 struct std_tuple_4_<T1, T2, T3, T4>(T1, T2, T3, T4)
 
-// The type of a closure that captures nothing. Id is a number that identifies the closure (G230). In ghost code of the function that
-// contains the closure, `{closure i}` denotes the number of its i'th closure (counting from 0).
+// The type of a closure that captures nothing. Id identifies the closure (G230). In the contract and ghost code of the function that
+// contains the closure, `{closure i}` denotes the Id of its i'th closure (counting from 0). There is no other way to write it: a number, as in
+// `std_closure_<0>`, is not the Id of any closure (G277).
 struct std_closure_<Id> {}
 
 // The type of a closure whose body is not verified, e.g. because it captures something. Nothing is known of it, and its ownership

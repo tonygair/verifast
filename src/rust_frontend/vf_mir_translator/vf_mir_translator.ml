@@ -10116,6 +10116,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               else modularize_fn_decl module_imports_map ((trait_module, "::" ^ full_name), d)
             | _ -> modularize_decl module_imports_map d)
           trait_impl_prototypes
+        @ [ Rust_parser.closure_id_struct_decl ]
         @ List.map
           (modularize_decl module_imports_map)
           (adt_decls @ aux_decls

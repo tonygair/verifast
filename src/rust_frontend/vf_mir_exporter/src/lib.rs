@@ -539,9 +539,22 @@ thread_local! {
 /// inside them. All but the first fn with the same path, in source order, get a suffix `#n`, which no path in Rust code has,
 /// and the path of a closure is made from the unique path of what it is in.
 /// The path of a trait's own fn is never changed: calls through the trait, and the specs of the trait, use it.
+///
+/// SOUNDNESS (G278): for a closure of another crate, the result is not a path but rustc's own identity of the closure: the crate's
+/// stable id, which differs between two versions of a crate, and the definition path with its disambiguators, which differs between two
+/// items with the same printed path. `extern ` keeps it apart from the paths of this crate. VeriFast uses it only to tell closures apart.
+/// The path of a fn of another crate stays as it is: the fn's spec is found by it.
 fn unique_path<'tcx>(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId) -> String {
     use rustc_hir::def::DefKind;
     if !def_id.is_local() {
+        if let DefKind::Closure = tcx.def_kind(def_id) {
+            return format!(
+                "extern {}[{:016x}]{}",
+                tcx.crate_name(def_id.krate),
+                tcx.stable_crate_id(def_id.krate).as_u64(),
+                tcx.def_path(def_id).to_string_no_crate_verbose()
+            );
+        }
         return tcx.def_path_str(def_id);
     }
     match tcx.def_kind(def_id) {

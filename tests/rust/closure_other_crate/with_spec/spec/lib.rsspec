@@ -1,0 +1,19 @@
+// The contracts in src/lib.rs, word for word
+/*@
+fix closure_size<Id>() -> usize { std::mem::size_of::<std_opaque_closure_<Id, ()>>() }
+@*/
+
+unsafe fn stride(x: u8) -> usize;
+//@ req true;
+//@ ens result == std::mem::size_of::<std_opaque_closure_<0, ()>>();
+//@ on_unwind_ens false;
+
+unsafe fn stride_indirect(x: u8) -> usize;
+//@ req true;
+//@ ens result == closure_size::<1>();
+//@ on_unwind_ens false;
+
+unsafe fn output();
+//@ req thread_token(?t);
+//@ ens thread_token(t) &*& typeid(<std_closure_<2> as std::ops::FnOnce<()>>::Output) == typeid(u8);
+//@ on_unwind_ens false;
