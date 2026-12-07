@@ -2371,7 +2371,6 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         match from_params with
           Some c -> Some c
         | None ->
-          let func_lft_name = "'__vf_func_lft" in
           (* The function lifetime is not a type of the caller, so it is used only for a lifetime parameter that does
              not occur in the result type, through which it could escape the call, nor inside the pointee type of a
              parameter (e.g. 'y in `other: &'b &'y [u8]`): there it is part of the type of a chunk the callee requires
@@ -2386,9 +2385,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             (match tr with Some t -> occurs x t | None -> false) ||
             List.exists (fun (_, t) -> occurs_in_pointee t) ps
           in
-          if occurs_in_signature || List.mem func_lft_name !used then None else
-          match List.find_opt (fun (y, _) -> String.starts_with ~prefix:"func_lft" y) env with
-            Some (_, func_lft) when holds func_lft ->
+          match !function_lifetime with
+            Some (func_lft_name, func_lft) when not occurs_in_signature && not (List.mem func_lft_name !used) && holds func_lft ->
             extra_env := (func_lft_name ^ "_typeid", mk_app (get_pure_func_symb "typeid_of_lft") [func_lft]) :: !extra_env;
             Some func_lft_name
           | _ -> None

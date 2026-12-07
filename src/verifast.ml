@@ -355,8 +355,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (* The fn body's function lifetime token, if the invariant does not mention the function lifetime: claimed at
          its loop-head fraction, so that calls in the loop body can use it (e.g. for the erased lifetime of a reborrow
          `&mut *self`; see verify_call). Sound for the same reason: it only adds `[f]lifetime_token(func_lft)`. *)
-      (match List.find_opt (fun (y, _) -> String.starts_with ~prefix:"func_lft" y) env with
-         Some (y, func_lft) when not (List.mem y !in_asns) ->
+      (match !function_lifetime with
+         Some (_, func_lft) when not (List.exists (fun (y, t) -> t == func_lft && List.mem y !in_asns) env) ->
          let symb = get_pred_symb "lifetime_token" in
          begin match h |> List.find_map (function Chunk ((g, true), _, coef, [k], _) when g == symb && definitely_equal k func_lft -> Some coef | _ -> None) with
            Some coef -> [(func_lft, loop_token_marker, coef)]
@@ -3637,6 +3637,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         (false, RealFuncInfo (gs, g, terminates), g::gs, lems, [])
     in
     let env = [(current_thread_name, get_unique_var_symb current_thread_name current_thread_type)] @ penv @ env in
+    (* One name for all paths: the types of locals are shared by the paths. *)
+    let func_lft_type_name = unique_function_lifetime_name () in
     let _ =
       check_focus l closeBraceLoc $. fun () ->
       check_should_fail () $. fun () ->
@@ -3709,6 +3711,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               consume_chunk rules h env [] [] [] l (lifetime_token_pred_symb, true) [] real_unit real_unit_pat (Some 1) [TermPat func_lft] $. fun _ h _ _ _ _ _ _ ->
               cont h
             in
+            with_function_lifetime func_lft_type_name func_lft @@ fun () ->
             cont h tenv env ghostenv consume_func_lft_token
           end else
             cont h tenv env ghostenv (fun h cont -> cont h)

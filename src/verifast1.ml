@@ -2184,6 +2184,23 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let bounds = lookup_tparam_bounds x in
     tparam_bounds_table := (x, {bounds with sized = true}) :: !tparam_bounds_table
   
+  (* SOUNDNESS (G356): the function lifetime of the Rust function or lemma being verified, with the name that it has in types. It is not looked up
+     by the name of its ghost variable, since ghost code can have other variables with such a name. The name in types is different for each
+     function (a local lemma is verified inside another function), and cannot be written in the source, because of the '@'. *)
+  let function_lifetime: (string * termnode) option ref = ref None
+
+  let function_lifetime_count = ref 0
+
+  let unique_function_lifetime_name () =
+    incr function_lifetime_count;
+    Printf.sprintf "'func_lft@fn%d" !function_lifetime_count
+
+  (* Executes the rest of the path (`cont` returns when all its branches are done). *)
+  let with_function_lifetime name func_lft cont =
+    let function_lifetime0 = !function_lifetime in
+    function_lifetime := Some (name, func_lft);
+    Fun.protect ~finally:(fun () -> function_lifetime := function_lifetime0) cont
+
   (* Region: check_pure_type: checks validity of type expressions *)
   (* The lifetimes of the TiedLifetimeTypeExprs in the generic arguments of the call being checked *)
   let tied_lifetimes: (string, type_) Hashtbl.t = Hashtbl.create 4
