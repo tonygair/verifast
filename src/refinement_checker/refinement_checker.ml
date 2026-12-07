@@ -2041,6 +2041,38 @@ let find_body_to_inline bodies path: body =
   | [] -> failwith (Printf.sprintf "Cannot inline %s: it has no body in this crate" path)
   | _ -> failwith (Printf.sprintf "Cannot inline %s: several bodies have this path" path)
 
+(* The generic params that the body of the closure `path` mentions: those of the fn it is in, in the order of the closure's generic args.
+   SOUNDNESS (G288): with the names they have in the closure's own crate. So not read off from the decoded generic args of the closure's type: these
+   have the names from the original crate, so if the verified crate names its params otherwise (say, swaps `T` and `U`), the closure's `T` would get the
+   wrong arg. They are read off from the expression that creates the closure, where the generic args are the params of the fn themselves. *)
+let closure_generic_params bodies path: generic_param_def list =
+  let gen_args_of_statement (statement: statement) =
+    match statement.kind with
+      Assign {rhs_rvalue=Aggregate {aggregate_kind=Closure {closure_id; gen_args}}} when closure_id = path -> Some gen_args
+    | _ -> None
+  in
+  let gen_args_of_body (_, (body: body)) =
+    List.concat_map (fun (bb: basic_block) -> List.filter_map gen_args_of_statement bb.statements) body.basic_blocks
+  in
+  let param_of_gen_arg (arg: generic_arg): generic_param_def =
+    match arg.kind with
+      Lifetime {id} -> {name=id; kind=Lifetime}
+    | Type {kind=Param name} -> {name; kind=Type}
+    | Const {kind=Param {name}} -> {name; kind=Const}
+    | _ -> failwith (Printf.sprintf "Cannot inline %s: a generic argument is not a generic parameter" path)
+  in
+  (* The last three args are the closure's kind, its signature and the types of its captures. *)
+  let params_of_gen_args gen_args = List.map param_of_gen_arg (List.filteri (fun i _ -> i < List.length gen_args - 3) gen_args) in
+  match List.sort_uniq compare (List.map params_of_gen_args (List.concat_map gen_args_of_body bodies)) with
+    [params] ->
+    (* Two params can have the same name: `impl Tr` as the type of two arguments *)
+    let names = List.filter_map (fun ({name; kind}: generic_param_def) -> if kind = Lifetime then None else Some name) params in
+    if List.length (List.sort_uniq compare names) <> List.length names then
+      failwith (Printf.sprintf "Cannot inline %s: two generic parameters have the same name" path);
+    params
+  | [] -> failwith (Printf.sprintf "Cannot inline %s: the expression that creates it was not found" path)
+  | _ -> failwith (Printf.sprintf "Cannot inline %s: it is created with different generic arguments" path)
+
 let rec process_commands bodies (local_tys: local_tys) (env: env) opnds (i_bb: basic_block_info) i_s (ss_i: command list) =
   let load_from_lv_path: 'r. local_variable_path -> (string -> 'r) -> (term -> 'r) -> 'r = fun localPath fallback cont ->
     begin match List.assoc localPath env with
@@ -2153,13 +2185,7 @@ let rec process_commands bodies (local_tys: local_tys) (env: env) opnds (i_bb: b
         if !verbosity >= verbosity_call then Printf.printf "======== Inlined function ========\n%s" (Stringifier.string_of_body body);
         let closureGenArgs = Array.of_list closureGenArgs in
         let closureGenArgs = Array.to_list @@ Array.sub closureGenArgs 0 (Array.length closureGenArgs - 3) in
-        let genericParams = closureGenArgs |> List.map @@ fun arg ->
-          match arg with
-            Lifetime (Region name) -> {name; kind=Lifetime}
-          | Type (Param name) -> {name; kind=Type}
-          | Const (ParamConstExpr name) -> {name; kind=Const}
-        in
-        inline_call0 closureName genericParams closureGenArgs call body
+        inline_call0 closureName (closure_generic_params bodies closureName) closureGenArgs call body
       else if String.ends_with ~suffix:"__VeriFast_wrapper" funcName then
         inline_call funcName substs call (find_body_to_inline bodies funcPath)
       else begin match List.assoc_opt funcName fns_to_be_inlined with
