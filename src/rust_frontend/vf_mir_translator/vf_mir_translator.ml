@@ -7140,9 +7140,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         false (*virtual*),
         [] (*overrides*) )
 
-  (* memory_fields: if S_share_memory has to be proved, the fields that it can be about *)
+  (* memory_fields: if S_share_memory has to be proved, the fields that it can be about, and shareMemoryFromFields *)
   let gen_share_proof_obligs adt_def lft_params tparams_with_bounds send_tparams sync_preds
-      (memory_fields : Mir.field_def_tr list option) =
+      (memory_fields : (Mir.field_def_tr list * bool) option) =
     let open Ast in
     let* adt_kind = Mir.decl_mir_adt_kind adt_def in
     match adt_kind with
@@ -7481,14 +7481,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 gen_sync_proof_oblig adt_def_loc name lft_params tparams_with_bounds
               ]
         in
-        (* SOUNDNESS (G258): S_share_memory. If all bytes of S are in UnsafeCells, init_ref_S does not need any memory. So a share could say no more than
+        (* SOUNDNESS (G258): S_share_memory. If all bytes of S are, or can be, in UnsafeCells, init_ref_S does not need any memory. So a share could say no more than
            that the address is valid, and safe code could get a reference to memory that is gone. This lemma shows that some of the memory is there
            whenever safe code can use the share: the lifetime is alive, the thread token is whole, and no invariant is open. Nobody calls the lemma, so
            it need not give the rest back. Some memory is enough, because the memory of a variable or heap block goes as a whole. *)
         let share_memory_pos =
           match memory_fields with
           | None -> []
-          | Some memory_fields ->
+          | Some (memory_fields, from_fields) ->
               let call name args = CallExpr (adt_def_loc, name, [], [], args, Static) in
               let place = call "ref_origin" [ lpat_var "l" ] in
               let pre =
@@ -7502,12 +7502,22 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                               call "thread_token" [ lpat_var "t" ],
                               Sep (adt_def_loc, lft_token (VarPat (adt_def_loc, "q")), share_pred "l") ) )))
               in
+              let field_addr (fd : Mir.field_def_tr) = LitPat (AddressOf (adt_def_loc, Read (adt_def_loc, place, fd.name))) in
+              let for_fields f = List.map (fun fd -> f (field_addr fd)) memory_fields in
+              (* Not for a struct that can be unsized: size_of says nothing about the field that is. Nor for a struct that contains itself: the lemma could then
+                 be about the share that it is for. *)
+              let choices_from_fields =
+                if not from_fields then []
+                else
+                  for_fields (fun addr -> call "field_is_shared" [ lpat_var "k"; lpat_var "t"; addr ])
+                  @
+                  match List.rev (for_fields (fun addr -> call "field_has_no_bytes" [ addr ])) with
+                  | [] -> []
+                  | last :: others -> [ List.fold_left (fun rest asn -> Sep (adt_def_loc, asn, rest)) last others ]
+              in
               let choices =
-                call "place_has_memory" [ LitPat place ]
-                :: List.map
-                     (fun (fd : Mir.field_def_tr) ->
-                       call "field_has_memory" [ LitPat (AddressOf (adt_def_loc, Read (adt_def_loc, place, fd.name))) ])
-                     memory_fields
+                (call "place_has_memory" [ LitPat place ] :: for_fields (fun addr -> call "field_has_memory" [ addr ]))
+                @ choices_from_fields
               in
               let choice_is i =
                 Operation
@@ -8202,7 +8212,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               in
               gen_share_proof_obligs def lft_params tparams_with_bounds send_tparams
                 sync_preds
-                (if is_cells_only_get adt_def_cpn then Some fds_no_zst else None)
+                (if is_cells_only_get adt_def_cpn then Some (fds_no_zst, share_memory_from_fields_get adt_def_cpn) else None)
             else if default_share_needs_sync then
               Ok [ gen_sync_proof_oblig def_loc name lft_params tparams_with_bounds ]
             else Ok []

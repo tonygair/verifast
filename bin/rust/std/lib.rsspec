@@ -545,9 +545,9 @@ mod intrinsics {
         req atomic_points_to(p, ?f, ?inv_);
         ens [f](*p |-> ?v) &*& inv_(v) == true;
 
-    // TRUSTED. See atomic_memory in aliasing.rsspec. (Only integers and pointers have atomic operations, so T has bytes.)
+    // TRUSTED. See atomic_memory in aliasing.rsspec. A T without bytes can be had at any valid address, so there need not be memory.
     lem atomic_points_to_memory<T>(p: *T);
-        req [?f]atomic_points_to(p, ?g, ?inv_);
+        req [?f]atomic_points_to(p, ?g, ?inv_) &*& 0 < std::mem::size_of::<T>();
         ens atomic_memory(p as *u8);
 
     @*/
