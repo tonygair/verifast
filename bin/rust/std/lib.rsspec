@@ -2012,8 +2012,8 @@ mod str {
     fix Chars::as_str<'a>(chars: Chars<'a>) -> *str;
 
     // The string slice that remains to be iterated over (`CharIndices::as_str`) and the byte position of
-    // its start in the original string (`CharIndices::offset`). Ghost models only: no spec is given here
-    // for the Rust functions `CharIndices::as_str` / `offset`.
+    // its start in the original string (`CharIndices::offset`). These are ghost models. The Rust function
+    // `CharIndices::as_str` has a spec below; `CharIndices::offset` has none.
     fix CharIndices::as_str<'a>(ci: CharIndices<'a>) -> *str;
     fix CharIndices::offset<'a>(ci: CharIndices<'a>) -> usize;
 
@@ -3067,19 +3067,24 @@ mod result {
         //@ on_unwind_ens thread_token(t);
 
         // "Returns the contained Ok value, consuming the self value. Panics if the value is an Err, with a panic
-        // message including the passed message." As unwrap.
+        // message including the passed message."
         // TRUSTED. The panic reads the message, so the caller must show that it can read it and that it is valid UTF-8 (G338). It gets
-        // that permission back.
+        // that permission back, also after a panic. An Ok value is returned without a panic.
+        // Each case has its own on_unwind_ens: an `ens` inside the req replaces the outer ens and on_unwind_ens.
         fn expect<'a>(self: Result<T, E>, msg: &'a str) -> T;
         /*@
         req thread_token(?t) &*& [?g](msg as *u8)[..msg.len()] |-> ?cs &*& 0 < g &*& is_valid_utf8(cs) == true &*&
             match self {
-                Result::Ok(r) => ens thread_token(t) &*& [g](msg as *u8)[..msg.len()] |-> cs &*& result == r,
-                Result::Err(err) => <E>.own(t, err) &*& ens false
+                Result::Ok(r) =>
+                    ens thread_token(t) &*& [g](msg as *u8)[..msg.len()] |-> cs &*& result == r
+                    on_unwind_ens false,
+                Result::Err(err) => <E>.own(t, err) &*&
+                    ens false
+                    on_unwind_ens thread_token(t) &*& [g](msg as *u8)[..msg.len()] |-> cs
             };
         @*/
         //@ ens true;
-        //@ on_unwind_ens thread_token(t) &*& [g](msg as *u8)[..msg.len()] |-> cs;
+        //@ on_unwind_ens false;
 
     }
 
