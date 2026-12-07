@@ -780,6 +780,13 @@ mod mem {
     
     impl<T> MaybeUninit<T> {
     
+        // TRUSTED (G82). "Creates a new MaybeUninit<T> in an uninitialized state." Nothing is said about the result, so the
+        // spec only promises that the call returns. The body is `MaybeUninit { uninit: () }`.
+        fn uninit() -> MaybeUninit<T>;
+        //@ req true;
+        //@ ens true;
+        //@ on_unwind_ens false;
+
         fn write<'a>(self: &'a mut MaybeUninit<T>, value: T) -> &'a mut T;
         //@ req *self |-> _;
         //@ ens *self |-> MaybeUninit::new(value);
