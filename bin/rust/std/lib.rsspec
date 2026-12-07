@@ -353,8 +353,9 @@ mod marker {
         req true;
         ens <PhantomData<T>>.own(t, marker);
     
+    // SOUNDNESS (G290). There is no memory to ask for, but a reference is never null or misaligned.
     lem close_ref_initialized_PhantomData<T>(marker: *PhantomData<T>, f: real);
-        req 0 < f;
+        req 0 < f &*& is_valid_ref_address(marker) == true;
         ens [f]ref_initialized::<PhantomData<T>>(marker);
     
     @*/
