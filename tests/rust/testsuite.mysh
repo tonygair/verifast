@@ -59,6 +59,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code transmute_meta
 verifast -allow_should_fail -allow_dead_code transmute_unchecked_size.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code transmute_unchecked_size.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code number_pointer_limits.rs
+verifast -fno-strict-aliasing -assume_no_provenance -allow_should_fail -allow_dead_code assume_no_provenance.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code zero_size_address.rs
 verifast -ignore_unwind_paths zero_size_address_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ghost_int_range.rs
