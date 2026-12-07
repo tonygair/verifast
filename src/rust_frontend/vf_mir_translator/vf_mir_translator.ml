@@ -6803,36 +6803,53 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let tparam_renaming =
       List.map2 (fun (x, _) (_, x1) -> (x, x1)) tparams tparams01
     in
+    let renaming = List.combine lft_params (List.map snd lft_params01) @ tparam_renaming in
+    let rec rename te =
+      match te with
+      | IdentTypeExpr (l, None, x) when List.mem_assoc x renaming -> IdentTypeExpr (l, None, List.assoc x renaming)
+      | IdentTypeExpr _ | ManifestTypeExpr _ | LiteralConstTypeExpr _ -> te
+      | PtrTypeExpr (l, te) -> PtrTypeExpr (l, rename te)
+      | ConstTypeExpr (l, te) -> ConstTypeExpr (l, rename te)
+      | RustRefTypeExpr (l, lft, kind, te) -> RustRefTypeExpr (l, rename lft, kind, rename te)
+      | SliceTypeExpr (l, te) -> SliceTypeExpr (l, rename te)
+      | StaticArrayTypeExpr (l, te, n) -> StaticArrayTypeExpr (l, rename te, rename n)
+      | StructTypeExpr (l, sn, body, attrs, targs) -> StructTypeExpr (l, sn, body, attrs, List.map rename targs)
+      | ConstructedTypeExpr (l, x, targs) -> ConstructedTypeExpr (l, x, List.map rename targs)
+      | FuncTypeExpr (l, rt, ps) -> FuncTypeExpr (l, rename rt, List.map (fun (te, x) -> (rename te, x)) ps)
+      | ProjectionTypeExpr (l, te, trait, targs, x) -> ProjectionTypeExpr (l, rename te, trait, List.map rename targs, x)
+      | _ -> static_error (type_expr_loc te) "The variance of a struct with a pointer to a type of this form is not yet supported" None
+    in
+    let rec mentions_tparam state te =
+      match te with
+      | IdentTypeExpr (_, None, x) -> state || List.mem_assoc x tparam_renaming
+      | _ -> type_expr_fold_open mentions_tparam state te
+    in
+    (* Not for structs: their last field can be unsized. *)
+    let is_certainly_sized te =
+      match te with
+      | ManifestTypeExpr (_, tp) -> tp <> Str
+      | PtrTypeExpr _ | RustRefTypeExpr _ | StaticArrayTypeExpr _ | FuncTypeExpr _ -> true
+      | IdentTypeExpr (_, None, x) -> (match List.assoc_opt x tparams with Some { sized } -> sized | None -> false)
+      | _ -> false
+    in
     let init_for_fd ({ name = f; ty; loc = l; _ } : Mir.field_def_tr) =
       let e =
-        match
-          match ty.vf_ty with
-          | PtrTypeExpr (l, ConstTypeExpr (_, te)) -> PtrTypeExpr (l, te) (* Only the value matters here. *)
-          | te -> te
-        with
-        | PtrTypeExpr (_, SliceTypeExpr (_, IdentTypeExpr (_, None, x)))
-        | RustRefTypeExpr (_, _, _, SliceTypeExpr (_, IdentTypeExpr (_, None, x)))
-          when List.mem_assoc x tparam_renaming ->
-            (* A pointer to `[T]` with T a type parameter of the ADT: cast to the second instantiation's `*[T1]`,
-               which keeps the metadata (the length), unlike a cast to `*void`. *)
-            CastExpr
-              ( l,
-                PtrTypeExpr
-                  ( l,
-                    SliceTypeExpr
-                      (l, IdentTypeExpr (l, None, List.assoc x tparam_renaming)) ),
-                Select (l, Var (l, "v"), f) )
-        | PtrTypeExpr (_, (ManifestTypeExpr (_, Str) | SliceTypeExpr (_, ManifestTypeExpr _)))
-        | RustRefTypeExpr (_, _, _, (ManifestTypeExpr (_, Str) | SliceTypeExpr (_, ManifestTypeExpr _))) ->
-            (* A pointer to `str`, or to a slice whose element type mentions no type parameter, has the same
-               type in both instantiations up to lifetimes, which VeriFast ignores when checking it against the
-               field type. Keep the value as it is: a cast to `*void` would strip its metadata (the length). *)
-            Select (l, Var (l, "v"), f)
-        | PtrTypeExpr (_, _) | RustRefTypeExpr (_, _, _, _) ->
-            CastExpr
-              ( l,
-                ManifestTypeExpr (adt_def_loc, PtrType Void),
-                Select (l, Var (l, "v"), f) )
+        match ty.vf_ty with
+        | PtrTypeExpr (_, te) | RustRefTypeExpr (_, _, _, te) ->
+            let te = match te with ConstTypeExpr (_, te) -> te | te -> te (* Only the value matters here. *) in
+            let value = Select (l, Var (l, "v"), f) in
+            (* SOUNDNESS (G386). Subtyping does not change the pointer's metadata, e.g. the length of a slice. A cast to `*void` drops it, so then values that
+               differ in it would have the same upcast. But by points_to_downcast, different values have different upcasts. *)
+            if is_certainly_sized te then CastExpr (l, ManifestTypeExpr (adt_def_loc, PtrType Void), value)
+            else begin
+              match te with
+              (* The same type in both instantiations, up to lifetimes, which VeriFast ignores when checking it against the field type. (The type parameters in
+                 a projection are invariant.) *)
+              | ProjectionTypeExpr _ -> value
+              | _ when not (mentions_tparam false te) -> value
+              (* This cast leaves the value as it is: the two pointees are both Sized, or both not. *)
+              | _ -> CastExpr (l, PtrTypeExpr (l, rename te), value)
+            end
         | _ ->
             CallExpr
               ( l,
