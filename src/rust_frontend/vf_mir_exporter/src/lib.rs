@@ -94,6 +94,8 @@ pub fn run_compiler() -> std::process::ExitCode {
             preprocess_mode = PreprocessMode::DoNotPreprocess;
             rustc_args.remove(index);
         }
+        // Only the refinement checker asks for another mode.
+        identity::FOR_REFINEMENT_CHECKER.store(preprocess_mode != PreprocessMode::Preprocess, std::sync::atomic::Ordering::Relaxed);
         {
             // Find the index of the '--vf-rust-mir-exporter:no-default-args' argument.
             if let Some(index) = rustc_args
@@ -2544,7 +2546,7 @@ use rustc_span::RemapPathScopeComponents;
             if generic_param.is_anonymous_lifetime() {
                 generic_param_cpn.set_name(&Self::anonymous_early_bound_lifetime_name(generic_param.index));
             } else {
-                generic_param_cpn.set_name(generic_param.name.as_str());
+                generic_param_cpn.set_name(&crate::identity::type_param_name(generic_param.name, generic_param.index));
             }
             let mut kind_cpn = generic_param_cpn.init_kind();
             match generic_param.kind {
@@ -2934,7 +2936,14 @@ use rustc_span::RemapPathScopeComponents;
             match n {
                 hir::ParamName::Plain(ident) => {
                     let ident_cpn = n_cpn.init_plain();
-                    Self::encode_ident(enc_ctx, ident, ident_cpn);
+                    let mut ident = *ident;
+                    if ident.name.as_str().starts_with("impl ") {
+                        // The same name as in encode_ty
+                        let generics = enc_ctx.tcx.generics_of(enc_ctx.tcx.local_parent(def_id));
+                        let index = generics.param_def_id_to_index(enc_ctx.tcx, def_id.to_def_id()).expect("a type parameter");
+                        ident.name = rustc_span::Symbol::intern(&crate::identity::type_param_name(ident.name, index));
+                    }
+                    Self::encode_ident(enc_ctx, &ident, ident_cpn);
                 }
                 hir::ParamName::Fresh => {
                     let id_cpn = n_cpn.init_fresh();
@@ -3303,7 +3312,7 @@ use rustc_span::RemapPathScopeComponents;
                     });
                 }
                 ty::TyKind::Param(param_ty) => {
-                    ty_kind_cpn.set_param(&param_ty.to_string());
+                    ty_kind_cpn.set_param(&crate::identity::type_param_name(param_ty.name, param_ty.index));
                 }
                 ty::TyKind::Bound(_, _) => ty_kind_cpn.set_bound(()),
                 ty::TyKind::Placeholder(_) => ty_kind_cpn.set_placeholder(()),

@@ -272,6 +272,8 @@ begin_parallel
   refinement-checker identity-use_orig.rs identity-use_verified.rs
   !refinement-checker identity-use_orig.rs identity-use_verified_bad.rs
   !refinement-checker identity-params_orig.rs identity-params_verified_bad.rs
+  refinement-checker identity-impl-args_orig.rs identity-impl-args_verified.rs
+  !refinement-checker identity-impl-args-swapped_orig.rs identity-impl-args-swapped_verified_bad.rs
   !refinement-checker identity-variants_orig.rs identity-variants_verified_bad.rs
 end_parallel
 begin_sequential

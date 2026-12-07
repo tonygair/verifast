@@ -10,9 +10,11 @@ use rustc_hir::def::DefKind;
 use rustc_hir::def_id::{DefId, LOCAL_CRATE, LocalDefId};
 use rustc_hir::definitions::DefPathData;
 use rustc_middle::ty::TyCtxt;
+use rustc_span::Symbol;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 thread_local! {
     /// Each path that was written for the refinement checker, with the namespace and the identity of the item
@@ -121,8 +123,21 @@ pub fn linked(tcx: TyCtxt<'_>) -> Vec<String> {
     result
 }
 
+/// Set if the output is for the refinement checker, and not for VeriFast
+pub static FOR_REFINEMENT_CHECKER: AtomicBool = AtomicBool::new(false);
+
+/// The name of a type parameter. rustc calls the parameter for an `impl Trait` argument `impl Trait`, so a fn can have two with the same name. For the
+/// refinement checker, such a name gets the parameter's number. No other name has a space in it.
+pub fn type_param_name(name: Symbol, index: u32) -> String {
+    if name.as_str().starts_with("impl ") && FOR_REFINEMENT_CHECKER.load(Ordering::Relaxed) {
+        format!("{name}#{index}")
+    } else {
+        name.to_string()
+    }
+}
+
 /// SOUNDNESS (G321): the refinement checker knows type and const parameters by their names. With macros, two parameters can have names that print
-/// the same and are not the same. The items of this crate where that is so, each with such a name.
+/// the same and are not the same. The items of this crate where that is so, each with such a name. Not for `impl Trait`: see type_param_name.
 pub fn same_name_params(tcx: TyCtxt<'_>) -> Vec<(String, String)> {
     let mut result = Vec::new();
     for def_id in tcx.iter_local_def_id().collect::<Vec<_>>() {
@@ -133,6 +148,9 @@ pub fn same_name_params(tcx: TyCtxt<'_>) -> Vec<(String, String)> {
         // It is enough to look at the other parameters of the same item, and at those of the items around it.
         let item = tcx.local_parent(def_id);
         let name = tcx.item_name(def_id.to_def_id());
+        if name.as_str().starts_with("impl ") {
+            continue;
+        }
         let mut scope = Some(item.to_def_id());
         while let Some(did) = scope {
             let generics = tcx.generics_of(did);
