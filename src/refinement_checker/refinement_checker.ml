@@ -2679,6 +2679,13 @@ let check_aggregate_refines_aggregate genv0 env0 span0 caller0 aggregate0 genv1 
   let aggregate_kind1 = aggregate1.aggregate_kind in
   check_aggregate_kind_refines_aggregate_kind genv0 aggregate_kind0 genv1 aggregate_kind1
 
+(* The text in Unsize is for error messages only, and has the names that the generic params have in the function itself.
+   So the caller must also compare the two operand types and the two target types, decoded with the generic_env of each function. *)
+let is_same_cast_kind (kind0: cast_kind) (kind1: cast_kind) =
+  match kind0, kind1 with
+    Unsize _, Unsize _ -> true
+  | _ -> kind0 = kind1
+
 (* Checks that the two rvalues evaluate to the same value *)
 let check_rvalue_refines_rvalue genv0 env0 span0 caller0 rhsRvalue0 genv1 env1 span1 caller1 rhsRvalue1 =
   match rhsRvalue0, rhsRvalue1 with
@@ -2705,7 +2712,7 @@ let check_rvalue_refines_rvalue genv0 env0 span0 caller0 rhsRvalue0 genv1 env1 s
 | RawPtr raw_ptr_data_cpn0, RawPtr raw_ptr_data_cpn1 -> failwith "Rvalue::RawPtr not supported"
 | Cast cast_data_cpn0, Cast cast_data_cpn1 ->
   check_operand_refines_operand 0 genv0 env0 span0 caller0 cast_data_cpn0.operand genv1 env1 span1 caller1 cast_data_cpn1.operand;
-  if cast_data_cpn0.kind <> cast_data_cpn1.kind then failwith "Rvalue::Cast: cast kinds do not match";
+  if not (is_same_cast_kind cast_data_cpn0.kind cast_data_cpn1.kind) then failwith "Rvalue::Cast: cast kinds do not match";
   if decode_ty genv0 cast_data_cpn0.operand_ty <> decode_ty genv1 cast_data_cpn1.operand_ty then failwith "Rvalue::Cast: operand types do not match";
   if decode_ty genv0 cast_data_cpn0.ty <> decode_ty genv1 cast_data_cpn1.ty then failwith "Rvalue::Cast: types do not match"
 | BinaryOp binary_op_data_cpn0, BinaryOp binary_op_data_cpn1 ->
@@ -3689,7 +3696,7 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
         | Cast (kind0, operand_ty0, ty0), Cast (kind1, operand_ty1, ty1) ->
             let v, opnds0, opnds1 = consume_operand opnds0 opnds1 in
             (* E.g. `x as f32` versus `transmute::<u32, f32>(x)` *)
-            if kind0 <> kind1 then error "Cast: The kinds of cast do not match";
+            if not (is_same_cast_kind kind0 kind1) then error "Cast: The kinds of cast do not match";
             (* The result can depend on the operand's type in a way the target type does not show: which vtable (unsizing),
                which closure (coercion to a function pointer), which layout (transmute), sign extension. *)
             let operand_ty0 = decode_ty i_bb0#genv operand_ty0 in
