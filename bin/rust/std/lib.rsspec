@@ -2328,9 +2328,10 @@ mod vec {
     
     /*@
     
+    // For elements of size 0, the capacity is usize::MAX.
     lem_auto Vec_inv<T: ?Sized, A: ?Sized>();
         req [?f]Vec::<T, A>(?vec, ?capacity, ?elems);
-        ens [f]Vec::<T, A>(vec, capacity, elems) &*& length(elems) <= capacity &*& capacity <= isize::MAX;
+        ens [f]Vec::<T, A>(vec, capacity, elems) &*& length(elems) <= capacity &*& capacity <= usize::MAX &*& std::mem::size_of::<T>() == 0 || capacity <= isize::MAX;
     
     lem Vec_separate_buffer<T, A>(self: Vec<T, A>) -> *T;
         req [?f]Vec::<T, A>(self, ?capacity, ?elems);
