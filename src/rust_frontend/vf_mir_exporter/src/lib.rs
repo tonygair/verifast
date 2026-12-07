@@ -1245,9 +1245,43 @@ use rustc_span::RemapPathScopeComponents;
         /// The attributes of a fn or closure, without doc comments, lint levels and cfg. The attributes that matter are not only those for code
         /// generation: there is also e.g. #[rustc_intrinsic].
         fn attributes(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::LocalDefId) -> Vec<String> {
+            Self::attributes_except(tcx, def_id, |_| false)
+        }
+
+        /// See `NestedItem.unusualAttributes`.
+        fn unusual_attributes(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::LocalDefId) -> Vec<String> {
+            use rustc_hir::attrs::AttributeKind;
+            Self::attributes_except(tcx, def_id, |attribute| {
+                matches!(
+                    attribute,
+                    rustc_hir::Attribute::Parsed(
+                        AttributeKind::AutomaticallyDerived
+                            | AttributeKind::Cold
+                            | AttributeKind::Coverage(..)
+                            | AttributeKind::Deprecated { .. }
+                            | AttributeKind::Doc(..)
+                            | AttributeKind::Inline(..)
+                            | AttributeKind::MustUse { .. }
+                            | AttributeKind::NonExhaustive(..)
+                            | AttributeKind::Optimize(..)
+                            | AttributeKind::Repr { .. }
+                            | AttributeKind::RustcConstStability { .. }
+                            | AttributeKind::Stability { .. }
+                            | AttributeKind::TrackCaller(..)
+                    )
+                )
+            })
+        }
+
+        fn attributes_except(
+            tcx: TyCtxt<'tcx>,
+            def_id: rustc_hir::def_id::LocalDefId,
+            is_left_out: impl Fn(&rustc_hir::Attribute) -> bool,
+        ) -> Vec<String> {
             let hir_tcx: &dyn rustc_hir::intravisit::HirTyCtxt<'_> = &tcx;
             tcx.hir_attrs(tcx.local_def_id_to_hir_id(def_id))
                 .iter()
+                .filter(|attribute| !is_left_out(attribute))
                 .filter(|attribute| {
                     // What is left of a #[cfg] or #[cfg_attr]; it includes spans
                     let is_cfg_trace = matches!(
@@ -1342,6 +1376,7 @@ use rustc_span::RemapPathScopeComponents;
                 item_cpn.set_body_text(body_texts.get(&def_id.to_def_id()).map_or("", |text| text.as_str()));
                 item_cpn.set_text_matters(fns_whose_text_matters.contains(def_id));
                 item_cpn.set_used_as_value(fns_used_as_values.contains(&def_id.to_def_id()));
+                item_cpn.set_unusual_attributes(&Self::unusual_attributes(tcx, *def_id).join(" "));
                 item_cpn.set_fn_header(fn_header);
                 item_cpn.set_const_block_text(const_block_text);
                 item_cpn.set_item_path(def_path);

@@ -1081,7 +1081,10 @@ struct NestedItem {
     # it, or it is in a struct, enum or union, so that a derive macro can see it.
     textMatters @6: Bool;
     # For a fn: whether this crate does more with it than call it by its name. Then its type can be the argument of a trait or generic fn.
-    usedAsValue @7: Bool;}
+    usedAsValue @7: Bool;
+    # Its attributes, except for those that can matter only to code that uses it, or not at all. E.g. #[no_mangle], but not #[inline].
+    unusualAttributes @8: Text;
+}
 
 # A const, static, array length, discriminant, ... that is not inside a fn or closure. For the refinement checker.
 struct ConstBody {

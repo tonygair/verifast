@@ -335,6 +335,17 @@ let original_checked_spans = ref []
 let verified_checked_spans =
   ref (List.map (fun span -> (UnsafeKeyword, span)) private_trait_unsafe_keyword_spans @ List.map (fun span -> (WrapperFn, span)) wrapper_fn_spans)
 
+(* The paths of the fns that are in both crates: check_fn_headers_match compares their attributes. *)
+let fns_with_compared_headers =
+  let paths = Hashtbl.create 1000 in
+  let verified_paths = Hashtbl.create 1000 in
+  verified_bodies |> List.iter (fun (key, (body: body)) -> Hashtbl.replace verified_paths key body.def_path);
+  original_bodies |> List.iter (fun (key, (body: body)) ->
+    match Hashtbl.find_opt verified_paths key with
+      Some verified_path when verified_path = body.def_path -> Hashtbl.replace paths body.def_path ()
+    | _ -> ());
+  paths
+
 (* Outside the functions that are checked, the two crates are textually identical, so a name means the same in both. That is
    not so for what is declared inside a function whose text differs: the checker only compares function bodies, not
    declarations. Of these, the following are fine, and the rest is refused:
@@ -344,6 +355,9 @@ let verified_checked_spans =
    - A type that is declared in one of the crates only. If it is in both, their values would have the same type name.
    What is refused can also matter outside the function: an impl, or a macro with #[macro_export]. *)
 let check_nested_item_kind message vf_mir (item: nested_item) =
+  (* E.g. a fn with #[no_mangle] can take the place of a fn that other code calls, even if this crate does not call it. *)
+  if item.unusual_attributes <> "" && not (Hashtbl.mem fns_with_compared_headers item.item_path) then
+    failwith (Printf.sprintf "%s declares %s, with attributes that are not compared (%s); that is not supported" message item.item_path item.unusual_attributes);
   match item.item_kind with
     "Fn" | "Closure" when not (List.exists (fun (body: body) -> body.def_path = item.item_path) vf_mir.bodies) ->
     (* The exporter leaves out fns with a name that starts with VF_ or VeriFast_, so their bodies are not compared. *)
@@ -381,6 +395,9 @@ let check_nested_items def_path body verified_body =
 (* The text of these functions is not compared with anything. *)
 let () =
   verified_vf_mir.nested_items |> List.iter (fun (item: nested_item) ->
+    (* Such as `#![no_mangle]` in its body *)
+    if item.fn_header <> "" && String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path item.item_path) && item.unusual_attributes <> "" then
+      failwith (Printf.sprintf "Function %s has attributes that are not supported for a wrapper function: %s" item.item_path item.unusual_attributes);
     item.enclosing_fns |> List.iter (fun enclosing_fn ->
       if String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path enclosing_fn) then
         check_nested_item_kind (Printf.sprintf "Function %s" enclosing_fn) verified_vf_mir item))

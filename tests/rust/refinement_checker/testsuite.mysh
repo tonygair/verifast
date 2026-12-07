@@ -237,6 +237,10 @@ begin_parallel
   !refinement-checker type-in-macro_orig.rs type-in-macro_verified_bad.rs
   refinement-checker attribute-macro_orig.rs attribute-macro_verified.rs
   !refinement-checker attribute-macro-measures_orig.rs attribute-macro-measures_verified_bad.rs
+  refinement-checker nested-fn-attributes_orig.rs nested-fn-attributes_verified.rs
+  !refinement-checker nested-fn-attributes_orig.rs nested-fn-attributes_verified_bad.rs
+  !refinement-checker nested-no-mangle_orig.rs nested-no-mangle_verified_bad.rs
+  !refinement-checker wrapper-export-name_orig.rs wrapper-export-name_verified_bad.rs
   !refinement-checker fn-in-other-impl_orig.rs fn-in-other-impl_verified_bad.rs
   !refinement-checker wrapper-takes-attribute_orig.rs wrapper-takes-attribute_verified_bad.rs
   !refinement-checker wrapper-takes-must-use_orig.rs wrapper-takes-must-use_verified_bad.rs
