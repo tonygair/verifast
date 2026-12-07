@@ -1950,6 +1950,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | Some f -> Some f 
     | None -> resolve ghost (pn, imports) l name map1
 
+  (* SOUNDNESS (G410): in a Rust program, only the MIR translator declares what VeriFast knows about the associated types of traits, by fixpoints with
+     special names. A fixpoint with such a name in ghost code, or a ghost `trait`, says nothing about a real trait. (In a .rsspec file, it does.) The
+     translator's declarations have no location. *)
+  let can_describe_trait l = filepath <> path || l = DummyLoc
+
   (* Rust: the typeid functions `Trait::AssocType_typeid` of associated types (declared by the MIR translator for
      the crate's traits, and by `type AssocType;` in .rsspec traits), by full name; used to resolve trait names in
      projection types. *)
@@ -1957,7 +1962,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     ps |> List.concat_map (function
         PackageDecl (_, pn, _, ds) ->
         ds |> List.filter_map (function
-            Func (l, Fixpoint, _, _, g, [], _, _, _, _, _, _, _) when String.ends_with ~suffix:"_typeid" g -> Some (full_name pn g, l)
+            Func (l, Fixpoint, _, _, g, [], _, _, _, _, _, _, _) when String.ends_with ~suffix:"_typeid" g && can_describe_trait l -> Some (full_name pn g, l)
           | _ -> None))
 
   let search2' ghost x (pn,imports) xys1 xys2 =
@@ -2651,9 +2656,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let traitArgs = List.map check traitArgs in
       (* Resolve the trait name like other paths in ghost code: relative to the current module and its imports. A
          trait with this associated type is known by its declared typeid function `Trait::AssocType_typeid`. An
-         unknown name is kept as written (and is reported where the projection's typeid is needed). *)
+         unknown name is kept as written (and is reported where the projection's typeid is needed).
+         A name that starts with `::` is complete: the MIR translator writes those (G411). *)
       let suffix = "::" ^ assocTypeName ^ "_typeid" in
       let traitName =
+        if String.starts_with ~prefix:"::" traitName then String.sub traitName 2 (String.length traitName - 2) else
         match resolve Ghost (pn, ilist) l (traitName ^ suffix) assoc_type_typeid_funcs with
           Some (g, _) -> String.sub g 0 (String.length g - String.length suffix)
         | None -> traitName
@@ -2954,7 +2961,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     ps |> List.concat_map (function
         PackageDecl (_, pn, _, ds) ->
         ds |> List.filter_map (function
-            Func (_, Fixpoint, [], _, g, [], _, _, None, _, None, _, _) when String.ends_with ~suffix:"_sized" g -> Some (full_name pn g)
+            Func (l, Fixpoint, [], _, g, [], _, _, None, _, None, _, _) when String.ends_with ~suffix:"_sized" g && can_describe_trait l -> Some (full_name pn g)
           | _ -> None))
 
   (* The markers of traits declared in spec files (headers) are in purefuncmap0. *)
@@ -4078,6 +4085,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | Signed, Unsigned -> false
     | _, _ -> definitely_width_le (width_of_rank r) (width_of_rank r0)
 
+  (* SOUNDNESS (G413): whether integer type t has all values of Rust's char, 0 to 0x10FFFF. *)
+  let char_definitely_fits t =
+    match t with
+      Int (Signed, FixedWidthRank 2) -> true
+    | _ -> definitely_is_upcast (Some (FixedWidthRank 2, Unsigned)) (int_rank_and_signedness t)
+
   let rec expect_type_core l msg (inAnnotation: bool option) t t0 =
     match (unfold_inferred_type t, unfold_inferred_type t0) with
       (ObjType ("null", _), ObjType _) -> ()
@@ -4095,7 +4108,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | (Int (Unsigned, m), Int (Unsigned, n)) when definitely_width_le (width_of_rank m) (width_of_rank n) -> ()
     | (Int (Unsigned, m), Int (Signed, n)) when definitely_width_lt (width_of_rank m) (width_of_rank n) -> ()
     | (Int (_, _), Int (_, _)) when inAnnotation = Some true -> ()
-    | (Int (_, _), RustChar)| (RustChar, Int (_, _)) -> ()
+    | (Int (_, _), RustChar) -> ()
+    | (RustChar, (Int (_, _) as t0)) when inAnnotation = Some true || char_definitely_fits t0 -> ()
     | (ObjType (x, _), ObjType (y, _)) when is_subtype_of x y -> ()
     | PtrType (StructType (derived, [])), PtrType (StructType (base, [])) when dialect = Some Cxx && is_derived_of_base derived base -> ()
     | StructType (derived, []), StructType (base, []) when dialect = Some Cxx && is_derived_of_base derived base -> ()
@@ -5543,12 +5557,14 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end
     | TruncatingExpr (l, (CastExpr (_, _, e0) as e)) when is_rust ->
       (* Emitted by the Rust frontend for `e0 as T` (CastKind::IntToInt), which wraps instead of failing.
-         Keep the truncation only if both types are integers and the cast is not a definite upcast;
+         Keep the truncation only if both types are integers (or the source is a char) and the cast is not a definite upcast;
          otherwise (e.g. `bool as u8`, `u8 as u32`) the plain cast is value-preserving. *)
       let (_, t0, _) = check e0 in
       let (w, t, _) = check e in
       begin match unfold_inferred_type t0, unfold_inferred_type t with
         (Int (_, _) as t0), (Int (_, _) as t) when not (definitely_is_upcast (int_rank_and_signedness t0) (int_rank_and_signedness t)) ->
+        (TruncatingExpr (l, w), t, None)
+      | RustChar, (Int (_, _) as t) when not (char_definitely_fits t) ->
         (TruncatingExpr (l, w), t, None)
       | _ -> (w, t, None)
       end
@@ -6497,6 +6513,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           else
             Upcast (w, t, t0)
         | (Int (_, _)), (Int (_, _)) when isCast -> if definitely_is_upcast (int_rank_and_signedness t) (int_rank_and_signedness t0) then Upcast (w, t, t0) else w
+        | RustChar, Int (_, _) when isCast -> if char_definitely_fits t0 then Upcast (w, t, t0) else w
         | (PtrType _), (Int (Unsigned, PtrRank)) when isCast -> WReadInductiveField (expr_loc w, w, "pointer", "pointer_ctor", "address", [], PtrType Void, PtrType Void)
         | (PtrType _), (Int (Unsigned, m)) when isCast && definitely_is_upcast (int_rank_and_signedness t) (int_rank_and_signedness t0) -> WReadInductiveField (expr_loc w, w, "pointer", "pointer_ctor", "address", [], PtrType Void, PtrType Void)
         | (Int (_, _)), (PtrType _) when isCast && (inAnnotation = Some true || definitely_is_upcast (int_rank_and_signedness t) (int_rank_and_signedness t0)) ->
@@ -7350,6 +7367,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   let typeid_of_type_projection traitName traitArg_typeids assocTypeName t0_typeid =
     let g = Printf.sprintf "%s::%s_typeid" traitName assocTypeName in
+    if not (List.mem_assoc g assoc_type_typeid_funcs || List.mem_assoc g purefuncmap0) then
+      failwith (Printf.sprintf "VeriFast does not know the associated type %s of the trait %s" assocTypeName traitName);
     mk_app (get_pure_func_symb g) (traitArg_typeids @ [t0_typeid])
 
   let rec typeid_of_core_core l msg env t =

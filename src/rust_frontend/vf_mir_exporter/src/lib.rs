@@ -46,6 +46,7 @@ extern crate rustc_span;
 extern crate rustc_trait_selection;
 
 mod callee_bounds;
+mod clause_lifetimes;
 mod comparison_text;
 mod constant_structs;
 mod exposed_macros;
@@ -2060,11 +2061,19 @@ use rustc_span::RemapPathScopeComponents;
                             .filter(|arg| !matches!(arg.kind(), ty::GenericArgKind::Const(_)))
                             .count()
                             - 1; // Self
-                        // An associated type is Sized unless it is declared `?Sized`: then its item bounds
-                        // (which include the implicit `Sized` bound) contain Sized.
+                        // An associated type is Sized unless it is declared `?Sized`: its item bounds
+                        // (which include the implicit `Sized` bound) then contain `Self::A: Sized`.
+                        // SOUNDNESS (G409): they can also be about other types. `type A: ?Sized + Tr<B: Sized>` gives
+                        // `<Self::A as Tr>::B: Sized`, which says nothing about A.
                         let sized_did = self.tcx.lang_items().sized_trait();
+                        let identity_args = ty::GenericArgs::identity_for_item(self.tcx, item.def_id);
                         let is_sized = self.tcx.item_bounds(item.def_id).skip_binder().iter().any(|clause| {
-                            clause.as_trait_clause().map_or(false, |tc| Some(tc.def_id()) == sized_did)
+                            clause.as_trait_clause().and_then(|tc| tc.no_bound_vars()).is_some_and(|tc| {
+                                Some(tc.def_id()) == sized_did
+                                    && matches!(tc.self_ty().kind(), ty::Alias(_, alias)
+                                        if matches!(alias.kind, ty::AliasTyKind::Projection { def_id } if def_id == item.def_id)
+                                            && alias.args == identity_args)
+                            })
                         });
                         (item.name().to_string(), nb_args as u32, is_sized)
                     })
@@ -2554,49 +2563,24 @@ use rustc_span::RemapPathScopeComponents;
             clause: &(ty::Clause<'tcx>, rustc_span::Span),
             mut clause_cpn: clause_cpn::Builder<'_>,
         ) {
-            match clause.0.kind().skip_binder() {
+            let (clause_kind, bound_regions) = crate::clause_lifetimes::open_clause(enc_ctx.tcx, clause.0);
+            match clause_kind {
                 ty::ClauseKind::RegionOutlives(outlives_clause) => {
                     let mut outlives_cpn = clause_cpn.init_outlives();
                     Self::encode_region(enc_ctx.tcx, outlives_clause.0, outlives_cpn.reborrow().init_region1());
                     Self::encode_region(enc_ctx.tcx, outlives_clause.1, outlives_cpn.reborrow().init_region2());
                 }
                 ty::ClauseKind::Trait(trait_clause) => {
-                    let bound_vars = clause.0.kind().bound_vars();
                     let mut trait_cpn = clause_cpn.init_trait();
-                    trait_cpn.fill_bound_regions(bound_vars.iter().map(|v| {
-                        match v {
-                            ty::BoundVariableKind::Region(ty::BoundRegionKind::Named(def_id)) => {
-                                let symbol = enc_ctx.tcx.item_name(def_id);
-                                if symbol.as_str() == "'_" {
-                                    Self::anonymous_late_bound_lifetime_name(def_id.index.as_usize())
-                                } else {
-                                    symbol.as_str().to_string()
-                                }
-                            }
-                            _ => todo!()
-                        }
-                    }));
+                    trait_cpn.fill_bound_regions(bound_regions.into_iter());
                     trait_cpn.set_def_id(&crate::identity::recorded_path(enc_ctx.tcx, trait_clause.trait_ref.def_id));
                     trait_cpn.fill_args(trait_clause.trait_ref.args, |arg_cpn, arg| {
                         Self::encode_gen_arg(enc_ctx.tcx, enc_ctx, arg, arg_cpn);
                     });
                 }
                 ty::ClauseKind::Projection(projection_clause) => {
-                    let bound_vars = clause.0.kind().bound_vars();
                     let mut proj_cpn = clause_cpn.init_projection();
-                    proj_cpn.fill_bound_regions(bound_vars.iter().map(|v| {
-                        match v {
-                            ty::BoundVariableKind::Region(ty::BoundRegionKind::Named(def_id)) => {
-                                let symbol = enc_ctx.tcx.item_name(def_id);
-                                if symbol.as_str() == "'_" {
-                                    Self::anonymous_late_bound_lifetime_name(def_id.index.as_usize())
-                                } else {
-                                    symbol.as_str().to_string()
-                                }
-                            }
-                            _ => todo!()
-                        }
-                    }));
+                    proj_cpn.fill_bound_regions(bound_regions.into_iter());
                     let mut proj_term_cpn = proj_cpn.reborrow().init_projection_term();
                     proj_term_cpn.set_def_id(&crate::identity::recorded_path(enc_ctx.tcx, projection_clause.projection_term.expect_projection_def_id()));
                     proj_term_cpn.fill_args(projection_clause.projection_term.args, |arg_cpn, arg| {
@@ -3423,6 +3407,9 @@ use rustc_span::RemapPathScopeComponents;
                         fn visit_region(&mut self, region: ty::Region<'tcx>) {
                             self.0.push(match region.kind() {
                                 ty::RegionKind::ReBound(index, bound_region) => format!("{:?}.{}", index, bound_region.var.as_usize()),
+                                ty::RegionKind::ReVar(vid) => {
+                                    crate::clause_lifetimes::clause_lifetime_name(vid).unwrap_or_else(|| "_".to_string())
+                                }
                                 _ => "_".to_string(),
                             });
                         }
@@ -3652,6 +3639,9 @@ use rustc_span::RemapPathScopeComponents;
                 },
                 ty::RegionKind::ReLateParam(_debruijn_index) => bug!(),
                 ty::RegionKind::ReStatic => region_cpn.set_id("'static"),
+                ty::RegionKind::ReVar(vid) if crate::clause_lifetimes::clause_lifetime_name(vid).is_some() => {
+                    region_cpn.set_id(&crate::clause_lifetimes::clause_lifetime_name(vid).unwrap());
+                }
                 ty::RegionKind::ReVar(vid) if crate::fn_ptrs::bound_lifetime_name(vid).is_some() => {
                     region_cpn.set_id(&crate::fn_ptrs::bound_lifetime_name(vid).unwrap());
                 }
@@ -4477,7 +4467,7 @@ use rustc_span::RemapPathScopeComponents;
             }
         }
 
-        /// Whether `val_tree` is a value of a fieldless enum variant of `ty` whose discriminant
+        /// Whether `ty` is an enum without fields and `val_tree` is a variant of it whose discriminant
         /// equals its variant index, encoded by rustc as a branch holding just that index.
         fn is_fieldless_enum_index(
             tcx: TyCtxt<'tcx>,
@@ -4499,7 +4489,9 @@ use rustc_span::RemapPathScopeComponents;
                 return false;
             }
             let variant_idx = rustc_abi::VariantIdx::from_usize(index as usize);
-            adt_def.variant(variant_idx).fields.is_empty()
+            // SOUNDNESS (G414): only then is a value stored as its discriminant, so that the index is also what it is stored as.
+            // E.g. in `enum G { A(bool), B }`, B has index 1 but is stored as 2, and A(true) is stored as 1.
+            adt_def.variants().iter().all(|variant| variant.fields.is_empty())
                 && adt_def.discriminant_for_variant(tcx, variant_idx).val == index
         }
 
