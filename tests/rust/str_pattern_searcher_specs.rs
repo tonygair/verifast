@@ -6,35 +6,45 @@
 
 use std::str::pattern::{Pattern, ReverseSearcher, Searcher};
 
+// These fns are generic in the searcher, not in the pattern, with P::Searcher<'a> for S: VeriFast does not support a direct call of a trait fn for a type
+// that implements the trait only because of the bound of an associated type. first_end_of_pattern shows how such a caller gets there.
+
 // The end of the first match is a char boundary within the string.
-unsafe fn first_end<'a, P: Pattern>(m: &mut P::Searcher<'a>) -> usize
-//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *m |-> ?s0 &*& std::str::pattern::Searcher_state::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, s0, ?h, ?hb, 0, h.len());
-//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *m |-> ?s1 &*& std::str::pattern::Searcher_state::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, s1, h, hb, ?front, h.len()) &*& is_char_boundary(hb, result) == true;
+unsafe fn first_end<'a, S: Searcher<'a>>(m: &mut S) -> usize
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *m |-> ?s0 &*& std::str::pattern::Searcher_state::<'a, S>(t, s0, ?h, ?hb, 0, h.len());
+//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *m |-> ?s1 &*& std::str::pattern::Searcher_state::<'a, S>(t, s1, h, hb, ?front, h.len()) &*& is_char_boundary(hb, result) == true;
 {
-    match m.next_match/*@::< <P as std::str::pattern::Pattern<'a>>::Searcher, 'a, 'a>@*/() {
+    match m.next_match/*@::<S, 'a, 'a>@*/() {
         Some((_, b)) => b,
         None => 0,
     }
 }
 
-// Nothing says that a match is not empty.
-unsafe fn first_nonempty<'a, P: Pattern>(m: &mut P::Searcher<'a>) -> bool
+unsafe fn first_end_of_pattern<'a, P: Pattern>(m: &mut P::Searcher<'a>) -> usize
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *m |-> ?s0 &*& std::str::pattern::Searcher_state::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, s0, ?h, ?hb, 0, h.len());
-//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *m |-> ?s1 &*& std::str::pattern::Searcher_state::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, s1, h, hb, _, h.len()) &*& result == true; //~should_fail
+//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *m |-> ?s1 &*& std::str::pattern::Searcher_state::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, s1, h, hb, ?front, h.len()) &*& is_char_boundary(hb, result) == true;
 {
-    match m.next_match/*@::< <P as std::str::pattern::Pattern<'a>>::Searcher, 'a, 'a>@*/() {
+    first_end/*@::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher, 'a>@*/(m)
+}
+
+// Nothing says that a match is not empty.
+unsafe fn first_nonempty<'a, S: Searcher<'a>>(m: &mut S) -> bool
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *m |-> ?s0 &*& std::str::pattern::Searcher_state::<'a, S>(t, s0, ?h, ?hb, 0, h.len());
+//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *m |-> ?s1 &*& std::str::pattern::Searcher_state::<'a, S>(t, s1, h, hb, _, h.len()) &*& result == true; //~should_fail
+{
+    match m.next_match/*@::<S, 'a, 'a>@*/() {
         Some((a, b)) => a < b,
         None => true,
     }
 }
 
 // Searching from both ends needs a double-ended searcher.
-unsafe fn both_ends<'a, P: Pattern<Searcher<'a>: ReverseSearcher<'a>>>(m: &mut P::Searcher<'a>)
-//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *m |-> ?s0 &*& std::str::pattern::Searcher_state::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, s0, ?h, ?hb, 0, h.len());
-//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *m |-> ?s1 &*& std::str::pattern::Searcher_state::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, s1, h, hb, _, _);
+unsafe fn both_ends<'a, S: ReverseSearcher<'a>>(m: &mut S)
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *m |-> ?s0 &*& std::str::pattern::Searcher_state::<'a, S>(t, s0, ?h, ?hb, 0, h.len());
+//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *m |-> ?s1 &*& std::str::pattern::Searcher_state::<'a, S>(t, s1, h, hb, _, _);
 {
-    let f = m.next_match/*@::< <P as std::str::pattern::Pattern<'a>>::Searcher, 'a, 'a>@*/();
-    let b = m.next_match_back/*@::< <P as std::str::pattern::Pattern<'a>>::Searcher, 'a, 'a>@*/(); //~should_fail
+    let f = m.next_match/*@::<S, 'a, 'a>@*/();
+    let b = m.next_match_back/*@::<S, 'a, 'a>@*/(); //~should_fail
 }
 
 // A new searcher searches the given string, if the pattern type is honest.
@@ -72,6 +82,52 @@ unsafe fn new_searcher_of_liar<'a, S: for<'b> Searcher<'b>>(p: Liar<S>, s: &'a s
 //@ ens true;
 {
     make_searcher/*@::<Liar<S>, 'a>@*/(p, s); //~should_fail
+}
+
+// SOUNDNESS: a searcher need not be Send, and haystack may touch what its thread shares, e.g. count its calls in an Rc<Cell<u32>>. So a type that only
+// calls haystack must not be Send for every searcher type.
+pub struct AskElsewhere<'a, S> { m: *mut S, l: std::marker::PhantomData<*mut &'a str> }
+
+/*@
+
+pred<'a, S> <AskElsewhere<'a, S>>.own(t, w) = *w.m |-> ?s &*& std::str::pattern::Searcher_state::<'a, S>(?t0, s, ?h, ?hb, ?front, ?back);
+
+lem AskElsewhere_send<'a, S>(t1: thread_id_t)
+    req type_interp::<S>() &*& AskElsewhere_own::<'a, S>(?t, ?w);
+    ens type_interp::<S>() &*& AskElsewhere_own::<'a, S>(t1, w);
+{
+    open AskElsewhere_own::<'a, S>(t, w);
+    close AskElsewhere_own::<'a, S>(t1, w);
+}
+
+@*/
+
+unsafe impl<'a, S> Send for AskElsewhere<'a, S> {}
+
+impl<'a, S: Searcher<'a>> AskElsewhere<'a, S> {
+    pub fn ask(self) {
+        //@ open AskElsewhere_own::<'a, S>(_t, self);
+        let m = self.m;
+        unsafe {
+            //@ let r = precreate_ref(m);
+            //@ init_ref_readonly(r, 1/2);
+            let _h = Searcher::haystack/*@::<S, 'a, 'a>@*/(&*m); //~should_fail
+            //@ end_ref_readonly(r);
+            //@ leak *m |-> _ &*& std::str::pattern::Searcher_state::<'a, S>(_, _, _, _, _, _);
+        }
+    }
+}
+
+// On the thread that owns the searcher it is fine.
+unsafe fn ask_here<'a, S: Searcher<'a>>(m: *mut S) -> &'a str
+//@ req thread_token(?t) &*& *m |-> ?s &*& std::str::pattern::Searcher_state::<'a, S>(t, s, ?h, ?hb, ?front, ?back);
+//@ ens thread_token(t) &*& *m |-> s &*& std::str::pattern::Searcher_state::<'a, S>(t, s, h, hb, front, back) &*& result == h;
+{
+    //@ let r = precreate_ref(m);
+    //@ init_ref_readonly(r, 1/2);
+    let string = Searcher::haystack/*@::<S, 'a, 'a>@*/(&*m);
+    //@ end_ref_readonly(r);
+    string
 }
 
 fn main() {}

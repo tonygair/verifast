@@ -1317,7 +1317,8 @@ mod str {
         // backward match ends at or before `back`. Abstract, so a searcher may keep its state anywhere.
         pred Searcher_state<'a, S>(t: thread_id_t, s: S, haystack: *str, hb: list<u8>, front: usize, back: usize);
 
-        // True only if `S: DoubleEndedSearcher`: then `next()` and `next_back()` "can not walk past each other".
+        // True only if `S: DoubleEndedSearcher` and keeps that trait's conditions: then `next()` and `next_back()` "can not walk past
+        // each other". It is a safe marker trait, so an impl need not keep them, and VeriFast does not check it.
         fix is_double_ended(searcher_typeid: *_) -> bool;
 
         // True only if the type's `into_searcher` keeps the promise in the docs of `Pattern`. Nothing here says of which types it is
@@ -1341,10 +1342,11 @@ mod str {
 
         trait Searcher<'a> {
 
-            // "Getter for the underlying string to be searched in. Will always return the same &str."
+            // "Getter for the underlying string to be searched in. Will always return the same &str." Only on the thread that owns
+            // the searcher: an impl may, for example, count its calls in an Rc<Cell<u32>>.
             fn haystack<'b>(self: &'b Self) -> &'a str;
-            //@ req [?f](*self |-> ?s) &*& Searcher_state::<'a, Self>(?t, s, ?haystack, ?hb, ?front, ?back);
-            //@ ens [f](*self |-> s) &*& Searcher_state::<'a, Self>(t, s, haystack, hb, front, back) &*& result == haystack;
+            //@ req thread_token(?t) &*& [?f](*self |-> ?s) &*& Searcher_state::<'a, Self>(t, s, ?haystack, ?hb, ?front, ?back);
+            //@ ens thread_token(t) &*& [f](*self |-> s) &*& Searcher_state::<'a, Self>(t, s, haystack, hb, front, back) &*& result == haystack;
 
             // "Every returned Some((a, b)) must satisfy a <= b <= self.haystack().len(), and both endpoints must lie on
             // UTF-8 character boundaries. Matched ranges must be returned in forward order, without revisiting
