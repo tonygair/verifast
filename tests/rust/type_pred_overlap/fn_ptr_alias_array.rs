@@ -1,4 +1,4 @@
-// SOUNDNESS (G254). As fn_ptr_alias.rs, inside an array, against a raw pointer type: [F; 2] and [*T; 2] are the same type to VeriFast.
+// SOUNDNESS (G254). As fn_ptr_alias.rs, inside an array, against a raw pointer type.
 #![allow(dead_code)]
 type F = fn(u8);
 fn use_it(_f: F) {}

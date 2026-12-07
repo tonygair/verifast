@@ -1,4 +1,4 @@
-// SOUNDNESS (G254). Two fn pointer types, named by type aliases, each with its own definition. VeriFast does not tell fn pointer types apart, so A == B would hold.
+// SOUNDNESS (G254). Two fn pointer types, named by type aliases, each with its own definition. They have different typeids, but the check for G254 does not work that out, so it refuses this.
 #![allow(dead_code)]
 type F = fn(u8);
 type G = fn(u16) -> u8;

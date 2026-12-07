@@ -283,10 +283,10 @@ lem init_ref_share_m<T>(k: lifetime_t, t: thread_id_t, p: *T);
 // memory from this.
 // `init_ref_share` needs this of each share. If a share is defined in the program, `init_ref_S` has to be proved. If it isn't, this is part of the
 // default share. A share from `share_full_borrow`, or of a real reference, has it. Otherwise, make a reference to the place first.
-// share_Freeze_begin (T8) relies on this (G373): for a type without an UnsafeCell in its bytes, nobody gets ref_initialized_(p), lent for k, unless a
-// fraction of the memory is locked until the end of k. `init_ref_share` makes it from this predicate. So a lemma that gives this predicate for such a type
-// must take the memory, or evidence that has locked a fraction of it, for the whole of k. A valid address is not enough, nor is memory that the caller
-// gets back before the end of k.
+// share_Freeze_begin (T8) relies on this (G373): for a type that has bytes, and no UnsafeCell in them, nobody gets ref_initialized_(p), lent for k, unless
+// a fraction of the memory is locked until the end of k. `init_ref_share` makes it from this predicate. So a lemma that gives this predicate for such a
+// type must take the memory, or evidence that has locked a fraction of it, for the whole of k. A valid address is not enough, nor is memory that the caller
+// gets back before the end of k. For a type of size zero there is no memory to lock: see the comment at share_Freeze_begin.
 // For each struct S without type parameters and without an UnsafeCell in its bytes, VeriFast generates this lemma:
 //     lem close_shareable_place_S(k: lifetime_t, l: *S);
 //         req [_]frac_borrow(k, ref_initialized_(l));
