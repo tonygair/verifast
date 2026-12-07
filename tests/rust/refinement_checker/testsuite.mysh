@@ -267,6 +267,10 @@ begin_parallel
   !refinement-checker identity-statics_orig.rs identity-statics_verified_bad.rs
   !refinement-checker identity-types_orig.rs identity-types_verified_bad.rs
   refinement-checker identity-unnamed_orig.rs identity-unnamed_verified.rs
+  refinement-checker identity-annotation_orig.rs identity-annotation_verified.rs
+  !refinement-checker identity-annotation_orig.rs identity-annotation_verified_bad.rs
+  refinement-checker identity-use_orig.rs identity-use_verified.rs
+  !refinement-checker identity-use_orig.rs identity-use_verified_bad.rs
   !refinement-checker identity-params_orig.rs identity-params_verified_bad.rs
   !refinement-checker identity-variants_orig.rs identity-variants_verified_bad.rs
 end_parallel

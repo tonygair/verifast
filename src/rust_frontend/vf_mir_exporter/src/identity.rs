@@ -113,12 +113,26 @@ pub fn same_name_params(tcx: TyCtxt<'_>) -> Vec<(String, String)> {
 
 /// The items of this crate: their printed path, kind and identity. Without closures and what is inside them, and without generic parameters: these
 /// go by their positions, which are compared with the signatures, and can have other names in the other crate.
+///
+/// Also without the array lengths and other constants in types that are directly in a fn, such as the 2 in `let b: [u8; 2] = a;`: one crate can
+/// leave out a type that the other writes. Such a constant does nothing but give a value to a type. The types are compared with the fn's signature
+/// and MIR, and so is the constant's own body if the MIR mentions it. Items inside the constant are listed. A `const { .. }` block is listed too: it
+/// is code that can fail.
+///
+/// And without a `use` that is directly in a fn. It only says what names mean in that fn, which the MIR shows, and in the items inside the fn. For
+/// those, see check_nested_items in the refinement checker.
 pub fn items(tcx: TyCtxt<'_>) -> Vec<(String, String)> {
     let mut result = Vec::new();
     for def_id in tcx.iter_local_def_id().collect::<Vec<_>>() {
         let mut ancestors = std::iter::successors(Some(def_id), |def_id| tcx.opt_local_parent(*def_id));
         let is_param = matches!(tcx.def_kind(def_id), DefKind::LifetimeParam | DefKind::TyParam | DefKind::ConstParam);
-        if is_param || ancestors.any(|a| tcx.def_kind(a) == DefKind::Closure) {
+        let is_directly_in_fn = tcx.opt_local_parent(def_id).is_some_and(|parent| matches!(tcx.def_kind(parent), DefKind::Fn | DefKind::AssocFn));
+        let may_differ_in_fn = match tcx.def_kind(def_id) {
+            DefKind::AnonConst => matches!(tcx.hir_node_by_def_id(def_id), rustc_hir::Node::AnonConst(_)),
+            DefKind::Use => true,
+            _ => false,
+        };
+        if is_param || (is_directly_in_fn && may_differ_in_fn) || ancestors.any(|a| tcx.def_kind(a) == DefKind::Closure) {
             continue;
         }
         let kind: String = format!("{:?}", tcx.def_kind(def_id)).chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
