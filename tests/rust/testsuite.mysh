@@ -403,6 +403,9 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_bound_e
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_bound_explicit_impl_module.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_bound_explicit_impl_blanket.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_bound_trait_fn.rs
+verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code freeze_trait.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_trait_refused.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_trait_explicit_impl.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_into_iter.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_into_iter_refused.rs
 verifast -allow_should_fail -allow_dead_code maybe_uninit_uninit.rs
