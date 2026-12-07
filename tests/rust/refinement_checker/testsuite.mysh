@@ -200,6 +200,15 @@ begin_parallel
   !refinement-checker header-visibility_orig.rs header-visibility_verified_bad.rs
   !refinement-checker header-abi_orig.rs header-abi_verified_bad.rs
   !refinement-checker header-receiver_orig.rs header-receiver_verified_bad.rs
+  refinement-checker headers2_orig.rs headers2_verified.rs
+  !refinement-checker header-closure-track-caller_orig.rs header-closure-track-caller_verified_bad.rs
+  !refinement-checker header-intrinsic_orig.rs header-intrinsic_verified_bad.rs
+  !refinement-checker header-dyn-lifetime_orig.rs header-dyn-lifetime_verified_bad.rs
+  !refinement-checker header-dyn-lifetime-arg_orig.rs header-dyn-lifetime-arg_verified_bad.rs
+  !refinement-checker header-opaque-bound_orig.rs header-opaque-bound_verified_bad.rs
+  !refinement-checker header-opaque-bound-nested_orig.rs header-opaque-bound-nested_verified_bad.rs
+  !refinement-checker macro-exported_orig.rs macro-exported_verified_bad.rs
+  !refinement-checker macro-decl_orig.rs macro-decl_verified_bad.rs
   !refinement-checker fn-in-other-impl_orig.rs fn-in-other-impl_verified_bad.rs
   !refinement-checker wrapper-takes-attribute_orig.rs wrapper-takes-attribute_verified_bad.rs
   !refinement-checker wrapper-takes-must-use_orig.rs wrapper-takes-must-use_verified_bad.rs

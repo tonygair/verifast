@@ -341,8 +341,9 @@ struct TyKind {
     }
 
     struct DynamicTy {
-        isJustTrait @0: Bool; # True if this type is simply `dyn Trait`, false if it is `dyn Trait<Args> + Foo + 'a`
+        isJustTrait @0: Bool; # True if this type is simply `dyn Trait + 'a`, false if it is e.g. `dyn Trait<Args> + Foo + 'a`
         traitDefId @1: Text;
+        region @2: Region; # The 'a. If it is not written, rustc has filled it in.
     }
 
     struct ClosureTy {
@@ -1061,7 +1062,8 @@ struct NestedItem {
     # the text of the block. Otherwise empty.
     constBlockText @3: Text;
     # For a fn: what its header and attributes say, apart from the types: the visibility, the ABI, whether it can be called as a
-    # method, and the attributes that matter for code generation, such as #[track_caller] and #[export_name]. Otherwise empty.
+    # method, the attributes other than doc comments, lint levels and cfg, and the bounds of each `impl Trait` in the output type.
+    # For a closure: "closure", followed by its attributes other than those and #[inline]. Otherwise empty.
     fnHeader @4: Text;
 }
 

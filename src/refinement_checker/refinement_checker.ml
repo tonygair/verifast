@@ -123,7 +123,7 @@ and ty =
 | Str
 | Array of ty * const_expr
 | Slice of ty
-| Dyn of string (* trait def id *) (* `dyn T` *)
+| Dyn of string (* trait def id *) * region (* `dyn T + 'a` *)
 | AliasProjection of string * gen_arg list (* `<T as Trait<A>>::Assoc<B>`: the associated type's def id, and T, A, B *)
 and gen_arg =
   Lifetime of region
@@ -171,7 +171,7 @@ let rec string_of_ty = function
 | Str -> "Str"
 | Array (ty, size) -> Printf.sprintf "Array %s %s" (string_of_ty ty) (string_of_const_expr size)
 | Slice ty -> Printf.sprintf "Slice %s" (string_of_ty ty)
-| Dyn trait_def_id -> Printf.sprintf "Dyn %s" trait_def_id
+| Dyn (trait_def_id, region) -> Printf.sprintf "Dyn %s %s" trait_def_id (string_of_region region)
 | AliasProjection (id, args) -> Printf.sprintf "AliasProjection %s %s" id (String.concat "; " (List.map string_of_gen_arg args))
 and string_of_gen_arg = function
   Lifetime region -> Printf.sprintf "Lifetime %s" (string_of_region region)
@@ -261,9 +261,10 @@ let rec decode_ty (genv: generic_env) (ty_cpn: Vf_mir_decoder.ty) =
     let args = List.map (decode_gen_arg genv) fn_def_ty_cpn.substs in
     FnDef (id, args)
   | FnPtr {header; erased_inputs_and_output; bound_regions} -> FnPtr (header, List.map (decode_ty genv) erased_inputs_and_output, bound_regions)
-  | Dynamic {is_just_trait; trait_def_id} ->
+  | Dynamic {is_just_trait; trait_def_id; region} ->
     if is_just_trait then
-      Dyn trait_def_id
+      (* In `Box<dyn T>`, the lifetime is 'static *)
+      Dyn (trait_def_id, if region.id = "'static" then Region "'static" else decode_lifetime genv region)
     else
       failwith "TODO: Dynamic"
   | Closure closure_ty_cpn ->

@@ -323,6 +323,10 @@ let check_nested_items def_path body verified_body =
   List.iter (check_no_other_type_with_path verified_vf_mir) items;
   List.iter (check_no_other_type_with_path original_vf_mir) verified_items;
   let message = Printf.sprintf "The bodies of function %s differ, and one" def_path in
+  (* A closure need not be checked against the one with its path: calls of closures are inlined. Its attributes are not in the MIR. *)
+  items @ verified_items |> List.iter (fun (item: nested_item) ->
+    if item.item_kind = "Closure" && item.fn_header <> "closure" then
+      failwith (Printf.sprintf "%s declares a closure with attributes (%s: %s); that is not supported" message item.item_path item.fn_header));
   List.iter (check_nested_item_kind message original_vf_mir) items;
   List.iter (check_nested_item_kind message verified_vf_mir) verified_items
 
@@ -349,11 +353,10 @@ let check_fn_headers_match def_path (body: body) (verified_body: body) =
       [header] -> header
     | _ -> failwith (Printf.sprintf "Internal error: the header of %s is not known" body.def_path)
   in
-  if body.def_kind <> Closure then
-    let header0 = header original_fn_headers body in
-    let header1 = header verified_fn_headers verified_body in
-    if header0 <> header1 then
-      failwith (Printf.sprintf "The two functions %s differ in their visibility, ABI, receiver or attributes:\n%s\n%s" def_path header0 header1)
+  let header0 = header original_fn_headers body in
+  let header1 = header verified_fn_headers verified_body in
+  if header0 <> header1 then
+    failwith (Printf.sprintf "The two functions %s differ in their visibility, ABI, receiver, attributes or `impl Trait` bounds:\n%s\n%s" def_path header0 header1)
 
 let check_body_refines_body def_path body verified_body =
   check_fn_headers_match def_path body verified_body;
@@ -381,15 +384,25 @@ let tokens_of_file vf_mir path =
     file.token_bounds |> String.split_on_char ' ' |> List.filter (fun s -> s <> "") |> List.map int_of_string |> iter []
   | None -> failwith (Printf.sprintf "Internal error: the tokens of %s are not known" path)
 
-(* For each token, whether it is in the arguments of a macro call `m!(..)`. The definition `macro_rules! m { .. }` does not count, but
-   the macro calls in it do. *)
+(* Whether other crates might use a `macro_rules!` macro of this crate. The attribute can come from another macro, so this does not look
+   at where it is. *)
+let exports_macros =
+  [original_vf_mir; verified_vf_mir] |> List.exists (fun vf_mir ->
+    vf_mir.read_files |> List.exists (fun (file: read_file) ->
+      file.token_bounds <> "" &&
+      tokens_of_file vf_mir file.read_path |> List.exists (fun (text, _, _) -> text = "macro_export" || text = "r#macro_export")))
+
+(* For each token, whether it is in the arguments of a macro call `m!(..)`, or in the definition of a macro that other crates might use:
+   a fn in there is checked only as this crate uses it. This goes for `macro m(..) { .. }`, and for `macro_rules! m { .. }` if
+   exports_macros. Otherwise, the latter does not count, but the macro calls in it do. *)
 let are_in_macro_args tokens =
   let is_name text =
     text <> "" && (match text.[0] with 'a'..'z' | 'A'..'Z' | '_' | '\128'..'\255' -> true | _ -> false) &&
     (* E.g. `if !(a && b) { .. }` *)
     not (List.mem text ["if"; "while"; "match"; "return"; "in"; "else"; "break"; "loop"; "let"; "mut"; "move"; "as"; "yield"])
   in
-  let rec iter stack prevs acc = function
+  (* decl_macro: if we are in `macro m(..) { .. }`, the length of the stack at its start *)
+  let rec iter stack decl_macro prevs acc = function
     | [] -> List.rev acc
     | (text, _, _) :: tokens ->
       let in_args = match stack with in_args :: _ -> in_args | [] -> false in
@@ -398,18 +411,23 @@ let are_in_macro_args tokens =
         | "(" | "[" | "{" ->
           let is_macro_call =
             match prevs with
-            | "!" :: name :: _ when is_name name -> name <> "macro_rules"
-            | _ :: "!" :: name :: _ when is_name name -> name <> "macro_rules" (* m! name { .. } *)
+            | "!" :: name :: _ when is_name name -> name <> "macro_rules" || exports_macros
+            | _ :: "!" :: name :: _ when is_name name -> name <> "macro_rules" || exports_macros (* m! name { .. } *)
             | _ -> false
           in
-          (in_args || is_macro_call) :: stack
+          (in_args || is_macro_call || decl_macro <> None) :: stack
         | ")" | "]" | "}" -> (match stack with _ :: stack -> stack | [] -> [])
         | _ -> stack
       in
+      let decl_macro' =
+        match decl_macro with
+        | None -> if text = "macro" then Some (List.length stack) else None
+        | Some depth -> if text = "}" && List.length stack' <= depth then None else decl_macro
+      in
       let prevs' = match prevs with prev :: prev' :: _ -> [text; prev; prev'] | _ -> text :: prevs in
-      iter stack' prevs' (in_args :: acc) tokens
+      iter stack' decl_macro' prevs' (in_args :: acc) tokens
   in
-  iter [] [] [] tokens
+  iter [] None [] [] tokens
 
 (* The tokens of a file outside the given spans: their text, offset, and whether something (whitespace, a comment, or such a span)
    separates them from the token before. Doc comments are tokens: a macro can see them.
