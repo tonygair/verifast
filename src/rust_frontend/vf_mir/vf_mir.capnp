@@ -863,6 +863,7 @@ struct TerminatorKind {
         # An `on_unwind { .. }` ghost block written directly after the call (its range starts at the end of the call's span). Ghost
         # steps on the path where the call unwinds, run before the unwind action. See preprocessor.rs, GhostRangeKind::OnUnwind.
         onUnwindGhost @11: Option(Annotation);
+        isAsRefOfCells @12: Bool; # A call of NonNull::<T>::as_ref, where T is or has an UnsafeCell, or is a slice of such elements
     }
 
     struct DropData {
