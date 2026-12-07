@@ -1,6 +1,6 @@
 // -track_ref_mut (second trial for G235): a `&mut` to a single value that is made from a `&mut` also takes the permission, and gives it back when it is
-// ended. Not tracked: a borrow from a `&mut` that has no other use. VeriFast ends a reference itself if it is passed to a call whose result can't hold
-// it, and else the proof does.
+// ended. Not tracked: a borrow directly after the `&mut` expression that made the reference, if that is the reference's only use. VeriFast ends a reference
+// itself if it is passed to a call whose result can't hold it, and else the proof does.
 // Run with -track_ref_mut -ignore_unwind_paths -allow_should_fail -allow_dead_code. Not covered: slices, str, a `&mut` made from a local, and a `&mut` that
 // is copied (ptr::read).
 
@@ -24,9 +24,10 @@ unsafe fn set_n<'a>(h: &mut H<'a>)
     //@ close_points_to(h);
 }
 
+// The result is a new reference, made from h.
 unsafe fn pass<'a, 'b>(h: &'b mut H<'a>) -> &'b mut H<'a>
 //@ req *h |-> ?v;
-//@ ens *h |-> v &*& result == h;
+//@ ens *result |-> v &*& ref_mut_end_token::<H<'a>>(result, h);
 {
     h
 }
@@ -91,8 +92,10 @@ unsafe fn ok_by_hand<'a>(h: &mut H<'a>)
 //@ ens *h |-> ?w;
 {
     let p = pass(h);
+    //@ end_ref_mut::<H<'a>>(p);
     //@ end_ref_mut_::<H<'a>>();
     let q = pass(h);
+    //@ end_ref_mut::<H<'a>>(q);
     //@ end_ref_mut_::<H<'a>>();
 }
 
@@ -109,6 +112,30 @@ unsafe fn ok_struct_result(x: &mut u8)
 
 // ---- Refused
 
+// y is moved from x, and the borrow is the only use of y. But p was made from x.
+unsafe fn bad_moved(x: &mut u8)
+//@ req *x |-> ?v;
+//@ ens true;
+{
+    let p = x as *mut u8;
+    let y = x;
+    let z = &mut *y;
+    *z = 1;
+    *p = 2; //~should_fail
+    *z = 3;
+}
+
+// The proof ends d, and *p is written. Then the borrow is the only use of d.
+unsafe fn bad_ended(p: *mut u8)
+//@ req *p |-> ?v;
+//@ ens true;
+{
+    let d = &mut *p;
+    //@ end_ref_mut(d as *u8);
+    *p = 2;
+    let q = &mut *d as *mut u8; //~should_fail
+}
+
 unsafe fn bad_same_part(s: &mut P)
 //@ req (*s).a |-> ?v &*& (*s).b |-> ?w;
 //@ ens true;
@@ -118,7 +145,7 @@ unsafe fn bad_same_part(s: &mut P)
     *q = 1;
 }
 
-// x is handed on to y, and y is used twice.
+// y is borrowed from twice.
 unsafe fn bad_chain(x: &mut u8)
 //@ req *x |-> ?v;
 //@ ens true;
