@@ -123,7 +123,10 @@ pub fn fns_whose_text_matters(tcx: TyCtxt<'_>) -> HashSet<LocalDefId> {
         while expansion != rustc_span::ExpnId::root() {
             let data = expansion.expn_data();
             if let rustc_span::ExpnKind::Macro(rustc_span::MacroKind::Attr | rustc_span::MacroKind::Derive, _) = data.kind {
-                outputs.entry(expansion).or_default().push(def_id);
+                // For rustc, an attribute such as #[rustfmt::skip] has an expansion too, but there is no macro.
+                if data.macro_def_id.is_some() {
+                    outputs.entry(expansion).or_default().push(def_id);
+                }
             }
             expansion = data.parent;
         }
