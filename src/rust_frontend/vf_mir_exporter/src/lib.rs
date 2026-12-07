@@ -3242,6 +3242,35 @@ use rustc_span::RemapPathScopeComponents;
         ///   cannot name it;
         /// - the call ends the basic block of the borrow, and nothing happens in between;
         /// - the fn is the one of core, not one with the same name.
+        /// Whether one of the dereferences on the way to the place is not of a reference, but of a raw pointer (or a Box).
+        ///
+        /// SOUNDNESS (G235): in `&mut *(*h).r`, with h a raw pointer and r a `&mut`, the last dereference is of a reference, but the borrow checker does
+        /// not follow h: it allows two of these at once. rustc's pass Derefer has already split such a place here: `t = copy ((*h).r); &mut (*t)`.
+        /// A `&mut` is not Copy, so a local of that type that is assigned a copy is such a temporary; it is followed back.
+        fn is_place_behind_raw_ptr(
+            tcx: TyCtxt<'tcx>,
+            body: &mir::Body<'tcx>,
+            place: mir::Place<'tcx>,
+            visited: &mut Vec<mir::Local>,
+        ) -> bool {
+            let mut derefs = place.iter_projections().filter(|(_, elem)| matches!(elem, mir::ProjectionElem::Deref)).peekable();
+            if derefs.peek().is_none() {
+                return false;
+            }
+            if derefs.any(|(base, _)| !base.ty(&body.local_decls, tcx).ty.is_ref()) {
+                return true;
+            }
+            if visited.contains(&place.local) || !body.local_decls[place.local].ty.is_mutable_ptr() {
+                return false;
+            }
+            visited.push(place.local);
+            body.basic_blocks.iter().flat_map(|block| block.statements.iter()).any(|statement| {
+                let mir::StatementKind::Assign((lhs, rhs)) = &statement.kind else { return false };
+                let (mir::Rvalue::CopyForDeref(from) | mir::Rvalue::Use(mir::Operand::Copy(from), _)) = rhs else { return false };
+                lhs.as_local() == Some(place.local) && Self::is_place_behind_raw_ptr(tcx, body, *from, visited)
+            })
+        }
+
         fn is_only_for_slice_len(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, rvalue: &mir::Rvalue<'tcx>) -> bool {
             struct Mentions {
                 local: mir::Local,
@@ -3862,12 +3891,15 @@ use rustc_span::RemapPathScopeComponents;
                     }
                     let typing_env = enc_ctx.body().typing_env(tcx);
                     ref_data_cpn.set_place_does_not_need_drop(!place_ty.ty.needs_drop(tcx, typing_env));
-                    let last_deref_of_raw_ptr = place
-                        .iter_projections()
-                        .filter(|(_, elem)| matches!(elem, mir::ProjectionElem::Deref))
-                        .last()
-                        .map_or(false, |(base, _)| !base.ty(&enc_ctx.body().local_decls, tcx).ty.is_ref());
-                    ref_data_cpn.set_place_through_raw_ptr(last_deref_of_raw_ptr);
+                    let through_raw_ptr = match bor_kind {
+                        mir::BorrowKind::Mut { .. } => Self::is_place_behind_raw_ptr(tcx, enc_ctx.body(), *place, &mut Vec::new()),
+                        _ => place
+                            .iter_projections()
+                            .filter(|(_, elem)| matches!(elem, mir::ProjectionElem::Deref))
+                            .last()
+                            .map_or(false, |(base, _)| !base.ty(&enc_ctx.body().local_decls, tcx).ty.is_ref()),
+                    };
+                    ref_data_cpn.set_place_through_raw_ptr(through_raw_ptr);
                     ref_data_cpn.set_place_is_cell_struct(Self::has_unsafe_cell_field(tcx, typing_env, place_ty.ty));
                     ref_data_cpn.set_place_in_labelled_immutable_local(Self::is_place_in_labelled_immutable_local(enc_ctx, place));
                     ref_data_cpn.set_only_for_slice_len(

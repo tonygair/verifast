@@ -740,7 +740,8 @@ struct Rvalue {
         place @2: Place;
         isImplicit @4: Bool;
         placeDoesNotNeedDrop @5: Bool;
-        # The last dereference on the way to the place, if any, is of a raw pointer. So the compiler does not guarantee that the place is there.
+        # Shared: the last dereference on the way to the place, if any, is of a raw pointer. So the compiler does not guarantee that the place is there.
+        # Mut: one of the dereferences is of a raw pointer. So the compiler does not guarantee that there is no other reference to the place (G235).
         placeThroughRawPtr @6: Bool;
         placeInLabelledImmutableLocal @7: Bool; # See RawPtrData
         # A slice is borrowed, and the only use of the reference is as the argument of `<[T]>::len` or `<[T]>::is_empty`, right after the borrow.
