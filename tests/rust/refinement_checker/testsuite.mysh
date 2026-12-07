@@ -47,6 +47,13 @@ begin_parallel
   refinement-checker crate_trait_unsafety_orig.rs crate_trait_unsafety_verified.rs
   !refinement-checker pub_trait_unsafety_orig.rs pub_trait_unsafety_verified_bad.rs
   !refinement-checker hidden_pub_trait_unsafety_orig.rs hidden_pub_trait_unsafety_verified_bad.rs
+  refinement-checker private_trait_forms_orig.rs private_trait_forms_verified.rs
+  !refinement-checker private_trait_macro_args_orig.rs private_trait_macro_args_verified_bad.rs
+  !refinement-checker private_trait_macro_field_orig.rs private_trait_macro_field_verified_bad.rs
+  !refinement-checker private_trait_macro_two_orig.rs private_trait_macro_two_verified_bad.rs
+  !refinement-checker private_trait_macro_two_pub_first_orig.rs private_trait_macro_two_pub_first_verified_bad.rs
+  !refinement-checker private_trait_two_modules_orig/lib.rs private_trait_two_modules_verified_bad/lib.rs
+  !refinement-checker macro-private-and-pub-fn_orig.rs macro-private-and-pub-fn_verified_bad.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified0.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified2.rs

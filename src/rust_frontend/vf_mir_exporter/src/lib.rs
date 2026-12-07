@@ -1937,6 +1937,13 @@ use rustc_span::RemapPathScopeComponents;
                                         &hir_item.span.data(),
                                         required_fn_cpn.reborrow().init_span(),
                                     );
+                                    // Its keywords, its name and the trait itself can each come from a macro.
+                                    required_fn_cpn.set_is_from_expansion(
+                                        hir_item.span.from_expansion()
+                                            || hir_item.ident.span.from_expansion()
+                                            || fn_sig.span.from_expansion()
+                                            || self.tcx.def_span(trait_def_id).from_expansion(),
+                                    );
                                     Self::encode_unsafety(
                                         match fn_sig.header.safety {
                                             hir::HeaderSafety::SafeTargetFeatures => todo!(),

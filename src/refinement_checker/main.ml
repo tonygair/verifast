@@ -374,34 +374,46 @@ let rec list_of_ind_list = function
    crates. The verified declaration must be the original one with `unsafe` in front; only that keyword is
    skipped by check_files_match below. Impl fns take their visibility from their trait, so
    check_body_refines_body already lets them differ in unsafety, and rustc requires them to match the
-   trait's declaration. The fn must not be used as a value (see check_unsafety). *)
+   trait's declaration. The fn must not be used as a value (see check_unsafety).
+   Soundness: the keyword must mean nothing else. So the declaration must not come from a macro (G408; tokens_outside_spans
+   does not skip the keyword in the arguments of a macro either: G407). And if several modules use one file, one text
+   makes several traits without a macro. Then all of this must hold for each of them. *)
 let private_trait_unsafe_keyword_spans =
   let traits0 = list_of_ind_list original_vf_mir.traits in
-  let traits1 = list_of_ind_list verified_vf_mir.traits in
-  traits1 |> List.concat_map @@ fun (trait1: trait) ->
+  let may_become_unsafe (trait1: trait) (fn1: trait_required_fn) =
+    let is_only_called vf_mir =
+      match vf_mir.nested_items |> List.filter (fun (item: nested_item) -> item.item_path = trait1.name ^ "::" ^ fn1.name) with
+        [item] -> not item.used_as_value && not item.text_matters
+      | _ -> false
+    in
     match List.find_opt (fun (trait0: trait) -> trait0.name = trait1.name) traits0 with
     | Some trait0 when trait0.visibility = Restricted && trait1.visibility = Restricted ->
-      let fns0 = list_of_ind_list trait0.required_fns in
-      list_of_ind_list trait1.required_fns |> List.filter_map (fun (fn1: trait_required_fn) ->
-        let is_only_called vf_mir =
-          match vf_mir.nested_items |> List.filter (fun (item: nested_item) -> item.item_path = trait1.name ^ "::" ^ fn1.name) with
-            [item] -> not item.used_as_value && not item.text_matters
-          | _ -> false
-        in
-        match List.find_opt (fun (fn0: trait_required_fn) -> fn0.name = fn1.name) fns0 with
-        | Some fn0 when fn0.unsafety = Safe && fn1.unsafety = Unsafe && is_only_called original_vf_mir && is_only_called verified_vf_mir ->
-          let (path, line, col) as start, _ = decode_span fn1.span in
-          let contents, _ = load_file path in
-          let offset = offset_of_loc start in
-          let keyword = "unsafe" in
-          let n = String.length keyword in
-          if offset + n < String.length contents && String.sub contents offset n = keyword &&
-             List.mem contents.[offset + n] [' '; '\t'; '\n'; '\r'] then
-            Some (start, (path, line, col + n))
-          else
-            None
-        | _ -> None)
-    | _ -> []
+      begin match List.find_opt (fun (fn0: trait_required_fn) -> fn0.name = fn1.name) (list_of_ind_list trait0.required_fns) with
+      | Some fn0 ->
+        fn0.unsafety = Safe && fn1.unsafety = Unsafe && not fn0.is_from_expansion && not fn1.is_from_expansion &&
+        is_only_called original_vf_mir && is_only_called verified_vf_mir
+      | None -> false
+      end
+    | _ -> false
+  in
+  let decls =
+    list_of_ind_list verified_vf_mir.traits |> List.concat_map (fun (trait1: trait) ->
+      list_of_ind_list trait1.required_fns |> List.map (fun (fn1: trait_required_fn) ->
+        (fst (decode_span fn1.span), may_become_unsafe trait1 fn1)))
+  in
+  decls |> List.filter_map (fun (((path, line, col) as start), _) ->
+    if List.for_all (fun (start', ok) -> start' <> start || ok) decls then
+      let contents, _ = load_file path in
+      let offset = offset_of_loc start in
+      let keyword = "unsafe" in
+      let n = String.length keyword in
+      if offset + n < String.length contents && String.sub contents offset n = keyword &&
+         List.mem contents.[offset + n] [' '; '\t'; '\n'; '\r'] then
+        Some (start, (path, line, col + n))
+      else
+        None
+    else
+      None)
 
 (* What is in a span that the comparison of the text leaves out *)
 type checked_span_kind =
@@ -619,8 +631,9 @@ let tokens_outside_spans vf_mir path spans =
   let tokens = tokens_of_file vf_mir path in
   let rec iter prev_end prev_text ranges acc tokens =
     match ranges, tokens with
-    (* A macro can see its arguments, and need not use them for a fn only. So compare the text of a fn that is in there. *)
-    | (range_start, _, kinds) :: ranges, (_, start, _, true) :: _ when range_start <= start && kinds <> [UnsafeKeyword] ->
+    (* A macro can see its arguments, and need not use them for a fn only. So compare all the text in there: that of a checked fn, and
+       the `unsafe` of a trait's fn. *)
+    | (range_start, _, _) :: ranges, (_, start, _, true) :: _ when range_start <= start ->
       iter prev_end prev_text ranges acc tokens
     | (range_start, range_end, kinds) :: ranges, (_, start, _, _) :: _ when range_start <= start ->
       let rec skip_tokens depth = function
