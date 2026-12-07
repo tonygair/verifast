@@ -10086,12 +10086,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let skipped_specless_body_names =
         skipped_specless_bodies |> List.map (fun body_cpn -> TrName.translate_def_path (BodyRd.def_path_get body_cpn))
       in
-      (* Those in trait impls: their names, the trait fn's path, and whether that is Drop::drop *)
+      (* Those in trait impls: their names, the trait fn's path, whether that is Drop::drop, and whether the impl is derived *)
       let skipped_specless_impl_fns =
         skipped_specless_bodies |> List.filter_map (fun body_cpn ->
           match BodyRd.implemented_trait_fn_get body_cpn with
           | "" -> None
-          | trait_fn -> Some (TrName.translate_def_path (BodyRd.def_path_get body_cpn), trait_fn, BodyRd.is_drop_fn_get body_cpn))
+          | trait_fn ->
+            Some (TrName.translate_def_path (BodyRd.def_path_get body_cpn), trait_fn, BodyRd.is_drop_fn_get body_cpn, BodyRd.is_derived_get body_cpn))
       in
       let skipped_unsafe_fn_names =
         bodies_cpn |> List.filter_map (fun body_cpn ->
@@ -10488,19 +10489,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         Printf.printf "WARNING: %d UNCHECKED implementations: generic code relies on a promise in the trait fn's contract that nobody checked for %s\n%!"
           (List.length skipped_promises) (String.concat ", " skipped_promises);
       (* Verified code also relies on skipped impls of safe traits of other crates (G381): generic code on the contract in a .rsspec file, and
-         code that drops a value on the impl of Drop. The library's Into::into calls From::from. *)
-      let skipped_library =
-        skipped_specless_impl_fns |> List.filter_map (fun (g, trait_fn_name, is_drop_fn) ->
+         code that drops a value on the impl of Drop. And library fns that have a contract call trait fns that have none. *)
+      let is_called_by_library = function
+        | "std::convert::From::from" (* Into::into, and `?` *)
+        (* Result::unwrap and Result::expect format the error with Debug, and panic_fmt formats its arguments, each with one of these. *)
+        | "std::fmt::Debug::fmt" | "std::fmt::Display::fmt" | "std::fmt::Pointer::fmt" | "std::fmt::Binary::fmt" | "std::fmt::Octal::fmt"
+        | "std::fmt::LowerHex::fmt" | "std::fmt::UpperHex::fmt" | "std::fmt::LowerExp::fmt" | "std::fmt::UpperExp::fmt"
+        (* The default bodies of Searcher::next_match and ReverseSearcher::next_match_back *)
+        | "std::str::pattern::Searcher::next" | "std::str::pattern::ReverseSearcher::next_back"
+        (* std::alloc::alloc, Box::new, ..., if it is the type of the #[global_allocator] *)
+        | "std::alloc::GlobalAlloc::alloc" | "std::alloc::GlobalAlloc::alloc_zeroed" | "std::alloc::GlobalAlloc::dealloc"
+        | "std::alloc::GlobalAlloc::realloc" -> true
+        | _ -> false
+      in
+      let skipped_library_derived, skipped_library =
+        skipped_specless_impl_fns |> List.filter (fun (g, trait_fn_name, is_drop_fn, _) ->
           let trait_fn_name = canonicalize_item_name trait_fn_name in
-          let is_relied_on =
-            is_drop_fn || has_contract_in_header trait_fn_name ||
-            trait_fn_name = "std::convert::From::from" && has_contract_in_header "std::convert::Into::into"
-          in
-          if is_relied_on && not (List.mem g skipped_inherited) then Some g else None)
+          (is_drop_fn || has_contract_in_header trait_fn_name || is_called_by_library trait_fn_name) && not (List.mem g skipped_inherited))
+        |> List.partition (fun (_, _, _, is_derived) -> is_derived)
       in
       if skipped_library <> [] then
         Printf.printf "%d impls of library trait fns skipped (no explicit spec; -skip_specless_fns): %s\n%!"
-          (List.length skipped_library) (String.concat ", " skipped_library);
+          (List.length skipped_library) (String.concat ", " (List.map (fun (g, _, _, _) -> g) skipped_library));
+      (* All that a derived impl runs is the same trait's impls for the types of the fields. Those that are not derived are listed above. *)
+      if skipped_library_derived <> [] then
+        Printf.printf "%d derived impls of library trait fns skipped (no explicit spec; -skip_specless_fns)\n%!" (List.length skipped_library_derived);
       let decls =
         List.map (modularize_decl module_imports_map) ty_alias_decls
         @ List.map (modularize_trait_decl module_imports_map) traits_decls

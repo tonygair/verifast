@@ -129,6 +129,9 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code trait_default_
 verifast -ignore_unwind_paths -skip_specless_fns trait_spec_skip_specless.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_dead_code skipped_library_impls.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_dead_code skipped_library_impls.rs | grep "^8 impls of library trait fns skipped .*: <S as std::iter::Iterator>::next, <E as std::iter::Iterator>::next, <G<T> as std::iter::Iterator>::next, <S as std::convert::Into<Even>>::into, <Even as std::convert::From<E>>::from, <Even as std::ops::Drop>::drop, <E as std::ops::Drop>::drop, <outer::Local as std::ops::Drop>::drop$"
+verifast -ignore_unwind_paths -skip_specless_fns -allow_dead_code skipped_library_callbacks.rs
+verifast -ignore_unwind_paths -skip_specless_fns -allow_dead_code skipped_library_callbacks.rs | grep "^8 impls of library trait fns skipped .*: <Bad as std::fmt::Debug>::fmt, <Marked as std::fmt::Debug>::fmt, <Bad as std::fmt::Display>::fmt, <Bad as std::fmt::LowerHex>::fmt, <Search<'a> as std::str::pattern::Searcher<'a>>::next, <Search<'a> as std::str::pattern::ReverseSearcher<'a>>::next_back, <Alloc as std::alloc::GlobalAlloc>::alloc, <Alloc as std::alloc::GlobalAlloc>::dealloc$"
+verifast -ignore_unwind_paths -skip_specless_fns -allow_dead_code skipped_library_callbacks.rs | grep "^1 derived impls of library trait fns skipped"
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code trait_default_override_contra.rs
 verifast -allow_should_fail -allow_dead_code nonnull_unsized.rs
 verifast -allow_should_fail -allow_dead_code nonnull_as_ref.rs
