@@ -84,6 +84,7 @@ verifast -ignore_unwind_paths -skip_specless_fns trait_spec_skip_specless.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code trait_default_override_contra.rs
 verifast -allow_should_fail -allow_dead_code nonnull_unsized.rs
 verifast -allow_should_fail -allow_dead_code nonnull_as_ref.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_ref_creation.rs
 verifast -allow_should_fail -allow_dead_code own_mono_generic_slice_field.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code trait_impl_routing.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code trait_impl_routing_generic_trait.rs

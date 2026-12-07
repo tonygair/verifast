@@ -1135,7 +1135,7 @@ mod slice {
     // many bytes, and properly aligned; it must point to `len` consecutive properly initialized values of
     // type `T`; the total size `len * size_of::<T>()` must be no larger than `isize::MAX`.
     // Not checked: that the memory is not accessed through any other pointer, and stays allocated, for the
-    // duration of 'a. As for other slice references (see create_slice_ref in aliasing.rsspec, TODO), the
+    // duration of 'a. As for every `&mut` to a slice (G235), the
     // result is the same pointer and the points-to chunk stays with the caller, so the aliasing rules are
     // not enforced for the result.
     unsafe fn from_raw_parts_mut<'a, T>(data: *mut T, len: usize) -> &'a mut [T];
