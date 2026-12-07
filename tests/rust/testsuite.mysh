@@ -519,6 +519,12 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_searcher_s
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_chars_as_str.rs
 verifast -allow_should_fail -allow_dead_code own_mono_param_free_fields.rs
 verifast -allow_should_fail -allow_dead_code char_cast_truncates.rs
+verifast -allow_should_fail -allow_dead_code assoc_type_sized_itself.rs
+verifast -allow_should_fail -allow_dead_code assoc_type_ghost_marks.rs
+!verifast -allow_dead_code assoc_type_ghost_std.rs
+verifast -rustc_args "--edition 2021" -allow_should_fail -allow_dead_code assoc_type_own_std.rs
+verifast -allow_should_fail -allow_dead_code clause_lifetime_names.rs
+verifast -allow_should_fail -allow_dead_code clause_lifetime_elided.rs
 verifast -allow_should_fail safe_trait_fn_spec.rs
 verifast -allow_should_fail trait_fn_spec_module_file/main.rs
 verifast -allow_should_fail spec_type_path_str.rs

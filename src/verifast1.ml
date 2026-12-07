@@ -1950,6 +1950,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | Some f -> Some f 
     | None -> resolve ghost (pn, imports) l name map1
 
+  (* SOUNDNESS (G410): in a Rust program, only the MIR translator declares what VeriFast knows about the associated types of traits, by fixpoints with
+     special names. A fixpoint with such a name in ghost code, or a ghost `trait`, says nothing about a real trait. (In a .rsspec file, it does.) The
+     translator's declarations have no location. *)
+  let can_describe_trait l = filepath <> path || l = DummyLoc
+
   (* Rust: the typeid functions `Trait::AssocType_typeid` of associated types (declared by the MIR translator for
      the crate's traits, and by `type AssocType;` in .rsspec traits), by full name; used to resolve trait names in
      projection types. *)
@@ -1957,7 +1962,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     ps |> List.concat_map (function
         PackageDecl (_, pn, _, ds) ->
         ds |> List.filter_map (function
-            Func (l, Fixpoint, _, _, g, [], _, _, _, _, _, _, _) when String.ends_with ~suffix:"_typeid" g -> Some (full_name pn g, l)
+            Func (l, Fixpoint, _, _, g, [], _, _, _, _, _, _, _) when String.ends_with ~suffix:"_typeid" g && can_describe_trait l -> Some (full_name pn g, l)
           | _ -> None))
 
   let search2' ghost x (pn,imports) xys1 xys2 =
@@ -2651,9 +2656,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let traitArgs = List.map check traitArgs in
       (* Resolve the trait name like other paths in ghost code: relative to the current module and its imports. A
          trait with this associated type is known by its declared typeid function `Trait::AssocType_typeid`. An
-         unknown name is kept as written (and is reported where the projection's typeid is needed). *)
+         unknown name is kept as written (and is reported where the projection's typeid is needed).
+         A name that starts with `::` is complete: the MIR translator writes those (G411). *)
       let suffix = "::" ^ assocTypeName ^ "_typeid" in
       let traitName =
+        if String.starts_with ~prefix:"::" traitName then String.sub traitName 2 (String.length traitName - 2) else
         match resolve Ghost (pn, ilist) l (traitName ^ suffix) assoc_type_typeid_funcs with
           Some (g, _) -> String.sub g 0 (String.length g - String.length suffix)
         | None -> traitName
@@ -2954,7 +2961,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     ps |> List.concat_map (function
         PackageDecl (_, pn, _, ds) ->
         ds |> List.filter_map (function
-            Func (_, Fixpoint, [], _, g, [], _, _, None, _, None, _, _) when String.ends_with ~suffix:"_sized" g -> Some (full_name pn g)
+            Func (l, Fixpoint, [], _, g, [], _, _, None, _, None, _, _) when String.ends_with ~suffix:"_sized" g && can_describe_trait l -> Some (full_name pn g)
           | _ -> None))
 
   (* The markers of traits declared in spec files (headers) are in purefuncmap0. *)
@@ -7360,6 +7367,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   let typeid_of_type_projection traitName traitArg_typeids assocTypeName t0_typeid =
     let g = Printf.sprintf "%s::%s_typeid" traitName assocTypeName in
+    if not (List.mem_assoc g assoc_type_typeid_funcs || List.mem_assoc g purefuncmap0) then
+      failwith (Printf.sprintf "VeriFast does not know the associated type %s of the trait %s" assocTypeName traitName);
     mk_app (get_pure_func_symb g) (traitArg_typeids @ [t0_typeid])
 
   let rec typeid_of_core_core l msg env t =
