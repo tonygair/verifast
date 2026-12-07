@@ -1188,6 +1188,23 @@ use rustc_span::RemapPathScopeComponents;
             Some(format!("[{}] {}", scope.join(", "), text))
         }
 
+        /// See `NestedItem.fnHeader`.
+        fn fn_header(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId) -> String {
+            let visibility = match tcx.visibility(def_id) {
+                ty::Visibility::Public => "pub".to_string(),
+                ty::Visibility::Restricted(module) => format!("pub(in crate::{})", tcx.def_path_str(module)),
+            };
+            let sig = tcx.fn_sig(def_id).skip_binder();
+            let is_method = tcx.opt_associated_item(def_id).is_some_and(|item| item.is_method());
+            format!(
+                "{visibility} {:?}{}{} {:?}",
+                sig.abi(),
+                if sig.c_variadic() { " variadic" } else { "" },
+                if is_method { " method" } else { "" },
+                tcx.codegen_fn_attrs(def_id)
+            )
+        }
+
         /// Exports all fns and closures, and whatever else is declared inside one. This goes by rustc's definitions, not by spans: the
         /// span of an item that comes from a macro can be anywhere. The paths are those of the bodies (`Body.defPath`).
         fn encode_nested_items(&mut self, vf_mir_cpn: &mut vf_mir_cpn::Builder<'_>) {
@@ -1233,10 +1250,16 @@ use rustc_span::RemapPathScopeComponents;
                     } else {
                         String::new()
                     };
-                    nested_items.push((super::unique_path(tcx, def_id.to_def_id()), kind, enclosing_fns, const_block_text));
+                    let fn_header = if matches!(def_kind, DefKind::Fn | DefKind::AssocFn) {
+                        Self::fn_header(tcx, def_id.to_def_id())
+                    } else {
+                        String::new()
+                    };
+                    nested_items.push((super::unique_path(tcx, def_id.to_def_id()), kind, enclosing_fns, const_block_text, fn_header));
                 }
             }
-            vf_mir_cpn.fill_nested_items(&nested_items, |mut item_cpn, (def_path, kind, enclosing_fns, const_block_text)| {
+            vf_mir_cpn.fill_nested_items(&nested_items, |mut item_cpn, (def_path, kind, enclosing_fns, const_block_text, fn_header)| {
+                item_cpn.set_fn_header(fn_header);
                 item_cpn.set_const_block_text(const_block_text);
                 item_cpn.set_item_path(def_path);
                 item_cpn.set_item_kind(kind);

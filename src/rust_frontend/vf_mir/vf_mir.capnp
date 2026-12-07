@@ -1060,6 +1060,9 @@ struct NestedItem {
     # For a const block that does not come from a macro: the type and const params that are in scope, with the where-clauses, and
     # the text of the block. Otherwise empty.
     constBlockText @3: Text;
+    # For a fn: what its header and attributes say, apart from the types: the visibility, the ABI, whether it can be called as a
+    # method, and the attributes that matter for code generation, such as #[track_caller] and #[export_name]. Otherwise empty.
+    fnHeader @4: Text;
 }
 
 struct VfMir {
