@@ -1157,6 +1157,7 @@ struct VfMir {
     constantStructs @25: List(ConstantStruct); # See constant_structs.rs
     # The names that contain `__VeriFast_` and that this crate has after macro expansion, or that a `use m::*` can give it. For the refinement checker.
     verifastNames @26: List(Text);
+    samePaths @27: List(RewriteError); # Different items with the same path. See same_paths.rs.
 }
 
 struct ConstantStruct {

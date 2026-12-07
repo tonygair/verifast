@@ -56,6 +56,7 @@ mod may_dangle;
 mod merged_types;
 mod preprocessor;
 mod rewrite_check;
+mod same_paths;
 mod trait_args;
 mod unverified_code;
 mod verifast_names;
@@ -1146,6 +1147,10 @@ use rustc_span::RemapPathScopeComponents;
                 path_cpn.set_identity(name);
             });
             vf_mir_cpn.fill_linked(crate::identity::linked(tcx).iter().map(|x| x.as_str()));
+            vf_mir_cpn.fill_same_paths(&crate::same_paths::find(tcx), |mut error_cpn, (span, message)| {
+                error_cpn.set_message(message);
+                Self::encode_span_data(tcx, &span.data(), error_cpn.init_span());
+            });
             msg_cpn
         }
 

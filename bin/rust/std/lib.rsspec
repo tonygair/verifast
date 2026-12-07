@@ -1306,6 +1306,112 @@ mod str {
 
     //@ pred str(str: *str; bytes: list<u8>);
 
+    // `core::str::pattern`: the guarantees documented on the unsafe traits `Searcher` and `ReverseSearcher` and on
+    // `DoubleEndedSearcher`, as specs for generic callers (`str::iter`). An `unsafe impl` promises them. TRUSTED.
+    mod pattern {
+
+        /*@
+
+        // Thread `t` owns the searcher `s`. `haystack` is the string it searches ("Will always return the same
+        // &str") and `hb` that string's bytes. Every later forward match starts at or after `front` and every later
+        // backward match ends at or before `back`. Abstract, so a searcher may keep its state anywhere.
+        pred Searcher_state<'a, S>(t: thread_id_t, s: S, haystack: *str, hb: list<u8>, front: usize, back: usize);
+
+        // `p` is a shared reference to a searcher in that state. Abstract, because the searcher may have an UnsafeCell, so that `haystack`
+        // can change its value: then nobody else may read or write it as long as `p` is in use, and only `haystack` may use `p`.
+        pred Searcher_ref<'a, S>(t: thread_id_t, p: *S, haystack: *str, hb: list<u8>, front: usize, back: usize);
+        pred Searcher_ref_end_token<'a, S>(p: *S, x: *S);
+
+        // As init_ref_readonly, whose `*p |-> _` also says that `p` is within limits.
+        lem init_ref_Searcher<'a, S>(p: *S);
+            nonghost_callers_only
+            req ref_init_perm(p, ?x) &*& *x |-> ?s &*& Searcher_state::<'a, S>(?t, s, ?haystack, ?hb, ?front, ?back);
+            ens ref_initialized(p) &*& pointer_within_limits(p) == true &*& Searcher_ref::<'a, S>(t, p, haystack, hb, front, back) &*& Searcher_ref_end_token::<'a, S>(p, x);
+
+        // The searcher's value need not be what it was.
+        lem end_ref_Searcher<'a, S>(p: *S);
+            nonghost_callers_only
+            req ref_initialized(p) &*& Searcher_ref::<'a, S>(?t, p, ?haystack, ?hb, ?front, ?back) &*& Searcher_ref_end_token::<'a, S>(p, ?x);
+            ens *x |-> ?s &*& Searcher_state::<'a, S>(t, s, haystack, hb, front, back);
+
+        // True only if `S: DoubleEndedSearcher` and keeps that trait's conditions: then `next()` and `next_back()` "can not walk past
+        // each other". The docs say this of `next` and `next_back`; that it also holds for `next_match` and `next_match_back` is our reading.
+        // It is a safe marker trait, so an impl need not keep the conditions, and VeriFast does not check them.
+        fix is_double_ended(searcher_typeid: *_) -> bool;
+
+        // True only if the type's `into_searcher` keeps the promise in the docs of `Pattern`. Nothing here says of which types it is
+        // true, so a proof can only be about the pattern types for which it holds.
+        fix is_honest_pattern(pattern_typeid: *_) -> bool;
+
+        @*/
+
+        trait Pattern {
+
+            type Searcher<'a>;
+
+            // "The returned searcher must search the provided `haystack`. In particular, Searcher::haystack() must return
+            // the same string slice passed to this method." Nothing has been matched yet. Only for a pattern type that keeps
+            // this promise: in this version of Rust `Pattern` is a safe trait, so an impl need not, and VeriFast does not check it.
+            fn into_searcher<'a>(self: Self, haystack: &'a str) -> <Self as std::str::pattern::Pattern<'a>>::Searcher;
+            //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& is_honest_pattern(typeid(Self)) == true &*& <Self>.own(t, self) &*& exists::<list<u8>>(?hb) &*& [_]frac_borrow('a, mk_array(haystack as *u8, haystack.len(), hb)) &*& is_valid_utf8(hb) == true;
+            //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& Searcher_state::<'a, <Self as std::str::pattern::Pattern<'a>>::Searcher>(t, result, haystack, hb, 0, haystack.len());
+
+        }
+
+        trait Searcher<'a> {
+
+            // "Getter for the underlying string to be searched in. Will always return the same &str." Only on the thread that owns
+            // the searcher, and as long as the string is there: an impl may count its calls in an Rc<Cell<u32>> or in a Cell of its own,
+            // and it may read the string.
+            fn haystack<'b>(self: &'b Self) -> &'a str;
+            //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& Searcher_ref::<'a, Self>(t, self, ?haystack, ?hb, ?front, ?back);
+            //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& Searcher_ref::<'a, Self>(t, self, haystack, hb, front, back) &*& result == haystack;
+
+            // "Every returned Some((a, b)) must satisfy a <= b <= self.haystack().len(), and both endpoints must lie on
+            // UTF-8 character boundaries. Matched ranges must be returned in forward order, without revisiting
+            // previously consumed portions of the haystack." Backward matches count as consumed only for a
+            // double-ended searcher. So otherwise `back` must still be the end: there was no backward match, or only empty ones at the end.
+            fn next_match<'b>(self: &'b mut Self) -> std::option::Option<(usize, usize)>;
+            /*@
+            req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?s0 &*& Searcher_state::<'a, Self>(t, s0, ?haystack, ?hb, ?front, ?back) &*&
+                back == haystack.len() || is_double_ended(typeid(Self));
+            @*/
+            /*@
+            ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s1 &*&
+                match result {
+                    Option::None => Searcher_state::<'a, Self>(t, s1, haystack, hb, front, back),
+                    Option::Some(r) =>
+                        Searcher_state::<'a, Self>(t, s1, haystack, hb, r.1, back) &*&
+                        front <= r.0 &*& r.0 <= r.1 &*& r.1 <= back &*&
+                        is_char_boundary(hb, r.0) == true &*& is_char_boundary(hb, r.1) == true
+                };
+            @*/
+
+        }
+
+        trait ReverseSearcher<'a> {
+
+            // As `Searcher::next_match`, from the back.
+            fn next_match_back<'b>(self: &'b mut Self) -> std::option::Option<(usize, usize)>;
+            /*@
+            req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?s0 &*& Searcher_state::<'a, Self>(t, s0, ?haystack, ?hb, ?front, ?back) &*&
+                front == 0 || is_double_ended(typeid(Self));
+            @*/
+            /*@
+            ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s1 &*&
+                match result {
+                    Option::None => Searcher_state::<'a, Self>(t, s1, haystack, hb, front, back),
+                    Option::Some(r) =>
+                        Searcher_state::<'a, Self>(t, s1, haystack, hb, front, r.0) &*&
+                        front <= r.0 &*& r.0 <= r.1 &*& r.1 <= back &*&
+                        is_char_boundary(hb, r.0) == true &*& is_char_boundary(hb, r.1) == true
+                };
+            @*/
+
+        }
+
+    }
+
     struct Chars<'a>;
     
     struct CharIndices<'a>;
