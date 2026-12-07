@@ -43,6 +43,7 @@ extern crate rustc_session;
 extern crate rustc_span;
 extern crate rustc_trait_selection;
 
+mod callee_bounds;
 mod comparison_text;
 mod exposed_macros;
 mod hir_utils;
@@ -1167,6 +1168,8 @@ use rustc_span::RemapPathScopeComponents;
         /// - an item of this crate in (or that is) a root item named `std` or `core`,
         /// - `extern crate x as std`, where x is not a library crate of the compiler (`extern crate alloc as std` is fine),
         /// - a loaded crate that is named std or core, but is not the compiler's.
+        /// SOUNDNESS (G283). Also the opposite: what gives the items of the standard library other paths, by which VeriFast does not know them. That
+        /// takes `#![no_core]`, with e.g. `extern crate core as k`. Send, Sync and UnsafeCell stand for all items.
         fn std_lookalikes(tcx: TyCtxt<'tcx>) -> Vec<Span> {
             let is_reserved = |name: &str| name == "std" || name == "core";
             let mut spans = Vec::new();
@@ -1195,6 +1198,23 @@ use rustc_span::RemapPathScopeComponents;
                 if is_reserved(tcx.crate_name(*cnum).as_str()) && !Self::is_sysroot_crate(tcx, *cnum) {
                     spans.push(tcx.def_span(rustc_hir::def_id::CRATE_DEF_ID));
                 }
+            }
+            let known_items = [
+                (tcx.get_diagnostic_item(rustc_span::sym::Send), "marker::Send"),
+                (tcx.lang_items().sync_trait(), "marker::Sync"),
+                (tcx.lang_items().unsafe_cell_type(), "cell::UnsafeCell"),
+            ];
+            let has_other_path = known_items.iter().any(|(def_id, name)| {
+                def_id.is_some_and(|def_id| {
+                    let path = tcx.def_path_str(def_id);
+                    path != format!("std::{name}") && path != format!("core::{name}")
+                })
+            });
+            if has_other_path {
+                let extern_crate = tcx.hir_crate_items(()).definitions().find(|def_id| {
+                    tcx.def_kind(*def_id) == hir::def::DefKind::ExternCrate && !is_reserved(tcx.item_name(*def_id).as_str())
+                });
+                spans.push(tcx.def_span(extern_crate.unwrap_or(rustc_hir::def_id::CRATE_DEF_ID)));
             }
             spans
         }
@@ -2344,6 +2364,43 @@ use rustc_span::RemapPathScopeComponents;
             }
         }
 
+        /// Whether `ty` mentions an alias, such as an associated type, that stands for a type in which an UnsafeCell
+        /// occurs, or may occur. SOUNDNESS (G284): an alias that rustc can't resolve here may stand for anything, and
+        /// a kind of type that is not listed counts as "may". As in the translator's `ty_may_have_unsafe_cell`, the
+        /// type arguments of a struct are looked at, but not its fields: they count where the struct is defined.
+        fn alias_may_have_unsafe_cell(tcx: TyCtxt<'tcx>, typing_env: ty::TypingEnv<'tcx>, ty: ty::Ty<'tcx>) -> bool {
+            use ty::TypeVisitableExt;
+            ty.walk().filter_map(|arg| arg.as_type()).any(|alias| {
+                if !matches!(alias.kind(), ty::TyKind::Alias(..)) {
+                    return false;
+                }
+                if alias.has_escaping_bound_vars() {
+                    return true;
+                }
+                let Ok(resolved) = tcx.try_normalize_erasing_regions(typing_env, ty::Unnormalized::new(alias)) else {
+                    return true;
+                };
+                resolved.walk().filter_map(|arg| arg.as_type()).any(|part| match part.kind() {
+                    ty::TyKind::Adt(def, _) => def.is_unsafe_cell(),
+                    ty::TyKind::Bool
+                    | ty::TyKind::Char
+                    | ty::TyKind::Int(_)
+                    | ty::TyKind::Uint(_)
+                    | ty::TyKind::Float(_)
+                    | ty::TyKind::Param(_)
+                    | ty::TyKind::Never
+                    | ty::TyKind::Str
+                    | ty::TyKind::FnPtr(..)
+                    | ty::TyKind::RawPtr(..)
+                    | ty::TyKind::Ref(..)
+                    | ty::TyKind::Slice(_)
+                    | ty::TyKind::Array(..)
+                    | ty::TyKind::Tuple(_) => false,
+                    _ => true,
+                })
+            })
+        }
+
         fn encode_field_def(
             tcx: TyCtxt<'tcx>,
             enc_ctx: &mut EncCtx<'tcx, 'a>,
@@ -2359,6 +2416,7 @@ use rustc_span::RemapPathScopeComponents;
             // In the ADT's own generic parameters: a type parameter without a `Copy` bound needs drop.
             let typing_env = ty::TypingEnv::post_analysis(tcx, tcx.parent(fdef.did));
             fdef_cpn.set_needs_drop(ty.needs_drop(tcx, typing_env));
+            fdef_cpn.set_alias_may_have_unsafe_cell(Self::alias_may_have_unsafe_cell(tcx, typing_env, ty));
             let vis_cpn = fdef_cpn.reborrow().init_vis();
             Self::encode_visibility(fdef.vis, vis_cpn);
             let span_cpn = fdef_cpn.init_span();
@@ -3933,11 +3991,20 @@ use rustc_span::RemapPathScopeComponents;
                     // G43: a struct of this crate with a Drop impl and no field that needs drop is dropped by
                     // exactly a call of its `drop`. Rust requires Drop impls to be generic over all the ADT's
                     // parameters (E0366), so the ADT's arguments are the impl method's arguments.
-                    let place_ty = place.ty(&enc_ctx.body().local_decls, tcx).ty;
+                    let mut place_ty = place.ty(&enc_ctx.body().local_decls, tcx).ty;
+                    let typing_env = enc_ctx.body().typing_env(tcx);
+                    match crate::callee_bounds::real_ty(tcx, typing_env, place_ty) {
+                        None => drop_data_cpn.set_bounds_unknown(true),
+                        Some(real_ty) if real_ty != place_ty => {
+                            let real_ty_cpn = drop_data_cpn.reborrow().init_real_ty().init_something();
+                            Self::encode_ty(tcx, enc_ctx, real_ty, real_ty_cpn);
+                            place_ty = real_ty;
+                        }
+                        Some(_) => {}
+                    }
                     if let ty::TyKind::Adt(adt_def, args) = place_ty.kind() {
                         if adt_def.did().is_local() && adt_def.is_struct() {
                             if let Some(dtor) = tcx.adt_destructor(adt_def.did()) {
-                                let typing_env = enc_ctx.body().typing_env(tcx);
                                 let fields_need_no_drop = adt_def
                                     .all_fields()
                                     .all(|f| !f.ty(tcx, args).skip_normalization().needs_drop(tcx, typing_env));
@@ -4053,8 +4120,12 @@ use rustc_span::RemapPathScopeComponents;
 
             if let Some((def_id, substs)) = func.const_fn_def() {
                 let typing_env = enc_ctx.body().typing_env(tcx);
-                match crate::trait_args::real_args(tcx, typing_env, def_id, substs) {
-                    None => fn_call_data_cpn.set_trait_args_unknown(true),
+                let trait_substs = crate::trait_args::real_args(tcx, typing_env, def_id, substs);
+                if trait_substs.is_none() {
+                    fn_call_data_cpn.set_trait_args_unknown(true);
+                }
+                match crate::callee_bounds::real_fn_args(tcx, typing_env, def_id, trait_substs.unwrap_or(substs)) {
+                    None => fn_call_data_cpn.set_bounds_unknown(true),
                     Some(real_substs) if real_substs != substs => {
                         let real_substs_cpn = fn_call_data_cpn.reborrow().init_real_substs(real_substs.len());
                         Self::encode_ty_args(enc_ctx, real_substs, real_substs_cpn);

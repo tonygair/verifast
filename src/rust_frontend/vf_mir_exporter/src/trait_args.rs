@@ -16,7 +16,7 @@ use rustc_middle::ty::{self, GenericArgsRef, TyCtxt, TypeFoldable, TypeSuperVisi
 use std::collections::HashMap;
 
 /// The first region variable that stands for tied lifetimes. (MIR bodies have no region variables at this point.)
-const FIRST_TIED: u32 = 0x1000_0000;
+pub const FIRST_TIED: u32 = 0x1000_0000;
 
 /// The name under which a region variable is exported, if it stands for tied lifetimes.
 pub fn tied_lifetime_name(vid: ty::RegionVid) -> Option<String> {
@@ -40,15 +40,19 @@ pub fn real_args<'tcx>(
     }
     let mut next = FIRST_TIED;
     let trait_args = real_trait_args(tcx, typing_env, trait_did, trait_args, &mut next, 0)?;
-    // A variable that occurs once is not tied to anything.
+    let trait_args = erase_untied(tcx, trait_args);
+    Some(tcx.mk_args_from_iter(trait_args.iter().chain(args.iter().skip(n))))
+}
+
+/// Erases each variable that occurs once in `value`: it is not tied to anything.
+pub fn erase_untied<'tcx, T: TypeFoldable<TyCtxt<'tcx>> + Copy>(tcx: TyCtxt<'tcx>, value: T) -> T {
     let mut counts: HashMap<ty::Region<'tcx>, usize> = HashMap::new();
-    for r in free_regions(tcx, trait_args) {
+    for r in free_regions(tcx, value) {
         *counts.entry(r).or_default() += 1;
     }
-    let trait_args = ty::fold_regions(tcx, trait_args,|r, _| {
+    ty::fold_regions(tcx, value, |r, _| {
         if r.is_var() && counts.get(&r) == Some(&1) { tcx.lifetimes.re_erased } else { r }
-    });
-    Some(tcx.mk_args_from_iter(trait_args.iter().chain(args.iter().skip(n))))
+    })
 }
 
 /// Each lifetime in the result is either a real one or a variable. The trait is implemented for every choice of the variables.

@@ -264,6 +264,8 @@ struct VariantDef {
         span @3: SpanData;
         # rustc's `needs_drop` for the field type: false only if dropping the field runs no code, for every instance.
         needsDrop @4: Bool;
+        # Whether the field type mentions an associated type (or another alias) that stands for a type in which an UnsafeCell occurs, or may occur.
+        aliasMayHaveUnsafeCell @5: Bool;
     }
 
     span @2: SpanData;
@@ -814,10 +816,11 @@ struct TerminatorKind {
         # The span of the call, without the dot and receiver e.g. `foo(a, b)` in `x.foo(a, b)`
         callSpan @3: SpanData;
         ghostGenericArgList @4: Option(Annotation);
-        # For a call of a trait fn: the generic args of `func` with the lifetimes of the trait's args that are known; ghost code
-        # may choose the ones that are still erased. Empty if they are those of `func`.
+        # The generic args of `func` with the lifetimes that are known, because of the trait bounds that the callee relies on; ghost
+        # code may choose the ones that are still erased. Empty if they are those of `func`.
         realSubsts @7: List(GenericArg);
         traitArgsUnknown @8: Bool; # A call of a trait fn for which those lifetimes could not be determined (see trait_args.rs)
+        boundsUnknown @9: Bool; # The same for the trait bounds of the callee and of the types in its generic args (see callee_bounds.rs)
     }
 
     struct DropData {
@@ -828,6 +831,10 @@ struct TerminatorKind {
         # then dropping it is exactly a call of that impl's `drop` (a FnDef type).
         hasLocalDropFn @3: Bool;
         localDropFn @4: Ty;
+        # The type of the place with the lifetimes that are known, because of the trait bounds that its drop relies on. Not set if
+        # there are none.
+        realTy @5: Option(Ty);
+        boundsUnknown @6: Bool; # Those lifetimes could not be determined (see callee_bounds.rs)
     }
 
     struct AssertData {
