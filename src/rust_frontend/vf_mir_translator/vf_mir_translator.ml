@@ -5594,7 +5594,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     Ok (params, loc)
 
   let translate_trait_required_fn (adt_defs : Mir.adt_def_tr list)
-      (trait_name : string) (required_fn_cpn : TraitRd.RequiredFn.t) =
+      (trait_name : string) (trait_is_unsafe : bool) (required_fn_cpn : TraitRd.RequiredFn.t) =
     let open TraitRd.RequiredFn in
     let name = name_get required_fn_cpn in
     let* loc = translate_span_data (name_span_get required_fn_cpn) in
@@ -5707,7 +5707,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          verifying a function that has the explicit spec and whose body only
          calls a function that has the generated contract. Implementations in
          this crate are, in addition, checked against the explicit spec, as for
-         unsafe required functions. *)
+         unsafe required functions.
+
+         An implementation of an UNSAFE trait is an `unsafe impl`: its author
+         promises to keep the trait's documented rules, and unsafe code may rely
+         on them. So there, the postcondition may say more than the generated
+         contract's (G152). An implementation in this crate is checked against it;
+         one in another crate is trusted to keep it, as it is in Rust. The
+         precondition must still give what the generated contract requires: the
+         check then ends after the call. *)
       if nonghost_callers_only || fn_type_clause <> None || safetyProof <> None
       then
         Ast.static_error loc
@@ -5733,7 +5741,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         mk_func
           (fn_name ^ "#spec_follows_from_generated_contract")
           false None pre_post terminates
-          (Some ([ Ast.ReturnStmt (loc, Some (call gen_fn_name)) ], loc))
+          (Some
+             ( (if trait_is_unsafe then
+                  [
+                    Ast.ExprStmt (call gen_fn_name);
+                    Ast.PureStmt (loc, ExprStmt (CallExpr (loc, "#assume", [], [], [ LitPat (False loc) ], Static)));
+                  ]
+                else [ Ast.ReturnStmt (loc, Some (call gen_fn_name)) ]),
+               loc ))
       in
       (* Conversely, the function is safe, so safe code, which may be outside this crate, can call it, and is only known to
          satisfy the generated contract's precondition. An implementation in this crate is checked only against the explicit
@@ -5823,7 +5838,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              [] )
     in
     let* required_fn_decls =
-      ListAux.try_map (translate_trait_required_fn adt_defs name) required_fns
+      ListAux.try_map (translate_trait_required_fn adt_defs name (TraitRd.is_unsafe_get trait_cpn)) required_fns
     in
     Ok (assoc_type_typeid_decls @ assoc_type_sized_decls @ List.flatten required_fn_decls)
 
@@ -10200,6 +10215,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           | trait_fn ->
             Some (TrName.translate_def_path (BodyRd.def_path_get body_cpn), trait_fn, BodyRd.is_drop_fn_get body_cpn, BodyRd.is_derived_get body_cpn))
       in
+      let skipped_unsafe_fn_names =
+        bodies_cpn |> List.filter_map (fun body_cpn ->
+          let name = TrName.translate_def_path (BodyRd.def_path_get body_cpn) in
+          match translate_unsafety (BodyRd.unsafety_get body_cpn) with
+          | Ok true when List.mem name skipped_specless_body_names -> Some name
+          | _ -> None)
+      in
       (* -trust_fn: the fns that the user names, one by one, are not verified, but they can be called by the contract that is
          generated for their signature. TRUSTED: that they satisfy it is the user's claim. *)
       let trusted_bodies_cpn =
@@ -10526,12 +10548,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         let name = TrName.translate_def_path (BodyRd.def_path_get body_cpn) in
         if List.mem name inherited_names || List.mem name skipped_without_prototype then
           raise (Parser.CompilationError (Printf.sprintf "-trust_fn %s: the function implements a trait function that has a contract, and callers rely on that contract, not on the generated one" name)));
-      (* A safe default method of a safe trait, with an explicit spec. Its body is checked against the spec, but safe code, possibly in
-         another crate, can override it, and is only known to satisfy the generated contract. So, as for a required fn (see
-         translate_trait_required_fn), the explicit spec must follow from the generated contract (G155). We check this by verifying
-         a function that has the explicit spec and calls one that has the generated contract. A spec that does not mention the token
-         of an elided lifetime (that of `&self`) gets it: the lifetime is alive. An override of a method of an unsafe trait is an
-         `unsafe impl`, so it is not checked here. *)
+      (* A safe default method with an explicit spec. Its body is checked against the spec, but safe code, possibly in another crate,
+         can override it, and is only known to satisfy the generated contract. So, as for a required fn (see
+         translate_trait_required_fn), the explicit spec must follow from the generated contract (G155); if the trait is unsafe, only
+         its precondition must (G152). We check this by verifying a function that has the explicit spec and calls one that has the
+         generated contract. A spec that does not mention the token of an elided lifetime (that of `&self`) gets it: the lifetime
+         is alive. *)
       let default_fn_checks =
         let trait_of_fn g =
           traits_cpn |> List.find_opt (fun trait_cpn ->
@@ -10541,7 +10563,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         in
         body_decls |> Util.flatmap (function
           | ((module_name, fn_name), Ast.Func (l, k, tparams, rt, g, ps, nonghost_callers_only, _, Some (pre, (result_var, post)), terminates, Some _, virt, overrides))
-            when (match trait_of_fn g with Some trait_cpn -> not (TraitRd.is_unsafe_get trait_cpn) | None -> false) ->
+            when trait_of_fn g <> None ->
+            let trait_is_unsafe = match trait_of_fn g with Some trait_cpn -> TraitRd.is_unsafe_get trait_cpn | None -> false in
             body_sigs |> Util.flatmap (function
               | (_, Ast.Func (l0, k0, tparams0, rt0, g0, ps0, ngco0, _, gen_contract, _, None, virt0, overrides0)) when g0 = g ->
                 let gen_suffix = "#generated_contract" in
@@ -10581,7 +10604,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                     Ast.Func (l0, k0, tparams0, rt0, g ^ gen_suffix, ps0, ngco0, (None, None), gen_contract, false, None, virt0, overrides0) );
                   ( (module_name, fn_name ^ suffix),
                     Ast.Func (l, k, tparams, rt, g ^ suffix, ps, nonghost_callers_only, (None, None), contract, terminates,
-                              Some ([ Ast.ReturnStmt (l, Some call) ], l), virt, overrides) );
+                              Some
+                                ( (if trait_is_unsafe then
+                                     [
+                                       Ast.ExprStmt call;
+                                       Ast.PureStmt (l, ExprStmt (CallExpr (l, "#assume", [], [], [ LitPat (False l) ], Static)));
+                                     ]
+                                   else [ Ast.ReturnStmt (l, Some call) ]),
+                                  l ),
+                              virt, overrides) );
                 ]
               | _ -> [])
           | _ -> [])
@@ -10616,6 +10647,23 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       if skipped_inherited <> [] then
         Printf.printf "%d impls of specified trait fns skipped (no explicit spec; -skip_specless_fns): %s\n%!"
           (List.length skipped_inherited) (String.concat ", " skipped_inherited);
+      (* Of these, list those for which generic code can rely on a promise that nobody checked: the contract of a fn of an unsafe trait
+         (G152), or of an unsafe fn, can promise more than the fn's type. For a skipped safe fn of a safe trait, the trait fn's contract
+         follows from the generated contract, and so from semantic typing. *)
+      let unsafe_traits =
+        traits_cpn |> List.filter_map (fun trait_cpn -> if TraitRd.is_unsafe_get trait_cpn then Some (TraitRd.name_get trait_cpn) else None)
+      in
+      let skipped_promises =
+        let of_unsafe_trait g =
+          trait_impls |> List.exists (fun { of_trait; items } ->
+            List.mem of_trait unsafe_traits &&
+            items |> List.exists (fun ({ def_id } : D.trait_impl_item) -> TrName.translate_def_path def_id = g))
+        in
+        skipped_inherited |> List.filter (fun g -> of_unsafe_trait g || List.mem g skipped_external || List.mem g skipped_unsafe_fn_names)
+      in
+      if skipped_promises <> [] then
+        Printf.printf "WARNING: %d UNCHECKED implementations: generic code relies on a promise in the trait fn's contract that nobody checked for %s\n%!"
+          (List.length skipped_promises) (String.concat ", " skipped_promises);
       (* Verified code also relies on skipped impls of safe traits of other crates (G381): generic code on the contract in a .rsspec file, and
          code that drops a value on the impl of Drop. And library fns that have a contract call trait fns that have none. *)
       let is_called_by_library = function

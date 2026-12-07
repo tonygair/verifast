@@ -64,12 +64,18 @@ pub trait Good {
     { 0 }
 }
 
-// The trait is unsafe: an override is an `unsafe impl`, whose author promises to keep it.
+// The trait is unsafe: an `unsafe impl` promises to keep it (G152). But its precondition must still give an override what the fn's
+// type says it gets, here the thread token.
 pub unsafe trait UnsafeTrait {
     fn f() -> usize
     //@ req thread_token(currentThread);
     //@ ens thread_token(currentThread) &*& result == 0;
     { 0 }
+
+    fn gives_less(x: usize) -> usize //~should_fail
+    //@ req true;
+    //@ ens result == x;
+    { x }
 }
 
 fn main() {}
