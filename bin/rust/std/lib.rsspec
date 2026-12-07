@@ -1174,7 +1174,7 @@ mod ptr {
     // ... to sized types have the same size and alignment as usize", the Reference, Type layout). Reading a pointer's bytes at an
     // integer type gives its address; reading an integer's bytes at a pointer type gives a pointer with that address.
     // SOUNDNESS: nothing is said about the provenance of that pointer. If an integer was written, it has none, but if nothing was written
-    // it still has the old one, and then it is not true that it has none (whose limits are the whole address space).
+    // it still has the old one, and then it is not true that it has none (the limits would then be just its own address).
     lem ptr_place_to_usize<T>(p: **T);
         req *p |-> ?v;
         ens *(p as *usize) |-> (v as usize);
@@ -1207,7 +1207,7 @@ mod ptr {
         //@ on_unwind_ens false;
 
         // TRUSTED (Ch18 S8). "Subtracts an unsigned offset from a pointer." Safety: as for `add`. An allocation never
-        // contains the null address, but the limits of a pointer without provenance do, so non-null is checked too.
+        // contains the null address. Non-null is also checked; since the repair of G193 that follows from the limits.
         unsafe fn sub(self: NonNull<T>, count: usize) -> NonNull<T>;
         //@ req count * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(self.as_ptr() - count) == true &*& (self.as_ptr() - count) as usize != 0;
         //@ ens result.as_ptr() == self.as_ptr() - count;
