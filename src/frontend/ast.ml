@@ -198,6 +198,7 @@ type type_ = (* ?type_ *)
 and inferred_type_state =
     Unconstrained
   | ContainsAnyConstraint of bool (* allow the type to contain 'any' in positive positions *)
+  | PlainConstraint of bool (* the same, and the type must also be plain (see is_plain_targ in verifast1.ml) *)
   | EqConstraint of type_
 and tparam_bounds = {
   sized: bool; (* Is this type parameter constrained to be Sized? *)
@@ -352,16 +353,14 @@ let is_ptr_type tp =
     PtrType _ -> true
   | _ -> false
 
-let inferred_type_constraint_le c1 c2 =
-  match c1, c2 with
-    _, Unconstrained -> true
-  | Unconstrained, _ -> false
-  | _, ContainsAnyConstraint true -> true
-  | ContainsAnyConstraint true, _ -> false
-  | ContainsAnyConstraint false, ContainsAnyConstraint false -> true
-
 let inferred_type_constraint_meet c1 c2 =
-  if inferred_type_constraint_le c1 c2 then c1 else c2
+  match c1, c2 with
+    Unconstrained, c | c, Unconstrained -> c
+  | ContainsAnyConstraint b1, ContainsAnyConstraint b2 -> ContainsAnyConstraint (b1 && b2)
+  | (ContainsAnyConstraint b1 | PlainConstraint b1), (ContainsAnyConstraint b2 | PlainConstraint b2) -> PlainConstraint (b1 && b2)
+
+(* Whether c1 implies c2. *)
+let inferred_type_constraint_le c1 c2 = inferred_type_constraint_meet c1 c2 = c1
 
 type integer_limits = {max_unsigned_big_int: big_int; min_signed_big_int: big_int; max_signed_big_int: big_int}
 

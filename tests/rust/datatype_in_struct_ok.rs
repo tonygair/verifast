@@ -20,14 +20,16 @@ inductive Param<T> = param(S<T>, S<S<T>>);
 inductive Lft<'a, T> = lft(R<'a, T>, fix(R<'a, u8>, bool));
 inductive Const = const_(Buf<u8, 3>, fix(Buf<u8, 3>, bool), S<*u8>, S<&'static u8>, R<'static, u8>);
 inductive FnPtr = fn_ptr(S<Fp<u8>>);
-// The datatype itself, but not in the domain of a function.
-inductive Rec = rec_list(S<list<Rec>>) | rec_struct(S<Rec>) | rec_fix(fix(S<u8>, S<Rec>));
+// Other datatypes without functions, predicates and `any`, also behind pointers.
+inductive Other = other(S<Plain>, S<list<Plain>>, S<*Plain>, list<*S<Plain>>, std::option::Option<Plain>);
+// The datatype itself, but not in a struct.
+inductive Rec = rec_none | rec_list(list<Rec>) | rec_fix(fix(S<u8>, Rec));
 // A pointer to a function from the datatype doesn't contain the function.
-inductive ToFn = to_fn(*ToFn1, S<*ToFn1>);
+inductive ToFn = to_fn(*ToFn1);
 inductive ToFn1 = to_fn1(fix(ToFn, bool));
 inductive Proj<T> = proj_none(i32) | proj(S< <T as Tr>::A>);
 // `any`, but not in the domain of a function.
-inductive Any = any_(S<option<any>>);
+inductive Any = any_(option<any>);
 
 fix up(a: any) -> any { a }
 fix cast_plain(x: Plain) -> any { up(x) }

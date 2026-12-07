@@ -3487,6 +3487,37 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   
   let purefuncparamrequiresmap = purefuncparamrequiresmap1 @ purefuncparamrequiresmap0
 
+  (* SOUNDNESS (G385). Rust structs, enums and associated types have no ghost fields, but their type arguments can be ghost types, e.g. in `S<F>` or `(F, u8)`.
+     Then a field can have such a type, at any depth, also behind a pointer: with `impl<T> Tr for *mut T { type A = T; }`, `<*F as Tr>::A` is F. So these type
+     arguments must be plain: no function type, predicate type or `any` occurs in them, nor in the definitions of the datatypes that they mention, nor does one of
+     the datatypes [forbidden]. [find_ctors]: the constructors of a datatype. [leaf]: what to do with type parameters and unknown types (not those of datatypes). *)
+  let is_plain_targ find_ctors forbidden leaf t =
+    let visited = ref [] in
+    let rec is_plain leaf t =
+      match unfold_inferred_type t with
+        Bool | Void | Int (_, _) | RustChar | RealType | Float | Double | LongDouble | Str | UnionType _ | AbstractType _ | FuncType _ | StaticLifetime | LiteralConstType _ -> true
+      | PtrType t | RustRefType (_, _, t) | ConstPointee t | Slice t | StaticArrayType (t, _) -> is_plain leaf t
+      | InlineFuncType (rt, signature) -> List.for_all (is_plain leaf) (rt::signature)
+      | StructType (_, targs) -> List.for_all (is_plain leaf) targs
+      | ProjectionType (t, _, traitArgs, _) -> List.for_all (is_plain leaf) (t::traitArgs)
+      | InductiveType (i, targs) -> List.for_all (is_plain leaf) targs && datatype_is_plain i
+      | RealTypeParam _ | GhostTypeParam _ | BoundedGhostTypeParam _ | InferredType _ as t -> leaf t
+      | _ -> false
+    and datatype_is_plain i =
+      not (List.mem i forbidden) && begin
+        List.mem i !visited || begin
+          visited := i::!visited;
+          find_ctors i |> List.for_all (fun (_, (_, (_, _, _, pts, _))) -> List.for_all (fun (_, t) -> is_plain (fun _ -> true) t) pts)
+        end
+      end
+    in
+    is_plain leaf t
+
+  (* Whether the type arguments of datatype [i] must be plain, like those of a struct. For other datatypes, this only goes for those that are pointers: such a
+     datatype can have a struct or an associated type in its definition, with its own type parameter as the type argument. *)
+  let targ_must_be_plain i targ =
+    dialect = Some Rust && (Hashtbl.mem rust_enum_names i || match unfold_inferred_type targ with PtrType _ | RustRefType _ -> true | _ -> false)
+
   let inductivemap1 =
     (* Ranks:
        -1 = finished checking; the inductive type is well-defined
@@ -3533,6 +3564,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         ec0 := ECState (ecrank0, max containsAny0 containsAny1, ecmems1 @ ecmems0)
       end
     in
+    let find_ctors i =
+      match try_assoc i welldefined_map with
+        Some ((_, _, ctors, _, _, _), _) -> ctors
+      | None -> let (_, _, ctors, _, _, _, _, _, _) = List.assoc i inductivemap0 in ctors
+    in
     let rec check_welldefined rank negative_rank pred_ptrs (i, ((l, _, ctors, _, _, _), ptr)) =
       (* Invariant:
          - All nodes reachable from a -1 node are -1
@@ -3551,20 +3587,26 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         set_rank ptr rank;
         let pred_ptrs = ptr::pred_ptrs in
         let rec check_ctor (ctorname, (_, (_, _, _, parameter_names_and_types, _))) =
-          (* SOUNDNESS (G385). Rust structs have no ghost fields, but their type arguments can be ghost types, e.g. in `S<F>` or `(F, u8)`, and then the fields
-             have these types. A projection can become one of its type arguments. So the type arguments count as if they were parameters of the constructor.
-             [in_targ]: within such a type argument. There, all types that Rust code can use as a type argument are allowed. *)
-          let rec check_type in_targ negative pt =
-            let check_targs negative = List.iter (fun t -> check_type true negative (unfold_inferred_type t)) in
+          (* The type arguments of structs and associated types (see is_plain_targ). A Rust enum can occur in them in its own definition, which has no ghost types. *)
+          let check_plain_targ negative t =
+            let leaf = function
+              GhostTypeParam x when negative && not (is_lifetime_param x) ->
+              static_error l "A type parameter may not appear in a negative position in an inductive datatype definition." None
+            | _ -> true
+            in
+            if not (is_plain_targ find_ctors (if Hashtbl.mem rust_enum_names i then [] else [i]) leaf t) then
+              static_error l (Printf.sprintf "Type '%s' is not supported as a type argument here: it contains this datatype, a function type, a predicate type or 'any'." (string_of_type t)) None
+          in
+          let rec check_type negative pt =
             match pt with
-            | StaticLifetime | LiteralConstType _ | FuncType _ | InlineFuncType _ | UnionType _ when in_targ -> () (* These have no values that contain ghost values. *)
-            | GhostTypeParam x when in_targ && String.starts_with ~prefix:"_'" x -> () (* A lifetime parameter, renamed as above. *)
-            | Slice t | StaticArrayType (t, _) when in_targ -> check_targs negative [t]
             | Bool | Void | Int (_, _) | RustChar | RealType | PtrType _ | RustRefType _ | ObjType _ | ArrayType _ | BoxIdType | HandleIdType | AbstractType _ | Float | Double | LongDouble | Str -> ()
             | AnyType -> ec_contains_any ptr negative
             | GhostTypeParam _ -> if negative then static_error l "A type parameter may not appear in a negative position in an inductive datatype definition." None
             | InductiveType (i0, tps) ->
-              List.iter (fun t -> check_type in_targ negative t) tps;
+              tps |> List.iter begin fun t ->
+                if targ_must_be_plain i0 t then check_plain_targ negative t;
+                check_type negative t
+              end;
               begin match try_assoc i0 welldefined_map with
                 None ->
                 let (_, _, _, _, _, _, containsAny0, _, _) = List.assoc i0 inductivemap0 in
@@ -3591,16 +3633,16 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               end
             | PredType (tps, pts, _, _) ->
               assert (tps = []);
-              List.iter (fun t -> check_type in_targ true t) pts;
+              List.iter (fun t -> check_type true t) pts;
               ec_contains_any ptr negative
             | PureFuncType (t1, t2) ->
-              check_type in_targ true t1; check_type in_targ negative t2
-            | StructType (_, targs) when dialect = Some Rust -> check_targs negative targs
-            | ProjectionType (t, _, traitArgs, _) -> check_targs negative (t::traitArgs)
+              check_type true t1; check_type negative t2
+            | StructType (_, targs) when dialect = Some Rust -> List.iter (check_plain_targ negative) targs
+            | ProjectionType (t, _, traitArgs, _) -> List.iter (check_plain_targ negative) (t::traitArgs)
             | t -> static_error l (Printf.sprintf "Type '%s' is not supported as an inductive constructor parameter type." (string_of_type t)) None
           in
           let (_, parameter_types) = List.split parameter_names_and_types in
-          List.iter (check_type false false) parameter_types
+          List.iter (check_type false) parameter_types
         in
         List.iter check_ctor ctors;
         (* If this node is the leader of an equivalence class, then this equivalence class has now been proven to be well-defined. *)
@@ -3743,38 +3785,40 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | RealTypeParam x | GhostTypeParam x | BoundedGhostTypeParam (x, _) when String.starts_with ~prefix:"'" x -> true
     | RealTypeParam _ | GhostTypeParam _ | BoundedGhostTypeParam _ -> assumeTypeParamsContainAnyPositiveOnly
     | AnyType | PredType (_, _, _, _) -> allowContainsAnyPositive
-    | StructType (_, targs) -> allowContainsAnyPositive && type_args_contain_any_positive_only assumeTypeParamsContainAnyPositiveOnly targs
-    | ProjectionType (t, _, traitArgs, _) -> allowContainsAnyPositive && type_args_contain_any_positive_only assumeTypeParamsContainAnyPositiveOnly (t::traitArgs)
+    | StructType (_, targs) -> allowContainsAnyPositive && List.for_all (type_arg_is_plain assumeTypeParamsContainAnyPositiveOnly) targs
+    | ProjectionType (t, _, traitArgs, _) -> allowContainsAnyPositive && List.for_all (type_arg_is_plain assumeTypeParamsContainAnyPositiveOnly) (t::traitArgs)
     | UnionType _ -> allowContainsAnyPositive
     | StaticArrayType (t, _) | Slice t -> type_satisfies_contains_any_constraint assumeTypeParamsContainAnyPositiveOnly allowContainsAnyPositive t
     | PureFuncType (t1, t2) -> type_satisfies_contains_any_constraint assumeTypeParamsContainAnyPositiveOnly false t1 && type_satisfies_contains_any_constraint assumeTypeParamsContainAnyPositiveOnly allowContainsAnyPositive t2
     | InductiveType (i, targs) ->
       let (_, _, _, _, _, _, containsAny, _, _) = List.assoc i inductivemap in
       (containsAny <= if allowContainsAnyPositive then 1 else 0) &&
-      List.for_all (type_satisfies_contains_any_constraint assumeTypeParamsContainAnyPositiveOnly allowContainsAnyPositive) targs
+      targs |> List.for_all begin fun t ->
+        (not (targ_must_be_plain i t) || type_arg_is_plain assumeTypeParamsContainAnyPositiveOnly t) &&
+        type_satisfies_contains_any_constraint assumeTypeParamsContainAnyPositiveOnly allowContainsAnyPositive t
+      end
     | InferredType (_, stateRef) ->
       stateRef := inferred_type_constraint_meet !stateRef (ContainsAnyConstraint allowContainsAnyPositive);
       true
     | t -> failwith ("type_satisfies_contains_any_constraint: " ^ string_of_type t)
-  (* SOUNDNESS (G385). The type arguments of a struct or a projection can be ghost types too. A type parameter that carries a typeid is fine there: types that
-     contain 'any' in a negative position have no typeid. *)
-  and type_args_contain_any_positive_only assumeTypeParamsContainAnyPositiveOnly targs =
-    let rec check t =
-      match unfold_inferred_type t with
-        RealTypeParam x | GhostTypeParam x | BoundedGhostTypeParam (x, _) when tparam_carries_typeid x -> true
-      | StructType (_, targs) -> List.for_all check targs
-      | ProjectionType (t, _, traitArgs, _) -> List.for_all check (t::traitArgs)
-      | StaticArrayType (t, _) | Slice t -> check t
-      | InductiveType (i, targs) ->
-        let (_, _, _, _, _, _, containsAny, _, _) = List.assoc i inductivemap in
-        containsAny <= 1 && List.for_all check targs
-      | t -> type_satisfies_contains_any_constraint assumeTypeParamsContainAnyPositiveOnly true t
+  (* SOUNDNESS (G385). See is_plain_targ. A type parameter that carries a typeid is fine: types that contain 'any' in a negative position have no typeid, nor do
+     pointers to them. *)
+  and type_arg_is_plain assumeTypeParamsContainAnyPositiveOnly t =
+    let find_ctors i = let (_, _, ctors, _, _, _, _, _, _) = List.assoc i inductivemap in ctors in
+    let leaf = function
+      RealTypeParam x | GhostTypeParam x | BoundedGhostTypeParam (x, _) -> is_lifetime_param x || tparam_carries_typeid x || assumeTypeParamsContainAnyPositiveOnly
+    | InferredType (_, stateRef) -> stateRef := inferred_type_constraint_meet !stateRef (PlainConstraint true); true
+    | _ -> false
     in
-    List.for_all check targs
+    is_plain_targ find_ctors [] leaf t
   and type_satisfies_inferred_type_constraint cnt tp =
     match cnt with
       Unconstrained -> true
-    | ContainsAnyConstraint allowContainsAnyPositive -> type_satisfies_contains_any_constraint false allowContainsAnyPositive tp
+    | ContainsAnyConstraint allowContainsAnyPositive ->
+      (* The unknown type can be a type argument of a datatype. *)
+      (not (targ_must_be_plain "" tp) || type_arg_is_plain false tp) &&
+      type_satisfies_contains_any_constraint false allowContainsAnyPositive tp
+    | PlainConstraint allowContainsAnyPositive -> type_arg_is_plain false tp && type_satisfies_contains_any_constraint false allowContainsAnyPositive tp
 
   let () =
     structmap1 |> List.iter @@ function
@@ -3844,8 +3888,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       if state1 == state2 then true else have_same_kind t1 t2 && begin
         if inferred_type_constraint_le !state1 !state2 then
           resolve_inferred_type obj2 state2 t1
-        else
-          resolve_inferred_type obj1 state1 t2;
+        else begin
+          state2 := inferred_type_constraint_meet !state1 !state2;
+          resolve_inferred_type obj1 state1 t2
+        end;
         true
       end
     | (t, InferredType (obj0, t0)) | (InferredType (obj0, t0), t) -> type_satisfies_inferred_type_constraint !t0 t && check_inferred_type_lifetimes obj0 t && (resolve_inferred_type obj0 t0 t; true)
@@ -3898,8 +3944,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       if state1 == state2 then true else have_same_kind t1 t2 && begin
         if inferred_type_constraint_le !state1 !state2 then
           resolve_inferred_type obj2 state2 t1
-        else
-          resolve_inferred_type obj1 state1 t2;
+        else begin
+          state2 := inferred_type_constraint_meet !state1 !state2;
+          resolve_inferred_type obj1 state1 t2
+        end;
         true
       end
     | (t, InferredType (obj0, t0)) | (InferredType (obj0, t0), t) -> type_satisfies_inferred_type_constraint !t0 t && check_inferred_type_lifetimes obj0 t && (resolve_inferred_type obj0 t0 t; true)
@@ -6546,7 +6594,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     in
     let unknowns_of_tenv = lazy (List.fold_left (fun state (x, t) -> unknowns state t) [] tenv) in
     !mine |> List.iter begin function
-      InferredType (obj, ({contents=Unconstrained|ContainsAnyConstraint _} as r)) as t ->
+      InferredType (obj, ({contents=Unconstrained|ContainsAnyConstraint _|PlainConstraint _} as r)) as t ->
       if List.memq r (Lazy.force unknowns_of_tenv) then
         Option.iter (fun ts -> ts := t::!ts) outer
       else

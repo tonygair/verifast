@@ -82,6 +82,7 @@ let rec of_type = function
 and of_inferred_type_state = function
   Unconstrained -> c "Unconstrained"
 | ContainsAnyConstraint b -> C ("ContainsAnyConstraint", [B b])
+| PlainConstraint b -> C ("PlainConstraint", [B b])
 | EqConstraint t -> C ("EqConstraint", [of_type t])
 
 let of_prover_type = function

@@ -123,6 +123,7 @@ let rec sexpr_of_type_ (t : type_) : sexpression =
 and sexpr_of_inferred_type_state = function
     Unconstrained -> List [ Symbol "inferred-type-state-unconstrained" ]
   | ContainsAnyConstraint allowContainsAnyPositive -> List [ Symbol "inferred-type-state-contains-any-constraint"; sexpr_of_bool allowContainsAnyPositive ]
+  | PlainConstraint allowContainsAnyPositive -> List [ Symbol "inferred-type-state-plain-constraint"; sexpr_of_bool allowContainsAnyPositive ]
   | EqConstraint t -> List [ Symbol "inferred-type-state-eq-constraint"; sexpr_of_type_ t ]
 
 let rec sexpr_of_type_expr : type_expr -> sexpression = function
