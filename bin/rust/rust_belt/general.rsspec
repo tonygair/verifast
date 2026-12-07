@@ -342,7 +342,7 @@ lem Send::send<T>(t0: thread_id_t, t1: thread_id_t, v: T);
 
 fix is_Sync(type_id: *_) -> bool;
 
-// TRUSTED, pending a ruling (Ch18). `unsafe impl<T: ?Sized + Sync> Send for &T` is the only impl of Send for a shared reference, and the auto trait
+// TRUSTED (Ch18). `unsafe impl<T: ?Sized + Sync> Send for &T` is the only impl of Send for a shared reference, and the auto trait
 // Sync holds for [T] only if it holds for T. The other direction is left out on purpose: UnsafeCell<T> is the same type as T here (G284), so it would
 // say that `&[UnsafeCell<u8>]` is Send.
 lem is_Send_slice_ref<'a, T>();
