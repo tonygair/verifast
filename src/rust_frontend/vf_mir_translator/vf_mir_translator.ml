@@ -7730,7 +7730,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                                   false, (None, None), None, false, None, false, [] )))
                 |> List.flatten
             in
-            (* DRAFT (Ch28), TRUSTED: `is_Freeze_default_share(typeid(E)) == true` for an enum E of this crate (see rust_belt/general.rsspec).
+            (* DRAFT (Ch28), TRUSTED: `is_plain_enum(typeid(E)) == true` for an enum E of this crate (see rust_belt/general.rsspec).
                This looks at rustc's types of the fields, where UnsafeCell is still there. Only for an enum without type or const parameters,
                whose fields are all integers, bool, char, raw pointers or shared references: not a type whose share a crate can define. *)
             let freeze_lemmas =
@@ -7747,7 +7747,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 let freeze_expr =
                   let targs = List.map (fun x -> Ast.IdentTypeExpr (def_loc, None, x)) vf_tparams in
                   Ast.CallExpr
-                    ( def_loc, "is_Freeze_default_share", [], [],
+                    ( def_loc, "is_plain_enum", [], [],
                       [ LitPat (Typeid (def_loc, TypeExpr (ConstructedTypeExpr (def_loc, name, targs)))) ],
                       Static )
                 in
@@ -7756,7 +7756,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       Lemma (true, Some freeze_expr),
                       Ast.unbounded_tparams vf_tparams,
                       None,
-                      qualified_derived_name "is_Freeze_default_share_%s_lemma" name,
+                      qualified_derived_name "is_plain_enum_%s_lemma" name,
                       [],
                       false,
                       (None, None),
@@ -10065,6 +10065,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           adt_defs_cpn
       in
       let adt_defs = List.filter_map Fun.id adt_defs in
+      (* Soundness: a type is known by its path, so two types must not have the same one. rustc allows that: the struct `f::S` in a module f, and an
+         enum S inside a fn f next to it; or two types S in two blocks of one fn. *)
+      let () =
+        let seen = Hashtbl.create (List.length adt_defs) in
+        adt_defs
+        |> List.iter (fun (adt_def : Mir.adt_def_tr) ->
+               if Hashtbl.mem seen adt_def.name then
+                 Ast.static_error adt_def.loc (Printf.sprintf "Another type has the same path: %s" adt_def.name) None
+               else Hashtbl.add seen adt_def.name ())
+      in
       (* Todo @Nima: External definitions and their corresponding ghost headers inclusion should be handled in a better way *)
       (* Todo @Nima: The MIR exporter encodes `ADT`s and adds the `ADT` declarations used in them later in the same array.
          For a Tree hierarchy of types just reversing the array works but obviously

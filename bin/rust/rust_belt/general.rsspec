@@ -443,26 +443,26 @@ lem share_Freeze_end<T>(k: lifetime_t, t: thread_id_t, l: *T);
     req [_]lifetime_dead_token(k) &*& share_Freeze_end_token::<T>(k, t, l, ?v);
     ens *l |-> v &*& (<T>.own)(t, v);
 
-// DRAFT (Ch28), TRUSTED. `is_Freeze_default_share(typeid(T)) == true` means: T has no `UnsafeCell` in its inline bytes, and neither
-// T's share nor that of a field is one that a crate defines. It is not the same as is_Freeze: a `T: Freeze` bound does NOT give it,
-// because T can be a struct whose crate defines a share that needs the full permission, and a function can learn which type T is.
-// The only facts are those for an enum of the verified crate without type or const parameters whose fields are all integers, bool,
-// char, raw pointers or shared references (`freeze_lemmas` in the MIR translator). A crate cannot define the share of an enum or of
-// those fields.
-// LIMIT: the fact also holds for `UnsafeCell<E>`, which rustc does not call Freeze, because it is the same type as E for VeriFast.
-// Its share is then that of E, which gives nobody permission to write. When UnsafeCell gets a type of its own (G266, stage 3),
-// `UnsafeCell<E>` must not have the fact: turn round unsafe_cell_of_part in tests/rust/freeze_enum.rs.
-fix is_Freeze_default_share(type_id: *_) -> bool;
+// DRAFT (Ch28), TRUSTED. `is_plain_enum(typeid(T)) == true` means: T is an enum of the verified crate without type or const
+// parameters, whose fields are all integers, bool, char, raw pointers or shared references. The MIR translator gives the fact for
+// each such enum (`freeze_lemmas`), and nothing else gives it. In particular a `T: Freeze` bound does not.
+// LIMIT: the fact also holds for `UnsafeCell<E>` and `ManuallyDrop<E>` of such an enum E, because they are the same type as E for
+// VeriFast. rustc does not call `UnsafeCell<E>` Freeze. Its share is then that of E, which gives nobody permission to write. When
+// UnsafeCell gets a type of its own (G266, stage 3), `UnsafeCell<E>` must not have the fact: turn round unsafe_cell_of_part in
+// tests/rust/freeze_enum.rs.
+fix is_plain_enum(type_id: *_) -> bool;
 
-// DRAFT (Ch28), TRUSTED. share_full_borrow for a part f of the permission, only for T with is_Freeze_default_share(typeid(T)). Why
-// this holds: the share of such a T is VeriFast's default one, which only reads T's inline bytes, so a part of the permission is
-// enough. Whoever has the rest can only read too. Unlike share_Freeze_begin it works in a borrow that comes from a caller.
-// is_Freeze is not enough: see tests/rust/freeze_bound_own_share.rs.
+// DRAFT (Ch28), TRUSTED. share_full_borrow for a part f of the permission, only for T with is_plain_enum(typeid(T)).
+// Why this holds: the share of an enum is abstract. VeriFast has no definition of it, and a crate cannot write one (G262). What it
+// stands for is: during k the inline bytes of the enum can be read, and the `own` of its fields holds. Those bytes are only plain
+// values and pointers, and the `own` of such fields can be duplicated. During k the borrow holds a part f > 0 of the permission for
+// those bytes, which is enough to read them. Nobody can write them meanwhile, because the rest is not the full permission.
+// This does not rest on share_Freeze_begin or on is_Freeze. is_Freeze is not enough: see tests/rust/freeze_bound_own_share.rs.
 pred_ctor Freeze_borrow_content<T>(t: thread_id_t, l: *T, f: real)() = [f](*l |-> ?v) &*& (<T>.own)(t, v);
 
 lem share_full_borrow_Freeze<T>(k: lifetime_t, t: thread_id_t, l: *T, f: real);
     nonghost_callers_only
-    req type_interp::<T>() &*& is_Freeze_default_share(typeid(T)) == true &*& 0 < f &*& full_borrow(k, Freeze_borrow_content::<T>(t, l, f)) &*& [?q]lifetime_token(k);
+    req type_interp::<T>() &*& is_plain_enum(typeid(T)) == true &*& 0 < f &*& full_borrow(k, Freeze_borrow_content::<T>(t, l, f)) &*& [?q]lifetime_token(k);
     ens type_interp::<T>() &*& [_](<T>.share)(k, t, l) &*& [q]lifetime_token(k);
 
 // TRUSTED. Sets up a new shared reference p to a place x that has both a share and a read for k, so that p has both too.

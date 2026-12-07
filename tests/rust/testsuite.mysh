@@ -232,6 +232,10 @@ verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail drop_explici
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code drop_explicit_spec_pre.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code freeze_share.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_enum.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_enum_facts.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_enum_rule.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code same_type_path.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code same_type_path_blocks.rs
 verifast -allow_should_fail -allow_dead_code init_ref_frozen.rs
 verifast -allow_should_fail -allow_dead_code init_ref_frozen_slice.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code std_lookalike.rs

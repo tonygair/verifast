@@ -1,6 +1,6 @@
 // verifast_options{ignore_unwind_paths}
 
-// is_Freeze_default_share for an enum of the crate whose fields are all integers, bool, char, raw pointers or shared references, and
+// is_plain_enum for an enum of the crate whose fields are all integers, bool, char, raw pointers or shared references, and
 // share_full_borrow_Freeze: a share from a part of the permission.
 
 #![allow(dead_code)]
@@ -33,57 +33,57 @@ unsafe fn mention(_: *const Plain, _: *const S, _: *const WithStruct, _: *const 
 
 lem part<'a>()
     req true;
-    ens is_Freeze_default_share(typeid(Part<'a>)) == true;
+    ens is_plain_enum(typeid(Part<'a>)) == true;
 {}
 
 lem plain()
     req true;
-    ens is_Freeze_default_share(typeid(Plain)) == true;
+    ens is_plain_enum(typeid(Plain)) == true;
 {}
 
 lem with_struct()
     req true;
-    ens is_Freeze_default_share(typeid(WithStruct)) == true; //~should_fail
+    ens is_plain_enum(typeid(WithStruct)) == true; //~should_fail
 {}
 
 lem with_enum()
     req true;
-    ens is_Freeze_default_share(typeid(WithEnum)) == true; //~should_fail
+    ens is_plain_enum(typeid(WithEnum)) == true; //~should_fail
 {}
 
 lem with_unsafe_cell()
     req true;
-    ens is_Freeze_default_share(typeid(WithUnsafeCell)) == true; //~should_fail
+    ens is_plain_enum(typeid(WithUnsafeCell)) == true; //~should_fail
 {}
 
 lem with_cell()
     req true;
-    ens is_Freeze_default_share(typeid(WithCell)) == true; //~should_fail
+    ens is_plain_enum(typeid(WithCell)) == true; //~should_fail
 {}
 
 lem with_mut<'a>()
     req true;
-    ens is_Freeze_default_share(typeid(WithMut<'a>)) == true; //~should_fail
+    ens is_plain_enum(typeid(WithMut<'a>)) == true; //~should_fail
 {}
 
 lem with_tuple()
     req true;
-    ens is_Freeze_default_share(typeid(WithTuple)) == true; //~should_fail
+    ens is_plain_enum(typeid(WithTuple)) == true; //~should_fail
 {}
 
 lem with_alias()
     req true;
-    ens is_Freeze_default_share(typeid(WithAlias)) == true; //~should_fail
+    ens is_plain_enum(typeid(WithAlias)) == true; //~should_fail
 {}
 
 lem generic()
     req true;
-    ens is_Freeze_default_share(typeid(Generic<u8>)) == true; //~should_fail
+    ens is_plain_enum(typeid(Generic<u8>)) == true; //~should_fail
 {}
 
 lem a_struct()
     req true;
-    ens is_Freeze_default_share(typeid(S)) == true; //~should_fail
+    ens is_plain_enum(typeid(S)) == true; //~should_fail
 {}
 
 // A struct cannot get the fact from an enum either: their typeids are not known to be equal.
@@ -94,12 +94,12 @@ lem struct_is_enum()
 
 lem generic_const()
     req true;
-    ens is_Freeze_default_share(typeid(GenericConst<1>)) == true; //~should_fail
+    ens is_plain_enum(typeid(GenericConst<1>)) == true; //~should_fail
 {}
 
 lem an_integer()
     req true;
-    ens is_Freeze_default_share(typeid(u8)) == true; //~should_fail
+    ens is_plain_enum(typeid(u8)) == true; //~should_fail
 {}
 
 // Half of the permission is enough for a share.
@@ -147,7 +147,7 @@ lem no_permission<'a>(k: lifetime_t, t: thread_id_t, l: *Part<'a>)
 @*/
 
 unsafe fn needs_freeze<T>(_x: *const T)
-//@ req is_Freeze_default_share(typeid(T)) == true;
+//@ req is_plain_enum(typeid(T)) == true;
 //@ ens true;
 {}
 

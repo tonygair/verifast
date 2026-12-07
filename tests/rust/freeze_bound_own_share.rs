@@ -1,4 +1,4 @@
-// SOUNDNESS. Why share_full_borrow_Freeze asks for is_Freeze_default_share and not for is_Freeze. When it asked for is_Freeze, this file was accepted.
+// SOUNDNESS. Why share_full_borrow_Freeze asks for is_plain_enum and not for is_Freeze. When it asked for is_Freeze, this file was accepted.
 // is_Freeze from a `T: Freeze` bound, for a struct of the crate with its own share.
 // F is a plain struct: no UnsafeCell, and nobody writes through a shared reference. rustc says F: Freeze. Its share needs the full permission: half in a
 // frac_borrow (for references), half in a nonatomic_borrow. F_share_full, F_share_mono and init_ref_F are proven.
@@ -132,7 +132,7 @@ unsafe fn boom(l: *mut F)
 }
 
 unsafe fn needs_default_share()
-//@ req is_Freeze_default_share(typeid(F)) == true;
+//@ req is_plain_enum(typeid(F)) == true;
 //@ ens true;
 {}
 
