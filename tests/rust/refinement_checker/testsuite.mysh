@@ -293,6 +293,10 @@ begin_parallel
   !refinement-checker specialized-nested-no-mangle_orig.rs specialized-nested-no-mangle_verified_bad.rs
   !refinement-checker wrapper-nested-no-mangle_orig.rs wrapper-nested-no-mangle_verified_bad.rs
   !refinement-checker header-closure_orig.rs header-closure_verified_bad.rs
+  !refinement-checker same-path-types_orig.rs same-path-types_verified_bad.rs
+  !refinement-checker same-path-traits_orig.rs same-path-traits_verified_bad.rs
+  !refinement-checker same-path-statics_orig.rs same-path-statics_verified_bad.rs
+  !refinement-checker same-path-assoc-types_orig.rs same-path-assoc-types_verified_bad.rs
   !refinement-checker identity-fn-or-trait_orig.rs identity-fn-or-trait_verified_bad.rs
   !refinement-checker identity-fn-or-module_orig.rs identity-fn-or-module_verified_bad.rs
   !refinement-checker identity-statics_orig.rs identity-statics_verified_bad.rs
