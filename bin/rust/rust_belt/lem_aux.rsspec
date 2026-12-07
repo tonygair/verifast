@@ -66,4 +66,93 @@ lem init_ref_readonly_points_to_shared<T>(l: *T)
     leak points_to_shared(k, l, v);
 }
 
+// To lend a place x for 'a through a new `&mut` (G235): lend_begin, then the `&mut`, then lend_end. The borrow is then one of the new reference, and
+// x gets the place back only when 'a ends. All of this is proved, from the rules for full borrows and end_ref_mut.
+
+lem lend_begin<'a, T>(t: thread_id_t, x: *T)
+    nonghost_callers_only
+    req full_borrow('a, <T>.full_borrow_content(t, x)) &*& [?q]lifetime_token('a);
+    ens close_full_borrow_token_strong_('a, <T>.full_borrow_content(t, x), q) &*& *x |-> ?v &*& <T>.own(t, v);
+{
+    open_full_borrow_strong_('a, <T>.full_borrow_content(t, x));
+    open_full_borrow_content::<T>(t, x);
+}
+
+lem lend_end<'a, T>(t: thread_id_t, x: *T, p: *T)
+    nonghost_callers_only
+    req close_full_borrow_token_strong_('a, <T>.full_borrow_content(t, x), ?q) &*& ref_mut_end_token::<T>(p, x) &*& *p |-> ?v &*& <T>.own(t, v);
+    ens full_borrow('a, <T>.full_borrow_content(t, p)) &*& [q]lifetime_token('a);
+{
+    close_full_borrow_content::<T>(t, p);
+    {
+        pred Ctx() = ref_mut_end_token::<T>(p, x);
+        close Ctx();
+        produce_lem_ptr_chunk restore_full_borrow_(Ctx, <T>.full_borrow_content(t, p), <T>.full_borrow_content(t, x))() {
+            open Ctx();
+            open_full_borrow_content::<T>(t, p);
+            end_ref_mut::<T>(p);
+            close_full_borrow_content::<T>(t, x);
+        } {
+            close_full_borrow_strong_();
+        }
+    }
+}
+
+// The same after two steps: p is made from x, and r from p.
+lem lend_end2<'a, T>(t: thread_id_t, x: *T, p: *T, r: *T)
+    nonghost_callers_only
+    req close_full_borrow_token_strong_('a, <T>.full_borrow_content(t, x), ?q) &*& ref_mut_end_token::<T>(p, x) &*& ref_mut_end_token::<T>(r, p) &*&
+        *r |-> ?v &*& <T>.own(t, v);
+    ens full_borrow('a, <T>.full_borrow_content(t, r)) &*& [q]lifetime_token('a);
+{
+    close_full_borrow_content::<T>(t, r);
+    {
+        pred Ctx() = ref_mut_end_token::<T>(p, x) &*& ref_mut_end_token::<T>(r, p);
+        close Ctx();
+        produce_lem_ptr_chunk restore_full_borrow_(Ctx, <T>.full_borrow_content(t, r), <T>.full_borrow_content(t, x))() {
+            open Ctx();
+            open_full_borrow_content::<T>(t, r);
+            end_ref_mut::<T>(r);
+            end_ref_mut::<T>(p);
+            close_full_borrow_content::<T>(t, x);
+        } {
+            close_full_borrow_strong_();
+        }
+    }
+}
+
+// The same for n elements, with slice::from_raw_parts_mut in place of the `&mut`.
+
+pred_ctor slice_elems_fbc<T>(t: thread_id_t, p: *T, n: usize)() = array::<T>(p, n, ?vs) &*& foreach(vs, own::<T>(t));
+
+lem lend_slice_begin<'a, T>(t: thread_id_t, x: *T, n: usize)
+    nonghost_callers_only
+    req full_borrow('a, slice_elems_fbc::<T>(t, x, n)) &*& [?q]lifetime_token('a);
+    ens close_full_borrow_token_strong_('a, slice_elems_fbc::<T>(t, x, n), q) &*& array::<T>(x, n, ?vs) &*& foreach(vs, own::<T>(t));
+{
+    open_full_borrow_strong_('a, slice_elems_fbc::<T>(t, x, n));
+    open slice_elems_fbc::<T>(t, x, n)();
+}
+
+lem lend_slice_end<'a, T>(t: thread_id_t, x: *T, p: *T, n: usize)
+    nonghost_callers_only
+    req close_full_borrow_token_strong_('a, slice_elems_fbc::<T>(t, x, n), ?q) &*& slice_mut_ends::<T>(p, x, n) &*& array::<T>(p, n, ?vs) &*&
+        foreach(vs, own::<T>(t)) &*& 0 <= n;
+    ens full_borrow('a, slice_elems_fbc::<T>(t, p, n)) &*& [q]lifetime_token('a);
+{
+    close slice_elems_fbc::<T>(t, p, n)();
+    {
+        pred Ctx() = slice_mut_ends::<T>(p, x, n);
+        close Ctx();
+        produce_lem_ptr_chunk restore_full_borrow_(Ctx, slice_elems_fbc::<T>(t, p, n), slice_elems_fbc::<T>(t, x, n))() {
+            open Ctx();
+            open slice_elems_fbc::<T>(t, p, n)();
+            end_slice_mut::<T>(p, x, n);
+            close slice_elems_fbc::<T>(t, x, n)();
+        } {
+            close_full_borrow_strong_();
+        }
+    }
+}
+
 @*/

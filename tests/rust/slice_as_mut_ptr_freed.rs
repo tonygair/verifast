@@ -18,6 +18,7 @@ unsafe fn before_free()
     //@ close array::<u8>(p, 1, _);
     let v: &mut [u8] = std::slice::from_raw_parts_mut(p, 1);
     let _q = v.as_mut_ptr();
+    //@ end_slice_mut::<u8>(v as *u8, p, 1);
     //@ open array::<u8>(p, 1, _);
     //@ open array::<u8>(p + 1, 0, _);
     //@ to_u8s_::<u8>(p);
@@ -39,6 +40,7 @@ unsafe fn after_free()
     //@ close array::<u8>(p + 1, 0, nil);
     //@ close array::<u8>(p, 1, _);
     let v: &mut [u8] = std::slice::from_raw_parts_mut(p, 1);
+    //@ end_slice_mut::<u8>(v as *u8, p, 1);
     //@ open array::<u8>(p, 1, _);
     //@ open array::<u8>(p + 1, 0, _);
     //@ to_u8s_::<u8>(p);

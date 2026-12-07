@@ -857,8 +857,8 @@ mod mem {
 
     // TRUSTED (G122). A slice method of `impl<T> [MaybeUninit<T>]` (for assume_init_ref, see slice_assume_init_ref). "Gets a mutable
     // reference to the contained value. [...] it is up to the caller to guarantee that the MaybeUninit<T> elements really are in an
-    // initialized state." The elements' points-to chunks at type T say exactly that. As for
-    // `from_raw_parts_mut`, the result is the same pointer and the chunk stays with the caller. SOUNDNESS: the address has to be
+    // initialized state." The elements' points-to chunks at type T say exactly that. Unlike for
+    // `from_raw_parts_mut`, the result is the same pointer and the chunk stays with the caller (G235). SOUNDNESS: the address has to be
     // valid too, because an empty slice has no elements that show it.
     impl<T> [MaybeUninit<T>] {
 
@@ -1462,7 +1462,7 @@ mod slice {
     // - ReadAccess(f, vs): the caller can read the elements, vs.
     // - OwnerAccess(k, t, q): the caller owns an Iter<k, T> over these elements, as a safe function that is given one does, and k has not ended.
     // That the elements are shared (array_share) is not enough: what that says is up to T, and it need not say anything about the memory.
-    // Not checked: that nothing wrote to the elements between two calls (see from_raw_parts_mut below).
+    // Not checked: that nothing wrote to the elements between two calls (G235).
     inductive elems_access<T> = ReadAccess(real, list<T>) | OwnerAccess(lifetime_t, thread_id_t, real);
 
     // Abstract. Only lend_iter_elems gives it.
@@ -1565,13 +1565,16 @@ mod slice {
     // Safety (std docs): `data` must be non-null, valid for both reads and writes for `len * size_of::<T>()`
     // many bytes, and properly aligned; it must point to `len` consecutive properly initialized values of
     // type `T`; the total size `len * size_of::<T>()` must be no larger than `isize::MAX`.
-    // Not checked: that the memory is not accessed through any other pointer, and stays allocated, for the
-    // duration of 'a. As for every `&mut` to a slice (G235), the
-    // result is the same pointer and the points-to chunk stays with the caller, so the aliasing rules are
-    // not enforced for the result.
+    // TRUSTED (G235). The result is a new pointer, and the elements move to it, as for a single value (see create_ref_mut).
+    // `data` gets them back when the new slice ends, as a whole or element by element (see slice_mut_ends).
+    // Not checked: a `&mut [T]` that is borrowed again or moved needs no permission. After any of its elements has ended, that is undefined
+    // behaviour, and it is accepted. Elements that haven't ended can still be written through the slice.
     unsafe fn from_raw_parts_mut<'a, T>(data: *mut T, len: usize) -> &'a mut [T];
-    //@ req data[..len] |-> ?vs &*& data != 0 &*& data as usize % std::mem::align_of::<T>() == 0 &*& len * std::mem::size_of::<T>() <= isize::MAX;
-    //@ ens data[..len] |-> vs &*& result as *T == data &*& result.len() == len;
+    //@ req data[..len] |-> ?vs &*& slice_ptr_valid::<T>(data, len) == true;
+    /*@
+    ens (result as *T)[..len] |-> vs &*& result.len() == len &*& slice_mut_ends::<T>(result as *T, data, len) &*&
+        (result as *T as pointer).address == (data as pointer).address;
+    @*/
     //@ on_unwind_ens false;
 
     // TRUSTED (one text for Ch8, Ch17 and Ch18; Ch8's A9). Safety (std docs): `data` must be non-null, aligned and valid for

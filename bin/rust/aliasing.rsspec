@@ -167,6 +167,42 @@ fn create_slice_ref_for_len<T>(x: &'static [T]) -> &'static [T];
 //@ ens [f](x as *T)[..x.len()] |-> vs &*& result.len() == x.len();
 //@ on_unwind_ens false;
 
+/*@
+// For a mutable slice p that is made from x (G235; see slice::from_raw_parts_mut): the right to end it. Each element has its own
+// ref_mut_end_token, so end_ref_mut ends one element. Defined, not trusted.
+pred slice_mut_ends<T>(p: *T, x: *T, n: i32) =
+    pointer_within_limits(x) == true &*&
+    if n <= 0 { true } else { ref_mut_end_token::<T>(p, x) &*& slice_mut_ends::<T>(p + 1, x + 1, n - 1) };
+
+// Proved: the slice ends as a whole, and x has the elements again.
+lem end_slice_mut<T>(p: *T, x: *T, n: i32)
+    req slice_mut_ends::<T>(p, x, n) &*& array::<T>(p, n, ?vs) &*& 0 <= n;
+    ens array::<T>(x, n, vs);
+{
+    open slice_mut_ends::<T>(p, x, n);
+    open array::<T>(p, n, vs);
+    if n > 0 {
+        end_ref_mut::<T>(p);
+        end_slice_mut::<T>(p + 1, x + 1, n - 1);
+    }
+    close array::<T>(x, n, vs);
+}
+
+// Proved: the right to end it can be split, as the elements can (array_split).
+lem slice_mut_ends_split<T>(p: *T, x: *T, n: i32, i: i32)
+    req slice_mut_ends::<T>(p, x, n) &*& 0 <= i &*& i <= n;
+    ens slice_mut_ends::<T>(p, x, i) &*& slice_mut_ends::<T>(p + i, x + i, n - i);
+{
+    open slice_mut_ends::<T>(p, x, n);
+    if i == 0 {
+        close slice_mut_ends::<T>(p, x, n);
+    } else {
+        slice_mut_ends_split::<T>(p + 1, x + 1, n - 1, i - 1);
+    }
+    close slice_mut_ends::<T>(p, x, i);
+}
+@*/
+
 fn reborrow_slice_ref<T>(x: &'static [T]) -> &'static [T];
 //@ req true; // TODO
 //@ ens result == x;
