@@ -32,6 +32,9 @@ impl S {
     }
 
     pub const GOOD: S = S::new(); // A fn that is verified
+    pub const A: usize = S::new().a; // Only reads a number
+    pub const A_BY_PATTERN: usize = { let S { a } = S::new(); a };
+    pub const A_BY_REF: bool = { let s = S::new(); let r = &s.a; *r == 3 };
 }
 
 unsafe extern "C" {

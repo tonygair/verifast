@@ -5,9 +5,11 @@
 //! - unsafe code in an initializer: it can, for example, transmute a fn with a precondition to a safe `fn()`. It is harmless if
 //!   being valid is all that the type of the constant or static asks for (see `is_plain`).
 //! - a closure in an initializer, whose body is not verified either.
-//! - code in an initializer that makes or changes a value of a struct or enum of this crate by its fields. For a struct whose
-//!   own is false by default, it is always refused (G354): fns that take such a value are verified with that own. Otherwise it
-//!   is harmless unless there is an explicit type predicate (e.g. `<S>.own`), so the translator decides.
+//! - code in an initializer that makes a value of a struct or enum of this crate by its fields, or uses a field of one: changes
+//!   it, borrows it, or takes a value out that the own of the struct may say nothing about. Only reading a number, bool or char
+//!   is fine. For a struct whose own is false by default, it is always refused (G354): fns that take such a value are verified
+//!   with that own. Otherwise it is harmless unless there is an explicit type predicate (e.g. `<S>.own`), so the translator
+//!   decides. The uses of fields are looked up in the MIR, where patterns, method calls and the like all have the same form.
 //! Also refuse
 //! - an item with a symbol name that is not mangled, or in a section of its own choice: it can be an entry point, or take the
 //!   place of a fn that other code calls,
@@ -17,12 +19,14 @@ use rustc_hir as hir;
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
 use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;
+use rustc_middle::mir::visit::{NonMutatingUseContext, PlaceContext, Visitor as _};
+use rustc_middle::mir::{self, ProjectionElem};
 use rustc_middle::ty::{self, Ty, TyCtxt, TypeVisitableExt};
 use rustc_span::Span;
 
 const UNSAFE: &str = "Unsafe code is not supported in the initializer of a constant or static of this type: VeriFast does not verify it";
 const CLOSURE: &str = "A closure is not supported in the initializer of a constant or static: VeriFast does not verify it";
-const PRIVATE_FIELDS: &str = "The initializer of a constant or static cannot make or change a value of a struct without public fields by its fields: VeriFast does not verify it, so nothing shows that the value satisfies the struct's own. Use a const fn.";
+const PRIVATE_FIELDS: &str = "The initializer of a constant or static cannot make a value of a struct without public fields by its fields, or use a field of one except to read a number, bool or char: VeriFast does not verify it, so nothing shows that the values satisfy their type's own. Use a const fn.";
 const SYMBOL: &str = "An item with its own symbol name or section is not supported: it can be called in ways that VeriFast does not check";
 const SAFE_FOREIGN: &str = "A foreign item that is declared safe is not supported: VeriFast cannot check that it is";
 const ASSEMBLY: &str = "Global and naked assembly code is not supported";
@@ -31,7 +35,7 @@ const ASSEMBLY: &str = "Global and naked assembly code is not supported";
 pub struct UnverifiedCode {
     /// What is refused, with the reason.
     pub errors: Vec<(Span, &'static str)>,
-    /// The structs and enums of this crate of which an initializer makes or changes a value by its fields. Not those that
+    /// The structs and enums of this crate of which an initializer makes a value by its fields, or uses a field. Not those that
     /// are refused whatever their type predicates are.
     pub adts: Vec<(DefId, Span)>,
 }
@@ -105,21 +109,6 @@ impl<'tcx, 'b> InitializerVisitor<'tcx, 'b> {
             }
         }
     }
-
-    /// `expr` is a place that is changed, or that a mutable reference or raw pointer is made to.
-    fn add_changed_place(&mut self, mut expr: &'tcx hir::Expr<'tcx>) {
-        loop {
-            match expr.kind {
-                hir::ExprKind::Field(base, _) => {
-                    self.add_adt(self.typeck.expr_ty_adjusted(base).peel_refs(), expr.span);
-                    self.add_adt(self.typeck.expr_ty(base).peel_refs(), expr.span);
-                    expr = base;
-                }
-                hir::ExprKind::Index(base, _, _) | hir::ExprKind::Unary(hir::UnOp::Deref, base) => expr = base,
-                _ => return,
-            }
-        }
-    }
 }
 
 impl<'tcx, 'b> hir::intravisit::Visitor<'tcx> for InitializerVisitor<'tcx, 'b> {
@@ -137,14 +126,6 @@ impl<'tcx, 'b> hir::intravisit::Visitor<'tcx> for InitializerVisitor<'tcx, 'b> {
         hir::intravisit::walk_block(self, block);
     }
 
-    fn visit_pat(&mut self, pat: &'tcx hir::Pat<'tcx>) {
-        // A `ref mut` binding in a pattern, also an implicit one, can give access to the fields.
-        if let hir::PatKind::Struct(..) | hir::PatKind::TupleStruct(..) = pat.kind {
-            self.add_adt(self.typeck.pat_ty(pat).peel_refs(), pat.span);
-        }
-        hir::intravisit::walk_pat(self, pat);
-    }
-
     fn visit_expr(&mut self, expr: &'tcx hir::Expr<'tcx>) {
         match expr.kind {
             hir::ExprKind::Closure(_) => self.result.errors.push((expr.span, CLOSURE)),
@@ -156,19 +137,46 @@ impl<'tcx, 'b> hir::intravisit::Visitor<'tcx> for InitializerVisitor<'tcx, 'b> {
                     self.add_adt(ty, expr.span);
                 }
             }
-            hir::ExprKind::Assign(place, ..) | hir::ExprKind::AssignOp(_, place, _) => self.add_changed_place(place),
-            hir::ExprKind::AddrOf(_, hir::Mutability::Mut, place) => self.add_changed_place(place),
-            hir::ExprKind::MethodCall(_, receiver, _, _) => {
-                let is_mut_borrow = self.typeck.expr_adjustments(receiver).iter().any(|adjustment| {
-                    matches!(adjustment.target.kind(), ty::Ref(_, _, hir::Mutability::Mut))
-                });
-                if is_mut_borrow {
-                    self.add_changed_place(receiver);
-                }
-            }
             _ => {}
         }
         hir::intravisit::walk_expr(self, expr);
+    }
+}
+
+struct FieldUseVisitor<'tcx, 'b> {
+    tcx: TyCtxt<'tcx>,
+    body: &'b mir::Body<'tcx>,
+    result: &'b mut UnverifiedCode,
+}
+
+impl<'tcx, 'b> mir::visit::Visitor<'tcx> for FieldUseVisitor<'tcx, 'b> {
+    fn visit_place(&mut self, place: &mir::Place<'tcx>, context: PlaceContext, location: mir::Location) {
+        use NonMutatingUseContext::*;
+        let is_only_read = match context {
+            PlaceContext::NonUse(_) | PlaceContext::NonMutatingUse(Inspect) => return, // Inspect: which variant, or the length
+            PlaceContext::NonMutatingUse(Copy | Move | SharedBorrow) => true,
+            _ => false,
+        };
+        let is_scalar = matches!(place.ty(self.body, self.tcx).ty.kind(), ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Float(_));
+        let mut adts = Vec::new();
+        let mut goes_through_pointer = false; // That pointer is itself a value of a field.
+        for (base, elem) in place.iter_projections() {
+            match elem {
+                ProjectionElem::Field(..) => match base.ty(self.body, self.tcx).ty.kind() {
+                    ty::Adt(adt_def, _) if adt_def.did().is_local() => adts.push(adt_def.did()),
+                    _ => {}
+                },
+                ProjectionElem::Deref if !adts.is_empty() => goes_through_pointer = true,
+                _ => {}
+            }
+        }
+        if is_only_read && is_scalar && !goes_through_pointer {
+            return;
+        }
+        let span = self.body.source_info(location).span;
+        for did in adts {
+            self.result.add_local_adt(self.tcx, did, span);
+        }
     }
 }
 
@@ -186,6 +194,12 @@ pub fn find_unverified_code<'tcx>(tcx: TyCtxt<'tcx>, is_helper: impl Fn(Span) ->
         let is_plain = is_plain(tcx, ty, 16, &mut local_adts);
         let mut visitor = InitializerVisitor { tcx, typeck, is_plain, local_adts, result: &mut result };
         hir::intravisit::Visitor::visit_body(&mut visitor, body);
+        // The MIR of a trivial constant, such as a number, is not available, and it uses no field.
+        if !tcx.is_trivial_const(def_id) {
+            for body in std::iter::once(tcx.mir_for_ctfe(def_id)).chain(tcx.promoted_mir(def_id).iter()) {
+                FieldUseVisitor { tcx, body, result: &mut result }.visit_body(body);
+            }
+        }
     }
     for def_id in tcx.hir_crate_items(()).definitions() {
         let span = tcx.def_span(def_id);
