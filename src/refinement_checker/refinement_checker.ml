@@ -2032,6 +2032,15 @@ let check_local_tys_match (local_tys0: local_tys) x0 (local_tys1: local_tys) x1 
   if ty0 <> ty1 then
     failwith (Printf.sprintf "The types of the locals %s and %s do not match: %s versus %s" (string_of_lv_path x0) (string_of_lv_path x1) (string_of_ty ty0) (string_of_ty ty1))
 
+(* The body of a closure or fn of the crate that `bodies` is from, for inlining.
+   SOUNDNESS (G287): by its own path, which is unique in the crate. Not by its key in `bodies`, nor by its canonical path: these leave out the
+   lifetimes' names, so they do not tell the closures in two impls apart if the impls differ only in their lifetimes. *)
+let find_body_to_inline bodies path: body =
+  match List.filter (fun (_, (body: body)) -> body.def_path = path) bodies with
+    [_, body] -> body
+  | [] -> failwith (Printf.sprintf "Cannot inline %s: it has no body in this crate" path)
+  | _ -> failwith (Printf.sprintf "Cannot inline %s: several bodies have this path" path)
+
 let rec process_commands bodies (local_tys: local_tys) (env: env) opnds (i_bb: basic_block_info) i_s (ss_i: command list) =
   let load_from_lv_path: 'r. local_variable_path -> (string -> 'r) -> (term -> 'r) -> 'r = fun localPath fallback cont ->
     begin match List.assoc localPath env with
@@ -2135,11 +2144,12 @@ let rec process_commands bodies (local_tys: local_tys) (env: env) opnds (i_bb: b
     assert (opnds = []);
     begin match i_bb#terminator.kind with
       Call ({func=Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name=funcName}; substs}}}}} as call) ->
+      let funcPath = funcName in
       let funcName = canonicalize_item_name funcName in
       let substs = List.map (decode_gen_arg i_bb#genv) substs in
       if funcName = "std::ops::FnOnce::call_once--VeriFast" then
         let [Type (Closure (closureName, closureGenArgs)); Type (Tuple paramTypes)] = substs in
-        let body = List.assoc (canonicalize_def_path closureName) bodies in
+        let body = find_body_to_inline bodies closureName in
         if !verbosity >= verbosity_call then Printf.printf "======== Inlined function ========\n%s" (Stringifier.string_of_body body);
         let closureGenArgs = Array.of_list closureGenArgs in
         let closureGenArgs = Array.to_list @@ Array.sub closureGenArgs 0 (Array.length closureGenArgs - 3) in
@@ -2151,7 +2161,7 @@ let rec process_commands bodies (local_tys: local_tys) (env: env) opnds (i_bb: b
         in
         inline_call0 closureName genericParams closureGenArgs call body
       else if String.ends_with ~suffix:"__VeriFast_wrapper" funcName then
-        inline_call funcName substs call (List.assoc funcName bodies)
+        inline_call funcName substs call (find_body_to_inline bodies funcPath)
       else begin match List.assoc_opt funcName fns_to_be_inlined with
         Some body -> inline_call funcName substs call body
       | None -> done_ ()

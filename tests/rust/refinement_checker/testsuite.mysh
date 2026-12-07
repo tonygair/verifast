@@ -103,6 +103,10 @@ begin_parallel
   refinement-checker closure-generics_orig.rs closure-generics_verified.rs
   !refinement-checker closure-generics_orig.rs closure-generics_verified_bad1.rs
   !refinement-checker closure-generics_orig.rs closure-generics_verified_bad2.rs
+  refinement-checker closure-lifetime-impls_orig.rs closure-lifetime-impls_verified.rs
+  !refinement-checker closure-lifetime-impls_orig.rs closure-lifetime-impls_verified_bad.rs
+  refinement-checker wrapper-lifetime-impls_orig.rs wrapper-lifetime-impls_verified.rs
+  !refinement-checker wrapper-lifetime-impls_orig.rs wrapper-lifetime-impls_verified_bad.rs
   refinement-checker projection-type_orig.rs projection-type_verified.rs
   !refinement-checker projection-type-size_orig.rs projection-type-size_verified_bad.rs
   refinement-checker raw-ptr-two-locals_orig.rs raw-ptr-two-locals_verified.rs
