@@ -1099,15 +1099,16 @@ mod ptr {
 
     // TRUSTED (Ch18 S13). A place of type `*T` (T Sized) accessed as a usize. They have the same size and alignment ("Pointers
     // ... to sized types have the same size and alignment as usize", the Reference, Type layout). Reading a pointer's bytes at an
-    // integer type gives its address; reading an integer's bytes at a pointer type gives a pointer with that address and no
-    // provenance (as `ptr::without_provenance`; std's docs on `transmute`, "Transmutation between pointers and integers").
+    // integer type gives its address; reading an integer's bytes at a pointer type gives a pointer with that address.
+    // SOUNDNESS: nothing is said about the provenance of that pointer. If an integer was written, it has none, but if nothing was written
+    // it still has the old one, and then it is not true that it has none (whose limits are the whole address space).
     lem ptr_place_to_usize<T>(p: **T);
         req *p |-> ?v;
         ens *(p as *usize) |-> (v as usize);
 
     lem usize_place_to_ptr<T>(p: **T);
         req *(p as *usize) |-> ?n;
-        ens *p |-> (n as *T);
+        ens *p |-> ?v &*& v as usize == n;
 
     // TRUSTED (Ch18 S14). A place of type `*T` accessed as a NonNull<T>, which is `repr(transparent)` over `*const T`. A null
     // pointer is not a valid NonNull.
@@ -1142,9 +1143,9 @@ mod ptr {
         // TRUSTED (Ch18 S9). "Calculates the distance between two pointers within the same allocation, where it's known
         // that self is equal to or greater than origin. The returned value is in units of T". Safety: the same allocation,
         // the distance a multiple of the size of T and at most isize::MAX bytes, and self >= origin. Panics if T is
-        // zero-sized. The caller shows the distance n.
+        // zero-sized. The caller shows the distance n. As for ptr_offset_from, both must be within the limits of their provenance.
         unsafe fn offset_from_unsigned(self: NonNull<T>, subtracted: NonNull<T>) -> usize;
-        //@ req [?f]exists::<usize>(?n) &*& 0 < std::mem::size_of::<T>() &*& 0 <= n &*& n * std::mem::size_of::<T>() <= isize::MAX &*& self.as_ptr() == subtracted.as_ptr() + n;
+        //@ req [?f]exists::<usize>(?n) &*& 0 < std::mem::size_of::<T>() &*& 0 <= n &*& n * std::mem::size_of::<T>() <= isize::MAX &*& self.as_ptr() == subtracted.as_ptr() + n &*& pointer_within_limits(self.as_ptr()) == true &*& pointer_within_limits(subtracted.as_ptr()) == true;
         //@ ens [f]exists::<usize>(n) &*& result == n;
         //@ on_unwind_ens false;
 
