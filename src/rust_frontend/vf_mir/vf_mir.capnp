@@ -321,6 +321,8 @@ struct TyKind {
         id @0: FnDefId;
         substs @1: List(GenericArg);
         lateBoundGenericParamCount @2: UInt16; # The generic args are only for the early-bound params.
+        # rustc's hash of this type, as for TypeId: of the fn and its type and const args, without lifetimes. It depends on the name of the crate.
+        typeHash @3: Text;
     }
 
     struct FnPtrTy {

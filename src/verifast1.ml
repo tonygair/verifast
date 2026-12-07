@@ -5217,6 +5217,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let g = String.sub x n (String.length x - n) in
       if not (List.mem_assoc g all_funcnameterms) then static_error l ("No such function: " ^ g) None;
       (WVar (l, g, FuncName), PtrType Void, None)
+    | CallExpr (_, g, [], [], [LitPat fn_item; LitPat unknown], Static) when is_rust && g = rust_fn_instance_address ->
+      let _ = check fn_item in (* The fn must be known, as above. *)
+      check unknown
     | Var (l, x) ->
       begin
       match try_assoc x tenv with
@@ -7192,7 +7195,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | None ->
       match try_assoc ftn functypemap0 with
         Some (_, _, _, _, _, _, _, _, _, _, ft_typeid) -> ft_typeid
-      | None -> (* The type of a Rust fn item. Its name leaves out the generic arguments (G367). *)
+      | None -> (* The type of a Rust fn item. Its name leaves out the lifetime arguments (G367). *)
         static_error l (Printf.sprintf "%sTaking the typeid of the type of a fn item ('%s') is not yet supported" (msg ()) ftn) None
     end
   | StaticLifetime -> static_lifetime_typeid_term

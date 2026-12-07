@@ -3497,6 +3497,8 @@ use rustc_span::RemapPathScopeComponents;
             );
             let mut id_cpn = fn_def_ty_cpn.reborrow().init_id();
             id_cpn.set_name(&def_path);
+            let type_hash = tcx.type_id_hash(ty::Ty::new_fn_def(tcx, *def_id, ty::Binder::dummy(substs)));
+            fn_def_ty_cpn.set_type_hash(&format!("{:032x}", type_hash.as_u128()));
 
             // For the translator, VeriFast_alloc and VF_free have one generic argument. See `rewrite_check`.
             let allocated_ty = crate::rewrite_check::alloc_helper(tcx, *def_id)
