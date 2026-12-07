@@ -167,6 +167,14 @@ fn create_slice_ref_for_len<T>(x: &'static [T]) -> &'static [T];
 //@ ens [f](x as *T)[..x.len()] |-> vs &*& result.len() == x.len();
 //@ on_unwind_ens false;
 
+/*@
+// For a mutable slice p that is made from x (G235; see slice::from_raw_parts_mut): the right to end it. Each element has its own
+// ref_mut_end_token, so end_ref_mut ends one element. Defined, not trusted.
+pred slice_mut_ends<T>(p: *T, x: *T, n: i32) =
+    pointer_within_limits(x) == true &*&
+    if n <= 0 { true } else { ref_mut_end_token::<T>(p, x) &*& slice_mut_ends::<T>(p + 1, x + 1, n - 1) };
+@*/
+
 fn reborrow_slice_ref<T>(x: &'static [T]) -> &'static [T];
 //@ req true; // TODO
 //@ ens result == x;
