@@ -1429,16 +1429,13 @@ mod slice {
     //@ ens data[..len] |-> vs &*& result as *T == data &*& result.len() == len;
     //@ on_unwind_ens false;
 
-    // TRUSTED, pending a ruling (Ch18 S18). Safety (std docs): `data` must be non-null, aligned and valid for reads of `len` consecutive
-    // initialized values of type T, which must not be mutated for 'a (except inside an UnsafeCell), of at most isize::MAX bytes in all.
-    // Here: the elements are shared for some lifetime k that has not ended, and then so is the slice. k need not be the 'a in the type of the
-    // result: nothing is claimed about the result after k. (slice::IterMut::make_slice relies on this: its result type says 'a, but it may
-    // only be used for the borrow of the iterator.) The result is a new pointer, with the address and provenance of `data`.
-    // SOUNDNESS: without the lifetime token, this could be called after the memory was freed.
-    // The body, `&*ptr::slice_from_raw_parts(data, len)`, is proved to meet this contract (Ch17's l1, and Ch18's probes/s18/proof.rs).
+    // TRUSTED, pending a ruling (one text for Ch8, Ch17 and Ch18; Ch8's A9). Safety (std docs): `data` must be non-null, aligned and valid for
+    // reads of `len` consecutive initialized values of type T, which must not be mutated for 'a (except inside an UnsafeCell), of at most
+    // isize::MAX bytes in all. The body is `&*ptr::slice_from_raw_parts(data, len)`, so this is the contract of create_slice_ref: the caller
+    // sets up the new slice (precreate_slice_ref), which shows that the elements are there.
     unsafe fn from_raw_parts<'a, T>(data: *const T, len: usize) -> &'a [T];
-    //@ req [_]array_share::<T>(?k, ?t, data, len) &*& [?q]lifetime_token(k) &*& slice_ptr_valid::<T>(data, len) == true;
-    //@ ens [q]lifetime_token(k) &*& [_](<[T]>.share)(k, t, result) &*& result.len() == len &*& ref_origin(result as *T) == ref_origin(data);
+    //@ req slice_ref_precreated_token::<T>(data, len, ?p) &*& [?f]slice_ref_initialized::<T>(p, len) &*& slice_ptr_valid::<T>(data, len) == true;
+    //@ ens [f]slice_ref_initialized::<T>(p, len) &*& result as *T == p &*& result.len() == len;
     //@ on_unwind_ens false;
 
     /*@
