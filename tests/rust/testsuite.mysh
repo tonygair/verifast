@@ -86,6 +86,7 @@ verifast -allow_should_fail -allow_dead_code alias_type_own.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code hrtb_projection_clause.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code ptr_copy_offset_bound.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code ptr_copy_offset_bound_neg.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ptr_copy_alignment.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code -disable_overflow_check reborrow_immutable_local.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail drop_explicit_spec.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail drop_explicit_spec_no_std.rs

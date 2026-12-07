@@ -3260,6 +3260,7 @@ impl<T, A: Allocator> Vec<T, A> {
                     result == v
             } else {
                 [?f]array_at_lft_(alloc_id.lft, (ptr + length - 1) as *u8, std::mem::size_of::<T>(), ?bs) &*&
+                (ptr + length - 1) as usize % std::mem::align_of::<T>() == 0 &*&
                 ens *self |-> ?self1 &*& Vec(t, self1, alloc_id, ptr, capacity, length - 1) &*&
                     array_at_lft_(alloc_id.lft, (ptr + index) as *u8, std::mem::size_of::<T>(), bs) &*&
                     [f]array_at_lft_(alloc_id.lft, (ptr + length - 1) as *u8, std::mem::size_of::<T>(), bs) &*&

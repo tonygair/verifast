@@ -752,9 +752,11 @@ mod mem {
 
 mod ptr {
 
+    // Safety (std docs): "Both src and dst must be properly aligned", also if count is 0. The chunks for the bytes do not say so (G263).
     unsafe fn copy<T>(src: *mut T, dst: *mut T, count: usize);
     /*@
     req exists::<option<isize>>(?offset_opt) &*&
+        std::mem::align_of::<T>() == 1 || src as usize % std::mem::align_of::<T>() == 0 && dst as usize % std::mem::align_of::<T>() == 0 &*&
         match offset_opt {
             none => // No overlap
                 [?f](src as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*& (dst as *u8)[..count * std::mem::size_of::<T>()] |-> _ &*&
