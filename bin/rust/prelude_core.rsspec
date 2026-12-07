@@ -220,6 +220,9 @@ lem_auto null_pointer_provenance_min_addr();
 
 // SOUNDNESS (G193). The limits of a null pointer, and of a pointer made from a number, are just its own address: std allows `add`, `sub` and
 // `offset` only inside an allocation, or by 0 bytes. (The limits were all addresses.)
+// WARNING: so no memory of one byte or more can be at a pointer made from a number: `*(4096 as *mut u8) |-> ?v` is false (points_to_limits).
+// A trusted specification that gives such memory, e.g. for device registers or for mmap at a fixed address, would be inconsistent. It has to give
+// a pointer with a provenance of its own instead.
 lem_auto null_pointer_provenance_max_addr();
     req true;
     ens ptr_provenance_max_addr(null_pointer_provenance) == 0;
