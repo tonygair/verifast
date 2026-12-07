@@ -103,9 +103,9 @@ begin_parallel
   refinement-checker closure-generics_orig.rs closure-generics_verified.rs
   !refinement-checker closure-generics_orig.rs closure-generics_verified_bad1.rs
   !refinement-checker closure-generics_orig.rs closure-generics_verified_bad2.rs
-  refinement-checker closure-lifetime-impls_orig.rs closure-lifetime-impls_verified.rs
+  !refinement-checker closure-lifetime-impls_orig.rs closure-lifetime-impls_verified.rs
   !refinement-checker closure-lifetime-impls_orig.rs closure-lifetime-impls_verified_bad.rs
-  refinement-checker wrapper-lifetime-impls_orig.rs wrapper-lifetime-impls_verified.rs
+  !refinement-checker wrapper-lifetime-impls_orig.rs wrapper-lifetime-impls_verified.rs
   !refinement-checker wrapper-lifetime-impls_orig.rs wrapper-lifetime-impls_verified_bad.rs
   refinement-checker closure-param-names_orig.rs closure-param-names_verified.rs
   refinement-checker closure-param-names_orig.rs closure-param-names_verified2.rs
@@ -237,7 +237,7 @@ begin_parallel
   !refinement-checker type-in-macro_orig.rs type-in-macro_verified_bad.rs
   refinement-checker attribute-macro_orig.rs attribute-macro_verified.rs
   !refinement-checker attribute-macro-measures_orig.rs attribute-macro-measures_verified_bad.rs
-  refinement-checker nested-fn-attributes_orig.rs nested-fn-attributes_verified.rs
+  !refinement-checker nested-fn-attributes_orig.rs nested-fn-attributes_verified.rs
   !refinement-checker nested-fn-attributes_orig.rs nested-fn-attributes_verified_bad.rs
   !refinement-checker nested-no-mangle_orig.rs nested-no-mangle_verified_bad.rs
   !refinement-checker wrapper-export-name_orig.rs wrapper-export-name_verified_bad.rs
@@ -262,6 +262,13 @@ begin_parallel
   !refinement-checker nested-fn-in-const-closure_orig.rs nested-fn-in-const-closure_verified_bad.rs
   !refinement-checker nested-fn-VF_orig.rs nested-fn-VF_verified_bad.rs
   !refinement-checker nested-alias-named-as-fn_orig.rs nested-alias-named-as-fn_verified_bad.rs
+  !refinement-checker identity-fn-or-trait_orig.rs identity-fn-or-trait_verified_bad.rs
+  !refinement-checker identity-fn-or-module_orig.rs identity-fn-or-module_verified_bad.rs
+  !refinement-checker identity-statics_orig.rs identity-statics_verified_bad.rs
+  !refinement-checker identity-types_orig.rs identity-types_verified_bad.rs
+  refinement-checker identity-unnamed_orig.rs identity-unnamed_verified.rs
+  !refinement-checker identity-params_orig.rs identity-params_verified_bad.rs
+  !refinement-checker identity-variants_orig.rs identity-variants_verified_bad.rs
 end_parallel
 begin_sequential
   cd crate-versions
