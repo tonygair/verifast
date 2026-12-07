@@ -2624,6 +2624,7 @@ use rustc_span::RemapPathScopeComponents;
             body_cpn.set_inlining_problem(&crate::inlined::problem(def_id));
             if tcx.is_closure_like(def_id) {
                 body_cpn.set_named_fn_problem(&crate::named_closures::closure_problem(tcx, def_id, body));
+                body_cpn.set_mapped_fn_problem(&crate::named_closures::mapped_closure_problem(tcx, def_id, body));
             }
             let only_called_params = crate::named_closures::only_called_type_params(tcx, def_id, body);
             body_cpn.fill_only_called_type_params(only_called_params.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter());

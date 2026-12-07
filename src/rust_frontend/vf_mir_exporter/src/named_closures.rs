@@ -55,25 +55,12 @@ pub fn closure_problem<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId, body: &mir::Body<
 }
 
 fn check_closure<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId, body: &mir::Body<'tcx>) -> Result<(), &'static str> {
-    let closure_ty = tcx.type_of(def_id).skip_binder();
-    let ty::Closure(_, args) = closure_ty.kind() else { return Err("it is not an ordinary closure") };
-    let args = args.as_closure();
+    check_kind_and_attributes(tcx, def_id, body)?;
     // Not its size: a captured value without size can have a Drop impl.
-    if !args.upvar_tys().is_empty() || !tcx.closure_captures(def_id.expect_local()).is_empty() {
+    if !upvar_tys(tcx, def_id).is_empty() || !tcx.closure_captures(def_id.expect_local()).is_empty() {
         return Err("it captures something");
     }
-    // Otherwise `call_once` goes through a shim that makes a reference to the closure.
-    if args.kind() != ty::ClosureKind::FnOnce {
-        return Err("it can be called more than once");
-    }
-    if !args.sig().bound_vars().is_empty() {
-        return Err("its signature has lifetimes of its own");
-    }
-    let this = mir::Local::from_usize(1);
-    if !matches!(body.local_decls[this].ty.kind(), ty::Closure(did, _) if *did == def_id) {
-        return Err("it does not get itself by value");
-    }
-    let mut uses = UsesLocal { locals: &HashSet::from([this]), found: false };
+    let mut uses = UsesLocal { locals: &HashSet::from([CLOSURE_ITSELF]), found: false };
     uses.visit_body(body);
     if uses.found {
         return Err("it uses itself");
@@ -83,6 +70,102 @@ fn check_closure<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId, body: &mir::Body<'tcx>)
     let params_and_result = body.args_iter().skip(1).chain([mir::RETURN_PLACE]);
     if params_and_result.into_iter().any(|local| inlined::can_contain_refs(tcx, env, body.local_decls[local].ty)) {
         return Err("a parameter or the result can contain a reference or a box");
+    }
+    Ok(())
+}
+
+/// See `Body.mappedFnProblem`.
+///
+/// The original has `o.map(|x| e)`, and the verified crate has `match o { None => None, Some(x) => Some(f__VeriFast_closure(c, x)) }`, where `c` are the
+/// captures, borrowed where the original borrows them. So Option::map is inlined, but the closure's call stays a call. It protects the references in the
+/// captures until it returns, whatever the closure does (G330). What is lost is what the call of Option::map itself does: see `problem_of_caller`.
+pub fn mapped_closure_problem<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId, body: &mir::Body<'tcx>) -> String {
+    check_mapped_closure(tcx, def_id, body).err().unwrap_or_default()
+}
+
+fn check_mapped_closure<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId, body: &mir::Body<'tcx>) -> Result<(), String> {
+    check_kind_and_attributes(tcx, def_id, body)?;
+    let problem = inlined::problem_of_caller(def_id);
+    if !problem.is_empty() {
+        return Err(problem);
+    }
+    let env = body.typing_env(tcx);
+    if body.args_iter().skip(1).any(|param| inlined::can_contain_refs(tcx, env, body.local_decls[param].ty)) {
+        return Err("a parameter can contain a reference or a box".to_owned());
+    }
+    if inlined::can_contain_mutable_refs(tcx, env, body.local_decls[mir::RETURN_PLACE].ty) {
+        return Err("the result can contain a mutable reference or a box".to_owned());
+    }
+    let locals = HashSet::from([CLOSURE_ITSELF]);
+    for (block, data) in body.basic_blocks.iter_enumerated() {
+        for (statement_index, statement) in data.statements.iter().enumerate() {
+            if is_copy_of_capture(statement) {
+                continue;
+            }
+            let mut uses = UsesLocal { locals: &locals, found: false };
+            uses.visit_statement(statement, mir::Location { block, statement_index });
+            if uses.found {
+                return Err("it does something else with itself than to copy a capture".to_owned());
+            }
+        }
+        let terminator = data.terminator();
+        let mut uses = UsesLocal { locals: &locals, found: false };
+        uses.visit_terminator(terminator, mir::Location { block, statement_index: data.statements.len() });
+        if uses.found {
+            return Err("it does something else with itself than to copy a capture".to_owned());
+        }
+        // The named fn is at another line. A fn with #[track_caller] can return that. For a method of a trait, the attribute can also be on an impl that is
+        // not known here: that is a limit, as for all calls of such methods in the verified crate.
+        if let TerminatorKind::Call { func, .. } | TerminatorKind::TailCall { func, .. } = &terminator.kind {
+            if let ty::FnDef(callee, args) = func.ty(&body.local_decls, tcx).kind() {
+                let tracks_caller = |def_id: DefId| tcx.codegen_fn_attrs(def_id).flags.contains(CodegenFnAttrFlags::TRACK_CALLER);
+                let resolved = args
+                    .no_bound_vars()
+                    .and_then(|args| tcx.try_normalize_erasing_regions(env, ty::Unnormalized::new(args)).ok())
+                    .and_then(|args| ty::Instance::try_resolve(tcx, env, *callee, args).ok().flatten());
+                if tracks_caller(*callee) || resolved.is_some_and(|instance| tracks_caller(instance.def_id())) {
+                    return Err(format!("it calls {}, which has #[track_caller]", tcx.def_path_str(*callee)));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether this is `x = copy (_1.i)`, where x is a local. The refinement checker relies on this form (see with_captures_as_params there).
+fn is_copy_of_capture(statement: &mir::Statement<'_>) -> bool {
+    let StatementKind::Assign(assign) = &statement.kind else { return false };
+    let (lhs, rvalue) = &**assign;
+    let (Rvalue::Use(Operand::Copy(rhs), ..) | Rvalue::CopyForDeref(rhs)) = rvalue else { return false };
+    lhs.as_local().is_some_and(|local| local != CLOSURE_ITSELF)
+        && rhs.local == CLOSURE_ITSELF
+        && matches!(rhs.projection[..], [mir::ProjectionElem::Field(..)])
+}
+
+/// The first parameter of a closure's body
+const CLOSURE_ITSELF: mir::Local = mir::Local::from_u32(1);
+
+fn upvar_tys<'tcx>(tcx: TyCtxt<'tcx>, closure: DefId) -> &'tcx ty::List<Ty<'tcx>> {
+    match tcx.type_of(closure).skip_binder().kind() {
+        ty::Closure(_, args) => args.as_closure().upvar_tys(),
+        _ => ty::List::empty(),
+    }
+}
+
+/// What must hold for each closure that a named fn stands for
+fn check_kind_and_attributes<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId, body: &mir::Body<'tcx>) -> Result<(), &'static str> {
+    let closure_ty = tcx.type_of(def_id).skip_binder();
+    let ty::Closure(_, args) = closure_ty.kind() else { return Err("it is not an ordinary closure") };
+    let args = args.as_closure();
+    // Otherwise `call_once` goes through a shim that makes a reference to the closure.
+    if args.kind() != ty::ClosureKind::FnOnce {
+        return Err("it can be called more than once");
+    }
+    if !args.sig().bound_vars().is_empty() {
+        return Err("its signature has lifetimes of its own");
+    }
+    if !matches!(body.local_decls[CLOSURE_ITSELF].ty.kind(), ty::Closure(did, _) if *did == def_id) {
+        return Err("it does not get itself by value");
     }
     if !tcx.nested_bodies_within(def_id.expect_local()).is_empty() {
         return Err("there is a closure or a const in it");

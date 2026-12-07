@@ -999,6 +999,9 @@ struct Body {
     namedFnProblem @34: Text;
     # The type parameters F with exactly one parameter of type F, if all that the body does with it, and with F, is to call it once, in one place.
     onlyCalledTypeParams @35: List(Text);
+    # For a closure that Option::map is given: why the verified crate must not write out Option::map and call a named fn in place of the closure;
+    # "" if it may. See vf_mir_exporter/src/named_closures.rs.
+    mappedFnProblem @36: Text;
     visibility @22: Visibility;
 }
 

@@ -762,8 +762,10 @@ let check_named_closure_fns () =
   verified_bodies |> List.iter @@ fun (fn, (verified_body: body)) ->
     if fn_around_closure_of fn <> None then begin
       let closure, (body: body) = closure_of_named_fn original_bodies verified_bodies verified_body.def_path in
-      if body.named_fn_problem <> "" then
-        failwith (Printf.sprintf "There must not be a named function in place of %s: %s" closure body.named_fn_problem);
+      (* Which of the two applies depends on where the named fn is called: in a specialized copy (see closure_call_of), or where Option::map is written out
+         (see mapped_fns). *)
+      if body.named_fn_problem <> "" && body.mapped_fn_problem <> "" then
+        failwith (Printf.sprintf "There must not be a named function in place of %s. In a specialized copy: %s. For Option::map: %s" closure body.named_fn_problem body.mapped_fn_problem);
       if body.is_from_expansion || verified_body.is_from_expansion then
         failwith (Printf.sprintf "Closure %s or function %s comes from a macro expansion; that is not supported" closure fn);
       let closure_item = find_original_fn_item body.def_path in
@@ -776,6 +778,9 @@ let check_named_closure_fns () =
       let item = find_verified_fn_item verified_body.def_path in
       if not item.is_plain_inherent_fn || item.unusual_attributes <> "" then
         failwith (Printf.sprintf "Function %s must be a plain function: not in a trait or the impl of one, without self, not const, async or extern, and without attributes: %s" fn item.fn_header);
+      (* A tail call ends the named fn's protection of the references that it is given. (rustc does not allow `become` in a closure.) *)
+      if List.exists (fun (bb: basic_block) -> bb.terminator.kind = TailCall) verified_body.basic_blocks then
+        failwith (Printf.sprintf "Function %s, which is in place of a closure, makes a tail call; that is not supported" fn);
       Refinement_checker.check_named_fn_refines_closure original_bodies verified_bodies closure body fn verified_body
     end
 
@@ -863,9 +868,10 @@ let check_other_files () =
 
 let () =
   try
+    (* First, because it tells why there must not be a named fn. Otherwise the fn around the closure fails, without saying why. *)
+    check_named_closure_fns ();
     check_bodies ();
     check_specialized_fns ();
-    check_named_closure_fns ();
     keep_text_that_matters ();
     check_modules ();
     check_const_bodies ();

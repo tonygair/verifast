@@ -562,7 +562,7 @@ let nonnull_ref_fn name mutability: string * body =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Unsafe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[];
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[]; mapped_fn_problem="";
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -781,7 +781,7 @@ let fns_to_be_inlined: (string * body) list =
       ghost_decl_blocks=[];
       loop_spec_blocks=[];
       unsafety=Safe;
-      impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[];
+      impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[]; mapped_fn_problem="";
       impl_block_generics=[];
       impl_block_clauses=[];
       hir_generics={
@@ -880,7 +880,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[];
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[]; mapped_fn_problem="";
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1116,7 +1116,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[];
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[]; mapped_fn_problem="";
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1355,7 +1355,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[];
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[]; mapped_fn_problem="";
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1574,7 +1574,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[];
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[]; mapped_fn_problem="";
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1757,7 +1757,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[];
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[]; mapped_fn_problem="";
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -2273,8 +2273,10 @@ let call_not_to_inline_in_original (bb: basic_block_info) =
     if List.mem fn fns_not_to_inline_in_original && not (fn = "std::ptr::NonNull::<T>::as_mut" && is_given_unshared_local bb) then Some fn else None
   | _ -> None
 
-(* Calls for which `is_call_not_to_inline` holds are not inlined. It is given the block that ends with the call. *)
-let rec process_commands is_call_not_to_inline bodies (local_tys: local_tys) (env: env) opnds (i_bb: basic_block_info) i_s (ss_i: command list) =
+(* Calls for which `is_call_not_to_inline` holds are not inlined. It is given the block that ends with the call.
+   `has_mapped_fn`: whether the verified crate has a named fn in place of the closure with this path, for Option::map (see closure_fn_marker). Then
+   Option::map is inlined, but the call of the closure in it is not. *)
+let rec process_commands is_call_not_to_inline has_mapped_fn bodies (local_tys: local_tys) (env: env) opnds (i_bb: basic_block_info) i_s (ss_i: command list) =
   let load_from_lv_path: 'r. local_variable_path -> (string -> 'r) -> (term -> 'r) -> 'r = fun localPath fallback cont ->
     begin match List.assoc localPath env with
       Value v -> cont v
@@ -2370,7 +2372,7 @@ let rec process_commands is_call_not_to_inline bodies (local_tys: local_tys) (en
       method caller = caller_info
     end in
     let bb0 = bb_info_of [] 0 in
-    process_commands is_call_not_to_inline bodies local_tys env [] bb0 0 bb0#commands (* TODO: deal with unwind_action *)
+    process_commands is_call_not_to_inline has_mapped_fn bodies local_tys env [] bb0 0 bb0#commands (* TODO: deal with unwind_action *)
   in
   let inline_call funcName substs call (body: body) =
     inline_call0 funcName body.generics substs call body
@@ -2390,6 +2392,7 @@ let rec process_commands is_call_not_to_inline bodies (local_tys: local_tys) (en
         (* SOUNDNESS: this pattern match fails if, say, Option::map is given a fn instead of a closure. Before that can be supported, the checks of G330
            (see vf_mir_exporter/src/inlined.rs) must be done for fns, too. They are only done for closures. *)
         let [Type (Closure (closureName, closureGenArgs)); Type (Tuple paramTypes)] = substs in
+        if has_mapped_fn closureName then done_ () else
         let body = find_body_to_inline bodies closureName in
         if !verbosity >= verbosity_call then Printf.printf "======== Inlined function ========\n%s" (Stringifier.string_of_body body);
         let closureGenArgs = Array.of_list closureGenArgs in
@@ -2397,8 +2400,14 @@ let rec process_commands is_call_not_to_inline bodies (local_tys: local_tys) (en
         inline_call0 closureName (closure_generic_params bodies closureName) closureGenArgs call body
       else if String.ends_with ~suffix:"__VeriFast_wrapper" funcName then
         inline_call funcName substs call (find_body_to_inline bodies funcPath)
-      else begin match List.assoc_opt funcName fns_to_be_inlined with
-        Some _ when is_call_not_to_inline i_bb ||List.exists (is_closure_not_to_inline bodies) substs -> done_ ()
+      else begin match List.assoc_opt funcName fns_to_be_inlined, substs with
+        Some _, _ when is_call_not_to_inline i_bb -> done_ ()
+      | Some body, [t; u; Type (Closure (path, _))]
+        when funcName = "std::option::Option::<T>::map" && has_mapped_fn path && not (List.exists (is_closure_not_to_inline bodies) [t; u]) ->
+        inline_call funcName substs call body
+      | Some _, _ when List.exists (function Type (Closure (path, _)) -> has_mapped_fn path | _ -> false) substs -> done_ ()
+      | inlined_fn, _ -> match inlined_fn with
+        Some _ when List.exists (is_closure_not_to_inline bodies) substs -> done_ ()
       | Some body -> inline_call funcName substs call body
       | None -> done_ ()
       end
@@ -2413,26 +2422,26 @@ let rec process_commands is_call_not_to_inline bodies (local_tys: local_tys) (en
             Some (Address _) -> failwith "Locals whose address is taken are not yet supported as return value destinations of inlined calls"
           | _ ->
             let env = end_storage_of_callee i_bb#id.bb_caller (update_env destinationLocalPath (Value v) env) in
-            process_commands is_call_not_to_inline bodies local_tys env [] destinationBb 0 (List.concat_map commands_of_statement destinationBb#statements)
+            process_commands is_call_not_to_inline has_mapped_fn bodies local_tys env [] destinationBb 0 (List.concat_map commands_of_statement destinationBb#statements)
           end
       | Address _ -> failwith "The scenario where the result variable's address is taken is not yet supported for inlined calls"
       end
     | Goto {index} when not (List.mem (Stdint.Uint32.to_int index) i_bb#predecessors) -> (* Non-looping jump *)
       assert (opnds = []);
       let i_bb = i_bb#sibling (Stdint.Uint32.to_int index) in
-      process_commands is_call_not_to_inline bodies local_tys env [] i_bb 0 i_bb#commands
+      process_commands is_call_not_to_inline has_mapped_fn bodies local_tys env [] i_bb 0 i_bb#commands
     | Drop {place={local; projection=[]}; target={index}}
       when not (List.mem (Stdint.Uint32.to_int index) i_bb#predecessors) &&
            (match Lazy.force (Hashtbl.find local_tys {lv_caller=i_bb#id.bb_caller; lv_name=local.name}) with
               ty -> drop_is_no_op ty
             | exception Failure _ -> false (* A type that is not supported *)) ->
       let i_bb = i_bb#sibling (Stdint.Uint32.to_int index) in
-      process_commands is_call_not_to_inline bodies local_tys env [] i_bb 0 i_bb#commands
+      process_commands is_call_not_to_inline has_mapped_fn bodies local_tys env [] i_bb 0 i_bb#commands
     | _ -> done_ ()
     end
   | s::ss_i_plus_1 ->
     let cont env opnds =
-      process_commands is_call_not_to_inline bodies local_tys env opnds i_bb (i_s + 1) ss_i_plus_1
+      process_commands is_call_not_to_inline has_mapped_fn bodies local_tys env opnds i_bb (i_s + 1) ss_i_plus_1
     in
     match s with
       Store lhsPlace ->
@@ -2926,7 +2935,16 @@ let rec check_specialized_ty: ty -> unit = function
    - A call of g matches a call of the copy if it is given this closure, and the generic arguments of the fn around the closure are those that the
      copy gives to the named fn, with the copy's own generic arguments filled in.
    So no call is inlined. That leaves the closure itself and its type. The exporter checks that there is no more to the closure than its code, and that g
-   does nothing with it and with F but that one call (see named_closures.rs there). *)
+   does nothing with it and with F but that one call (see named_closures.rs there).
+
+   The same for Option::map (G330). Where the original has `o.map(|x| e)`, the verified crate may have
+   `match o { None => None, Some(x) => Some(f__VeriFast_closure(c, x)) }`. Here the closure may have captures: they are the first parameters of the named fn.
+   - Option::map is inlined in the original, up to the call of the closure. That call only matches a call of the named fn, with the captures and the
+     closure's argument as its arguments, and with the generic arguments of the fn around the closure.
+   - So the call of the closure is not lost, and the references that it is given stay protected until it returns. That is why the closure may do things that
+     it may not do if it is inlined itself.
+   - The borrows of the captures are steps of the original as always. So the verified version must make them at the same point: before it looks at `o`.
+   The exporter checks the closure and what Option::map is given (see mapped_closure_problem). *)
 let closure_fn_marker = "__VeriFast_closure"
 
 (* `Some f` if this is the name of the named fn for the closure in `f`. *)
@@ -2947,20 +2965,34 @@ let closure_of_named_fn bodies0 bodies1 name: string * body =
         [closure], [] when fst closure = fn ^ "::{closure#0}" -> closure
       | _ -> failwith (Printf.sprintf "%s: the original of %s must have exactly one closure, and the verified version none" name fn)
 
-(* Leave out the lifetimes that are generic arguments of a struct, enum or union. The compiled code does not depend on these.
+(* The closures for which the verified crate has a named fn that may be called where Option::map calls the closure, and that fn. By their def paths. *)
+let mapped_fns bodies0 bodies1: (string * string) list =
+  bodies1 |> List.filter_map (fun (key, (body1: body)) ->
+    if fn_around_closure_of key = None then None else
+    let _, (closure: body) = closure_of_named_fn bodies0 bodies1 body1.def_path in
+    if closure.mapped_fn_problem = "" then Some (closure.def_path, body1.def_path) else None)
+
+(* Leave out the lifetimes that are generic arguments of a struct, enum, union or associated type, and if `in_refs` is true, those of shared references. The
+   compiled code does not depend on these.
    Soundness: not in other types. E.g. `for<'a> fn(&'a u8)` and `fn(&'static u8)` are different types, also in the compiled code. *)
-let rec erase_lifetimes: ty -> ty = function
-  Bool | Int _ | UInt _ | Char | Float _ | Param _ as ty -> ty
-| Adt (name, kind, args) ->
-  Adt (name, kind, args |> List.map (fun (arg: gen_arg): gen_arg ->
-    match arg with
-      Type ty -> Type (erase_lifetimes ty)
-    | Const c -> Const c
-    | Lifetime _ -> Lifetime (Region "'<erased>")))
-| Tuple tys -> Tuple (List.map erase_lifetimes tys)
-| RawPtr (ty, mutability) -> RawPtr (erase_lifetimes ty, mutability)
-| Array (ty, n) -> Array (erase_lifetimes ty, n)
-| ty -> failwith (Printf.sprintf "A closure with a parameter or result of type %s cannot be replaced by a named fn" (string_of_ty ty))
+let rec erase_lifetimes ?(in_refs=false) (ty: ty): ty =
+  let erase = erase_lifetimes ~in_refs in
+  let erase_arg: gen_arg -> gen_arg = function
+    Type ty -> Type (erase ty)
+  | Const c -> Const c
+  | Lifetime _ -> Lifetime (Region "'<erased>")
+  in
+  match ty with
+    Bool | Int _ | UInt _ | Char | Float _ | Param _ -> ty
+  | Adt (name, kind, args) -> Adt (name, kind, List.map erase_arg args)
+  | Tuple tys -> Tuple (List.map erase tys)
+  | RawPtr (ty, mutability) -> RawPtr (erase ty, mutability)
+  | Array (ty, n) -> Array (erase ty, n)
+  | Str when in_refs -> Str
+  | Slice ty when in_refs -> Slice (erase ty)
+  | Ref (_, ty, Not) when in_refs -> Ref (Region "'<erased>", erase ty, Not)
+  | AliasProjection (name, args) when in_refs -> AliasProjection (name, List.map erase_arg args)
+  | ty -> failwith (Printf.sprintf "A closure with a capture, parameter or result of type %s cannot be replaced by a named fn" (string_of_ty ty))
 
 (* In a specialized copy: the call of a named fn in place of a closure *)
 type closure_call = {
@@ -2981,6 +3013,8 @@ let closure_call_of bodies0 bodies1 (body0: body) (body1: body): closure_call op
     [] -> None
   | [named_fn, named_fn_args] ->
     let _, (closure: body) = closure_of_named_fn bodies0 bodies1 named_fn in
+    if closure.named_fn_problem <> "" then
+      failwith (Printf.sprintf "%s must not call a named function in place of %s: %s" body1.def_path closure.def_path closure.named_fn_problem);
     let generics1 = body1.impl_block_generics @ body1.generics in
     let candidates =
       body0.inputs |> List.mapi (fun i (ty: Vf_mir_decoder.ty) -> (i, ty)) |> List.filter_map (fun (i, (ty: Vf_mir_decoder.ty)) ->
@@ -3072,6 +3106,7 @@ let unspecialize_callee bodies0 bodies1 genv1 (func1: operand) =
 (* `named_fn`: the key of `body1`, if it is a named fn in place of the closure with key `def_path`. Then `is_specialized` is true, too. *)
 let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 def_path body0 body1 =
   let closure_call = if is_specialized && named_fn = None then closure_call_of bodies0 bodies1 body0 body1 else None in
+  let mapped_fns = mapped_fns bodies0 bodies1 in
   let error msg =
     Printf.printf "ERROR: %s\n" msg;
     Printf.printf "======== Original body ========\n%s\n" (Stringifier.string_of_body body0);
@@ -3170,7 +3205,7 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
   let inputs1 = body1.inputs in
   let inputs0 = List.map (decode_ty root_genv0) inputs0 in
   let inputs1 = List.map (decode_ty root_genv1) inputs1 in
-  let erase_lifetimes_of_closure ty = if named_fn <> None then erase_lifetimes ty else ty in
+  let erase_lifetimes_of_closure ty = if named_fn <> None then erase_lifetimes ~in_refs:true ty else ty in
   if List.map erase_lifetimes_of_closure (without_closure_arg closure_call inputs0) <> List.map erase_lifetimes_of_closure inputs1 then
     failwith "The two functions have different input types";
   let locals0 = Array.of_list body0.local_decls in
@@ -3178,7 +3213,7 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
   (* If the output types are written in the same way, with generic params of the same names, they are the same. This
      also covers types decode_ty does not support, such as `impl Trait`. *)
   if not (body0.output = body1.output && lft_params0 = lft_params1 && generics0 = generics1)
-     && (let erase ty = if named_fn <> None || closure_call <> None then erase_lifetimes ty else ty in
+     && (let erase ty = if closure_call <> None then erase_lifetimes ty else erase_lifetimes_of_closure ty in
          erase (decode_ty root_genv0 body0.output) <> erase (decode_ty root_genv1 body1.output)) then
     failwith "The two functions have different output types";
   let local_tys0: local_tys = Hashtbl.create 100 in
@@ -3383,27 +3418,51 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
               canonicalize_item_name name0 = "std::ops::FnOnce::call_once" && x = closure_param && name1 = named_fn
             | _ -> false
           in
-          if is_call_of_closure then begin
-            (* `call_once(f, (x, y))` against `named_fn(x, y)` *)
-            let value_of genv caller env: operand -> term option = function
-              Move {local={name}; projection=[]} | Copy {local={name}; projection=[]} ->
-              begin match List.assoc_opt {lv_caller=caller; lv_name=name} env with
-                Some (Value v) -> Some v
-              | _ -> None
-              end
-            | Constant const -> Some (eval_const_operand genv const)
+          let value_of genv caller env: operand -> term option = function
+            Move {local={name}; projection=[]} | Copy {local={name}; projection=[]} ->
+            begin match List.assoc_opt {lv_caller=caller; lv_name=name} env with
+              Some (Value v) -> Some v
             | _ -> None
-            in
+            end
+          | Constant const -> Some (eval_const_operand genv const)
+          | _ -> None
+          in
+          let check_args_of_named_fn vs0 =
+            if List.length vs0 <> List.length call1.args then error "The closure and the named fn are called with a different number of arguments";
+            List.iter2 (fun v0 arg1 ->
+              match value_of i_bb1#genv caller1 env1 arg1 with
+                Some v1 when values_equal env0 env1 v0 v1 -> ()
+              | _ -> error "The closure and the named fn are not called with the same arguments")
+              vs0 call1.args
+          in
+          (* In the original, the call of a closure in Option::map, if the verified crate has a named fn for it *)
+          let mapped_closure: ty option =
+            match func0 with
+              Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name="std::ops::FnOnce::call_once--VeriFast"}; substs=closure::_}}}} ->
+              begin match decode_gen_arg i_bb0#genv closure with
+                Type ty -> Some ty
+              | _ -> error "Unexpected generic arguments of FnOnce::call_once"
+              end
+            | _ -> None
+          in
+          if mapped_closure <> None then begin
+            (* The body of Option::map in fns_to_be_inlined calls `call_once--VeriFast(f, x)`, against `named_fn(captures.., x)` *)
+            begin match mapped_closure, caller1, func1 with
+              Some (Closure (path, _) as closure), None, Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name=name1}; substs=substs1}}}}
+              when List.assoc_opt path mapped_fns = Some name1 ->
+              if not (specialized_args_match [Type closure] [Type (Closure (path, List.map (decode_gen_arg i_bb1#genv) substs1))]) then
+                error "The named fn does not have the generic arguments of the fn around the closure"
+            | _ -> error "The original calls a closure in Option::map, but the verified version does not call the named fn in its place"
+            end;
+            match List.map (value_of i_bb0#genv caller0 env0) call0.args with
+              [Some (Closure (_, _, captures)); Some arg] -> check_args_of_named_fn (captures @ [arg])
+            | _ -> error "The closure or its argument is not known"
+          end else if is_call_of_closure then begin
+            (* `call_once(f, (x, y))` against `named_fn(x, y)` *)
             match call0.args with
               [_; args0] ->
               begin match value_of i_bb0#genv caller0 env0 args0 with
-                Some (Tuple vs0) ->
-                if List.length vs0 <> List.length call1.args then error "The closure and the named fn are called with a different number of arguments";
-                List.iter2 (fun v0 arg1 ->
-                  match value_of i_bb1#genv caller1 env1 arg1 with
-                    Some v1 when values_equal env0 env1 v0 v1 -> ()
-                  | _ -> error "The closure and the named fn are not called with the same arguments")
-                  vs0 call1.args
+                Some (Tuple vs0) -> check_args_of_named_fn vs0
               | _ -> error "The arguments of the closure are not known"
               end
             | _ -> error "Unexpected arguments of FnOnce::call_once"
@@ -3662,7 +3721,7 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
         error (Printf.sprintf "In function %s, cannot prove that the terminator of basic block %s in the original version refines statement %d of basic block %s in the verified version\nTerminator: %s\n%s" def_path i_bb0#to_string i_s1 i_bb1#to_string t0 bb1)
       | _ -> check_command_refines_command ()
     and check_codepos_refines_codepos env0 opnds0 i_bb0 i_s0 ss_i0 env1 opnds1 i_bb1 i_s1 ss_i1 =
-      let (env0, opnds0, i_bb0, i_s0, ss_i0) = process_commands (fun bb -> call_not_to_inline_in_original bb <> None) bodies0 local_tys0 env0 opnds0 i_bb0 i_s0 ss_i0 in
+      let (env0, opnds0, i_bb0, i_s0, ss_i0) = process_commands (fun bb -> call_not_to_inline_in_original bb <> None) (fun path -> List.mem_assoc path mapped_fns) bodies0 local_tys0 env0 opnds0 i_bb0 i_s0 ss_i0 in
       (* If the original program is at such a call, then that only refines the same call. Otherwise, the verified program may inline it: that only loses
          checks that the verified program passes. *)
       let call0 = if ss_i0 = [] then call_not_to_inline_in_original i_bb0 else None in
@@ -3671,7 +3730,7 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
           Some fn, Call {func=Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name}}}}}} -> canonicalize_item_name name = fn
         | _ -> false
       in
-      let (env1, opnds1, i_bb1, i_s1, ss_i1) = process_commands is_same_call bodies1 local_tys1 env1 opnds1 i_bb1 i_s1 ss_i1 in
+      let (env1, opnds1, i_bb1, i_s1, ss_i1) = process_commands is_same_call (fun _ -> false) bodies1 local_tys1 env1 opnds1 i_bb1 i_s1 ss_i1 in
       let rec iter env0 env1 =
         try
           check_codepos_refines_codepos_core env0 opnds0 i_bb0 i_s0 ss_i0 env1 opnds1 i_bb1 i_s1 ss_i1
@@ -3698,10 +3757,31 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
   in
   check_body_refines_body_core []
 
-(* Checks that the named fn `fn` does what the closure with key `closure` does. The first parameter of a closure's body is the closure itself. The exporter has
-   checked that the body does not use it. *)
+(* The body of a closure, with its captures as its first parameters. The first parameter of a closure's body is the closure itself. The exporter has checked
+   that all that the body does with it is `x = copy (closure.i)` (see is_copy_of_capture there). Anything else would be an unknown local here. *)
+let with_captures_as_params closure (body: body): body =
+  match body.inputs, body.local_decls with
+    {kind=Closure {substs}}::inputs, result::this::local_decls ->
+    let capture_tys: Vf_mir_decoder.ty list =
+      match List.rev substs with
+        {kind=Type {kind=Tuple tys}}::_ -> tys
+      | _ -> failwith (Printf.sprintf "The captures of closure %s are not known" closure)
+    in
+    let capture_name i = Printf.sprintf "capture%d" i in
+    let captures: local_decl list = List.mapi (fun i ty -> {this with id={name=capture_name i}; ty; mutability=Not}) capture_tys in
+    let rewrite_statement (statement: statement): statement =
+      match statement.kind with
+        Assign {lhs_place; rhs_rvalue=Use (Copy ({local={name}; projection=[Field {index}]} as place))} when name = this.id.name ->
+        let place = {place with local={name=capture_name (Stdint.Uint32.to_int index)}; projection=[]; local_is_mutable=false} in
+        {statement with kind=Assign {lhs_place; rhs_rvalue=Use (Copy place)}}
+      | _ -> statement
+    in
+    {body with
+      inputs=capture_tys @ inputs;
+      local_decls=result::captures @ local_decls;
+      basic_blocks=List.map (fun (bb: basic_block) -> {bb with statements=List.map rewrite_statement bb.statements}) body.basic_blocks}
+  | _ -> failwith (Printf.sprintf "Closure %s does not have itself as its first parameter" closure)
+
+(* Checks that the named fn `fn` does what the closure with key `closure` does. *)
 let check_named_fn_refines_closure bodies0 bodies1 closure (closure_body: body) fn (fn_body: body) =
-  match closure_body.inputs, closure_body.local_decls with
-    _::inputs, result::_::local_decls ->
-    check_body_refines_body ~is_specialized:true ~named_fn:fn bodies0 bodies1 closure {closure_body with inputs; local_decls=result::local_decls} fn_body
-  | _ -> failwith (Printf.sprintf "Closure %s has no parameters" closure)
+  check_body_refines_body ~is_specialized:true ~named_fn:fn bodies0 bodies1 closure (with_captures_as_params closure closure_body) fn_body
