@@ -147,6 +147,128 @@ unsafe fn not_replaced<T>(p: *mut T)
     }
 }
 
+// The own and share predicates of the type parameter of the fn
+unsafe fn own_of_outer_type<T, V>()
+//@ req (<T>.own)(?t, ?v) &*& (<V>.own)(t, ?w);
+//@ ens (<T>.own)(t, v) &*& (<V>.own)(t, w);
+{
+    {
+        /*@
+        lem l<U>(t1: thread_id_t, v1: T)
+            req (<T>.own)(t1, v1);
+            ens (<T>.own)(t1, v1) &*& mark::<U>(0 as *U);
+        {
+            close mark::<U>(0 as *U);
+        }
+        @*/
+        nop();
+        //@ l::<V>(t, v);
+        //@ open mark::<V>(_);
+    }
+}
+
+unsafe fn own_not_replaced<T, V>()
+//@ req (<V>.own)(?t, ?w);
+//@ ens true;
+{
+    {
+        /*@
+        lem l<U>(t1: thread_id_t)
+            req (<T>.own)(t1, ?v1);
+            ens (<T>.own)(t1, v1);
+        {
+        }
+        @*/
+        nop();
+        //@ l::<V>(t); //~should_fail
+    }
+}
+
+unsafe fn share_of_outer_type<T, V>(p: *mut T, q: *mut V)
+//@ req [_](<T>.share)(?k, ?t, p) &*& [_](<V>.share)(k, t, q);
+//@ ens true;
+{
+    {
+        /*@
+        lem l<U>(k1: lifetime_t, t1: thread_id_t, p1: *T)
+            req [_](<T>.share)(k1, t1, p1);
+            ens mark::<U>(0 as *U);
+        {
+            close mark::<U>(0 as *U);
+        }
+        @*/
+        nop();
+        //@ l::<V>(k, t, p);
+        //@ open mark::<V>(_);
+    }
+}
+
+unsafe fn share_not_replaced<T, V>(q: *mut V)
+//@ req [_](<V>.share)(?k, ?t, q);
+//@ ens true;
+{
+    {
+        /*@
+        lem l<U>(k1: lifetime_t, t1: thread_id_t)
+            req [_](<T>.share)(k1, t1, _);
+            ens true;
+        {
+        }
+        @*/
+        nop();
+        //@ l::<V>(k, t); //~should_fail
+    }
+}
+
+// A type parameter of the lemma cannot have the name of one of the fn.
+unsafe fn same_name<T>()
+//@ req true;
+//@ ens true;
+{
+    {
+        /*@
+        lem l<T>(p: *T) //~should_fail
+            req mark::<T>(p);
+            ens true;
+        {
+            open mark::<T>(p);
+        }
+        @*/
+        nop();
+    }
+}
+
+// The type parameters of an impl, and of a fn in it
+pub struct S<A> { a: *mut A }
+
+impl<A> S<A> {
+    unsafe fn in_impl<B>()
+    //@ req true;
+    //@ ens true;
+    {
+        {
+            /*@
+            lem l<U>()
+                req mark::<S<A>>(?p) &*& mark::<B>(?q);
+                ens mark::<S<U>>(0 as *S<U>);
+            {
+                open mark::<S<A>>(p);
+                open mark::<B>(q);
+                close mark::<S<U>>(0 as *S<U>);
+            }
+            @*/
+            nop();
+            //@ close mark::<S<A>>(0 as *S<A>);
+            //@ close mark::<B>(0 as *B);
+            //@ l::<B>();
+            //@ open mark::<S<B>>(_);
+            //@ close mark::<S<B>>(0 as *S<B>);
+            //@ close mark::<B>(0 as *B);
+            //@ l::<B>(); //~should_fail
+        }
+    }
+}
+
 // The type of r, which is declared outside both lemmas, cannot become one with the 'u of one of them.
 unsafe fn type_of_other_lemma<T>(p: *mut T)
 //@ req true;
