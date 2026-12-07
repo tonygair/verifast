@@ -10,13 +10,13 @@ pub trait Tr {
 impl Tr for A {
     fn f(self, x: u8) -> u8 {
         fn g__VeriFast_wrapper(x: u8) -> u8 { x ^ 1 }
-        x ^ 1
+        g__VeriFast_wrapper(x)
     }
 }
 
 impl Tr for B {
     fn f(self, x: u8) -> u8 {
-        fn g__VeriFast_wrapper(x: u8) -> u8 { x ^ 2 }
-        x ^ 1 // not `x ^ 2`
+        fn g__VeriFast_wrapper(x: u8) -> u8 { x ^ 1 } // not `x ^ 2`
+        g__VeriFast_wrapper(x)
     }
 }
