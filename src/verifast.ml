@@ -706,6 +706,11 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | ExprStmt (CallExpr (l, "#static_error", [], [], [LitPat (StringLit (_, message))], Static)) when dialect = Some Rust ->
       (* Emitted by the Rust frontend at the start of a body that cannot be verified soundly *)
       static_error l message None
+    | ExprStmt (CallExpr (l, "#produce_const_param_limits", [param; tp], [], [], Static)) when dialect = Some Rust ->
+      (* Emitted by the Rust frontend at the start of a real fn's body, for a const parameter of an integer type *)
+      let param = check_pure_type (pn,ilist) tparams Real param in
+      let tp = check_pure_type (pn,ilist) tparams Real tp in
+      assume_is_of_type l (eval_const_type l env param) tp (fun () -> cont h env)
     | ExprStmt (CallExpr (l, ("assume"|"#assume" as g), [], [], [LitPat e], Static)) when dialect = Some Rust ->
       if not options.option_allow_assume && g = "assume" then static_error l "Specify -allow_assume on the command line to enable 'assume' statements." None;
       require_pure ();

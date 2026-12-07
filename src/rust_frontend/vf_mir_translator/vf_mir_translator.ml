@@ -6192,11 +6192,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   let message = Ast.StringLit (problem_loc, message_get problem_cpn) in
                   Ok [ Ast.ExprStmt (CallExpr (problem_loc, "#static_error", [], [], [ LitPat message ], Static)) ]
             in
+            (* The value of a const parameter of an integer type is within the limits of that type. Only the body of a real fn can rely on this:
+               its type arguments are always those of a real instantiation. Those of a lemma are not (G305). *)
+            let* const_param_stmts =
+              int_const_params_get_list body_cpn
+              |> ListAux.try_map (fun param_cpn ->
+                     let open IntConstParam in
+                     let* ty = translate_decoded_ty (D.decode_ty (ty_get param_cpn)) fn_sig_loc in
+                     let param = Ast.IdentTypeExpr (fn_sig_loc, None, name_get param_cpn) in
+                     Ok (Ast.ExprStmt (CallExpr (fn_sig_loc, "#produce_const_param_limits", [ param; ty.vf_ty ], [], [], Static))))
+            in
             Ok
               (mk_fn_decl contract
                  (Some
                     ( body_tr_defs_ctx.concrete_projection_eq_stmts
-                      @ projection_clause_stmts @ vf_local_decls @ merged_types_stmts @ vf_bblocks,
+                      @ projection_clause_stmts @ vf_local_decls @ merged_types_stmts @ const_param_stmts @ vf_bblocks,
                       closing_cbrace_loc )))
         in
         let body_sig_opt =

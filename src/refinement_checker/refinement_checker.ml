@@ -561,7 +561,7 @@ let nonnull_ref_fn name mutability: string * body =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Unsafe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing;
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[];
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -774,7 +774,7 @@ let fns_to_be_inlined: (string * body) list =
       ghost_decl_blocks=[];
       loop_spec_blocks=[];
       unsafety=Safe;
-      impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing;
+      impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[];
       impl_block_generics=[];
       impl_block_clauses=[];
       hir_generics={
@@ -872,7 +872,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing;
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[];
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1107,7 +1107,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing;
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[];
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1345,7 +1345,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing;
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[];
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1563,7 +1563,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing;
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[];
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1745,7 +1745,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing;
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[];
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={

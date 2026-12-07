@@ -1,4 +1,5 @@
 begin_parallel
+verifast -allow_should_fail -allow_dead_code const_param_limits.rs
 verifast -allow_should_fail -allow_dead_code negative_array_length.rs
 verifast -allow_should_fail -allow_dead_code atomic_from_ptr.rs
 verifast -target LP64 -ignore_unwind_paths -allow_should_fail -allow_dead_code vec_zero_size.rs
