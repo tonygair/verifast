@@ -4365,6 +4365,25 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             static_error l "A type predicate definition for a struct type is allowed only in the file that declares the struct" None;
           | _ -> () (* TODO: Do other ADTs need such constraints? *)
         in
+        (* SOUNDNESS (G262). The spec files say what <T>.own, <T>.share and <T>.full_borrow_content mean for every T (share_full_borrow, for example). Only for a struct
+           does VeriFast check that a definition fits this: the translator generates proof obligations. So a program can define them for its own structs only. The
+           <E>.own of an enum E is generated. Another type predicate that a spec file declares can be defined for the program's own types only (the orphan rule).
+           Type predicates that the program declares itself are its own business. *)
+        if filepath = path && List.mem_assoc predName typepreddeclmap0 then begin
+          let ok =
+            match tp with
+              StructType (sn, _) -> not (List.mem_assoc sn structmap0)
+            | InductiveType (i, _) when List.mem_assoc i inductivemap1 ->
+              begin match predName with
+                "own" -> Hashtbl.mem rust_enum_names i
+              | "share" | "full_borrow_content" -> false
+              | _ -> true
+              end
+            | _ -> false
+          in
+          if not ok then
+            static_error l (Printf.sprintf "Type predicate %s is declared in a spec file, so it cannot be defined here for type %s: only for a struct that this program declares." predName (string_of_type tp)) None
+        end;
         let predType' = instantiate_type [selfTypeName, tp] predType in
         let rhs, rhs_type = if tparams = [] then
           match resolve Ghost (pn,ilist) lrhs rhs predfammap with
@@ -4400,6 +4419,13 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           | None ->
             static_error lrhs "No such predicate constructor" None
         in
+        (* SOUNDNESS (G262). The proof obligations for a struct S are about the predicates called S_own and S_share. So <S>.own and <S>.share have to be these. *)
+        begin match tp with
+          StructType (sn, targs) when filepath = path && (predName = "own" || predName = "share") ->
+          if rhs <> sn ^ "_" ^ predName || targs <> List.map (fun x -> GhostTypeParam x) tparams then
+            static_error l (Printf.sprintf "Type predicate %s of struct %s must be defined for all its type arguments, and as %s_%s: the proof obligations for the struct are about that predicate. Write `pred <%s>.%s(...) = ...;` instead." predName sn sn predName sn predName) None
+        | _ -> ()
+        end;
         ((tparams, tp, predName), (l, rhs, rhs_type))::tpdm
 
   let typepreddefmap = typepreddefmap1 @ typepreddefmap0

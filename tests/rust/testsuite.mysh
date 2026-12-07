@@ -2,6 +2,15 @@ begin_parallel
 verifast -allow_should_fail unsized_cast.rs
 verifast -allow_should_fail size_of_ptr_unsized.rs
 verifast -allow_should_fail -allow_dead_code leaked_fraction_merge.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/ref_share.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/ref_own.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/ptr_share.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/array_share.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/every_type.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/std_enum_share.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/own_enum_share.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/struct_decoy.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code lemma_dead_lifetime.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume fn_ptr_dead_lifetime.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_ref.rs
