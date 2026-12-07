@@ -1374,9 +1374,16 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           (fun chunk h coef _ ghostenv env env' -> check_dummy_coefpat l coefpat coef; cont [chunk] h ghostenv env env' None)
     in
     let pred_asn l coefpat g is_global_predref targs pats0 pats =
-      if g#name = PredFam "junk" && is_global_predref then
+      if g#name = PredFam "junk" && is_global_predref then begin
+        (* SOUNDNESS (G286). This takes the whole heap, whatever is in it, so no chunk shows that the fraction is positive. *)
+        begin match coefpat with
+          TermPat t -> assert_coef_positive (real_mul l coef t) h env l
+        | SrcPat (LitPat e) -> assert_coef_positive (real_mul l coef (ev e)) h env l
+        | SrcPat (DummyPat | DummyVarPat) -> () (* Some positive fraction *)
+        | SrcPat _ -> static_error l "The fraction of junk() cannot be bound to a variable here." None
+        end;
         cont h [] ghostenv env env' None
-      else
+      end else
       let targs' = instantiate_types tpenv targs in
       let (g_symb, chunk_targs, pats0, pats, types) =
         match is_global_predref, g#name with

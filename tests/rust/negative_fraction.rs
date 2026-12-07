@@ -125,6 +125,79 @@ lem ref_initialized_positive(p: *std::marker::PhantomData<u8>, q: *Cell32, f: re
     close_ref_initialized_Cell32(q, f);
 }
 
+// Consuming junk() takes the whole heap, not a junk() chunk, so no chunk shows that the fraction is positive.
+pred J(c: real) = [c]junk();
+pred_ctor JC(c: real)() = [c]junk();
+
+lem junk_contract(f: real)
+    req [f]junk();
+    ens 0 < f;
+{
+    leak [f]junk();
+}
+
+lem junk_call()
+    req true;
+    ens false;
+{
+    junk_contract(m1()); //~should_fail
+}
+
+lem junk_pred()
+    req true;
+    ens false;
+{
+    close J(m1()); //~should_fail
+    open J(m1());
+}
+
+lem junk_pred_ctor()
+    req true;
+    ens false;
+{
+    close JC(m1())(); //~should_fail
+    open JC(m1())();
+}
+
+lem junk_zero()
+    req true;
+    ens [0]junk(); //~should_fail
+{
+}
+
+lem junk_any(f: real)
+    req true;
+    ens [f]junk(); //~should_fail
+{
+}
+
+lem junk_bound()
+    req true;
+    ens true;
+{
+    assert [?f]junk(); //~should_fail
+}
+
+lem junk_positive(p: *u32, f: real)
+    req *p |-> ?v &*& 0 < f;
+    ens junk();
+{
+    close J(f);
+    open J(f);
+    junk_contract(f);
+    close JC(one())();
+    open JC(one())();
+    close [1/2]J(f);
+    open [1/2]J(f);
+}
+
+lem junk_dummy()
+    req true;
+    ens [_]junk();
+{
+    leak junk();
+}
+
 // What a proof gets from this: any chunk shows that its fraction is positive.
 lem positive(P: pred(;))
     req [?f]P();
