@@ -1502,6 +1502,29 @@ mod slice {
 
     impl<'a, T> std::iter::Iterator for std::slice::Iter<'a, T> {
 
+        // TRUSTED, DRAFT: not attacked, no ruling. One text for Ch18 and Ch22.
+        // "Advances the iterator and returns the next value. Returns None when iteration is finished."
+        // The caller shows that the elements that remain are still there (elems_alive), and gets that back for the same elements.
+        // - ReadAccess: the result is only an address. The caller reads the element with the permission that it has.
+        // - OwnerAccess(k, _, _): the result is what a safe caller gets, a reference that it owns, for k. For k, and not for the 'a in the type: an
+        //   erased 'a is 'static at a call.
+        fn next<'b>(self: &'b mut std::slice::Iter<'a, T>) -> std::option::Option<&'a T>;
+        //@ req *self |-> ?iter0 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), ?a);
+        /*@
+        ens *self |-> ?iter1 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), a) &*&
+            match result {
+                Option::None => iter0.as_slice().len() == 0 &*& iter1 == iter0,
+                Option::Some(r) =>
+                    0 < iter0.as_slice().len() &*& r as *T == iter0.as_slice() as *T &*&
+                    iter1.as_slice() as *T == iter0.as_slice() as *T + 1 &*& iter1.as_slice().len() == iter0.as_slice().len() - 1 &*&
+                    match a {
+                        ReadAccess(f, vs) => true,
+                        OwnerAccess(k, t, q) => [_](<T>.share)(k, t, r as *T) &*& [_]frac_borrow(k, ref_initialized_::<T>(r as *T))
+                    }
+            };
+        @*/
+        //@ on_unwind_ens false;
+
         // Safety (Iterator::__iterator_get_unchecked, source comment): "must be called with `0 <= idx` and
         // `idx < self.size()`". The result is a reference to the element at `idx` of what remains (slice/iter/macros.rs).
         unsafe fn __iterator_get_unchecked<'b>(self: &'b mut std::slice::Iter<'a, T>, idx: usize) -> &'a T;
