@@ -1746,6 +1746,15 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       fields |> flatmap (fun (f, (_, gh, t, _, _)) -> if gh = Real then [(f, instantiate_type tpenv t)] else [])
     | _ -> [] (* Its value is held as a points_to chunk. *)
 
+  (* Rust: a struct is at least as large as each of its fields, whatever its layout. *)
+  let rec type_has_nonzero_size l env tp =
+    match unfold_inferred_type tp with
+      RustChar -> true
+    | StaticArrayType (elemTp, n) -> type_has_nonzero_size l env elemTp && ctxt#query (ctxt#mk_lt int_zero_term (eval_const_type l env n))
+    | StructType (sn, targs) as tp ->
+      List.exists (fun (_, t) -> type_has_nonzero_size l env t) (struct_real_fields sn targs) || ctxt#query (ctxt#mk_lt int_zero_term (sizeof_core l env tp))
+    | tp -> type_definitely_has_nonzero_size tp || ctxt#query (ctxt#mk_lt int_zero_term (sizeof_core l env tp))
+
   (* Whether the chunks for a value of type [tp] do not imply that its address is aligned *)
   let rec alignment_is_open l env tp =
     match unfold_inferred_type tp with
@@ -3119,6 +3128,9 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       assert (match args with [IntLit (_, n, _, _, _); _] -> eq_big_int n unit_big_int | _ -> true); (* Has to be true or the previous case would have matched. *)
       if pure then static_error l "Cannot call a non-pure function from a pure context." None;
       let t = type_of_expr es in
+      (* SOUNDNESS (G324). This rule stands for Rust's `alloc(Layout::new::<T>()) as *mut T`. As the spec of std::alloc::alloc says, the size must not be 0. *)
+      if is_rust && not (type_has_nonzero_size l env t) then
+        assert_term (ctxt#mk_lt int_zero_term (sizeof_core l env t)) h env l "The size of the allocated type must not be zero" None;
       let resultType = PtrType t in
       let result = get_unique_var_symb_non_ghost (match xo with None -> (match t with StructType (tn, _) -> tn | _ -> "address") | Some x -> x) resultType in
       let cont h = cont h env result in
