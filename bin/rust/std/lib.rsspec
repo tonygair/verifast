@@ -1317,8 +1317,26 @@ mod str {
         // backward match ends at or before `back`. Abstract, so a searcher may keep its state anywhere.
         pred Searcher_state<'a, S>(t: thread_id_t, s: S, haystack: *str, hb: list<u8>, front: usize, back: usize);
 
+        // `p` is a shared reference to a searcher in that state. Abstract, because the searcher may have an UnsafeCell, so that `haystack`
+        // can change its value: then nobody else may read or write it as long as `p` is in use, and only `haystack` may use `p`.
+        pred Searcher_ref<'a, S>(t: thread_id_t, p: *S, haystack: *str, hb: list<u8>, front: usize, back: usize);
+        pred Searcher_ref_end_token<'a, S>(p: *S, x: *S);
+
+        // As init_ref_readonly, whose `*p |-> _` also says that `p` is within limits.
+        lem init_ref_Searcher<'a, S>(p: *S);
+            nonghost_callers_only
+            req ref_init_perm(p, ?x) &*& *x |-> ?s &*& Searcher_state::<'a, S>(?t, s, ?haystack, ?hb, ?front, ?back);
+            ens ref_initialized(p) &*& pointer_within_limits(p) == true &*& Searcher_ref::<'a, S>(t, p, haystack, hb, front, back) &*& Searcher_ref_end_token::<'a, S>(p, x);
+
+        // The searcher's value need not be what it was.
+        lem end_ref_Searcher<'a, S>(p: *S);
+            nonghost_callers_only
+            req ref_initialized(p) &*& Searcher_ref::<'a, S>(?t, p, ?haystack, ?hb, ?front, ?back) &*& Searcher_ref_end_token::<'a, S>(p, ?x);
+            ens *x |-> ?s &*& Searcher_state::<'a, S>(t, s, haystack, hb, front, back);
+
         // True only if `S: DoubleEndedSearcher` and keeps that trait's conditions: then `next()` and `next_back()` "can not walk past
-        // each other". It is a safe marker trait, so an impl need not keep them, and VeriFast does not check it.
+        // each other". The docs say this of `next` and `next_back`; that it also holds for `next_match` and `next_match_back` is our reading.
+        // It is a safe marker trait, so an impl need not keep the conditions, and VeriFast does not check them.
         fix is_double_ended(searcher_typeid: *_) -> bool;
 
         // True only if the type's `into_searcher` keeps the promise in the docs of `Pattern`. Nothing here says of which types it is
@@ -1343,15 +1361,16 @@ mod str {
         trait Searcher<'a> {
 
             // "Getter for the underlying string to be searched in. Will always return the same &str." Only on the thread that owns
-            // the searcher: an impl may, for example, count its calls in an Rc<Cell<u32>>.
+            // the searcher, and as long as the string is there: an impl may count its calls in an Rc<Cell<u32>> or in a Cell of its own,
+            // and it may read the string.
             fn haystack<'b>(self: &'b Self) -> &'a str;
-            //@ req thread_token(?t) &*& [?f](*self |-> ?s) &*& Searcher_state::<'a, Self>(t, s, ?haystack, ?hb, ?front, ?back);
-            //@ ens thread_token(t) &*& [f](*self |-> s) &*& Searcher_state::<'a, Self>(t, s, haystack, hb, front, back) &*& result == haystack;
+            //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& Searcher_ref::<'a, Self>(t, self, ?haystack, ?hb, ?front, ?back);
+            //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& Searcher_ref::<'a, Self>(t, self, haystack, hb, front, back) &*& result == haystack;
 
             // "Every returned Some((a, b)) must satisfy a <= b <= self.haystack().len(), and both endpoints must lie on
             // UTF-8 character boundaries. Matched ranges must be returned in forward order, without revisiting
             // previously consumed portions of the haystack." Backward matches count as consumed only for a
-            // double-ended searcher, so otherwise none may have been made (`back` is still the end).
+            // double-ended searcher. So otherwise `back` must still be the end: there was no backward match, or only empty ones at the end.
             fn next_match<'b>(self: &'b mut Self) -> std::option::Option<(usize, usize)>;
             /*@
             req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?s0 &*& Searcher_state::<'a, Self>(t, s0, ?haystack, ?hb, ?front, ?back) &*&
