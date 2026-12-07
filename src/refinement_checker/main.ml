@@ -589,7 +589,8 @@ let are_in_macro_args tokens =
         | "(" | "[" | "{" ->
           let is_macro_call =
             match prevs with
-            | "!" :: name :: _ when is_name name -> name <> "macro_rules" || exports_macros
+            (* SOUNDNESS (G416): also `macro_rules! { .. }`. Without a name, that is a call of a macro that is called macro_rules here. *)
+            | "!" :: name :: _ when is_name name -> true
             | _ :: "!" :: name :: _ when is_name name -> name <> "macro_rules" || exports_macros (* m! name { .. } *)
             | _ -> false
           in

@@ -54,6 +54,9 @@ begin_parallel
   !refinement-checker private_trait_macro_two_pub_first_orig.rs private_trait_macro_two_pub_first_verified_bad.rs
   !refinement-checker private_trait_two_modules_orig/lib.rs private_trait_two_modules_verified_bad/lib.rs
   !refinement-checker macro-private-and-pub-fn_orig.rs macro-private-and-pub-fn_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" macro_rules_name_trait_orig.rs macro_rules_name_trait_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" macro_rules_name_fn_orig.rs macro_rules_name_fn_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021" macro_rules_name_ok_orig.rs macro_rules_name_ok_verified.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified0.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified2.rs
