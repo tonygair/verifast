@@ -2202,6 +2202,15 @@ let closure_generic_params bodies path: generic_param_def list =
   | [] -> failwith (Printf.sprintf "Cannot inline %s: the expression that creates it was not found" path)
   | _ -> failwith (Printf.sprintf "Cannot inline %s: it is created with different generic arguments" path)
 
+(* Whether dropping a value of this type certainly does nothing. (For generic code, rustc generates a drop of each value that may need
+   one; for a specialized copy of it, it leaves it out if the type does not need it.) The ranges of std are structs without a Drop impl. *)
+let rec drop_is_no_op = function
+  Bool | Int _ | UInt _ | Char | Float _ | RawPtr _ | Ref _ | FnDef _ | FnPtr _ | Never -> true
+| Tuple tys -> List.for_all drop_is_no_op tys
+| Array (ty, _) -> drop_is_no_op ty
+| Adt (name, Struct, [Type ty]) -> List.mem (canonicalize_item_name name) ["std::ops::Range"; "std::ops::RangeInclusive"] && drop_is_no_op ty
+| _ -> false
+
 (* SOUNDNESS (G353): the fns in fns_to_be_inlined of which a call is not inlined in the original program, because something could conflict with the
    references that the call is given:
    - Box::into_inner runs the allocator's `deallocate`, which can be any code. The allocator, which is an argument too, can contain references.
@@ -2391,6 +2400,13 @@ let rec process_commands is_call_not_to_inline bodies (local_tys: local_tys) (en
       end
     | Goto {index} when not (List.mem (Stdint.Uint32.to_int index) i_bb#predecessors) -> (* Non-looping jump *)
       assert (opnds = []);
+      let i_bb = i_bb#sibling (Stdint.Uint32.to_int index) in
+      process_commands is_call_not_to_inline bodies local_tys env [] i_bb 0 i_bb#commands
+    | Drop {place={local; projection=[]}; target={index}}
+      when not (List.mem (Stdint.Uint32.to_int index) i_bb#predecessors) &&
+           (match Lazy.force (Hashtbl.find local_tys {lv_caller=i_bb#id.bb_caller; lv_name=local.name}) with
+              ty -> drop_is_no_op ty
+            | exception Failure _ -> false (* A type that is not supported *)) ->
       let i_bb = i_bb#sibling (Stdint.Uint32.to_int index) in
       process_commands is_call_not_to_inline bodies local_tys env [] i_bb 0 i_bb#commands
     | _ -> done_ ()
@@ -2850,7 +2866,84 @@ let check_clause_refines_clause genv0 clause0 genv1 clause1 =
       if decode_ty genv0 cahty0.ty <> decode_ty genv1 cahty1.ty then failwith "The two const-arg-has-type clauses have different types"
   | _ -> failwith "The two clauses have different kinds"
 
-let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
+(* Specialized copies of generic fns (G214)
+   A contract cannot say much about a value of a type parameter, such as which values an `R: Iterator` yields. So the verified crate may
+   have a copy of a generic fn `f` for particular type arguments, and call the copy where the original calls `f`. The copy has the name
+   of `f` followed by `__VeriFast_specialized` and anything, is private, and has the same generic parameters (with the same names), except
+   for some type parameters of `f`. What each of those stands for follows from the first parameter of `f` whose type it is: it is the type
+   of that parameter of the copy.
+   Each copy's body must refine the body of `f` with those types filled in. A call of `f` matches a call of the copy if its generic
+   arguments are the ones that the copy is for. Then the copy does what `f` does with these arguments. *)
+let specialized_marker = "__VeriFast_specialized"
+
+(* `Some f` if this is the name of a specialized copy of `f`. *)
+let specialized_fn_of name =
+  match Str.search_backward (Str.regexp_string specialized_marker) name (String.length name - 1) with
+    i ->
+    let rest = String.sub name i (String.length name - i) in
+    if String.contains rest ':' then None else Some (String.sub name 0 i)
+  | exception Not_found -> None
+
+(* Refuse types with lifetimes in them: these are erased in the bodies of the callers. *)
+let rec check_specialized_ty: ty -> unit = function
+  Bool | Int _ | UInt _ | Char | Float _ | Param _ -> ()
+| Adt (_, _, args) ->
+  args |> List.iter (fun (arg: gen_arg) ->
+    match arg with
+      Type ty -> check_specialized_ty ty
+    | Const _ -> ()
+    | Lifetime _ -> failwith "Specializing a type parameter to a type with lifetimes is not supported")
+| Tuple tys -> List.iter check_specialized_ty tys
+| RawPtr (ty, _) | Array (ty, _) -> check_specialized_ty ty
+| ty -> failwith (Printf.sprintf "Specializing a type parameter to %s is not supported" (string_of_ty ty))
+
+(* The type that type parameter `x` of `body0` stands for in its specialized copy `body1` *)
+let specialized_ty_arg genv1 (body0: body) (body1: body) x =
+  if List.length body0.inputs <> List.length body1.inputs then failwith "A fn and its specialized copy have a different number of parameters";
+  let rec iter (inputs0: Vf_mir_decoder.ty list) inputs1 =
+    match inputs0, inputs1 with
+      {kind=Param y}::_, input1::_ when x = y -> let ty = decode_ty genv1 input1 in check_specialized_ty ty; ty
+    | _::inputs0, _::inputs1 -> iter inputs0 inputs1
+    | _ -> failwith (Printf.sprintf "The fn has no parameter of type %s, so it is not known what it stands for in the specialized copy" x)
+  in
+  iter body0.inputs body1.inputs
+
+(* If `func1` is a call of a specialized copy, returns the fn and the generic arguments that the call stands for. *)
+let unspecialize_callee bodies0 bodies1 genv1 (func1: operand) =
+  match func1 with
+    Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name}; substs}}}} ->
+    let name = canonicalize_item_name name in
+    begin match specialized_fn_of name with
+      None -> None
+    | Some name0 ->
+      match List.assoc_opt name0 bodies0, List.assoc_opt name bodies1 with
+        Some (body0: body), Some (body1: body) ->
+        let args1 = List.map (decode_gen_arg genv1) substs in
+        (* The parameters of the impl block come first, as in the generic arguments of a call. *)
+        let generics0 = body0.impl_block_generics @ body0.generics in
+        let generics1 = body1.impl_block_generics @ body1.generics in
+        if List.length args1 <> List.length generics1 then failwith (Printf.sprintf "Call of %s: unexpected number of generic arguments" name);
+        let args1 = List.map2 (fun (param: generic_param_def) arg -> (param, arg)) generics1 args1 in
+        let genv =
+          let find f = List.filter_map f args1 in
+          {
+            lifetimes=find (function ({name}, Lifetime r) -> Some (name, r) | _ -> None);
+            types=find (function ({name}, Type ty) -> Some (name, ty) | _ -> None);
+            consts=find (function ({name}, Const c) -> Some (name, c) | _ -> None)
+          }
+        in
+        let args0 = generics0 |> List.map (fun (param: generic_param_def) ->
+          match List.assoc_opt param args1 with
+            Some arg -> arg
+          | None when param.kind = Type -> Type (specialized_ty_arg genv body0 body1 param.name)
+          | None -> failwith (Printf.sprintf "Generic parameter %s of %s is missing in %s" param.name name0 name))
+        in
+        Some (name0, args0)
+      | _ -> failwith (Printf.sprintf "%s is a specialized copy of a function that is not in the original crate" name)
+    end
+  | _ -> None
+
+let check_body_refines_body ?(is_specialized=false) bodies0 bodies1 def_path body0 body1 =
   let error msg =
     Printf.printf "ERROR: %s\n" msg;
     Printf.printf "======== Original body ========\n%s\n" (Stringifier.string_of_body body0);
@@ -2860,11 +2953,14 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
   if !verbosity >= verbosity_call then Printf.printf "Checking function body %s\n" def_path;
   let visibility0 = body0.visibility in
   let visibility1 = body1.visibility in
-  if visibility0 <> visibility1 then failwith "The two functions have different visibilities";
+  if is_specialized then begin
+    if visibility1 <> Restricted then failwith "A specialized copy of a function must be private"
+  end else
+    if visibility0 <> visibility1 then failwith "The two functions have different visibilities";
   let unsafety0 = body0.unsafety in
   let unsafety1 = body1.unsafety in
   (* We allow private functions to have different unsafety *)
-  if visibility0 = Public && unsafety0 = Safe && unsafety1 = Unsafe then failwith "The two functions have different unsafety";
+  if not is_specialized && visibility0 = Public && unsafety0 = Safe && unsafety1 = Unsafe then failwith "The two functions have different unsafety";
   (* The body of a closure mentions the generic params of the function it is in. The bodies of the two enclosing functions
      have the same def path, so they are checked against each other too, with their params paired in the same way. *)
   let rec generics_of bodies def_path body =
@@ -2883,6 +2979,13 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
   in
   let generics0 = generics_of bodies0 def_path body0 in
   let generics1 = generics_of bodies1 def_path body1 in
+  let specialized_params, generics0 =
+    if is_specialized then generics0 |> List.partition (fun (x, kind) -> kind = Type && not (List.mem (x, kind) generics1)) else [], generics0
+  in
+  if is_specialized then begin
+    let without_lifetimes = List.filter (fun (_, kind) -> kind <> Lifetime) in
+    if without_lifetimes generics0 <> without_lifetimes generics1 then failwith "The generic parameters of the specialized copy are not among those of the function"
+  end;
   if List.length generics0 <> List.length generics1 then failwith "The two functions have a different number of generic parameters";
   let lft_params0, generics0 = List.partition (fun (_, kind) -> kind = Lifetime) generics0 in
   let lft_params1, generics1 = List.partition (fun (_, kind) -> kind = Lifetime) generics1 in
@@ -2904,8 +3007,12 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
        trait method (they have the same def path), so `Self` is the same parameter in both. *)
     iter lifetimes0 lifetimes1 [("Self", Param "Self")] [("Self", Param "Self")] [] [] generics0 generics1
   in
-  let clauses0 = body0.clauses in
-  let clauses1 = body1.clauses in
+  let root_genv0 =
+    {root_genv0 with types=List.map (fun (x, _) -> (x, specialized_ty_arg root_genv1 body0 body1 x)) specialized_params @ root_genv0.types}
+  in
+  (* The clauses of a specialized copy need not be the same. It is private, so rustc has checked that they hold at each call. *)
+  let clauses0 = if is_specialized then [] else body0.clauses in
+  let clauses1 = if is_specialized then [] else body1.clauses in
   if List.length clauses0 <> List.length clauses1 then failwith "The two functions have a different number of clauses";
   let trait_clauses0, clauses0 = List.partition (function Trait _ -> true | _ -> false) clauses0 in
   let trait_clauses1, clauses1 = List.partition (function Trait _ -> true | _ -> false) clauses1 in
@@ -3129,7 +3236,15 @@ let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
         | (Call call0, Call call1) ->
           let func0 = call0.func in
           let func1 = call1.func in
-          check_operand_refines_operand 0 i_bb0#genv env0 span0 caller0 func0 i_bb1#genv env1 span1 caller1 func1;
+          begin match unspecialize_callee bodies0 bodies1 i_bb1#genv func1 with
+            None -> check_operand_refines_operand 0 i_bb0#genv env0 span0 caller0 func0 i_bb1#genv env1 span1 caller1 func1
+          | Some (name, args) ->
+            match func0 with
+              Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name=name0}; substs}}}}
+              when canonicalize_item_name name0 = name && List.map (decode_gen_arg i_bb0#genv) substs = args -> ()
+            | _ -> error (Printf.sprintf "The verified version calls a copy of %s specialized to [%s], but the original does not make the corresponding call" name (String.concat "; " (List.map string_of_gen_arg args)))
+          end;
+          if List.length call0.args <> List.length call1.args then error "The two calls have a different number of arguments";
           let args0 = call0.args in
           let args1 = call1.args in
           List.combine args0 args1 |> List.iteri (fun i (arg0, arg1) ->

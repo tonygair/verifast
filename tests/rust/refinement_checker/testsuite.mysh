@@ -90,6 +90,14 @@ begin_parallel
   !refinement-checker type-enum-args_orig.rs type-enum-args_verified_bad.rs
   !refinement-checker type-nested_orig.rs type-nested_verified_bad.rs
   !refinement-checker type-nested-impl_orig.rs type-nested-impl_verified_bad.rs
+  refinement-checker specialized_orig.rs specialized_verified.rs
+  !refinement-checker specialized_orig.rs specialized-body_verified_bad.rs
+  !refinement-checker specialized_orig.rs specialized-other-fn_verified_bad.rs
+  !refinement-checker specialized_orig.rs specialized-arg_verified_bad.rs
+  !refinement-checker specialized-public_orig.rs specialized-public_verified_bad.rs
+  refinement-checker specialized-type_orig.rs specialized-type_verified.rs
+  !refinement-checker specialized-type_orig.rs specialized-type_verified_bad.rs
+  !refinement-checker specialized-drop_orig.rs specialized-drop_verified_bad.rs
   refinement-checker raw-ptr_orig.rs raw-ptr_verified.rs
   !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad1.rs
   !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad2.rs

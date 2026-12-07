@@ -345,7 +345,7 @@ and enclosing_fns_are_identical visited vf_mir (body: body) =
 
 let wrapper_fn_spans =
   verified_bodies |> List.map (fun (fn, (body: body)) ->
-    if String.ends_with ~suffix:"__VeriFast_wrapper" fn && not (find_verified_fn_item body.def_path).text_matters then
+    if (String.ends_with ~suffix:"__VeriFast_wrapper" fn || specialized_fn_of fn <> None) && not (find_verified_fn_item body.def_path).text_matters then
       [decode_body_span body]
     else []) |> List.flatten
 
@@ -466,7 +466,7 @@ let () =
     if item.fn_header <> "" && String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path item.item_path) && not item.is_plain_fn then
       failwith (Printf.sprintf "Wrapper function %s must be a plain function: not in a trait or impl, not const, async or extern, and without attributes: %s" item.item_path item.fn_header);
     item.enclosing_fns |> List.iter (fun enclosing_fn ->
-      if String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path enclosing_fn) then
+      if String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path enclosing_fn) || specialized_fn_of (canonicalize_def_path enclosing_fn) <> None then
         check_nested_item_kind (Printf.sprintf "Function %s" enclosing_fn) verified_vf_mir item))
 
 (* Name resolution and calls from other languages depend on these. The attributes of a fn are not in its span, so for a fn inside
@@ -685,6 +685,20 @@ let check_bodies () =
                def_path)
      | Some verified_body -> check_body_refines_body def_path body verified_body
 
+(* Check each specialized copy of a generic function against that function (see specialized_marker) *)
+let check_specialized_fns () =
+  if List.exists (fun (fn, _) -> specialized_fn_of fn <> None) original_bodies then
+    failwith (Printf.sprintf "The original crate has a function with %s in its name" specialized_marker);
+  verified_bodies |> List.iter @@ fun (fn, (verified_body: body)) ->
+    match specialized_fn_of fn with
+      None -> ()
+    | Some fn0 ->
+      match List.assoc_opt fn0 original_bodies with
+        None -> failwith (Printf.sprintf "%s is a specialized copy of a function that is not in the original crate" fn)
+      | Some body ->
+        if verified_body.is_from_expansion then failwith (Printf.sprintf "Specialized copy %s comes from a macro expansion; that is not supported" fn);
+        Refinement_checker.check_body_refines_body ~is_specialized:true original_bodies verified_bodies fn0 body verified_body
+
 (* Compare the text of a checked fn or closure after all if
    - something else depends on it too (see NestedItem.textMatters), or
    - it is in the definition of a macro, and another use of the macro gives a fn or closure that was not checked. *)
@@ -728,7 +742,7 @@ let check_const_bodies () =
     | [], [] -> ()
     | const0 :: consts0, const1 :: consts1 when const0.const_path = const1.const_path ->
       if const0.const_text <> const1.const_text then
-        failwith (Printf.sprintf "The MIR of the two constants %s differs:\n%s\n%s" const0.const_path const0.const_text const1.const_text);
+        failwith (Printf.sprintf "The MIR of the two constants %s differs:\\n%s\\n%s" const0.const_path const0.const_text const1.const_text);
       iter consts0 consts1
     | const :: _, _ | [], const :: _ -> failwith (Printf.sprintf "The two crates do not have the same constants, from %s on" const.const_path)
   in
@@ -770,6 +784,7 @@ let check_other_files () =
 let () =
   try
     check_bodies ();
+    check_specialized_fns ();
     keep_text_that_matters ();
     check_modules ();
     check_const_bodies ();
