@@ -2018,13 +2018,14 @@ mod boxed {
         //@ on_unwind_ens thread_token(t);
         
         fn from_raw(x: *T) -> Box<T, std::alloc::Global>;
-        //@ req *x |-> ?value &*& std::alloc::alloc_block(x as *u8, std::alloc::Layout::new::<T>());
+        // A Box of a type of size 0 has no allocation.
+        //@ req *x |-> ?value &*& if std::mem::size_of::<T>() == 0 { true } else { std::alloc::alloc_block(x as *u8, std::alloc::Layout::new::<T>()) };
         //@ ens Box(result, value);
         //@ on_unwind_ens false;
         
         fn into_raw(b: Box<T, std::alloc::Global>) -> *T;
         //@ req Box(b, ?value);
-        //@ ens *result |-> value &*& std::alloc::alloc_block(result as *u8, std::alloc::Layout::new::<T>()) &*& result as usize != 0;
+        //@ ens *result |-> value &*& result as usize != 0 &*& if std::mem::size_of::<T>() == 0 { true } else { std::alloc::alloc_block(result as *u8, std::alloc::Layout::new::<T>()) };
         //@ on_unwind_ens false;
         
     }
@@ -2043,16 +2044,20 @@ mod boxed {
     
         fn leak<'a>(b: Box<T, A>) -> &'a mut T;
         //@ req Box_in::<T, A>(?t, b, ?alloc_id, ?value);
-        //@ ens points_to_at_lft(alloc_id.lft, result, value) &*& std::alloc::alloc_block_in(alloc_id, result as *u8, std::alloc::Layout::new::<T>()) &*& result as *_ as usize != 0;
+        //@ ens points_to_at_lft(alloc_id.lft, result, value) &*& result as *_ as usize != 0 &*& if std::mem::size_of::<T>() == 0 { true } else { std::alloc::alloc_block_in(alloc_id, result as *u8, std::alloc::Layout::new::<T>()) };
         //@ on_unwind_ens false;
     
         fn into_non_null_with_allocator(b: Box<T, A>) -> (std::ptr::NonNull<T>, A);
         //@ req Box_in::<T, A>(?t, b, ?alloc_id, ?value);
         /*@
         ens points_to_at_lft(alloc_id.lft, result.0.as_ptr(), value) &*&
-            std::alloc::alloc_block_in(alloc_id, result.0.as_ptr() as *u8, std::alloc::Layout::new::<T>()) &*&
             result.0.as_ptr() as usize != 0 &*&
-            std::alloc::Allocator(t, result.1, alloc_id);
+            std::alloc::Allocator(t, result.1, alloc_id) &*&
+            if std::mem::size_of::<T>() == 0 {
+                true
+            } else {
+                std::alloc::alloc_block_in(alloc_id, result.0.as_ptr() as *u8, std::alloc::Layout::new::<T>())
+            };
         @*/
         //@ on_unwind_ens false;
     
