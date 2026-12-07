@@ -7,6 +7,7 @@ let rec string_of_type_expr = function
 | StructTypeExpr (l, Some sn, None, [], targs) -> Printf.sprintf "%s%s" sn (string_of_type_targs targs)
 | ConstructedTypeExpr (l, tn, targs) -> Printf.sprintf "%s%s" tn (string_of_type_targs targs)
 | RustRefTypeExpr (l, lft, mut, tp) -> Printf.sprintf "&%s%s %s" (string_of_type_expr lft) (match mut with Mutable -> " mut" | Shared -> "") (string_of_type_expr tp)
+| PtrTypeExpr (l, ConstTypeExpr (_, tp)) -> Printf.sprintf "*const %s" (string_of_type_expr tp)
 | PtrTypeExpr (l, tp) -> Printf.sprintf "*%s" (string_of_type_expr tp)
 | SliceTypeExpr (l, tp) -> Printf.sprintf "[%s]" (string_of_type_expr tp)
 | ProjectionTypeExpr (l, tp, trait_name, trait_targs, assoc_name) ->

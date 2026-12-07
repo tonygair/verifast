@@ -162,7 +162,10 @@ type type_ = (* ?type_ *)
   | PtrType of type_
   | RustRefType of type_ (*lifetime*) * rust_ref_kind * type_
   | FuncType of string   (* The name of a typedef whose body is a C function type. *)
-  | InlineFuncType of type_ (* InlineFuncType rt denotes Rust type 'unsafe fn(...) -> rt'. *)
+  | InlineFuncType of type_ * type_ list
+    (* InlineFuncType (rt, signature) denotes a Rust fn pointer type with return type rt (wrapped in fn_outcome, unless unwind paths are ignored). The
+       signature is what tells the type apart from others: a number for the header (safety, ABI, variadic) and the places of the type's own lifetimes, the output type and the input types. It is
+       empty for the fn pointers of a ghost `fn_type`, which have no Rust type. *)
   | InductiveType of string * type_ list
   | PredType of string list * type_ list * int option * inductiveness (* if None, not necessarily precise; if Some n, precise with n input parameters *)
   | PureFuncType of type_ * type_  (* Curried *)
@@ -188,6 +191,10 @@ type type_ = (* ?type_ *)
   | ProjectionType of type_ * string (* trait name *) * type_ list (* trait generic args *) * string (* associated type name *) (* In Rust: <T as X<GArgs>>::Y *)
   | Slice of type_  (* Rust slice type [T] *)
   | Str (* Rust's `str` type *)
+  | ConstPointee of type_
+    (* Not a type of its own: it occurs only directly below PtrType. `PtrType (ConstPointee t)` is Rust's `*const t`; `PtrType t` is `*mut t`, which ghost
+       code can also write as `*t`. The two are different types, for which a trait can have different impls, so they have different typeids (G266).
+       An InferredType is never resolved to a ConstPointee. *)
 and inferred_type_state =
     Unconstrained
   | ContainsAnyConstraint of bool (* allow the type to contain 'any' in positive positions *)
@@ -207,6 +214,19 @@ let rec unfold_inferred_type t =
     end
   | _ -> t
 
+(** The pointee type, given the argument of a PtrType. *)
+let strip_const_pointee t =
+  match t with
+    ConstPointee t -> t
+  | _ -> t
+
+(** Replaces `*const` by `*mut` at the head of the type and directly below raw pointers, but not inside structs, enums, references, arrays or slices.
+    The resulting type has the same layout and the same values: Rust promises this for raw pointers, but e.g. not for `S<*const T>` and `S<*mut T>`. *)
+let rec forget_raw_ptr_constness t =
+  match unfold_inferred_type t with
+    PtrType t -> PtrType (forget_raw_ptr_constness (strip_const_pointee t))
+  | t -> t
+
 (** Checks whether `t2` is an instance of `t1`, treating the type parameters of `t2` as opaque.
     Returns `Some subs` where `subs` associates each type parameter of `t1` with the type that, when substituted for that parameter, yields `t2`.
     Returns `None` if no such substitution is found. *)
@@ -214,7 +234,9 @@ let is_instance (l: loc) (t1: type_) (t2: type_) =
   let open Ocaml_aux.ListAux in
   let rec iter substs t1 t2 =
     match t1, t2 with
-      Bool, Bool -> Some substs
+      ConstPointee t1, ConstPointee t2 -> iter substs t1 t2
+    | ConstPointee _, _ | _, ConstPointee _ -> None (* A type parameter does not stand for a ConstPointee. *)
+    | Bool, Bool -> Some substs
     | Void, Void -> Some substs
     | Int _, Int _ -> if t1 = t2 then Some substs else None
     | RustChar, RustChar -> Some substs
@@ -227,7 +249,8 @@ let is_instance (l: loc) (t1: type_) (t2: type_) =
     | PtrType t1, PtrType t2 -> iter substs t1 t2
     | RustRefType (lft1, ref_kind1, t1), RustRefType (lft2, ref_kind2, t2) -> if ref_kind1 = ref_kind2 then fold_left2_opt iter substs [lft1; t1] [lft2; t2] else None
     | FuncType ftn1, FuncType ftn2 -> if ftn1 = ftn2 then Some substs else None
-    | InlineFuncType t1, InlineFuncType t2 -> iter substs t1 t2
+    | InlineFuncType (t1, sig1), InlineFuncType (t2, sig2) ->
+      if List.length sig1 = List.length sig2 then fold_left2_opt iter substs (t1::sig1) (t2::sig2) else None
     | InductiveType (n1, targs1), InductiveType (n2, targs2) -> if n1 = n2 then fold_left2_opt iter substs targs1 targs2 else None
     | PredType (tparams1, param_ts1, preciseness1, inductiveness1), PredType (tparams2, param_ts2, preciseness2, inductiveness2) ->
       if preciseness1 = preciseness2 && inductiveness1 = inductiveness2 then fold_left2_opt iter substs param_ts1 param_ts2 else None
@@ -263,7 +286,7 @@ let type_fold_open state f = function
 | PtrType tp -> f state tp
 | RustRefType (lft, _, tp) -> f (f state lft) tp
 | FuncType _ -> state
-| InlineFuncType tp -> f state tp
+| InlineFuncType (tp, signature) -> List.fold_left f (f state tp) signature
 | InductiveType (i, targs) -> List.fold_left f state targs
 | PredType (tparams, targs, _, _) -> List.fold_left f state targs
 | PureFuncType (tp1, tp2) -> f (f state tp1) tp2
@@ -277,6 +300,7 @@ let type_fold_open state f = function
 | BoundedGhostTypeParam (tp, {eqs}) -> List.fold_left (fun state (_, tp) -> f state tp) state eqs
 | ProjectionType (tp, _, targs, _) -> List.fold_left f (f state tp) targs
 | Slice tp -> f state tp
+| ConstPointee tp -> f state tp
 
 let is_ptr_type tp =
   match tp with

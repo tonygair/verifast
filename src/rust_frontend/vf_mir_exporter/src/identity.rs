@@ -95,6 +95,8 @@ pub fn written_paths() -> Vec<(String, String, String)> {
 ///
 /// The file that a crate comes from is there because two builds of one crate with different native libraries have the same stable id and hash.
 /// Their order is there because the linker can take the first of two definitions of a symbol.
+///
+/// Which object files the linker takes from them is not checked. See the assumption in the refinement checker's main.ml.
 pub fn linked(tcx: TyCtxt<'_>) -> Vec<String> {
     let mut result = Vec::new();
     for &krate in tcx.crates(()) {

@@ -137,10 +137,10 @@ let rec parse_type = function%parser
     (_, Kwd ")")
   ] -> PredTypeExpr (l, List.map snd ts, inputParamCount)
 | [ (l, Kwd "*");
-    [%let mutability = opt (function%parser [ (_, Kwd "const") ] -> () | [ (_, Kwd "mut") ] -> ()) ];
+    [%let is_const = function%parser [ (_, Kwd "const") ] -> true | [ (_, Kwd "mut") ] -> false | [ ] -> false ];
     [%let t = function%parser
        [ (lv, Kwd "_") ] -> PtrTypeExpr (l, ManifestTypeExpr (lv, Void))
-     | [ parse_type as t ] -> PtrTypeExpr (l, t)
+     | [ parse_type as t ] -> PtrTypeExpr (l, if is_const then ConstTypeExpr (l, t) else t)
     ]
   ] -> t
 | [ (l, Kwd "&");

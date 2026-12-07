@@ -1,7 +1,8 @@
 //! Trait bounds on types that VeriFast does not tell apart (G133).
 //!
-//! VeriFast gives some different Rust types the same type: `*const T` and `*mut T`; `UnsafeCell<T>`, `ManuallyDrop<T>` and `T`; all fn
-//! pointer types. So for VeriFast, `<*const u8 as Tr>::A` and `<*mut u8 as Tr>::A` are one type, while for rustc they can be two.
+//! VeriFast gives some different Rust types the same type: `UnsafeCell<T>`, `ManuallyDrop<T>` and `T`. So for VeriFast,
+//! `<UnsafeCell<u8> as Tr>::A` and `<u8 as Tr>::A` are one type, while for rustc they can be two. `*const T` and `*mut T`, and the fn
+//! pointer types, have typeids of their own now (G266), but this check still treats them as if they had not: that only refuses more.
 //! What VeriFast proves about a generic item holds only if each projection has one meaning. A caller must therefore not instantiate
 //! the item in such a way that a projection it can speak of has a meaning that differs from the one that the projection has
 //! elsewhere. An equality `F: Tr<A = u8>` is not needed for that: with `F: Tr` alone, two calls can return different things about
@@ -548,8 +549,9 @@ impl<'tcx> Checker<'tcx> {
 
     /// Whether VeriFast's type of a closure determines its output type. VeriFast numbers the closures by their paths. These are unique
     /// for the closures in the fns of this crate (see unique_path), but do not include the generic arguments of the fn (its types do in part: G257). So the fn (or
-    /// the impl that it is in) must not have type or const params, and if it has lifetime params, then the output type must not mention
-    /// lifetimes, other than those of the closure's own arguments.
+    /// the impl that it is in) must not have type or const params, and the output type must not mention lifetimes, other than those of
+    /// the closure's own arguments. This also goes for a fn without lifetime params: the lifetimes of its local variables are not
+    /// determined by the closure's path either (G357).
     fn closure_determines_output(&self, def_id: DefId, args: GenericArgsRef<'tcx>) -> bool {
         let tcx = self.tcx;
         let root = tcx.typeck_root_def_id(def_id);
@@ -560,8 +562,7 @@ impl<'tcx> Checker<'tcx> {
         if closure.parent_args().iter().any(|arg| arg.as_region().is_none()) {
             return false;
         }
-        let has_lifetime_params = !closure.parent_args().is_empty() || tcx.generics_of(root).has_late_bound_regions.is_some();
-        !has_lifetime_params || !self.erase(closure.sig()).output().skip_binder().has_erased_regions()
+        !self.erase(closure.sig()).output().skip_binder().has_erased_regions()
     }
 
     /// Whether the body has a where-clause for another trait reference that VeriFast does not tell apart from `trait_ref`, as in

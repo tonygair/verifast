@@ -601,6 +601,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | "'static" -> Ast.ManifestTypeExpr (loc, StaticLifetime)
     | "'<erased>" -> Ast.InferredTypeExpr loc
     | x when String.starts_with ~prefix:"'<tied" x -> Ast.TiedLifetimeTypeExpr (loc, x)
+    (* A lifetime that a fn pointer type binds itself, as in `for<'x> fn(&'x u8)`: a number (see fn_ptrs.rs in the exporter). *)
+    | x when String.starts_with ~prefix:"'<bound" x -> Ast.LiteralConstTypeExpr (loc, Z.of_int (int_of_string (String.sub x 7 (String.length x - 8))))
     | x when List.mem x !bound_regions_in_scope -> Ast.InferredTypeExpr loc
     | x -> Ast.IdentTypeExpr (loc, None, x)
 
@@ -1269,10 +1271,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           { size; own; shr; full_bor_content; points_to; pointee_fbc };
     }
 
-  and str_ptr_ty_info loc = (* *const/mut str *)
+  (* `*const pointee_ty` or `*mut pointee_ty`. These are two types, with two typeids (G266). *)
+  and raw_ptr_ty_expr loc mutability pointee_ty =
+    match mutability with
+    | Mir.Not -> Ast.PtrTypeExpr (loc, Ast.ConstTypeExpr (loc, pointee_ty))
+    | Mir.Mut -> Ast.PtrTypeExpr (loc, pointee_ty)
+
+  and str_ptr_ty_info loc mutability = (* *const/mut str *)
     let open Ast in
     let vf_ty =
-      PtrTypeExpr (loc, ManifestTypeExpr (loc, Str))
+      raw_ptr_ty_expr loc mutability (ManifestTypeExpr (loc, Str))
     in
     let size = SizeofExpr (loc, TypeExpr vf_ty) in
     let own tid vs =
@@ -1297,10 +1305,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           { size; own; shr; full_bor_content; points_to; pointee_fbc = None };
     }
 
-  and slice_ptr_ty_info loc elem_ty_info = (* *const/mut [T] *)
+  and slice_ptr_ty_info loc mutability elem_ty_info = (* *const/mut [T] *)
     let open Ast in
     let vf_ty =
-      PtrTypeExpr (loc, SliceTypeExpr (loc, elem_ty_info.Mir.vf_ty))
+      raw_ptr_ty_expr loc mutability (SliceTypeExpr (loc, elem_ty_info.Mir.vf_ty))
     in
     let size = SizeofExpr (loc, TypeExpr vf_ty) in
     let own tid vs =
@@ -1570,9 +1578,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       @ List.init late_bound_generic_param_count (fun i ->
             Mir.GenArgLifetime "'erased")
     in
+    (* SOUNDNESS (G367): the generic arguments are left out here, so this type must not get a typeid (see typeid_of_core_core). No fn_type can have this name. *)
     let vf_ty =
       Ast.ManifestTypeExpr
-        (loc, Ast.FuncType (translate_fn_name name substs_cpn))
+        (loc, Ast.FuncType ("fn item " ^ translate_fn_name name substs_cpn))
     in
     if substs = [] then Ok { Mir.vf_ty; interp = RustBelt.emp_ty_interp loc }
     else Ok { Mir.vf_ty; interp = RustBelt.emp_ty_interp loc }
@@ -1585,10 +1594,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       if Args.ignore_unwind_paths then output_ty
       else ConstructedTypeExpr (loc, "fn_outcome", [ output_ty ])
     in
+    (* A call only needs the return type. The rest is for the typeid (G266, G313, G357): the header and the places of the type's own lifetimes, as the number
+       that their bytes spell, so that different texts have different numbers, then the output type and the input types. *)
+    let header =
+      let add_byte n c = Big_int.add_int_big_int (Char.code c) (Big_int.mult_int_big_int 256 n) in
+      let text = fn_ptr_ty_cpn.header ^ fn_ptr_ty_cpn.bound_places in
+      Ast.LiteralConstTypeExpr (loc, Z.of_big_int (String.fold_left add_byte Big_int.unit_big_int text))
+    in
+    let* signature = ListAux.try_map (fun ty_cpn -> let* { Mir.vf_ty } = translate_ty ty_cpn loc in Ok vf_ty) fn_ptr_ty_cpn.signature in
     Ok
       {
-        Mir.vf_ty = FuncTypeExpr (loc, rt, []);
-        (* Only the return type matters *)
+        Mir.vf_ty = FuncTypeExpr (loc, rt, List.map (fun te -> (te, "")) (header :: signature));
         interp = RustBelt.emp_ty_interp loc;
       }
 
@@ -1596,18 +1612,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       (loc : Ast.loc) =
     let open Ast in
     let mut_cpn = raw_ptr_ty_cpn.mutability in
-    let mutability = mut_cpn in
+    let mutability = match mut_cpn with Mut -> Mir.Mut | Not -> Mir.Not in
     let ty_cpn = raw_ptr_ty_cpn.ty in
     match ty_cpn with
       {kind=Slice elem_ty_cpn} ->
       let* elem_ty_info = translate_ty elem_ty_cpn loc in
-      Ok (slice_ptr_ty_info loc elem_ty_info)
+      Ok (slice_ptr_ty_info loc mutability elem_ty_info)
     | {kind=Str} ->
-      Ok (str_ptr_ty_info loc)
+      Ok (str_ptr_ty_info loc mutability)
     | _ ->
     let* pointee_ty_info = translate_ty ty_cpn loc in
     let pointee_ty = pointee_ty_info.vf_ty in
-    let vf_ty = PtrTypeExpr (loc, pointee_ty) in
+    let vf_ty = raw_ptr_ty_expr loc mutability pointee_ty in
     let size_expr = SizeofExpr (loc, TypeExpr vf_ty) in
     let own tid vs = Ok (True loc) in
     let fbc_name = "raw_ptr_full_borrow_content" in
@@ -5800,7 +5816,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                match arg with
                | Mir.GenArgLifetime _ -> assert false
                | Mir.GenArgType ty -> Ok ty.vf_ty
-               | Mir.GenArgConst _ -> assert false)
+               | Mir.GenArgConst _ ->
+                   (* A ProjectionTypeExpr has no const arguments, so `Tr<1>` and `Tr<2>` would have the same associated types. *)
+                   Ast.static_error loc "A where-clause about an associated type of a trait with const arguments is not yet supported" None)
       in
       Ok (projection_term_cpn.def_id, trait_args)
     in
@@ -6682,7 +6700,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     in
     let init_for_fd ({ name = f; ty; loc = l; _ } : Mir.field_def_tr) =
       let e =
-        match ty.vf_ty with
+        match
+          match ty.vf_ty with
+          | PtrTypeExpr (l, ConstTypeExpr (_, te)) -> PtrTypeExpr (l, te) (* Only the value matters here. *)
+          | te -> te
+        with
         | PtrTypeExpr (_, SliceTypeExpr (_, IdentTypeExpr (_, None, x)))
         | RustRefTypeExpr (_, _, _, SliceTypeExpr (_, IdentTypeExpr (_, None, x)))
           when List.mem_assoc x tparam_renaming ->
@@ -6965,6 +6987,49 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         (None, None)
         (*implemented function type, with function type type arguments and function type arguments*),
         Some (pre, ("result", post)) (*contract*),
+        false (*terminates*),
+        None (*body*),
+        false (*virtual*),
+        [] (*overrides*) )
+
+  (* For a struct S that implements Copy (G274, G280):
+
+         lem S_copy(k: lifetime_t, t: thread_id_t, l: *S)
+             nonghost_callers_only
+             req [?q]lifetime_token(k) &*& [_]S_share(k, t, l);
+             ens [q]lifetime_token(k) &*& exists::<S>(?v) &*& [_]frac_borrow(k, mk_points_to::<S>(l, v)) &*& S_own(t, v);
+
+     A copy is made by real code, hence nonghost_callers_only. *)
+  let gen_copy_proof_oblig loc name lft_params tparams =
+    let open Ast in
+    let vf_tparams = unbounded_tparams lft_params @ tparams in
+    let targs = List.map (fun (x, _) -> IdentTypeExpr (loc, None, x)) vf_tparams in
+    let struct_ty = StructTypeExpr (loc, Some name, None, [], targs) in
+    let param ty x = (IdentTypeExpr (loc, None, ty), x) in
+    let var x = LitPat (Var (loc, x)) in
+    let pred_kind = if vf_tparams = [] then PredFamCall else PredCtorCall in
+    let call g targs args = CallExpr (loc, g, targs, [], args, Static) in
+    let lifetime_token coef = CoefAsn (loc, coef, call "lifetime_token" [] [ var "k" ]) in
+    let share = CoefAsn (loc, DummyPat, CallExpr (loc, name ^ "_share", targs, [], [ var "k"; var "t"; var "l" ], pred_kind)) in
+    let value = call "exists" [ struct_ty ] [ VarPat (loc, "v") ] in
+    let readable =
+      CoefAsn (loc, DummyPat, call "frac_borrow" [] [ var "k"; LitPat (call "mk_points_to" [ struct_ty ] [ var "l"; var "v" ]) ])
+    in
+    let own = CallExpr (loc, name ^ "_own", targs, [], [ var "t"; var "v" ], pred_kind) in
+    let (&*&) a1 a2 = Sep (loc, a1, a2) in
+    let contract asn = add_type_interp_asns loc (List.map fst tparams) asn in
+    let pre = contract (lifetime_token (VarPat (loc, "q")) &*& share) in
+    let post = contract (lifetime_token (var "q") &*& (value &*& (readable &*& own))) in
+    Func
+      ( loc,
+        Lemma (false, None),
+        vf_tparams,
+        None (*return type*),
+        name ^ "_copy",
+        [ param "lifetime_t" "k"; param "thread_id_t" "t"; (PtrTypeExpr (loc, struct_ty), "l") ],
+        true (*nonghost_callers_only*),
+        (None, None),
+        Some (pre, ("result", post)),
         false (*terminates*),
         None (*body*),
         false (*virtual*),
@@ -7903,8 +7968,25 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               Ok [ gen_sync_proof_oblig def_loc name lft_params tparams_with_bounds ]
             else Ok []
           in
-          let share_proof_obligs = share_variance_proof_obligs @ share_proof_obligs in
-          let structTypeExpr = Ast.StructTypeExpr (def_loc, Some name, None, [], tparams_targs) in
+          (* SOUNDNESS (G274, G280). Safe code can copy a value of a Copy type out of a shared reference, and it proves nothing for the copy. So share must
+             give the permission to read the value, and own for it, as often as one likes. That is what S_copy says. It also covers a copy of an owned value:
+             S_share_full turns the value into a shared one for as long as the copy takes.
+             If own and share are those of the fields, nothing has to be proved: the fields are Copy too. If there are only private fields and the program
+             defines neither, then own is false, and so must share be. It can't be true, as it is for other types: a constant `&S { x: 0 }` then gives a
+             shared reference to a value for which own does not hold. *)
+          let implements_copy = implements_copy_get adt_def_cpn in
+          if implements_copy && user_provided_own_defs <> [] && user_provided_share_defs = [] then
+            Ast.static_error def_loc
+              "A struct that implements Copy and has a user-provided .own predicate needs a user-provided .share predicate too, from which lemma S_copy can \
+               be proved (where S is the name of the struct)"
+              None;
+          let copy_proof_obligs =
+            if implements_copy && user_provided_share_defs <> [] then
+              [ gen_copy_proof_oblig def_loc name lft_params tparams_with_bounds ]
+            else []
+          in
+          let share_proof_obligs = share_variance_proof_obligs @ share_proof_obligs @ copy_proof_obligs in
+          let structTypeExpr =Ast.StructTypeExpr (def_loc, Some name, None, [], tparams_targs) in
           let type_pred_defs =
             (if user_provided_own_defs <> [] then []
              else
@@ -7936,7 +8018,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 (let inputParamCount, body =
                    if has_public_fields || others_can_make_it then
                      (None, default_struct_share def_loc fds_no_zst "k" "t" "v")
-                   else (Some 3, True def_loc)
+                   else (Some 3, if implements_copy then False def_loc else True def_loc)
                  in
                  Ast.TypePredDef
                    ( def_loc,
@@ -8926,8 +9008,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | _ -> None
 
   (* Whether two translated types, with the type parameters of two impls, can have an instance in common (G190). VeriFast does
-     not tell some Rust types apart (e.g. `*const T` and `*mut T`, or `UnsafeCell<T>` and `T`), so this is about the types as
-     VeriFast sees them. `SameIfParams`: only if a type parameter is instantiated accordingly. Lifetimes are ignored, and
+     not tell some Rust types apart (e.g. `UnsafeCell<T>` and `T`), so this is about the types as VeriFast sees them. `*const T` and
+     `*mut T` still count as one type here, though they have different typeids (G266). `SameIfParams`: only if a type parameter is instantiated accordingly. Lifetimes are ignored, and
      type expressions that are not handled count as `Same`. *)
   type vf_types_comparison = Different | SameIfParams | Same
 
@@ -8966,7 +9048,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         if sn1 <> sn2 then Different else compare_vf_type_lists targs1 targs2
     | ConstructedTypeExpr (_, n1, targs1), ConstructedTypeExpr (_, n2, targs2) ->
         if n1 <> n2 then Different else compare_vf_type_lists targs1 targs2
-    | PtrTypeExpr (_, te1), PtrTypeExpr (_, te2) -> compare_vf_types te1 te2
+    | PtrTypeExpr (_, te1), PtrTypeExpr (_, te2) ->
+        let strip_const = function ConstTypeExpr (_, te) -> te | te -> te in
+        compare_vf_types (strip_const te1) (strip_const te2)
     | RustRefTypeExpr (_, _, kind1, te1), RustRefTypeExpr (_, _, kind2, te2) ->
         if kind1 <> kind2 then Different else compare_vf_types te1 te2
     | SliceTypeExpr (_, te1), SliceTypeExpr (_, te2) -> compare_vf_types te1 te2
@@ -9641,10 +9725,40 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             | _ -> []
         in
         let types_with_preds = types_with_preds "" ghost_decls in
+        (* SOUNDNESS (G274, G280). Also under -skip_specless_fns: verified code relies on these constants. *)
+        let* _ =
+          VfMirRd.VfMir.constant_structs_get_list vf_mir_cpn |> ListAux.try_map @@ fun struct_cpn ->
+            let name = VfMirRd.ConstantStruct.name_get struct_cpn in
+            if VfMirRd.ConstantStruct.is_never_owned_get struct_cpn || List.mem name types_with_preds then
+              let* loc = translate_span_data (VfMirRd.ConstantStruct.span_get struct_cpn) in
+              Ast.static_error loc
+                (Printf.sprintf
+                   "This makes a constant of type '%s' (for example because a reference to it is made here), and VeriFast does not verify constants. That is \
+                    not supported for a struct with explicit type predicates, or that implements Copy and has only private fields. Use a variable or a fn."
+                   name)
+                None
+            else Ok ()
+        in
+        (* For each explicit type predicate: the type's path, and whether the predicate is `<S>.own(t, s) = true` *)
+        let rec type_preds modulePath decls =
+          decls |> Util.flatmap @@ function
+            | Ast.TypePredDef (_, _, (IdentTypeExpr (_, None, sn) | ConstructedTypeExpr (_, sn, _) | StructTypeExpr (_, Some sn, _, _, _)), pred_name, body) ->
+              [ (modulePath ^ sn, pred_name = "own" && (match body with Right (_, _, True _) -> true | _ -> false)) ]
+            | ModuleDecl (_, moduleName, _, decls') -> type_preds (modulePath ^ moduleName ^ "::") decls'
+            | _ -> []
+        in
+        let type_preds = type_preds "" ghost_decls in
         VfMirRd.VfMir.initializer_adts_get_list vf_mir_cpn |> ListAux.try_map @@ fun adt_cpn ->
-          let name = VfMirRd.RootName.name_get adt_cpn in
-          if List.mem name types_with_preds then
-            let* loc = translate_span_data (VfMirRd.RootName.span_get adt_cpn) in
+          let open VfMirRd.InitializerAdt in
+          let name = name_get adt_cpn in
+          (* Every value satisfies such an own. A .share that is written asks for more, so there must be none. *)
+          let own_is_true = List.filter (fun (name', _) -> name' = name) type_preds = [ (name, true) ] in
+          if is_fine_if_own_is_true_get adt_cpn && own_is_true then Ok ()
+          else if own_is_false_by_default_get adt_cpn then
+            let* loc = translate_span_data (span_get adt_cpn) in
+            Ok (refuse_unverified_code loc (Printf.sprintf "The initializer of a constant or static cannot make a value of '%s', a struct without public fields, by its fields, or use a field of one except to read a number, bool or char: VeriFast does not verify it, so nothing shows that the values satisfy their type's own. Use a const fn. To only make a value, `pred <%s>.own(t, s) = true;` is enough too." name name))
+          else if List.mem name types_with_preds then
+            let* loc = translate_span_data (span_get adt_cpn) in
             Ok (refuse_unverified_code loc (Printf.sprintf "The initializer of a constant or static cannot access the fields of '%s', which has explicit type predicates: VeriFast does not verify it. Use a const fn." name))
           else Ok ()
       in

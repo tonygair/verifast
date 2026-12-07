@@ -296,6 +296,7 @@ struct AdtDef {
     # Whether the alignment can be more than that of the fields: repr(align(N)) or repr(simd)
     hasExplicitAlign @14: Bool;
     isPacked @15: Bool;
+    implementsCopy @16: Bool; # Whether there is an impl of Copy for at least some instances
 }
 
 enum AliasTyKind {
@@ -329,6 +330,10 @@ struct TyKind {
         header @2: Text; # Safety, ABI and whether it is variadic
         # One item for each region that occurs in the signature, in order: which bound region it is, or "_" for a free one.
         boundRegions @3: List(Text);
+        # For VeriFast's typeid of the type: the output type and then the input types, with their free regions. The region with number v of the
+        # d-th enclosing binder, counted from the region outwards, is called '<boundN>, with N = 65536 * d + v (see fn_ptrs.rs).
+        signature @4: List(Ty);
+        boundPlaces @5: Text; # Where in the signature the type's own regions occur, and which ones (see fn_ptrs.rs)
     }
 
     struct RawPtrTy {
@@ -1135,7 +1140,7 @@ struct VfMir {
     # Code that VeriFast does not verify, but that other code relies on
     unverifiedCode @16: List(RewriteError);
     # The structs and enums of this crate of which the initializer of a constant or static makes or changes a value by its fields
-    initializerAdts @17: List(RootName);
+    initializerAdts @17: List(InitializerAdt);
     nestedItems @18: List(NestedItem);
     readFiles @19: List(ReadFile);
     constBodies @20: List(ConstBody);
@@ -1147,6 +1152,13 @@ struct VfMir {
     sameNameParams @23: List(ItemPath);
     # What is linked with this crate: the other crates, in rustc's order, this crate's native libraries, and whether there is a global allocator
     linked @24: List(Text);
+    constantStructs @25: List(ConstantStruct); # See constant_structs.rs
+}
+
+struct ConstantStruct {
+    name @0: Text;
+    span @1: SpanData;
+    isNeverOwned @2: Bool;
 }
 
 # A path with what it stands for. For the refinement checker.
@@ -1172,6 +1184,15 @@ struct RewriteError {
 struct RootName {
     name @0: Text;
     span @1: SpanData;
+}
+
+struct InitializerAdt {
+    name @0: Text;
+    span @1: SpanData;
+    # Whether the type's own is false if none is written
+    ownIsFalseByDefault @2: Bool;
+    # Whether this is harmless if `<S>.own(t, s) = true` is written: it only makes a value, and the name is that of this type only
+    isFineIfOwnIsTrue @3: Bool;
 }
 #Todo @Nima: For Clarity write a struct fields on top and then inner type definitions
 #Todo @Nima: Use a uniform naming. def_path for Rust style definition paths and Name for their corresponding translated names.

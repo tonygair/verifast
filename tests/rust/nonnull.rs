@@ -86,6 +86,34 @@ lem ptr::init_ref_NonNull<T>(p: *ptr::NonNull<T>)
     assume(false);
 }
 
+lem ptr::NonNull_copy<T>(k: lifetime_t, t: thread_id_t, l: *ptr::NonNull<T>)
+    nonghost_callers_only
+    req type_interp::<T>() &*& [?q]lifetime_token(k) &*& [_]ptr::NonNull_share::<T>(k, t, l);
+    ens type_interp::<T>() &*& [q]lifetime_token(k) &*& exists::<ptr::NonNull<T>>(?v) &*& [_]frac_borrow(k, mk_points_to::<ptr::NonNull<T>>(l, v)) &*& ptr::NonNull_own::<T>(t, v);
+{
+    open ptr::NonNull_share::<T>(k, t, l);
+    open_frac_borrow_strong_(k, ptr::NonNull_frac_bc(t, l), q);
+    open [?f]ptr::NonNull_frac_bc::<T>(t, l)();
+    open [f]ptr::NonNull_own::<T>(t, ?v);
+    close_points_to(l, f);
+    close [f]mk_points_to::<ptr::NonNull<T>>(l, v)();
+    close scaledp(f, mk_points_to(l, v))();
+    produce_lem_ptr_chunk restore_frac_borrow(True, scaledp(f, mk_points_to(l, v)), f, ptr::NonNull_frac_bc(t, l))() {
+        open scaledp(f, mk_points_to(l, v))();
+        open [f]mk_points_to::<ptr::NonNull<T>>(l, v)();
+        open_points_to(l);
+        close [f]ptr::NonNull_own::<T>(t, v);
+        close [f]ptr::NonNull_frac_bc::<T>(t, l)();
+    } {
+        close True();
+        close_frac_borrow_strong_();
+    }
+    full_borrow_into_frac(k, scaledp(f, mk_points_to(l, v)));
+    frac_borrow_implies_scaled(k, f, mk_points_to(l, v));
+    close ptr::NonNull_own::<T>(t, v);
+    close exists(v);
+}
+
 @*/
 
 pub mod ptr {

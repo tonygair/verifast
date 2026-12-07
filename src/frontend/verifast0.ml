@@ -96,7 +96,7 @@ let rec c_string_of_type t =
   | UnionType un -> "union " ^ un
   | PtrType t -> c_string_of_type t ^ " *"
   | FuncType ft -> ft
-  | InlineFuncType rt -> Printf.sprintf "unsafe fn(?) -> %s" (c_string_of_type rt)
+  | InlineFuncType (rt, _) -> Printf.sprintf "unsafe fn(?) -> %s" (c_string_of_type rt)
   | PredType (tparams, ts, inputParamCount, inductiveness) ->
     let tparamsText = if tparams = [] then "" else "<" ^ String.concat ", " tparams ^ ">" in
     let paramTypesText =
@@ -164,7 +164,7 @@ let rec java_string_of_type t =
   | UnionType un -> "union " ^ un
   | PtrType t -> java_string_of_type t ^ " *"
   | FuncType ft -> ft
-  | InlineFuncType rt -> Printf.sprintf "fn(?) -> %s" (java_string_of_type rt)
+  | InlineFuncType (rt, _) -> Printf.sprintf "fn(?) -> %s" (java_string_of_type rt)
   | PredType (tparams, ts, inputParamCount, inductiveness) ->
     let tparamsText = if tparams = [] then "" else "<" ^ String.concat ", " tparams ^ ">" in
     let paramTypesText =
@@ -233,9 +233,18 @@ let rec rust_string_of_type t =
   | UnionType un -> "union " ^ un
   | PtrType Void -> "*_"
   | PtrType t -> "*" ^ rust_string_of_type t
+  | ConstPointee t -> "const " ^ rust_string_of_type t (* below a PtrType *)
   | RustRefType (lft, kind, t) -> "&" ^ rust_string_of_type lft ^ (match kind with Mutable -> " mut " | Shared -> " ") ^ rust_string_of_type t
   | FuncType ft -> ft
-  | InlineFuncType rt -> Printf.sprintf "fn(?) -> %s" (rust_string_of_type rt)
+  | InlineFuncType (_, LiteralConstType header::output::inputs) ->
+    (* The header is the number that its bytes spell, after a 1 (see translate_fn_ptr_ty). *)
+    let rec text n acc =
+      if Big_int.le_big_int n Big_int.unit_big_int then acc else
+      let (n, c) = Big_int.quomod_big_int n (Big_int.big_int_of_int 256) in
+      text n (String.make 1 (Char.chr (Big_int.int_of_big_int c)) ^ acc)
+    in
+    Printf.sprintf "fn(%s) -> %s /* %s */" (String.concat ", " (List.map rust_string_of_type inputs)) (rust_string_of_type output) (text (Z.to_big_int header) "")
+  | InlineFuncType (rt, _) -> Printf.sprintf "fn(?) -> %s" (rust_string_of_type rt)
   | PredType (tparams, ts, inputParamCount, inductiveness) ->
     let tparamsText = if tparams = [] then "" else "<" ^ String.concat ", " tparams ^ ">" in
     let paramTypesText =

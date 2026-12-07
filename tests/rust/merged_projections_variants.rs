@@ -183,8 +183,8 @@ mod assoc_type_bound {
     {
         pass8::<Z>(); //~should_fail
         pass16::<Z>();
-        //@ open fact::<*u64, u8>();
-        //@ open fact::<*u64, u16>();
+        //@ open fact::<*const u64, u8>();
+        //@ open fact::<*mut u64, u16>();
         //@ contradiction();
     }
 }
@@ -405,7 +405,7 @@ mod impl_fn_clause {
     }
     unsafe fn pass<L: Learn>()
     //@ req true;
-    //@ ens typeid(<*char as Tr2>::A) == typeid(u8);
+    //@ ens typeid(<*const char as Tr2>::A) == typeid(u8);
     { L::learn::<*const char>(); }
     unsafe fn learn16<F: Tr2<A = u16>>()
     //@ req true;

@@ -178,7 +178,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let count = eval_const_type dummy_loc [] count in
     h |> List.exists begin function
       Chunk ((g, true), [elemTp'], _, [addr'; count'; _], _) ->
-      g == symb && unify elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' count
+      g == symb && unify_place_types elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' count
     | _ -> false
     end
 
@@ -188,7 +188,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let rec iter = function
       [] -> []
     | (Chunk ((g, true), [elemTp'], _, [addr'; count'; _], _) as c)::h ->
-      if g == symb && unify elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' int_zero_term then h
+      if g == symb && unify_place_types elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' int_zero_term then h
       else c::iter h
     | c::h -> c::iter h
     in
@@ -1879,7 +1879,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             cont (Chunk (g_symb, targs, coef, inargs @ outargs, None)::hdone) env
           end
         | Chunk (g_symb1, targs1, coef1, ts1, _) as c::htodo ->
-          if predname_eq g_symb g_symb1 && List.for_all2 unify targs targs1 then
+          if predname_eq g_symb g_symb1 && unify_chunk_targs (fst g_symb) targs targs1 then
             let (inargs1, outargs1) = take_drop inputParamCount ts1 in
             if List.for_all2 definitely_equal inargs inargs1 then
               match outargs with
@@ -2830,6 +2830,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 (lems, ((p, i), (l, predinst_tparams, xs, body))::predinsts, localpreds, localpredinsts, typedecls)
               end
             | Func (l, Lemma(auto, trigger), tparams_with_bounds, rt, fn, xs, nonghost_callers_only, (functype_opt, None), contract_opt, terminates, Some body, is_virtual, overrides) ->
+              (* SOUNDNESS (G368): it is proved under the assumptions of this path, but create_auto_lemma's tables are for the whole program. *)
+              if auto then static_error l "An autolemma cannot be declared inside a function body. Declare it outside the function, or call a lemma that is not an autolemma." None;
               if List.mem_assoc fn funcmap || List.mem_assoc fn lems then static_error l "Duplicate function name." None;
               if List.mem_assoc fn tenv then static_error l "Local lemma name hides existing local variable name." None;
               let fterm = get_unique_var_symb fn (PtrType Void) in
@@ -2898,7 +2900,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       in
       (* SOUNDNESS (G361). The type of a variable that is declared outside a local lemma can still be unknown. It cannot become a type that mentions a type
          parameter of the lemma: another local lemma would take that for its own type parameter of the same name. What is inferred is never undone, so it
-         is enough to look after each lemma. *)
+         is enough to look after each lemma. Nor can it become a type that mentions the function lifetime of the lemma (G356): that is another lifetime in
+         each call of the lemma. *)
       let outer_vars_of_unknown_type =
         let rec has_unknown b tp =
           match unfold_inferred_type tp with
@@ -2915,7 +2918,9 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         in
         outer_vars_of_unknown_type |> List.iter begin fun (x, tp) ->
           if mentions_tparam false tp then
-            static_error l (Printf.sprintf "The type of variable '%s', which is declared outside this lemma, cannot mention a type parameter of the lemma. Inferred type: %s. Write the type arguments where the lemma uses the variable, or make its type known before the lemma." x (string_of_type tp)) None
+            static_error l (Printf.sprintf "The type of variable '%s', which is declared outside this lemma, cannot mention a type parameter of the lemma. Inferred type: %s. Write the type arguments where the lemma uses the variable, or make its type known before the lemma." x (string_of_type tp)) None;
+          if mentions_function_lifetime_out_of_scope tp then
+            static_error l (Printf.sprintf "The type of variable '%s', which is declared outside this lemma, cannot mention the function lifetime of the lemma. Inferred type: %s. Write the type arguments where the lemma uses the variable, or make its type known before the lemma." x (string_of_type tp)) None
         end
       in
       let funcmap' =

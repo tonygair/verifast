@@ -45,7 +45,9 @@ extern crate rustc_trait_selection;
 
 mod callee_bounds;
 mod comparison_text;
+mod constant_structs;
 mod exposed_macros;
+mod fn_ptrs;
 mod hir_utils;
 mod identity;
 mod inlined;
@@ -1093,11 +1095,18 @@ use rustc_span::RemapPathScopeComponents;
                 error_cpn.set_message(message);
                 Self::encode_span_data(tcx, &span.data(), error_cpn.init_span());
             });
-            vf_mir_cpn.fill_initializer_adts(&self.unverified_code.adts, |mut adt_cpn, (adt_did, span)| {
-                adt_cpn.set_name(&tcx.def_path_str(*adt_did));
-                Self::encode_span_data(tcx, &span.data(), adt_cpn.init_span());
+            vf_mir_cpn.fill_initializer_adts(&self.unverified_code.adts, |mut adt_cpn, adt| {
+                adt_cpn.set_name(&tcx.def_path_str(adt.did));
+                adt_cpn.set_own_is_false_by_default(adt.own_is_false_by_default);
+                adt_cpn.set_is_fine_if_own_is_true(adt.is_fine_if_own_is_true);
+                Self::encode_span_data(tcx, &adt.span.data(), adt_cpn.init_span());
             });
-            vf_mir_cpn.fill_rewrite_errors(&self.rewrite_errors, |mut error_cpn, (span, message)| {
+            vf_mir_cpn.fill_constant_structs(&crate::constant_structs::find_constant_structs(tcx), |mut struct_cpn, constant| {
+                struct_cpn.set_name(&tcx.def_path_str(constant.def_id));
+                struct_cpn.set_is_never_owned(constant.is_never_owned);
+                Self::encode_span_data(tcx, &constant.span.data(), struct_cpn.init_span());
+            });
+            vf_mir_cpn.fill_rewrite_errors(&self.rewrite_errors,|mut error_cpn, (span, message)| {
                 error_cpn.set_message(message);
                 Self::encode_span_data(tcx, &span.data(), error_cpn.init_span());
             });
@@ -2270,6 +2279,7 @@ use rustc_span::RemapPathScopeComponents;
             let repr = adt_def.repr();
             adt_def_cpn.set_has_explicit_align(repr.align.is_some() || repr.simd() || repr.scalable());
             adt_def_cpn.set_is_packed(repr.packed());
+            adt_def_cpn.set_implements_copy(crate::constant_structs::implements_copy(tcx, *adt_def));
         }
 
         /// For a struct that rustc lays out by the plain `repr(C)` algorithm: the `N` of `repr(C, align(N))`,
@@ -3311,9 +3321,15 @@ use rustc_span::RemapPathScopeComponents;
                     }
                     fn_ptr_ty_cpn.set_header(&format!("{:?}", header));
                     let tys = ty::fold_regions(tcx, fn_sig.inputs_and_output, |_, _| tcx.lifetimes.re_erased);
-                    let mut tys_cpn = fn_ptr_ty_cpn.init_erased_inputs_and_output(tys.len());
+                    let mut tys_cpn = fn_ptr_ty_cpn.reborrow().init_erased_inputs_and_output(tys.len());
                     for (i, ty) in tys.iter().enumerate() {
                         Self::encode_ty(tcx, enc_ctx, ty, tys_cpn.reborrow().get(i));
+                    }
+                    let (tys, bound_places) = crate::fn_ptrs::signature(tcx, *binder);
+                    fn_ptr_ty_cpn.set_bound_places(&bound_places);
+                    let mut tys_cpn = fn_ptr_ty_cpn.init_signature(tys.len().try_into().unwrap());
+                    for (i, ty) in tys.iter().enumerate() {
+                        Self::encode_ty(tcx, enc_ctx, *ty, tys_cpn.reborrow().get(i.try_into().unwrap()));
                     }
                 }
                 ty::TyKind::Dynamic(preds, region) => {
@@ -3520,6 +3536,9 @@ use rustc_span::RemapPathScopeComponents;
                 },
                 ty::RegionKind::ReLateParam(_debruijn_index) => bug!(),
                 ty::RegionKind::ReStatic => region_cpn.set_id("'static"),
+                ty::RegionKind::ReVar(vid) if crate::fn_ptrs::bound_lifetime_name(vid).is_some() => {
+                    region_cpn.set_id(&crate::fn_ptrs::bound_lifetime_name(vid).unwrap());
+                }
                 ty::RegionKind::ReVar(vid) if crate::trait_args::tied_lifetime_name(vid).is_some() => {
                     region_cpn.set_id(&crate::trait_args::tied_lifetime_name(vid).unwrap());
                 }

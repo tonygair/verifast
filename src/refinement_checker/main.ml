@@ -44,7 +44,10 @@ let original_path, verified_path =
            Checks that each behavior of each function in the original path is \
            also exhibited by the corresponding function in the verified path\n\n
            Options:\n\
-               --ignore-directives     Ignore /*@~mut@*/ directives";
+               --ignore-directives     Ignore /*@~mut@*/ directives\n\n\
+           Assumes that the behavior does not depend on which object files the linker takes from \
+           the libraries that both crates are linked with; for example, because these have no code \
+           that runs before main";
         exit 1
   in
   process_args (List.tl (Array.to_list Sys.argv))
@@ -85,7 +88,17 @@ let () =
           failwith (Printf.sprintf "Two different items have the same path, up to the names of lifetimes; that is not supported:\n%s: %s (%s)\n%s: %s (%s)" crate0 path0 identity0 crate path identity)
 
 (* Soundness (G334): the same crates and native libraries are linked with both crates, in the same order. One that the code does not use can
-   matter too: e.g. it can have the global allocator. *)
+   matter too: e.g. it can have the global allocator.
+
+   ASSUMPTION: the behavior does not depend on which object files the linker takes from these crates and libraries; for example, because they
+   have no code that runs before main. The linker takes an object file from a library only if something refers to one of its symbols, and the
+   two crates need not refer to the same ones. This is not checked, so G334 is still open for a library with such code, e.g. if
+   - only the original loads a constant that has the address of a static of the library, and does not use it: `let _p = P;`
+   - the original calls a fn of the library on a path that the precondition rules out, and the verified crate has `unreachable_unchecked()` there.
+   Comparing the symbols that the two crates mention does not settle it: rustc can leave out code that mentions one, such as a closure that is
+   never called.
+
+   This check also refuses some correct pairs: e.g. if only one of the crates has an unused `use` of another crate. *)
 let () =
   let rec check originals verifieds =
     match originals, verifieds with

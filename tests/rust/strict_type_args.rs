@@ -1,5 +1,5 @@
 // The type arguments of a predicate must be the same types, not just pointer types that can be cast to one another (G250). Before G250,
-// a chunk fact::<*&'static u8, u8>() was also a chunk fact::<**u8, u8>(), and so on, and this proved false.
+// a chunk fact::<*const &'static u8, u8>() was also a chunk fact::<*const *const u8, u8>(), and so on, and this proved false.
 
 #![allow(dead_code)]
 
@@ -22,8 +22,8 @@ unsafe fn boom()
 //@ req true;
 //@ ens false;
 {
-    //@ close fact::<*&'static u8, u8>();
-    //@ open fact::<**u8, u8>(); //~should_fail
+    //@ close fact::<*const &'static u8, u8>();
+    //@ open fact::<*const *const u8, u8>(); //~should_fail
     //@ assert typeid(u8) == typeid(u16);
     //@ assert std::mem::size_of::<u8>() == std::mem::size_of::<u16>();
 }

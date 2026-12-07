@@ -1774,7 +1774,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let has_points_to_chunk () = (* There is such a chunk only at an aligned address. *)
       h |> List.exists begin function
         Chunk ((g, true), [tp'], _, [addr'; _], _) ->
-        (g == generic_points_to_symb () || g == generic_points_to__symb ()) && unify tp tp' && definitely_equal addr' addr
+        (g == generic_points_to_symb () || g == generic_points_to__symb ()) && unify_place_types tp tp' && definitely_equal addr' addr
       | _ -> false
       end
     in
@@ -2070,7 +2070,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let has_init_chunk =
           h |> List.exists begin function
             Chunk ((g, true), [elemTp'], _, [addr'; count'; _], _) ->
-            g == array_symb_ && unify elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' elemCountTerm
+            g == array_symb_ && unify_place_types elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' elemCountTerm
           | _ -> false
           end
         in
@@ -2325,7 +2325,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         None -> static_error l "Incorrect number of type arguments." None
       | Some tpenv -> tpenv
     in
-    let tpenv = tpenv_with_bounds |> List.map @@ fun ((tp, {sized}), ta) -> (tp, ta) in
+    let own_tpenv = tpenv_with_bounds |> List.map @@ fun ((tp, {sized}), ta) -> (tp, ta) in
+    let tpenv = add_outer_tparams funenv tparams own_tpenv in
     (* Checked after the arguments: a lifetime argument that MIR erased is an inferred type, which the
        argument types may resolve (e.g. `self: &mut S<'a>` for a callee on `S<'x>`); only one they leave
        unresolved defaults to 'static. *)
@@ -2357,7 +2358,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           GhostTypeParam y | RealTypeParam y | BoundedGhostTypeParam (y, _) -> x = y
         | StructType (_, ts) | InductiveType (_, ts) -> List.exists (occurs x) ts
         | RustRefType (lft, _, t) -> occurs x lft || occurs x t
-        | PtrType t | Slice t -> occurs x t
+        | PtrType t | ConstPointee t | Slice t -> occurs x t
         | StaticArrayType (t, n) -> occurs x t || occurs x n
         | Bool | Int _ | RustChar | Float | Double | LongDouble | Str | Void | StaticLifetime | LiteralConstType _ | InferredType _ -> false
         | _ -> true
@@ -2403,7 +2404,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let may_choose x = not callee_is_trait_fn || String.starts_with ~prefix:"'__" x in
       if dialect = Some Rust then begin
         (* Lifetimes already determined by the argument types are taken. *)
-        tpenv |> List.iter (fun (x, tp) -> match unfold_inferred_type tp with GhostTypeParam c when String.starts_with ~prefix:"'" x -> used := c :: !used | _ -> ());
+        own_tpenv |> List.iter (fun (x, tp) -> match unfold_inferred_type tp with GhostTypeParam c when String.starts_with ~prefix:"'" x -> used := c :: !used | _ -> ());
         List.iter begin fun (x, tp) ->
           if String.starts_with ~prefix:"'" x then begin
             begin match unfold_inferred_type tp with
@@ -2419,7 +2420,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           end else
             if is_lifetime (unfold_inferred_type tp) then
                static_error l (Printf.sprintf "Type argument for type parameter %s must not be a lifetime variable" x) None
-        end tpenv
+        end own_tpenv
       end;
       !extra_env
     in
@@ -2477,7 +2478,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       iter h env [] pats ps
     end $. fun h env ts ->
     let extra_typeid_env = check_rust_type_args h in
-    let targ_typeid_env = typeid_env_of_tpenv l (extra_typeid_env @ env) tpenv in
+    let targ_typeid_env = typeid_env_of_tpenv l (extra_typeid_env @ env) own_tpenv in
     let funenv = funenv @ targ_typeid_env in
     let Some env' = zip ys ts in
     begin fun cont ->
