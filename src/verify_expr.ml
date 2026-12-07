@@ -1778,6 +1778,18 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | _ ->
         assert_term is_aligned h env l "The address of an array that may be empty must be aligned" None
 
+  (* SOUNDNESS (G305). Ghost code can mention `[T; N]`, or a struct with such a field, for a negative N: a const argument of another type can be
+     negative, and a lemma's type parameter has no const type. If the size of T is 0, so is that of the array, and then `from_u8s_` can make a chunk of
+     such a type. [produce_c_object] would make an array chunk with N elements of it, and `false` follows. So ghost commands that lay out an object whose
+     type they chose themselves call this first. (The types of real variables and places were checked by rustc.) *)
+  let rec check_array_lengths l h env tp =
+    if dialect = Some Rust then
+      match unfold_inferred_type tp with
+        StaticArrayType (_, n) ->
+        assert_term (ctxt#mk_le int_zero_term (eval_const_type l env n)) h env l "The length of an array must not be negative" None
+      | StructType (sn, targs) -> struct_real_fields sn targs |> List.iter (fun (_, t) -> check_array_lengths l h env t)
+      | _ -> ()
+
   (** Used to produce malloc'ed, global, local, or nested C variables/objects.
     * If [tp] is a struct type, [producePaddingChunk] says whether the padding chunk for the outermost struct should be produced.
     * (A padding chunk is always produced for nested structs.)

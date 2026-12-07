@@ -438,12 +438,14 @@ lem_auto slice_of_elems_slice_elems<T: ?Sized>(slice: [T]);
     req true;
     ens slice_of_elems(slice_elems(slice)) == slice;
 
+// Ghost code can mention `[T; N]` for a negative N. Its size is 0 if that of T is, so `from_u8s_` can make a chunk of that type; but there is no
+// array of N elements. So these two lemmas ask for `0 <= N`.
 lem Array__to_array_<T, N>(p: *[T; N]);
-    req [?f](*p |-?-> ?array_);
+    req [?f](*p |-?-> ?array_) &*& 0 <= int_of_const(typeid(N));
     ens [f](p as *T)[..int_of_const(typeid(N))] |-?-> match array_ { none => repeat(nat_of_int(int_of_const(typeid(N))), none), some(array) => map(some, Array_elems(array)) };
 
 lem Array_to_array<T, N>(p: *[T; N]);
-    req [?f](*p |-> ?array);
+    req [?f](*p |-> ?array) &*& 0 <= int_of_const(typeid(N));
     ens [f](p as *T)[..int_of_const(typeid(N))] |-> Array_elems(array);
 
 // An array that is not empty is aligned because its elements are. An empty array chunk says nothing about its address.
