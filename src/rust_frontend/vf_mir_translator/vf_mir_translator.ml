@@ -7730,7 +7730,45 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                                   false, (None, None), None, false, None, false, [] )))
                 |> List.flatten
             in
-            Ok (Mir.Enum, [], [], decl, Rust_parser.own_pred_decls_for_enum def_loc name ctors vf_tparams @ tag_apart_marker_decls @ variant_field_ptr_decls)
+            (* DRAFT (Ch28), TRUSTED: `is_Freeze(typeid(E)) == true` for an enum E of this crate (see is_Freeze in rust_belt/general.rsspec).
+               This looks at rustc's types of the fields, where UnsafeCell is still there. Only for an enum without type or const parameters,
+               whose fields are all integers, bool, char, raw pointers or shared references: not a type whose share a crate can define. *)
+            let freeze_lemmas =
+              let is_plain (fd : D.variant_def_field_def) =
+                match fd.ty.kind with
+                | Bool | Int _ | UInt _ | Char | RawPtr _ -> true
+                | Ref { mutability = Not } -> true
+                | _ -> false
+              in
+              if not is_local || tparams <> [] || variants = [] ||
+                 not (List.for_all (fun (v : D.variant_def) -> List.for_all is_plain v.fields) decoded_variants)
+              then []
+              else
+                let freeze_expr =
+                  let targs = List.map (fun x -> Ast.IdentTypeExpr (def_loc, None, x)) vf_tparams in
+                  Ast.CallExpr
+                    ( def_loc, "is_Freeze", [], [],
+                      [ LitPat (Typeid (def_loc, TypeExpr (ConstructedTypeExpr (def_loc, name, targs)))) ],
+                      Static )
+                in
+                [ Ast.Func
+                    ( def_loc,
+                      Lemma (true, Some freeze_expr),
+                      Ast.unbounded_tparams vf_tparams,
+                      None,
+                      qualified_derived_name "is_Freeze_%s_lemma" name,
+                      [],
+                      false,
+                      (None, None),
+                      Some (True def_loc, ("result", Ast.Operation (def_loc, Eq, [ freeze_expr; True def_loc ]))),
+                      false,
+                      Some
+                        ( [ Ast.ExprStmt (CallExpr (def_loc, "#assume", [], [], [ LitPat (False def_loc) ], Static)) ],
+                          def_loc ),
+                      false,
+                      [] ) ]
+            in
+            Ok (Mir.Enum, [], [], decl, Rust_parser.own_pred_decls_for_enum def_loc name ctors vf_tparams @ tag_apart_marker_decls @ variant_field_ptr_decls @ freeze_lemmas)
         | UnionKind -> failwith "Todo: AdtDef::Union"
         | Undefined _ -> Error (`TrAdtDef "Unknown ADT kind")
       in

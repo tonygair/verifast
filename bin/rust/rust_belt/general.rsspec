@@ -406,6 +406,11 @@ lem Sync::sync<T>(k: lifetime_t, t0: thread_id_t, t1: thread_id_t, l: *T);
 //   borrow), so no fact is given for user-defined types either.
 // The fact can therefore only come from a precondition. It is ultimately discharged by a rustc-checked `Freeze`
 // bound on the type parameter of a function, which rustc never lets `UnsafeCell<_>` satisfy.
+//
+// DRAFT (Ch28), TRUSTED, one exception: an enum of the verified crate without type or const parameters whose fields are all
+// integers, bool, char, raw pointers or shared references (`freeze_lemmas` in the MIR translator). A crate cannot define the
+// share of an enum or of those fields. The fact also holds for `UnsafeCell<E>`, which is the same type for VeriFast: its share
+// is then that of E, which gives nobody permission to write.
 fix is_Freeze(type_id: *_) -> bool;
 
 pred share_Freeze_end_token<T>(k: lifetime_t, t: thread_id_t, l: *T, v: T);
@@ -442,6 +447,16 @@ lem share_Freeze_end<T>(k: lifetime_t, t: thread_id_t, l: *T);
     nonghost_callers_only
     req [_]lifetime_dead_token(k) &*& share_Freeze_end_token::<T>(k, t, l, ?v);
     ens *l |-> v &*& (<T>.own)(t, v);
+
+// DRAFT (Ch28), TRUSTED. share_full_borrow for a part f of the permission, only for T with is_Freeze(typeid(T)). Why this holds:
+// see T8. The share of such a T only reads T's inline bytes, so a part of the permission is enough. Whoever has the rest can
+// only read too. Unlike T8 it works in a borrow that comes from a caller, and T8 follows from it (also for a part).
+pred_ctor Freeze_borrow_content<T>(t: thread_id_t, l: *T, f: real)() = [f](*l |-> ?v) &*& (<T>.own)(t, v);
+
+lem share_full_borrow_Freeze<T>(k: lifetime_t, t: thread_id_t, l: *T, f: real);
+    nonghost_callers_only
+    req type_interp::<T>() &*& is_Freeze(typeid(T)) == true &*& 0 < f &*& full_borrow(k, Freeze_borrow_content::<T>(t, l, f)) &*& [?q]lifetime_token(k);
+    ens type_interp::<T>() &*& [_](<T>.share)(k, t, l) &*& [q]lifetime_token(k);
 
 // TRUSTED. Sets up a new shared reference p to a place x that has both a share and a read for k, so that p has both too.
 // Each half is there already: init_ref_share gives the share, and init_ref_readonly_points_to_shared (proved, in lem_aux.rsspec) gives the read. But each uses
