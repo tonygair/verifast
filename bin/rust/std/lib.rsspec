@@ -446,6 +446,12 @@ mod num {
         req true;
         ens 0 < nz.get() &*& nz.get() <= usize::MAX;
 
+    // TRUSTED, DRAFT: not attacked, no ruling (Ch22). "A value that is known not to equal zero." It is `Copy`, and has no other condition. So, as for a
+    // usize, owning one takes nothing: a safe function may return it. Only for usize, and only `own`, not `share`.
+    lem close_NonZero_usize_own(t: thread_id_t, nz: NonZero<usize>);
+        req true;
+        ens <NonZero<usize>>.own(t, nz);
+
     @*/
 
     impl<T> NonZero<T> {
