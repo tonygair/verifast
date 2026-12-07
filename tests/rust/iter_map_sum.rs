@@ -101,6 +101,28 @@ unsafe fn own_callable_lemma(a: [bool; 32]) -> u8
     a.into_iter().map(l).sum::<u8>() //~should_fail
 }
 
+// `sum` asks for a verified closure too: the Map can come from code that is not verified, here `main` (w2.rs of attack round 73).
+fn sum_given(m: std::iter::Map<std::array::IntoIter<bool, 32>, Callable>) -> u8
+//@ req thread_token(?t) &*& <std::iter::Map<std::array::IntoIter<bool, 32>, Callable>>.own(t, m);
+//@ ens thread_token(t) &*& <u8>.own(t, result);
+{
+    let r = m.sum::<u8>(); //~should_fail
+    //@ close u8_own(t, r);
+    r
+}
+
+unsafe fn sum_given_closure<F: FnMut(bool) -> u8>(m: std::iter::Map<std::array::IntoIter<bool, 32>, F>) -> u8
+/*@
+req thread_token(?t) &*& <std::iter::Map<std::array::IntoIter<bool, 32>, F>>.own(t, m) &*&
+    typeid(<F as std::ops::FnOnce<(bool,)>>::Output) == typeid(u8) &*& std::iter::is_verified_closure(typeid(F)) == true;
+@*/
+//@ ens thread_token(t) &*& <u8>.own(t, result);
+{
+    let r = m.sum::<u8>();
+    //@ close u8_own(t, r);
+    r
+}
+
 // A crate's own `Sum` for u8, over a type of its own. This test is run with -skip_specless_fns, so its body is not verified.
 struct Local { b: bool }
 
@@ -137,4 +159,7 @@ unsafe fn small_sum(a: [bool; 32]) -> Small
     a.into_iter().map(|i| i as u8).sum::<Small>() //~should_fail
 }
 
-fn main() {}
+// Skipped, like every fn without a contract here
+fn main() {
+    sum_given([false; 32].into_iter().map(Callable { x: 0 }));
+}

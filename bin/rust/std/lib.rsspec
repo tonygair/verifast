@@ -3553,10 +3553,13 @@ mod iter {
         // value. It can panic: "this method will panic if the computation overflows and overflow checks are enabled."
         // SOUNDNESS: only for S = u8 and an `f` that returns u8, so that this is core's `impl Sum for u8`. A crate can write `impl Sum<u8> for Local` and
         // `impl Sum<Local> for u8` for a type of its own, and with -skip_specless_fns their bodies are not verified.
+        // SOUNDNESS: this calls `f`, so it must be a closure whose body is verified. That `map` asks for this is not enough: the Map can also come from code
+        // that is not verified, e.g. as an argument.
         fn sum<S>(self: std::iter::Map<std::array::IntoIter<bool, 32>, F>) -> S;
         /*@
         req thread_token(?t) &*& <std::iter::Map<std::array::IntoIter<bool, 32>, F>>.own(t, self) &*&
-            typeid(S) == typeid(u8) &*& typeid(<F as std::ops::FnOnce<(bool,)>>::Output) == typeid(u8);
+            typeid(S) == typeid(u8) &*& typeid(<F as std::ops::FnOnce<(bool,)>>::Output) == typeid(u8) &*&
+            std::iter::is_verified_closure(typeid(F)) == true;
         @*/
         //@ ens thread_token(t);
         //@ on_unwind_ens thread_token(t);
