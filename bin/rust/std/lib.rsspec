@@ -1609,7 +1609,7 @@ mod slice {
     // bounds; if it returns, the result is the subslice.
     // TRUSTED. The caller must show that it can read the whole slice, so `self` cannot be a reference to memory that was freed (G338).
     // It gets that permission back, cut at the bounds of the range, so that a call on the result (as in `f(&s[i..])`) finds its
-    // elements; or in one piece if the call panics. The result gives no new access.
+    // elements; or in one piece if the call panics or the slice is empty. The result gives no new access.
 
     impl<T> std::ops::Index<std::ops::RangeTo<usize>> for [T] {
 
