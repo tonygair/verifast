@@ -116,7 +116,7 @@ let () =
     vf_mir.same_name_params |> List.iter @@ fun {path; identity=name} ->
       failwith (Printf.sprintf "%s: %s has two generic parameters that are both called %s; that is not supported" crate path name)
 
-(* Soundness: both crates have the same items, apart from the wrapper fns and what is inside them. An item can matter even if nothing mentions
+(* Soundness: both crates have the same items, apart from the wrapper fns and specialized copies, and what is inside them. An item can matter even if nothing mentions
    it: e.g. an impl, or a fn that other code can call by its symbol. *)
 let () =
   let items (vf_mir: vf_mir) =
@@ -128,11 +128,20 @@ let () =
   let verified_items = items verified_vf_mir in
   let wrapper_re = Str.regexp_string "__VeriFast_wrapper\")#" in
   let is_in_wrapper identity = try ignore (Str.search_forward wrapper_re identity 0); true with Not_found -> false in
+  (* The verified crate can also have specialized copies of fns (see specialized_marker), and what is inside them. Soundness: each one is compared
+     with the original fn, but only if it is a fn with a body (see check_specialized_fns). So not e.g. a static, or a fn in an `extern` block. *)
+  let specialized_step = Printf.sprintf "ValueNs(\"[^\"]*%s[^\"]*\")#[0-9]+" specialized_marker in
+  let specialized_re = Str.regexp (Printf.sprintf "\\(Fn\\|AssocFn\\) .*%s$" specialized_step) in
+  let in_specialized_re = Str.regexp (Printf.sprintf ".*%s::" specialized_step) in
+  let is_in_foreign_mod identity = try ignore (Str.search_forward (Str.regexp_string "::ForeignMod#") identity 0); true with Not_found -> false in
+  let is_in_specialized identity =
+    not (is_in_foreign_mod identity) && (Str.string_match specialized_re identity 0 || Str.string_match in_specialized_re identity 0)
+  in
   original_vf_mir.items |> List.iter (fun ({path; identity}: item_path) ->
     if not (Hashtbl.mem verified_items identity) then
       failwith (Printf.sprintf "Only the original crate has the item %s (%s)" path identity));
   verified_vf_mir.items |> List.iter (fun ({path; identity}: item_path) ->
-    if not (Hashtbl.mem original_items identity || is_in_wrapper identity) then
+    if not (Hashtbl.mem original_items identity || is_in_wrapper identity || is_in_specialized identity) then
       failwith (Printf.sprintf "Only the verified crate has the item %s (%s)" path identity))
 
 let ensure_unique_keys kvs =
