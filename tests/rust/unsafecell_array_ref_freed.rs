@@ -68,6 +68,20 @@ lem init_ref_K(p: *K)
     leak borrow_end_token(_, _);
 }
 
+lem K_share_memory(k: lifetime_t, t: thread_id_t, l: *K)
+    req atomic_mask(MaskTop) &*& thread_token(t) &*& [?q]lifetime_token(k) &*& [_]K_share(k, t, l);
+    ens exists::<i32>(?i) &*& if i == 0 { place_has_memory(ref_origin(l)) } else { if i == 1 { field_has_memory(&(*ref_origin(l)).v) } else { false } };
+{
+    open K_share(k, t, l);
+    open thread_token(t);
+    open_nonatomic_borrow_m(k, t, MaskTop, q);
+    open K_full_borrow_content(t, ref_origin(l))();
+    close exists(false);
+    close place_has_memory(ref_origin(l));
+    close exists::<i32>(0);
+    leak atomic_mask(_) &*& close_nonatomic_borrow_token(_, _, _, _, _) &*& K_own(_, _);
+}
+
 lem close_array_share1(k: lifetime_t, t: thread_id_t, p: *Outer)
     req [_](<Outer>.share)(k, t, p);
     ens array_share::<Outer>(k, t, p, 1);

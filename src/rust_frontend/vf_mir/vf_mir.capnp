@@ -299,6 +299,8 @@ struct AdtDef {
     implementsCopy @16: Bool; # Whether there is an impl of Copy for at least some instances
     # The type has no type parameters, and there is no UnsafeCell in its own bytes.
     isFreeze @17: Bool;
+    # A struct with an UnsafeCell in it, where no other field has to have memory for a reference to the struct.
+    isCellsOnly @18: Bool;
 }
 
 enum AliasTyKind {

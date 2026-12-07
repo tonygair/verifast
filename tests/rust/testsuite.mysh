@@ -77,6 +77,10 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code phantom_data_r
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_struct_ref.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_struct_ref_memory.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_array_ref_freed.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code share_memory/missing.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume share_memory/address_only.rs
+verifast -ignore_unwind_paths -allow_dead_code -allow_assume share_memory/atomic_ok.rs
+verifast -allow_dead_code share_memory/knot.rs
 verifast -ignore_unwind_paths unsafecell_struct_ref_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_assume -allow_dead_code align_struct_ref.rs
 verifast -ignore_unwind_paths -allow_dead_code align_struct_ref_ok.rs

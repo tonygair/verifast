@@ -544,7 +544,12 @@ mod intrinsics {
     lem open_atomic_points_to<T>(p: *T);
         req atomic_points_to(p, ?f, ?inv_);
         ens [f](*p |-> ?v) &*& inv_(v) == true;
-    
+
+    // TRUSTED. See atomic_memory in aliasing.rsspec. (Only integers and pointers have atomic operations, so T has bytes.)
+    lem atomic_points_to_memory<T>(p: *T);
+        req [?f]atomic_points_to(p, ?g, ?inv_);
+        ens atomic_memory(p as *u8);
+
     @*/
     
     unsafe fn atomic_store_relaxed<T>(dst: *mut T, val: T);

@@ -2334,6 +2334,54 @@ use rustc_span::RemapPathScopeComponents;
             adt_def_cpn.set_is_packed(repr.packed());
             adt_def_cpn.set_implements_copy(crate::constant_structs::implements_copy(tcx, *adt_def));
             adt_def_cpn.set_is_freeze(Self::is_adt_freeze(tcx, adt_def));
+            let typing_env = ty::TypingEnv::post_analysis(tcx, adt_def.did());
+            let adt_ty = tcx.type_of(adt_def.did()).instantiate_identity().skip_normalization();
+            adt_def_cpn.set_is_cells_only(
+                Self::has_unsafe_cell_field(tcx, typing_env, adt_ty) && !Self::ref_initialized_needs_memory(tcx, typing_env, adt_ty),
+            );
+        }
+
+        /// Whether the evidence for a reference to a `ty` (ref_initialized) can only be made with a fraction of some of its memory. If in doubt, this is false.
+        /// - An UnsafeCell: no. The lemma close_ref_initialized_S asks for nothing for it (G258).
+        /// - A struct, array or tuple: if one of its parts does.
+        /// - A type parameter, or a type whose size is not known here: it may have no bytes, or be one of the above.
+        /// - Any other type with bytes: yes. Either the memory itself is needed, or a share that nobody can define.
+        fn ref_initialized_needs_memory(tcx: TyCtxt<'tcx>, typing_env: ty::TypingEnv<'tcx>, ty: ty::Ty<'tcx>) -> bool {
+            Self::ref_initialized_needs_memory_(tcx, typing_env, ty, &mut std::collections::HashSet::new())
+        }
+
+        /// `seen`: see MAX_TYPES_SEEN.
+        fn ref_initialized_needs_memory_(
+            tcx: TyCtxt<'tcx>,
+            typing_env: ty::TypingEnv<'tcx>,
+            ty: ty::Ty<'tcx>,
+            seen: &mut std::collections::HashSet<ty::Ty<'tcx>>,
+        ) -> bool {
+            if seen.len() >= Self::MAX_TYPES_SEEN || !seen.insert(ty) {
+                return false;
+            }
+            let has_bytes = |ty| tcx.layout_of(typing_env.as_query_input(ty)).is_ok_and(|layout| layout.size.bytes() != 0);
+            match ty.kind() {
+                ty::TyKind::Adt(def, _) if def.is_unsafe_cell() => false,
+                ty::TyKind::Adt(def, args) if def.is_manually_drop() => {
+                    Self::ref_initialized_needs_memory_(tcx, typing_env, args.type_at(0), seen)
+                }
+                ty::TyKind::Adt(def, args) if def.is_struct() && (def.did().is_local() || !Self::is_sysroot_crate(tcx, def.did().krate)) => {
+                    def.all_fields().any(|field| {
+                        let field_ty = field.ty(tcx, args);
+                        let field_ty = tcx.try_normalize_erasing_regions(typing_env, field_ty).unwrap_or(field_ty.skip_norm_wip());
+                        Self::ref_initialized_needs_memory_(tcx, typing_env, field_ty, seen)
+                    })
+                }
+                ty::TyKind::Array(elem_ty, len) => {
+                    use rustc_middle::ty::consts::ConstExt;
+                    len.try_to_target_usize(tcx).is_some_and(|len| len != 0)
+                        && Self::ref_initialized_needs_memory_(tcx, typing_env, *elem_ty, seen)
+                }
+                ty::TyKind::Tuple(tys) => tys.iter().any(|ty| Self::ref_initialized_needs_memory_(tcx, typing_env, ty, seen)),
+                ty::TyKind::Param(_) | ty::TyKind::Alias(..) => false,
+                _ => has_bytes(ty),
+            }
         }
 
         /// Whether there is no UnsafeCell in the bytes of a type without type parameters. (VeriFast does not distinguish `S<UnsafeCell<T>>` from
@@ -3801,26 +3849,51 @@ use rustc_span::RemapPathScopeComponents;
         /// This does not look into structs of the standard library, which have no such lemma, nor into enums. Nobody can define or take apart the share
         /// of an enum, and init_ref_Option_Some keeps a fraction of the tag until the reference ends.
         fn has_unsafe_cell_field(tcx: TyCtxt<'tcx>, typing_env: ty::TypingEnv<'tcx>, ty: ty::Ty<'tcx>) -> bool {
+            Self::has_unsafe_cell_field_(tcx, typing_env, ty, &mut std::collections::HashSet::new())
+        }
+
+        /// A struct can contain itself, through an associated type (see Knot in tests/rust/enum_size.rs): rustc only complains when it needs the size.
+        /// So a search through the parts of a type skips the types it has seen. rustc refuses the chains with a new type at each step that we tried. In case
+        /// it misses one, the search stops after this many types, with the answer that asks the most of the program.
+        const MAX_TYPES_SEEN: usize = 500;
+
+        fn has_unsafe_cell_field_(
+            tcx: TyCtxt<'tcx>,
+            typing_env: ty::TypingEnv<'tcx>,
+            ty: ty::Ty<'tcx>,
+            seen: &mut std::collections::HashSet<ty::Ty<'tcx>>,
+        ) -> bool {
+            if seen.len() >= Self::MAX_TYPES_SEEN {
+                return true;
+            }
+            if !seen.insert(ty) {
+                return false;
+            }
             let (def, args) = match ty.kind() {
                 ty::TyKind::Adt(def, args) => (def, args),
-                ty::TyKind::Array(elem_ty, _) => return Self::is_or_has_unsafe_cell(tcx, typing_env, *elem_ty),
-                ty::TyKind::Tuple(tys) => return tys.iter().any(|ty| Self::is_or_has_unsafe_cell(tcx, typing_env, ty)),
+                ty::TyKind::Array(elem_ty, _) => return Self::is_or_has_unsafe_cell(tcx, typing_env, *elem_ty, seen),
+                ty::TyKind::Tuple(tys) => return tys.iter().any(|ty| Self::is_or_has_unsafe_cell(tcx, typing_env, ty, seen)),
                 _ => return false,
             };
             if def.is_manually_drop() {
-                return Self::is_or_has_unsafe_cell(tcx, typing_env, args.type_at(0));
+                return Self::is_or_has_unsafe_cell(tcx, typing_env, args.type_at(0), seen);
             }
             def.is_struct()
                 && (def.did().is_local() || !Self::is_sysroot_crate(tcx, def.did().krate))
                 && def.all_fields().any(|field| {
                     let field_ty = field.ty(tcx, args);
                     let field_ty = tcx.try_normalize_erasing_regions(typing_env, field_ty).unwrap_or(field_ty.skip_norm_wip());
-                    Self::is_or_has_unsafe_cell(tcx, typing_env, field_ty)
+                    Self::is_or_has_unsafe_cell(tcx, typing_env, field_ty, seen)
                 })
         }
 
-        fn is_or_has_unsafe_cell(tcx: TyCtxt<'tcx>, typing_env: ty::TypingEnv<'tcx>, ty: ty::Ty<'tcx>) -> bool {
-            ty.ty_adt_def().is_some_and(|def| def.is_unsafe_cell()) || Self::has_unsafe_cell_field(tcx, typing_env, ty)
+        fn is_or_has_unsafe_cell(
+            tcx: TyCtxt<'tcx>,
+            typing_env: ty::TypingEnv<'tcx>,
+            ty: ty::Ty<'tcx>,
+            seen: &mut std::collections::HashSet<ty::Ty<'tcx>>,
+        ) -> bool {
+            ty.ty_adt_def().is_some_and(|def| def.is_unsafe_cell()) || Self::has_unsafe_cell_field_(tcx, typing_env, ty, seen)
         }
 
         fn encode_rvalue(

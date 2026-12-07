@@ -39,10 +39,24 @@ pred ref_padding_initialized<T>(p: *T;);
 
 // SOUNDNESS (G258). A reference is never null or misaligned. Mostly, this follows from the memory that is needed to make ref_initialized(p). But
 // the lemma close_ref_initialized_S, for a struct S, does not ask for the memory of the fields that are an UnsafeCell. If S has such fields, the
-// lemma asks for this.
+// lemma asks for this. It includes the end of the T: otherwise the T could be larger than the memory that p was made for.
 fix is_valid_ref_address<T>(p: *T) -> bool {
-    p as usize != 0 && p as usize % std::mem::align_of::<T>() == 0 && pointer_within_limits(p)
+    p as usize % std::mem::align_of::<T>() == 0 && object_pointer_within_limits(p, std::mem::size_of::<T>())
 }
+
+// SOUNDNESS (G258). If all bytes of a struct S are in UnsafeCells, and the program defines the share of S, the program has to prove a lemma S_share_memory:
+// from the share, a live lifetime and the thread token, some of the memory of S can be reached. The lemma says which memory:
+// - exists(0): all of S, with place_has_memory;
+// - exists(i): the i-th field that has bytes, with field_has_memory.
+// Nobody calls the lemma.
+
+// TRUSTED meaning: an atomic_points_to holds (a fraction of) the memory at p. This is only a label. No lemma takes anything from it: with the memory
+// itself, the proof could read it while other threads change it.
+pred atomic_memory(p: *u8);
+
+pred place_has_memory<T>(p: *T) = exists::<bool>(?atomic) &*& if atomic { atomic_memory(p as *u8) } else { [?f](*p |-?-> _) };
+
+pred field_has_memory<T>(p: *T) = std::mem::size_of::<T>() != 0 &*& place_has_memory(p);
 
 pred_ctor ref_initialized_<T>(p: *T)(;) = ref_initialized(p);
 pred_ctor ref_padding_initialized_<T>(p: *T)(;) = ref_padding_initialized(p);

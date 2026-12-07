@@ -7140,8 +7140,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         false (*virtual*),
         [] (*overrides*) )
 
+  (* memory_fields: if S_share_memory has to be proved, the fields that it can be about *)
   let gen_share_proof_obligs adt_def lft_params tparams_with_bounds send_tparams sync_preds
-      =
+      (memory_fields : Mir.field_def_tr list option) =
     let open Ast in
     let* adt_kind = Mir.decl_mir_adt_kind adt_def in
     match adt_kind with
@@ -7480,7 +7481,81 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 gen_sync_proof_oblig adt_def_loc name lft_params tparams_with_bounds
               ]
         in
-        Ok ([ share_mono_po; share_po; init_ref_po ] @ sync_pos)
+        (* SOUNDNESS (G258): S_share_memory. If all bytes of S are in UnsafeCells, init_ref_S does not need any memory. So a share could say no more than
+           that the address is valid, and safe code could get a reference to memory that is gone. This lemma shows that some of the memory is there
+           whenever safe code can use the share: the lifetime is alive, the thread token is whole, and no invariant is open. Nobody calls the lemma, so
+           it need not give the rest back. Some memory is enough, because the memory of a variable or heap block goes as a whole. *)
+        let share_memory_pos =
+          match memory_fields with
+          | None -> []
+          | Some memory_fields ->
+              let call name args = CallExpr (adt_def_loc, name, [], [], args, Static) in
+              let place = call "ref_origin" [ lpat_var "l" ] in
+              let pre =
+                add_type_interp_asns adt_def_loc tparams
+                  (add_send_asns adt_def_loc send_tparams
+                     (Sep
+                        ( adt_def_loc,
+                          atomic_mask_token "MaskTop",
+                          Sep
+                            ( adt_def_loc,
+                              call "thread_token" [ lpat_var "t" ],
+                              Sep (adt_def_loc, lft_token (VarPat (adt_def_loc, "q")), share_pred "l") ) )))
+              in
+              let choices =
+                call "place_has_memory" [ LitPat place ]
+                :: List.map
+                     (fun (fd : Mir.field_def_tr) ->
+                       call "field_has_memory" [ LitPat (AddressOf (adt_def_loc, Read (adt_def_loc, place, fd.name))) ])
+                     memory_fields
+              in
+              let choice_is i =
+                Operation
+                  ( adt_def_loc,
+                    Eq,
+                    [
+                      Var (adt_def_loc, "i");
+                      IntLit (adt_def_loc, Big_int.big_int_of_int i, (*decimal*) true, (*U suffix*) false, NoLSuffix);
+                    ] )
+              in
+              let post =
+                Sep
+                  ( adt_def_loc,
+                    CallExpr
+                      ( adt_def_loc,
+                        "exists",
+                        [ ManifestTypeExpr (adt_def_loc, Int (Signed, FixedWidthRank 2)) ],
+                        [],
+                        [ VarPat (adt_def_loc, "i") ],
+                        Static ),
+                    List.fold_right
+                      (fun (i, choice) rest -> IfExpr (adt_def_loc, choice_is i, choice, rest))
+                      (List.mapi (fun i choice -> (i, choice)) choices)
+                      (False adt_def_loc) )
+              in
+              let post = add_type_interp_asns adt_def_loc tparams post in
+              [
+                Func
+                  ( adt_def_loc,
+                    Lemma (false, None),
+                    vf_tparams (*type parameters*),
+                    None (*return type*),
+                    name ^ "_share_memory",
+                    [
+                      lft_param "k";
+                      thread_id_param "t";
+                      (PtrTypeExpr (adt_def_loc, StructTypeExpr (adt_def_loc, Some name, None, [], tparams_targs)), "l");
+                    ],
+                    false (*nonghost_callers_only*),
+                    (None, None),
+                    Some (pre, ("result", post)) (*contract*),
+                    false (*terminates*),
+                    None (*body*),
+                    false (*virtual*),
+                    [] (*overrides*) );
+              ]
+        in
+        Ok ([ share_mono_po; share_po; init_ref_po ] @ share_memory_pos @ sync_pos)
 
   type trait_impl = {
     trait_impl_cpn : TraitImplRd.t;
@@ -8127,6 +8202,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               in
               gen_share_proof_obligs def lft_params tparams_with_bounds send_tparams
                 sync_preds
+                (if is_cells_only_get adt_def_cpn then Some fds_no_zst else None)
             else if default_share_needs_sync then
               Ok [ gen_sync_proof_oblig def_loc name lft_params tparams_with_bounds ]
             else Ok []

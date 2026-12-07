@@ -66,6 +66,23 @@ lem init_ref_CellU32(p: *CellU32)
     assume(false);
 }
 
+lem CellU32_share_memory(k: lifetime_t, t: thread_id_t, l: *CellU32)
+  req atomic_mask(MaskTop) &*& thread_token(t) &*& [?q]lifetime_token(k) &*& [_]CellU32_share(k, t, l);
+  ens exists::<i32>(?i) &*& if i == 0 { place_has_memory(ref_origin(l)) } else { if i == 1 { field_has_memory(&(*ref_origin(l)).v) } else { false } };
+{
+  open <CellU32>.share(k, t, l);
+  assert [_]nonatomic_borrow(k, t, ?m, _);
+  open thread_token(t);
+  thread_token_split(t, MaskTop, m);
+  open_nonatomic_borrow_m(k, t, m, q);
+  open CellU32_nonatomic_borrow_content(ref_origin(l), t)();
+  close_points_to(ref_origin(l));
+  close exists(false);
+  close place_has_memory(ref_origin(l));
+  close exists::<i32>(0);
+  leak atomic_mask(_) &*& partial_thread_token(_, _) &*& close_nonatomic_borrow_token(_, _, _, _, _);
+}
+
 @*/
 
 impl CellU32 {
