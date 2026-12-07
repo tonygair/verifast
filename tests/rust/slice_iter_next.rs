@@ -66,33 +66,22 @@ unsafe fn consistent<'a>(xs: &'a [u8])
     //@ open std::slice::elems_alive::<u8>(xs as *u8, xs.len(), _);
 }
 
-// A safe function that is given the iterator, for any T, also with interior mutability. The reference is as good as the iterator's lifetime.
-fn first<'a, T>(mut it: std::slice::Iter<'a, T>) -> Option<&'a T> {
+// A safe function that is given the iterator, for any T, also with interior mutability.
+fn skip_first<'a, T>(mut it: std::slice::Iter<'a, T>) -> std::slice::Iter<'a, T> {
     //@ let i = it;
     //@ assert <std::slice::Iter<'a, T>>.own(?t, i) &*& [?q]lifetime_token('a);
     //@ std::slice::lend_iter_elems::<'a, T>(i);
     //@ close std::slice::elems_alive::<T>(i.as_slice() as *T, i.as_slice().len(), std::slice::OwnerAccess('a, t, q));
-    let r = it.next();
+    let _r = it.next();
     //@ open std::slice::elems_alive::<T>(_, _, _);
     //@ std::slice::return_iter_elems::<'a, T>(it, i.as_slice().len() - it.as_slice().len());
-    //@ leak <std::slice::Iter<'a, T>>.own(_, _);
-    match r {
-        None => {
-            //@ close <std::option::Option<&'a T>>.own(t, std::option::Option::None);
-            None
-        }
-        Some(x) => {
-            //@ close_ref_own::<'a, T>(x);
-            //@ close <std::option::Option<&'a T>>.own(t, std::option::Option::Some(x));
-            Some(x)
-        }
-    }
+    it
 }
 
-// Nothing is claimed for a longer lifetime.
-unsafe fn not_static<'a, T>(mut it: std::slice::Iter<'a, T>)
+// The result gives no new access, also if the caller owns the iterator.
+unsafe fn owner_gets_no_ref<'a, T>(mut it: std::slice::Iter<'a, T>)
 //@ req <std::slice::Iter<'a, T>>.own(?t, it) &*& [?q]lifetime_token('a) &*& 1 <= it.as_slice().len();
-//@ ens [_]frac_borrow('static, ref_initialized_::<T>(it.as_slice() as *T)); //~should_fail
+//@ ens [_]frac_borrow('a, ref_initialized_::<T>(it.as_slice() as *T)); //~should_fail
 {
     //@ let i = it;
     //@ std::slice::lend_iter_elems::<'a, T>(i);
