@@ -409,10 +409,14 @@ pred share_Freeze_end_token<T>(k: lifetime_t, t: thread_id_t, l: *T, v: T);
 // `*l` still holds v when k ends. (This is what share_full_borrow plus borrow_end gives, keeping v and adding the read.)
 // - If T's share is VeriFast's default interpretation, it writes T's inline bytes only through an `UnsafeCell`, and
 //   T: Freeze means that T has none inline.
-// - If the crate defines T's share itself, the crate has to prove init_ref for it. Without an `UnsafeCell`, that takes a
-//   read of the bytes that lasts for k, so such a share cannot keep the full permission that a write needs.
-// Residual assumptions: rustc's Freeze means no inline UnsafeCell, which is Rust's own guarantee; and the second case
-// above, which is an argument and not a proof.
+// - If the crate defines T's share itself, the crate has to prove init_ref_T, which makes `ref_initialized` for a new
+//   reference, lent for k. For a type without an `UnsafeCell`, every lemma that makes `ref_initialized` has to lock a read
+//   of the bytes until k ends. Then such a share cannot keep the full permission that a write needs.
+// Residual assumptions:
+// - rustc's Freeze means no inline UnsafeCell, which is Rust's own guarantee.
+// - "Every lemma that makes `ref_initialized` ... has to lock a read": this comes from reading the lemmas, it is not proved.
+//   Check it for each new one. It was false for init_ref_share while the default share of a struct with only private
+//   fields was `true` (G307): T8 then gave a proof of false (G373). So T8 needs default shares that include the memory.
 // The FULL permission of `*l` is needed. A crate-defined share can need more than a part: with `[f](*l |-> v)` instead,
 // a struct whose share holds half of `*l` in a nonatomic borrow gives a proof of false.
 lem share_Freeze_begin<T>(k: lifetime_t, t: thread_id_t, l: *T);
