@@ -86,6 +86,11 @@ lem a_struct()
     ens is_Freeze(typeid(S)) == true; //~should_fail
 {}
 
+lem generic_const()
+    req true;
+    ens is_Freeze(typeid(GenericConst<1>)) == true; //~should_fail
+{}
+
 lem an_integer()
     req true;
     ens is_Freeze(typeid(u8)) == true; //~should_fail
@@ -120,7 +125,27 @@ lem no_permission<'a>(k: lifetime_t, t: thread_id_t, l: *Part<'a>)
 
 @*/
 
-// For VeriFast, UnsafeCell<Part> is the same type as Part, so it can be shared in this way too. That is no problem: a share of it does not allow a write.
+unsafe fn needs_freeze<T>(_x: *const T)
+//@ req is_Freeze(typeid(T)) == true;
+//@ ens true;
+{}
+
+unsafe fn cell_of_part<'a>(x: *const Cell<Part<'a>>)
+//@ req true;
+//@ ens true;
+{
+    needs_freeze(x); //~should_fail
+}
+
+// This one does have the fact: for VeriFast, UnsafeCell<Part> is the same type as Part.
+unsafe fn unsafe_cell_of_part<'a>(x: *const UnsafeCell<Part<'a>>)
+//@ req true;
+//@ ens true;
+{
+    needs_freeze(x);
+}
+
+// So it can be shared in this way too. A share of it does not allow a write.
 unsafe fn write_shared_cell<'a>(c: *mut UnsafeCell<Part<'a>>)
 //@ req thread_token(?t) &*& [?q]lifetime_token(?k) &*& [_](<Part<'a>>.share)(k, t, c as *Part<'a>);
 //@ ens true;
