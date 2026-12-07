@@ -3,6 +3,9 @@
 //! VeriFast translates a transmute to a cast, and a cast does not look at whether the result is valid: not every `u32` is a `char`, and
 //! not every `*const T` is a `&T`. To make an invalid value is undefined behavior, even if it is not used. So a transmute is accepted
 //! only if its result is certainly valid, or if VeriFast can express what must be checked.
+//!
+//! The result must also be the same value as that of the cast (G376). The bytes of a `*const [u8]` are the address and the length, but a cast
+//! to a `u128` gives the address alone. See `is_cast`.
 
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_middle::ty::{self, GenericArgsRef, Ty, TyCtxt, TypeVisitableExt};
@@ -21,6 +24,15 @@ pub enum Validity {
 
 const MAX_DEPTH: usize = 16;
 
+/// What a scalar or pointer value consists of.
+#[derive(Clone, Copy, PartialEq)]
+enum Repr {
+    /// A number, or an address without metadata
+    Number,
+    /// An address and a length
+    AddressAndLength,
+}
+
 struct Checker<'tcx> {
     tcx: TyCtxt<'tcx>,
     typing_env: ty::TypingEnv<'tcx>,
@@ -30,7 +42,7 @@ pub fn validity<'tcx>(tcx: TyCtxt<'tcx>, typing_env: ty::TypingEnv<'tcx>, from: 
     let checker = Checker { tcx, typing_env };
     let (from, to) = (checker.normalize(from), checker.normalize(to));
     if checker.is_valid(from, to, MAX_DEPTH) {
-        return Validity::Valid;
+        return if checker.is_cast(from, to, MAX_DEPTH) { Validity::Valid } else { Validity::Unknown };
     }
     match (from.kind(), to.kind()) {
         (ty::Uint(ty::UintTy::U32), ty::Char) => Validity::IfUnicodeScalarValue,
@@ -88,6 +100,37 @@ impl<'tcx> Checker<'tcx> {
             }
         }
         ty
+    }
+
+    /// `None` if in doubt. Not for floats: a cast between a float and an integer converts the number.
+    fn repr(&self, ty: Ty<'tcx>) -> Option<Repr> {
+        match ty.kind() {
+            ty::Int(_) | ty::Uint(_) | ty::Char | ty::Bool | ty::FnPtr(..) => Some(Repr::Number),
+            ty::RawPtr(pointee, _) | ty::Ref(_, pointee, _) => {
+                if pointee.is_sized(self.tcx, self.typing_env) {
+                    return Some(Repr::Number);
+                }
+                let pointee = self.peel_pointee(*pointee);
+                (pointee.is_slice() || pointee.is_str()).then_some(Repr::AddressAndLength)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether a cast gives the value that the transmute gives. If in doubt, `false`. rustc has checked that the sizes are equal.
+    /// SOUNDNESS (G376): a cast from a pointer with metadata to an integer drops the metadata.
+    fn is_cast(&self, from: Ty<'tcx>, to: Ty<'tcx>, depth: usize) -> bool {
+        if depth == 0 {
+            return false;
+        }
+        let (from, to) = (self.peel(from), self.peel(to));
+        if from == to {
+            return true;
+        }
+        match (from.kind(), to.kind()) {
+            (ty::Array(from, from_len), ty::Array(to, to_len)) => from_len == to_len && self.is_cast(*from, *to, depth - 1),
+            _ => matches!((self.repr(from), self.repr(to)), (Some(from), Some(to)) if from == to),
+        }
     }
 
     /// Whether each initialized byte string is a valid value of the type.

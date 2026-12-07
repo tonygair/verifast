@@ -54,6 +54,8 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code transmute_vali
 verifast -allow_should_fail -allow_dead_code transmute_validity_2.rs
 verifast transmute_validity_ok.rs
 verifast -ignore_unwind_paths transmute_validity_ok.rs
+verifast -allow_should_fail -allow_dead_code transmute_metadata.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code transmute_metadata.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code zero_size_address.rs
 verifast -ignore_unwind_paths zero_size_address_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ghost_int_range.rs

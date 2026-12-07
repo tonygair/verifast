@@ -89,4 +89,33 @@ unsafe fn raw_ptr_to_nonnull(p: *const u8) -> NonNull<u8>
     std::mem::transmute::<*const u8, NonNull<u8>>(p)
 }
 
+// Nor those for G376
+unsafe fn raw_ptr_to_u64(p: *const u8) -> u64
+//@ req true;
+//@ ens result == p as usize;
+{
+    std::mem::transmute::<*const u8, u64>(p)
+}
+
+unsafe fn slice_to_str(p: *const [u8]) -> *const str
+//@ req true;
+//@ ens result.len() == p.len() &*& result as *u8 == p as *u8;
+{
+    std::mem::transmute::<*const [u8], *const str>(p)
+}
+
+unsafe fn other_elements(p: *const [u16]) -> *const [u8]
+//@ req true;
+//@ ens result.len() == p.len();
+{
+    std::mem::transmute::<*const [u16], *const [u8]>(p)
+}
+
+unsafe fn slice_ref_to_raw_ptr<'a>(p: &'a [u8]) -> *const [u8]
+//@ req true;
+//@ ens result == p;
+{
+    std::mem::transmute::<&'a [u8], *const [u8]>(p)
+}
+
 fn main() {}
