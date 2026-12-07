@@ -9163,14 +9163,19 @@ let check_if_list_is_defined () =
     push_context (Assuming t);
     ctxt#push;
     let result =
-      match ctxt#assume t with
-        Unknown -> cont()
-      | Unsat -> major_success ()
+      try
+        match ctxt#assume t with
+          Unknown -> cont()
+        | Unsat -> major_success ()
+      with e ->
+        (* As in in_temporary_context, which pops one level only. It also restores the context stack. *)
+        ctxt#pop;
+        raise e
     in
     pop_context();
     ctxt#pop;
     result
-  
+
   let assume_opt t cont =
     match t with
       None -> cont ()
