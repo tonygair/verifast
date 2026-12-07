@@ -725,6 +725,11 @@ let check_specialized_fns () =
         (* Soundness: an impl can have its own version of the fn, and not of the copy, or the other way around. *)
         if verified_body.def_kind = AssocFn && verified_body.impl_self_ty = Nothing then
           failwith (Printf.sprintf "Specialized copy %s is declared in a trait; that is not supported" fn);
+        let {unusual_attributes}: nested_item = find_verified_fn_item verified_body.def_path in
+        (* Soundness: also if the original fn has the same attribute. With #[no_mangle], the copy would be a second symbol, with its own name, and other
+           code could call it. The attributes that are left can only matter to callers, and are compared here. *)
+        if unusual_attributes <> "" then
+          failwith (Printf.sprintf "Specialized copy %s has attributes that can matter even if nothing calls it (%s); that is not supported" fn unusual_attributes);
         (* Soundness: e.g. a panic does not leave an `extern "C"` fn, and #[track_caller] decides what Location::caller() gives. The
            visibility can differ: the copy must be private. *)
         let header0 = without_visibility (find_original_fn_item body.def_path).fn_header in

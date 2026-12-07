@@ -106,6 +106,7 @@ begin_parallel
   !refinement-checker specialized-trait_orig.rs specialized-trait_verified_bad.rs
   !refinement-checker specialized-foreign_orig.rs specialized-foreign_verified_bad.rs
   !refinement-checker specialized-static_orig.rs specialized-static_verified_bad.rs
+  !refinement-checker specialized-no-mangle_orig.rs specialized-no-mangle_verified_bad.rs
   refinement-checker raw-ptr_orig.rs raw-ptr_verified.rs
   !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad1.rs
   !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad2.rs
