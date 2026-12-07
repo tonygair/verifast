@@ -8452,11 +8452,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           (* Whether the lemmas below for references to this struct speak of its padding. A struct with one field has none, unless it has
              repr(align(N)).
              SOUNDNESS (G281): with repr(align(N)), the field says nothing about the alignment of the struct, or about the memory after the
-             field. The padding chunk does. If the field is an UnsafeCell, close_ref_initialized_S asks for the alignment itself (see there),
-             and not for the memory. *)
+             field. The padding chunk does.
+             SOUNDNESS (G382): also if the field is an UnsafeCell. close_ref_initialized_S then asks for the alignment itself (see there), but
+             the padding is outside the UnsafeCell. So nobody may write it as long as the reference is in use. *)
           let has_ref_padding =
             match fds_no_zst with
-              [_] -> has_explicit_align_get adt_def_cpn && not has_unsafe_cell_field
+              [_] -> has_explicit_align_get adt_def_cpn
             | _ -> true
           in
           let open_ref_init_perm_lemma =
