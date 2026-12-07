@@ -336,7 +336,7 @@ unsafe fn empty_made_up() -> usize
 }
 
 unsafe fn as_str<'a>(t: &'a str)
-//@ req [?q](t as *u8)[..t.len()] |-> ?bs;
+//@ req [?q](t as *u8)[..t.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
 //@ ens [q](t as *u8)[..t.len()] |-> bs;
 //@ on_unwind_ens false;
 {

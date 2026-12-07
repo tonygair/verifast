@@ -2060,14 +2060,15 @@ mod str {
         //@ on_unwind_ens false;
 
         // TRUSTED. For `chars` and `char_indices`, the caller must show that it can read the whole string, so `self` cannot be a reference to
-        // memory that was freed (G338). It gets that permission back, and the result gives no new access.
+        // memory that was freed (G338). It gets that permission back, and the result gives no new access. The bytes must be valid UTF-8,
+        // which every function on `str` may assume (primitive_docs.rs).
         fn chars<'a>(self: &'a str) -> Chars<'a>;
-        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f;
+        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f &*& is_valid_utf8(bs) == true;
         //@ ens [f](self as *u8)[..self.len()] |-> bs &*& result.as_str() as *u8 == self as *u8 &*& result.as_str().len() == self.len();
         //@ on_unwind_ens false;
 
         fn char_indices<'a>(self: &'a str) -> CharIndices<'a>;
-        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f;
+        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f &*& is_valid_utf8(bs) == true;
         /*@
         ens [f](self as *u8)[..self.len()] |-> bs &*&
             result.as_str() as *u8 == self as *u8 &*& result.as_str().len() == self.len() &*& result.offset() == 0;
@@ -2177,9 +2178,10 @@ mod str {
         // "Views the underlying data as a subslice of the original data." The result is the string slice that
         // remains to be iterated over, which the ghost function `Chars::as_str` names. Reading it does not
         // change the iterator. (A shared reference to a local `Chars` can be made with `init_ref_readonly`.)
-        // TRUSTED. The caller must show that it can read that string slice, so it cannot be in memory that was freed (G338).
+        // TRUSTED. The caller must show that it can read that string slice, so it cannot be in memory that was freed (G338), and that it is
+        // valid UTF-8: the body calls `from_utf8_unchecked`.
         fn as_str<'b>(self: &'b Chars<'a>) -> &'a str;
-        //@ req [?f](*self |-> ?chars) &*& [?g](chars.as_str() as *u8)[..chars.as_str().len()] |-> ?bs &*& 0 < g;
+        //@ req [?f](*self |-> ?chars) &*& [?g](chars.as_str() as *u8)[..chars.as_str().len()] |-> ?bs &*& 0 < g &*& is_valid_utf8(bs) == true;
         //@ ens [f](*self |-> chars) &*& [g](chars.as_str() as *u8)[..chars.as_str().len()] |-> bs &*& result == chars.as_str();
         //@ on_unwind_ens false;
 
@@ -2189,9 +2191,9 @@ mod str {
 
         // "Returns the underlying data as a subslice of the original data." As `Chars::as_str`: the string
         // slice that remains to be iterated over, which the ghost function `CharIndices::as_str` names.
-        // TRUSTED. The caller must show that it can read it, as for `Chars::as_str` (G338).
+        // TRUSTED. The caller must show that it can read it and that it is valid UTF-8, as for `Chars::as_str` (G338).
         fn as_str<'b>(self: &'b CharIndices<'a>) -> &'a str;
-        //@ req [?f](*self |-> ?ci) &*& [?g](ci.as_str() as *u8)[..ci.as_str().len()] |-> ?bs &*& 0 < g;
+        //@ req [?f](*self |-> ?ci) &*& [?g](ci.as_str() as *u8)[..ci.as_str().len()] |-> ?bs &*& 0 < g &*& is_valid_utf8(bs) == true;
         //@ ens [f](*self |-> ci) &*& [g](ci.as_str() as *u8)[..ci.as_str().len()] |-> bs &*& result == ci.as_str();
         //@ on_unwind_ens false;
 

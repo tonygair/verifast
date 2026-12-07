@@ -1,10 +1,10 @@
 // `Chars::as_str` (std spec): the remaining string, as in core::str::pattern's CharSearcher::next
 // (`iter.as_str().len()` on a `let mut iter = slice.chars()`). A shared reference to a mutable local `Chars` is
 // made with `precreate_ref` + `init_ref_readonly` (no ghost code is needed for an immutable local).
-// The caller needs a read permission for the remaining string (G338; see slice_str_alive.rs).
+// The caller needs a read permission for the remaining string, which must be valid UTF-8 (G338; see slice_str_alive.rs).
 
 unsafe fn as_str_len(s: &str) -> usize
-//@ req [?f](s as *u8)[..s.len()] |-> ?bs;
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
 //@ ens [f](s as *u8)[..s.len()] |-> bs &*& result == s.len();
 {
     let iter = s.chars();
@@ -13,10 +13,10 @@ unsafe fn as_str_len(s: &str) -> usize
 
 /*@
 
-// The first char of non-empty valid UTF-8 fits.
+// The first char of non-empty valid UTF-8 fits, and the rest is valid UTF-8.
 lem utf8_first_char(w: list<u8>)
     req is_valid_utf8(w) == true &*& w != nil;
-    ens 1 <= utf8_seq_len(head(w)) &*& utf8_seq_len(head(w)) <= length(w);
+    ens 1 <= utf8_seq_len(head(w)) &*& utf8_seq_len(head(w)) <= length(w) &*& is_valid_utf8(drop(utf8_seq_len(head(w)), w)) == true;
 {
     match w {
         nil => {}
@@ -75,7 +75,7 @@ unsafe fn step(s: &str) -> usize
 }
 
 unsafe fn as_str_wrong(s: &str) -> usize
-//@ req [?f](s as *u8)[..s.len()] |-> ?bs;
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
 //@ ens [f](s as *u8)[..s.len()] |-> bs &*& result == 0; //~should_fail
 {
     let iter = s.chars();
