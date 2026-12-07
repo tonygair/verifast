@@ -446,6 +446,12 @@ mod num {
         req true;
         ens 0 < nz.get() &*& nz.get() <= usize::MAX;
 
+    // TRUSTED, DRAFT: not attacked, no ruling (Ch22). "A value that is known not to equal zero." It is `Copy`, and has no other condition. So, as for a
+    // usize, owning one takes nothing: a safe function may return it. Only for usize, and only `own`, not `share`.
+    lem close_NonZero_usize_own(t: thread_id_t, nz: NonZero<usize>);
+        req true;
+        ens <NonZero<usize>>.own(t, nz);
+
     @*/
 
     impl<T> NonZero<T> {
@@ -1502,6 +1508,24 @@ mod slice {
 
     impl<'a, T> std::iter::Iterator for std::slice::Iter<'a, T> {
 
+        // TRUSTED, DRAFT: not attacked, no ruling (Ch22).
+        // "Advances the iterator and returns the next value. Returns None when iteration is finished." That the iterator is unchanged after None is from
+        // the source (slice/iter/macros.rs), not from the documentation.
+        // The caller shows that the elements that remain are still there (elems_alive), and gets that back for the same elements. The result gives no new
+        // access: the caller reads the element with the permission that it has.
+        fn next<'b>(self: &'b mut std::slice::Iter<'a, T>) -> std::option::Option<&'a T>;
+        //@ req *self |-> ?iter0 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), ?a);
+        /*@
+        ens *self |-> ?iter1 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), a) &*&
+            match result {
+                Option::None => iter0.as_slice().len() == 0 &*& iter1 == iter0,
+                Option::Some(r) =>
+                    0 < iter0.as_slice().len() &*& r as *T == iter0.as_slice() as *T &*&
+                    iter1.as_slice() as *T == iter0.as_slice() as *T + 1 &*& iter1.as_slice().len() == iter0.as_slice().len() - 1
+            };
+        @*/
+        //@ on_unwind_ens false;
+
         // Safety (Iterator::__iterator_get_unchecked, source comment): "must be called with `0 <= idx` and
         // `idx < self.size()`". The result is a reference to the element at `idx` of what remains (slice/iter/macros.rs).
         unsafe fn __iterator_get_unchecked<'b>(self: &'b mut std::slice::Iter<'a, T>, idx: usize) -> &'a T;
@@ -1719,6 +1743,20 @@ mod slice {
             //@ on_unwind_ens false;
 
         }
+
+        // TRUSTED, DRAFT: not attacked, no ruling (Ch22). "Splits the slice into a slice of `N`-element arrays, starting at the beginning of the slice,
+        // and a remainder slice with length strictly less than `N`." "Panics if `N` is zero."
+        // SOUNDNESS: the caller must show that it can read the whole slice, so `self` cannot be a reference to memory that was freed (G338). It gets that
+        // permission back, and the results give no new access.
+        fn as_chunks<N: ?Sized, 'a>(self: &'a [T]) -> (&'a [[T; N]], &'a [T]);
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f &*& 0 < int_of_const(typeid(N));
+        /*@
+        ens [f](self as *T)[..self.len()] |-> vs &*&
+            result.0 as *[T; N] as *T == self as *T &*& 0 <= result.0.len() &*&
+            result.0.len() * int_of_const(typeid(N)) + result.1.len() == self.len() &*&
+            result.1 as *T == self as *T + result.0.len() * int_of_const(typeid(N)) &*& 0 <= result.1.len() &*& result.1.len() < int_of_const(typeid(N));
+        @*/
+        //@ on_unwind_ens false;
 
         fn is_empty<'a>(self: &'a [T]) -> bool;
         //@ req true;
@@ -3514,12 +3552,78 @@ mod iter {
         //@ req thread_token(?t) &*& *self |-> ?self0 &*& <Self>.own(t, self0);
         //@ ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result);
         //@ on_unwind_ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1);
-        
+
     }
-    
+
+    /*@
+
+    // Whether a type is that of a closure whose body VeriFast verifies. Nothing else is known about this function.
+    fix is_verified_closure(type_id: *_) -> bool;
+
+    // TRUSTED, DRAFT: not attacked, no ruling (Ch22). VeriFast gives the type std_closure_<Id> only to a closure that captures nothing and whose body
+    // it verifies in the same run, against the contract of a safe function with its signature. Use as `closure_is_verified::<{closure 0}>()`.
+    lem closure_is_verified<Id>();
+        req true;
+        ens is_verified_closure(typeid(std_closure_<Id>)) == true;
+
+    @*/
+
+    struct Map<I, F>;
+
+    impl<F> std::iter::Iterator for std::iter::Map<std::array::IntoIter<bool, 32>, F> {
+
+        // TRUSTED, DRAFT: not attacked, no ruling (Ch22). "Takes each element, adds them together, and returns the result." Nothing is said about the
+        // value. It can panic: "this method will panic if the computation overflows and overflow checks are enabled."
+        // SOUNDNESS: only for S = u8 and an `f` that returns u8, so that this is core's `impl Sum for u8`. A crate can write `impl Sum<u8> for Local` and
+        // `impl Sum<Local> for u8` for a type of its own, and with -skip_specless_fns their bodies are not verified.
+        // SOUNDNESS: this calls `f`, so it must be a closure whose body is verified. That `map` asks for this is not enough: the Map can also come from code
+        // that is not verified, e.g. as an argument.
+        fn sum<S>(self: std::iter::Map<std::array::IntoIter<bool, 32>, F>) -> S;
+        /*@
+        req thread_token(?t) &*& <std::iter::Map<std::array::IntoIter<bool, 32>, F>>.own(t, self) &*&
+            typeid(S) == typeid(u8) &*& typeid(<F as std::ops::FnOnce<(bool,)>>::Output) == typeid(u8) &*&
+            std::iter::is_verified_closure(typeid(F)) == true;
+        @*/
+        //@ ens thread_token(t);
+        //@ on_unwind_ens thread_token(t);
+
+    }
+
 }
 
 mod array {
+
+    // TRUSTED, DRAFT: not attacked, no ruling (Ch22). For `start_bytes.into_iter().map(|i| i as u8).sum::<u8>()` in Chars::advance_by.
+    // "Creates a consuming iterator, that is, one that moves each value out of the array (from start to end)." Nothing is said about the values.
+    impl std::iter::IntoIterator for [bool; 32] {
+
+        fn into_iter(self: [bool; 32]) -> std::array::IntoIter<bool, 32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::array::IntoIter<bool, 32>>.own(t, result);
+        //@ on_unwind_ens false;
+
+    }
+
+    impl std::iter::Iterator for std::array::IntoIter<bool, 32> {
+
+        // TRUSTED, DRAFT: not attacked, no ruling (Ch22). "Takes a closure and creates an iterator which calls that closure on each element."
+        // `map` itself only stores `f`. Whoever has the result can call `f`, so SOUNDNESS: only for a closure whose body is verified against the contract
+        // of a safe function with its signature (is_verified_closure). A program can also implement FnMut for a type of its own, and with
+        // -skip_specless_fns that body is not verified (G381).
+        // That `f` returns B is its bound in the signature, `F: FnMut(Self::Item) -> B`. SOUNDNESS: only for B = u8. If B mentions a lifetime, that is
+        // erased at a call, and the equality of the types could be wrong (G357).
+        fn map<B, F>(self: std::array::IntoIter<bool, 32>, f: F) -> std::iter::Map<std::array::IntoIter<bool, 32>, F>;
+        /*@
+        req thread_token(?t) &*& <std::array::IntoIter<bool, 32>>.own(t, self) &*& <F>.own(t, f) &*& typeid(B) == typeid(u8) &*&
+            std::iter::is_verified_closure(typeid(F)) == true;
+        @*/
+        /*@
+        ens thread_token(t) &*& <std::iter::Map<std::array::IntoIter<bool, 32>, F>>.own(t, result) &*&
+            typeid(<F as std::ops::FnOnce<(bool,)>>::Output) == typeid(u8);
+        @*/
+        //@ on_unwind_ens thread_token(t);
+
+    }
 
     // TRUSTED, approved (G79). By-value iteration over a [usize; 2] (`for x in [a, b]`). std docs, `impl IntoIterator for [T; N]`: "Creates a
     // consuming iterator, that is, one that moves each value out of the array (from start to end)." `IntoIter` is a

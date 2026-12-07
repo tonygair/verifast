@@ -10038,6 +10038,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | Ast.ManifestTypeExpr (_, Int (Signed, FixedWidthRank 3)) -> {kind = Type {kind=Int I64}}
     | Ast.ManifestTypeExpr (_, Int (Signed, FixedWidthRank 4)) -> {kind = Type {kind=Int I128}}
     | Ast.ManifestTypeExpr (_, Int (Signed, PtrRank)) -> {kind = Type {kind=Int ISize}}
+    | Ast.ManifestTypeExpr (_, Bool) -> {kind = Type {kind=Bool}}
     | Ast.ManifestTypeExpr (_, Str) -> {kind = Type {kind=Str}}
     | Ast.SliceTypeExpr (_, te) as te0 ->
       begin match generic_arg_of_type_expr tparams te with
