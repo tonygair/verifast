@@ -1702,10 +1702,13 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | LabelStmt _ | GotoStmt _ | NoopStmt _ | Break _ | Continue _ | Throw _ | TryFinally _ | TryCatch _ -> []
     | _ -> []
   
+  (* The field predicates, each with its type parameters and the type of the field *)
   let nonempty_pred_symbs =
-    field_pred_map |> flatmap begin function
-      (_, ((_, (_, _, _, _, symb, _, _)), None)) -> [symb]
-    | (_, ((_, (_, _, _, _, symb, _, _)), Some (_, (_, _, _, _, symb_, _, _)))) -> [symb; symb_]
+    field_pred_map |> flatmap begin fun (_, ((_, (_, tparams, _, ts, symb, _, _)), p__opt)) ->
+      let field = (tparams, List.nth ts (List.length ts - 1)) in
+      match p__opt with
+        None -> [(symb, field)]
+      | Some (_, (_, _, _, _, symb_, _, _)) -> [(symb, field); (symb_, field)]
     end
   
   let eval_non_pure_cps ev is_ghost_expr ((h, env) as state) env e cont =
@@ -1756,6 +1759,25 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | StructType (sn, targs) as tp ->
       List.exists (fun (_, t) -> type_has_nonzero_size l env t) (struct_real_fields sn targs) || ctxt#query (ctxt#mk_lt int_zero_term (sizeof_core l env tp))
     | tp -> type_definitely_has_nonzero_size tp || ctxt#query (ctxt#mk_lt int_zero_term (sizeof_core l env tp))
+
+  (* Whether this is full permission for a field that has bytes. If a lemma keeps such a chunk when it calls itself, there is less memory for the call, so the
+     recursion ends.
+     SOUNDNESS (G379): in Rust, a field can have size 0. A chunk for such a field can be made from nothing, as often as one likes, so it does not count. The size
+     must be known not to be 0: if it cannot be written, the chunk does not count either. *)
+  let is_full_chunk_with_bytes l env = function
+    Chunk ((p, true), targs, coef, _, _) when coef == real_unit ->
+    begin match try_assq p nonempty_pred_symbs with
+      None -> false
+    | Some (tparams, t) ->
+      not is_rust ||
+      match unfold_inferred_type (instantiate_type (List.combine tparams targs) t) with
+        InlineFuncType _ -> true
+      | t ->
+        try
+          type_has_nonzero_size l env t || ctxt#query (ctxt#mk_not (ctxt#mk_eq (sizeof_core l env t) int_zero_term))
+        with StaticError _ -> false
+    end
+  | _ -> false
 
   (* Whether the chunks for a value of type [tp] do not imply that its address is aligned *)
   let rec alignment_is_open l env tp =
@@ -2608,13 +2630,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 ()
               else 
                   if g = Some g0 then
-                    let rec nonempty h =
-                      match h with
-                        [] -> false
-                      | Chunk ((p, true), _, coef, ts, _)::_ when List.memq p nonempty_pred_symbs && coef == real_unit -> true
-                      | _::h -> nonempty h
-                    in
-                    if nonempty h then
+                    if List.exists (is_full_chunk_with_bytes l env) h then
                       ()
                     else (
                       let recursive_check_fail msg =
