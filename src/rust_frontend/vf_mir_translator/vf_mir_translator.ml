@@ -1109,8 +1109,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           { size; own; shr; full_bor_content; points_to; pointee_fbc = None };
     }
 
-  and translate_alias_ty ({kind; def_id; args={kind=Type self_ty}::args}: D.ty_kind_alias_ty) loc =
+  and translate_alias_ty ({kind; def_id; args}: D.ty_kind_alias_ty) loc =
     let open Ast in
+    let self_ty, args =
+      match args with
+      | {kind=Type self_ty}::args -> self_ty, args
+      | _ ->
+        (* For example an `impl Trait` in a place without type parameters. An associated type has the implementing type as its first argument. *)
+        static_error loc (Printf.sprintf "This type is not yet supported: %s" def_id) None
+    in
     let* self_ty = translate_ty self_ty loc in
     let* gen_args = ListAux.try_map (fun arg -> translate_generic_arg arg loc) args in
     let targs =
