@@ -764,6 +764,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   let get_dummy_frac_term () =
     let t = get_unique_var_symb "dummy" RealType in
+    ctxt#assert_term (ctxt#mk_real_lt real_zero t); (* The fraction of a chunk is positive. See coef_is_positive. *)
     dummy_frac_terms := t::!dummy_frac_terms;
     t
   

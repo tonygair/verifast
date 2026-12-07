@@ -927,6 +927,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | ([], [LitPat e_p; LitPat e_coef]) ->
           let w_coef = check_expr_t (pn,ilist) tparams tenv e_coef RealType in
           eval_h h env w_coef $. fun h env coefTerm ->
+          assert_coef_positive coefTerm h env l; (* An object without fields costs nothing. *)
           cont h env e_p (TermPat coefTerm) coefTerm
         | _ -> static_error l "close_points_to expects no type argument and one argument." None
       end $. fun h env e coefpat coef ->
@@ -1808,6 +1809,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       consume_chunk rules h env ghostenv env [] l g_symb targs real_unit dummypat inputParamCount (srcpats wpats) (fun _ h coef ts chunk_size ghostenv env [] ->
         let coef1 = ctxt#mk_real_mul splitcoef coef in
         let coef2 = ctxt#mk_real_mul (ctxt#mk_real_sub real_unit splitcoef) coef in
+        assume_coef_positive coef1 $. fun () ->
+        assume_coef_positive coef2 $. fun () ->
         let h = Chunk (g_symb, targs, coef1, ts, None)::Chunk (g_symb, targs, coef2, ts, None)::h in
         tcont sizemap tenv' ghostenv h env
       )
@@ -2060,6 +2063,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           wcoef, ev wcoef
         | _ -> static_error l "Coefficient in close statement must be expression." None
       in
+      assert_coef_positive coef h env l;
       if options.option_emit_rocq && rocq_writer.buf <> None then begin
         Rocq_writer.rocq_print_application rocq_writer "Close" @@ fun () ->
         Rocq_writer.rocq_print_argument rocq_writer begin fun () ->

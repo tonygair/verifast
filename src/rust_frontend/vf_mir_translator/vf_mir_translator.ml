@@ -8469,7 +8469,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let close_ref_initialized_lemma =
             let pre =
               let ref_padding_initialized_asn =
-                match fds_no_zst with [_] -> Ast.EmpAsn def_loc | _ ->
+                match fds_no_zst with
+                | [_] ->
+                  (* Here `f` is a parameter. If the field is an UnsafeCell, no chunk shows that `f` is positive. *)
+                  Ast.ExprAsn
+                    ( def_loc,
+                      Operation
+                        ( def_loc,
+                          Lt,
+                          [
+                            IntLit (def_loc, Big_int.zero_big_int, true, false, NoLSuffix);
+                            Var (def_loc, "f");
+                          ] ) )
+                | _ ->
                 Ast.CoefAsn
                   ( def_loc,
                     VarPat (def_loc, "f"),

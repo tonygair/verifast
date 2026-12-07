@@ -134,6 +134,23 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     if is_dummy_frac_term t1 || is_dummy_frac_term t2 then dummy_frac_terms := t::!dummy_frac_terms;
     t
   
+  (* Invariant: the fraction of every chunk in the symbolic heap is positive. That is, [f]p() means 0 < f and the body of p, scaled by f.
+     So producing a chunk may assume that its fraction is positive (assume_coef_positive), and each operation that makes a chunk with a
+     fraction that does not come from a chunk must first check it (coef_is_positive). This matters for predicates whose body costs nothing:
+     otherwise, any fraction of these, also a negative one, could be closed, put inside another predicate, and leaked. *)
+  let coef_is_positive coef =
+    coef == real_unit || coef == real_half || ctxt#query (ctxt#mk_real_lt real_zero coef)
+
+  let assume_coef_positive coef cont =
+    if coef == real_unit || coef == real_half then
+      cont ()
+    else
+      assume (ctxt#mk_real_lt real_zero coef) cont
+
+  let assert_coef_positive coef h env l =
+    if not (coef_is_positive coef) then
+      assert_false h env l (Printf.sprintf "The fraction of a chunk must be positive. (Cannot prove 0 < %s.)" (ctxt#pprint coef)) None
+
   let real_div l t1 t2 =
     if t2 == real_unit then t1 else static_error l "Real division not yet supported." None
   
@@ -279,6 +296,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       iter h0
   
     let produce_chunk h g_symb targs coef inputParamCount ts size cont =
+    assume_coef_positive coef $. fun () ->
     if inputParamCount = None || coef == real_unit then
       cont (Chunk (g_symb, targs, coef, ts, size)::h)
     else
@@ -300,19 +318,9 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             let h = if List.length hdone < List.length htodo then hdone @ htodo else htodo @ hdone in
             let coef =
               if coef == real_half && coef' == real_half then real_unit else
-              if is_dummy_frac_term coef then
-                if is_dummy_frac_term coef' then
-                  coef'
-                else begin
-                  ctxt#assert_term (ctxt#mk_real_lt real_zero coef);
-                  ctxt#mk_real_add coef coef'
-                end
-              else
-                if is_dummy_frac_term coef' then begin
-                  ctxt#assert_term (ctxt#mk_real_lt real_zero coef');
-                  ctxt#mk_real_add coef coef'
-                end else
-                  ctxt#mk_real_add coef coef'
+              if is_dummy_frac_term coef && is_dummy_frac_term coef' then coef' else
+              (* Both are known to be positive: see coef_is_positive. *)
+              ctxt#mk_real_add coef coef'
             in
             cont (Chunk (g_symb, targs, coef, ts, size)::h)
           else
@@ -410,6 +418,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let a = ev ea in
       let i = ev ei in
       evalpat false ghostenv env rhs tp tp $. fun ghostenv env t ->
+      assume_coef_positive coef $. fun () ->
       let slice = Chunk ((array_element_symb(), true), [instantiate_type tpenv tp], coef, [a; i; t], None) in
       cont (slice::h) ghostenv env
     | WPointsTo (l, WVar (lv, x, GlobalName), tp, kind, rhs) ->
@@ -2048,6 +2057,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                           | Some _ -> coef (* todo *)
                         in
                         let new_coef = wanted_coef |> Option.value ~default:new_coef in
+                        assert_coef_positive new_coef h env l;
                         with_context (Executing (h, env, outer_l, ("Auto-closing predicate with coefficient " ^ ctxt#pprint new_coef))) @@ fun () ->
                         consume_asn rules tpenv h typeid_env ghostenv env outer_wbody checkDummyFracs new_coef @@ fun _ h ghostenv env2 size_first ->
                           let outputParams = outer_formal_args |> drop @@ List.length outer_formal_input_args in
@@ -2101,6 +2111,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             in
             match can_apply_rule wanted_coef wanted_target_opt wanted_targs wanted_indices wanted_inputs path with
               None -> cont None
+            | Some _ when not (Option.fold ~none:true ~some:coef_is_positive wanted_coef) -> cont None
             | Some exec_rule -> exec_rule h (fun h _ -> cont (Some h))
           else
             cont None
@@ -2567,17 +2578,18 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             let ghostenv = [] in
             let checkDummyFracs = true in
             let coef = match coefpat with TermPat f -> (real_mul dummy_loc coef f) | SrcPat (DummyPat) -> get_dummy_frac_term () | SrcPat (LitPat _) -> assert false; | SrcPat (VarPat(_, x)) -> real_unit  in
+            if not (coef_is_positive coef) then cont None else
             with_context PushSubcontext $. fun () ->
             with_context (Executing (h, env, l, "Auto-closing predicate")) $. fun () ->
             consume_asn rules tpenv h typeid_env ghostenv env wbody checkDummyFracs coef $. fun _ h ghostenv env size_first ->
             let outputArgs = List.map (fun (x, tp0) -> let tp = instantiate_type tpenv tp0 in (prover_convert_term (List.assoc x env) tp0 tp)) outputParams in
             with_context (Executing (h, [], l, "Producing auto-closed chunk")) $. fun () ->
             with_context PopSubcontext $. fun () ->
-            cont (Chunk (g, targs, coef, inputArgs @ outputArgs, None)::h)
+            cont (Some (Chunk (g, targs, coef, inputArgs @ outputArgs, None)::h))
           in
           let rule l h typeid_env targs terms_are_well_typed coef coefpat ts cont =
             (*let _ = print_endline "trying to close empty predicate" in*)
-            if terms_are_well_typed && match_func h targs ts then exec_func h typeid_env targs coef coefpat ts (fun h -> cont (Some h)) else cont None
+            if terms_are_well_typed && match_func h targs ts then exec_func h typeid_env targs coef coefpat ts cont else cont None
           in
           rule
         in
@@ -2675,6 +2687,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           | Some ((elem_tp', coef', elems'), h') ->
             let f1 = get_unique_var_symb "f" RealType in
             let f2 = get_unique_var_symb "f" RealType in
+            List.iter (fun f -> ctxt#assert_term (ctxt#mk_real_lt real_zero f)) [f1; f2];
             let c1 = Chunk ((array_slice_symb, true), [elem_tp], f1, [arr; istart; iend; elems'], None) in
             let c2 = Chunk ((array_slice_symb, true), [elem_tp'], f2, [arr; istart; iend; elems'], None) in
             with_context (Executing (h, [], l, "Auto-upcasting array slice (leaking a fraction)")) $. fun () ->
