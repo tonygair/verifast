@@ -2841,8 +2841,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       (fn_loc, "fn_outcome_result", [], [], [ LitPat call ], Static)
                 in
                 Ok (tmp_rvalue_binders, FnCallResult result)
-            (* The inherent impl for slices of MaybeUninit, for which std/lib.rsspec cannot have an impl block with this name. *)
-            | "<[std::mem::MaybeUninit<T>]>::assume_init_ref" ->
+            (* The inherent impl for slices of MaybeUninit, for which std/lib.rsspec cannot have an impl block with this name.
+               In a no_std crate, rustc writes `core` here. *)
+            | "<[std::mem::MaybeUninit<T>]>::assume_init_ref" | "<[core::mem::MaybeUninit<T>]>::assume_init_ref" ->
                 translate_regular_fn_call substs "std::mem::slice_assume_init_ref"
             (* Soundness: only for a usize index. For the other index types the result is a slice. *)
             | "std::ptr::const_ptr::<impl *const [T]>::get_unchecked"
