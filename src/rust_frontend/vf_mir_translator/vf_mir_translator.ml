@@ -6657,7 +6657,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         false (*virtual*),
         [] (*overrides*) )
 
-  let gen_own_variance_proof_oblig adt_def_loc name lft_params tparams variances
+  (* SOUNDNESS (G388). Safe code can use S<T> for any T that the bounds of S allow. So if S has `T: ?Sized`, then the obligations must hold for unsized T too. *)
+  let tparams_in_obligs unsized_tparams tparams =
+    List.map (fun (x, bounds) -> (x, if List.mem x unsized_tparams then Ast.no_bounds else bounds)) tparams
+
+  (* The obligations are for all types that the struct allows (see tparams_in_obligs). The trusted lemmas are still only for Sized types. *)
+  let gen_own_variance_proof_oblig adt_def_loc name lft_params tparams unsized_tparams variances
       fds_no_zst =
     let open Ast in
     assert (List.length variances = List.length lft_params + List.length tparams);
@@ -6765,10 +6770,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
            tparams tparam_variances)
     in
     let all_tparams, tparam_pres = List.split all_tparams_and_pres in
+    let unsized_tparams01 =
+      List.map2 (fun (x, _) xs -> if List.mem x unsized_tparams then List.map fst xs else []) tparams all_tparams |> List.flatten
+    in
     let all_tparams = List.flatten all_tparams in
     let tparam_pres = List.flatten tparam_pres in
     let tparams0, tparams1 = List.split tparams01 in
     let vf_tparams = unbounded_tparams all_lft_params @ all_tparams in
+    let oblig_vf_tparams = unbounded_tparams all_lft_params @ tparams_in_obligs unsized_tparams01 all_tparams in
     let vf_tparams0 = lft_params0 @ tparams0 in
     let tparams_targs0 =
       List.map (fun x -> IdentTypeExpr (adt_def_loc, None, x)) vf_tparams0
@@ -6825,14 +6834,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | _ -> type_expr_fold_open mentions_tparam state te
     in
     (* Not for structs: their last field can be unsized. *)
-    let is_certainly_sized te =
+    let is_certainly_sized tparams te =
       match te with
       | ManifestTypeExpr (_, tp) -> tp <> Str
       | PtrTypeExpr _ | RustRefTypeExpr _ | StaticArrayTypeExpr _ | FuncTypeExpr _ -> true
       | IdentTypeExpr (_, None, x) -> (match List.assoc_opt x tparams with Some { sized } -> sized | None -> false)
       | _ -> false
     in
-    let init_for_fd ({ name = f; ty; loc = l; _ } : Mir.field_def_tr) =
+    let init_for_fd tparams ({ name = f; ty; loc = l; _ } : Mir.field_def_tr) =
       let e =
         match ty.vf_ty with
         | PtrTypeExpr (_, te) | RustRefTypeExpr (_, _, _, te) ->
@@ -6840,7 +6849,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             let value = Select (l, Var (l, "v"), f) in
             (* SOUNDNESS (G386). Subtyping does not change the pointer's metadata, e.g. the length of a slice. A cast to `*void` drops it, so then values that
                differ in it would have the same upcast. But by points_to_downcast, different values have different upcasts. *)
-            if is_certainly_sized te then CastExpr (l, ManifestTypeExpr (adt_def_loc, PtrType Void), value)
+            if is_certainly_sized tparams te then CastExpr (l, ManifestTypeExpr (adt_def_loc, PtrType Void), value)
             else begin
               match te with
               (* The same type in both instantiations, up to lifetimes, which VeriFast ignores when checking it against the field type. (The type parameters in
@@ -6870,11 +6879,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           [ LitPat (Var (adt_def_loc, "v")) ],
           Static )
     in
-    let upcast_expr =
+    let upcast_expr tparams =
       CastExpr
         ( adt_def_loc,
           tp1,
-          InitializerList (adt_def_loc, List.map init_for_fd fds_no_zst) )
+          InitializerList (adt_def_loc, List.map (init_for_fd tparams) fds_no_zst) )
     in
     let post =
       CallExpr
@@ -6882,7 +6891,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           name ^ "_own",
           tparams_targs1,
           [],
-          [ LitPat (Var (adt_def_loc, "t")); LitPat upcast_expr ],
+          [ LitPat (Var (adt_def_loc, "t")); LitPat (upcast_expr (tparams_in_obligs unsized_tparams tparams)) ],
           if vf_tparams = [] then PredFamCall else PredCtorCall )
     in
     let post = add_type_interp_asns adt_def_loc (List.map fst all_tparams) post in
@@ -6893,7 +6902,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               ( false
                 (*indicates whether an axiom should be generated for this lemma*),
                 None (*trigger*) ),
-            vf_tparams (*type parameters*),
+            oblig_vf_tparams (*type parameters*),
             None (*return type*),
             name ^ "_own_mono",
             [],
@@ -6909,7 +6918,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let post =
         ExprAsn
           ( adt_def_loc,
-            Operation (adt_def_loc, Eq, [ upcast_call; upcast_expr ]) )
+            Operation (adt_def_loc, Eq, [ upcast_call; upcast_expr tparams ]) )
       in
       [
         Func
@@ -7031,7 +7040,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               ( false
                 (*indicates whether an axiom should be generated for this lemma*),
                 None (*trigger*) ),
-            vf_tparams (*type parameters*),
+            oblig_vf_tparams (*type parameters*),
             None (*return type*),
             name ^ "_share_upcast",
             [
@@ -7183,8 +7192,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         let thread_id_param n =
           (IdentTypeExpr (adt_def_loc, None (*package name*), "thread_id_t"), n)
         in
-        let void_ptr_param n =
-          (ManifestTypeExpr (adt_def_loc, PtrType Void), n)
+        (* Not a `*void`: that counts as a pointer without metadata, but the struct itself can be unsized. *)
+        let struct_ptr_param n =
+          (PtrTypeExpr (adt_def_loc, StructTypeExpr (adt_def_loc, Some name, None, [], tparams_targs)), n)
         in
         let lpat_var n = LitPat (Var (adt_def_loc, n)) in
         (*TY-SHR-MONO*)
@@ -7193,7 +7203,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             lft_param "k";
             lft_param "k1";
             thread_id_param "t";
-            void_ptr_param "l";
+            struct_ptr_param "l";
           ]
         in
         let lft_inc_asn =
@@ -7253,7 +7263,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         in
         (*TY-SHR*)
         let params =
-          [ lft_param "k"; thread_id_param "t"; void_ptr_param "l" ]
+          [ lft_param "k"; thread_id_param "t"; struct_ptr_param "l" ]
         in
         let atomic_mask_token mask =
           CallExpr
@@ -7655,6 +7665,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       in
       let sized_tparams = compute_sized_tparams clauses in
       let unsized_tparams = List.filter (fun x -> not (List.mem x sized_tparams)) type_tparams in
+      let oblig_tparams = tparams_in_obligs unsized_tparams tparams_with_bounds in
+      let oblig_vf_tparams = Ast.unbounded_tparams lft_params @ oblig_tparams in
       let send_tparams = compute_send_tparams clauses in
       let tparams_targs =
         List.map (fun x -> Ast.IdentTypeExpr (def_loc, None, x)) vf_tparams
@@ -8109,7 +8121,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 | _ -> true
               ->
                 [
-                  gen_send_proof_oblig def_loc name tparams vf_tparams_with_bounds
+                  gen_send_proof_oblig def_loc name tparams oblig_vf_tparams
                 ]
             | _ -> []
           in
@@ -8121,7 +8133,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                    variances
             then
               let own_obligs, (upcast_lemmas, (place_lemmas, share_obligs)) =
-                gen_own_variance_proof_oblig def_loc name lft_params tparams_with_bounds
+                gen_own_variance_proof_oblig def_loc name lft_params tparams_with_bounds unsized_tparams
                   variances fds_no_zst
               in
               ( (if user_provided_own_defs <> [] then own_obligs else []),
@@ -8142,10 +8154,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                         None
                     | _ -> sync_preds)
               in
-              gen_share_proof_obligs def lft_params tparams_with_bounds send_tparams
+              gen_share_proof_obligs def lft_params oblig_tparams send_tparams
                 sync_preds
             else if default_share_needs_sync then
-              Ok [ gen_sync_proof_oblig def_loc name lft_params tparams_with_bounds ]
+              Ok [ gen_sync_proof_oblig def_loc name lft_params oblig_tparams ]
             else Ok []
           in
           (* SOUNDNESS (G274, G280). Safe code can copy a value of a Copy type out of a shared reference, and it proves nothing for the copy. So share must
@@ -8162,7 +8174,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               None;
           let copy_proof_obligs =
             if implements_copy && user_provided_share_defs <> [] then
-              [ gen_copy_proof_oblig def_loc name lft_params tparams_with_bounds ]
+              [ gen_copy_proof_oblig def_loc name lft_params oblig_tparams ]
             else []
           in
           let share_proof_obligs = share_variance_proof_obligs @ share_proof_obligs @ copy_proof_obligs in
@@ -8227,7 +8239,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               else
                 [
                   (fun adt_defs ->
-                    gen_adt_drop_proof_oblig adt_defs def_loc name vf_tparams_with_bounds
+                    gen_adt_drop_proof_oblig adt_defs def_loc name oblig_vf_tparams
                       (List.map
                          (fun (fd : Mir.field_def_tr) ->
                            (fd.loc, fd.name, fd.ty))

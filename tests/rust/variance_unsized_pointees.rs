@@ -45,10 +45,10 @@ lem S5_own_mono<'a0, 'a1, U>()
 { open S5_own::<'a0, U>(t, v); close S5_own::<'a1, U>(t, S5::<'a1, U> { x: v.x }); }
 
 pred<'a, T> <S6<'a, T>>.own(t, v) = true;
-lem S6_own_mono<'a0, 'a1, T0, T1>()
+lem S6_own_mono<'a0, 'a1, T0: ?Sized, T1: ?Sized>()
     req type_interp::<T0>() &*& type_interp::<T1>() &*& S6_own::<'a0, T0>(?t, ?v) &*& lifetime_inclusion('a1, 'a0) == true &*& is_subtype_of::<T0, T1>() == true;
-    ens type_interp::<T0>() &*& type_interp::<T1>() &*& S6_own::<'a1, T1>(t, S6::<'a1, T1> { x: v.x as *_ });
-{ open S6_own::<'a0, T0>(t, v); close S6_own::<'a1, T1>(t, S6::<'a1, T1> { x: v.x as *_ }); }
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& S6_own::<'a1, T1>(t, S6::<'a1, T1> { x: v.x as *T1 });
+{ open S6_own::<'a0, T0>(t, v); close S6_own::<'a1, T1>(t, S6::<'a1, T1> { x: v.x as *T1 }); }
 
 lem bad_S1<'a0, 'a1>(v: S1<'a0>, w: S1<'a0>)
     req v.x as *u8 == w.x as *u8;

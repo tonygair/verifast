@@ -513,6 +513,10 @@ verifast -allow_should_fail -allow_dead_code simple_type_share.rs
 verifast -allow_should_fail -allow_dead_code own_mono_fat_ref_fields.rs
 verifast -allow_should_fail -allow_dead_code variance_fat_pointers.rs
 verifast -allow_should_fail -allow_dead_code variance_unsized_pointees.rs
+verifast -allow_should_fail -allow_assume -allow_dead_code obligations_unsized.rs
+verifast -allow_should_fail -allow_dead_code obligations_unsized_own.rs
+verifast -allow_should_fail -allow_assume -allow_dead_code obligations_unsized_struct.rs
+verifast obligations_unsized_ok.rs
 verifast -allow_should_fail -allow_dead_code bitand_const_mask.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code loop_temporaries.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_char_boundary_specs.rs
