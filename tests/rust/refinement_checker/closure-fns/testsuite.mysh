@@ -2,6 +2,7 @@ refinement-checker ok_orig.rs ok_verified.rs
 !refinement-checker ok_orig.rs as-value_verified_bad.rs
 !refinement-checker ok_orig.rs body_verified_bad.rs
 !refinement-checker borrowed_orig.rs borrowed_verified_bad.rs
+!refinement-checker calls-track-caller_orig.rs calls-track-caller_verified_bad.rs
 !refinement-checker capture-drop_orig.rs capture-drop_verified_bad.rs
 !refinement-checker capture_orig.rs capture_verified_bad.rs
 !refinement-checker closure-attribute_orig.rs closure-attribute_verified_bad.rs

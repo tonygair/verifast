@@ -51,25 +51,46 @@ impl<'tcx> Visitor<'tcx> for UsesLocal<'_> {
 
 /// See `Body.namedFnProblem`.
 pub fn closure_problem<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId, body: &mir::Body<'tcx>) -> String {
-    check_closure(tcx, def_id, body).err().unwrap_or_default().to_owned()
+    check_closure(tcx, def_id, body).err().unwrap_or_default()
 }
 
-fn check_closure<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId, body: &mir::Body<'tcx>) -> Result<(), &'static str> {
+fn check_closure<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId, body: &mir::Body<'tcx>) -> Result<(), String> {
     check_kind_and_attributes(tcx, def_id, body)?;
     // Not its size: a captured value without size can have a Drop impl.
     if !upvar_tys(tcx, def_id).is_empty() || !tcx.closure_captures(def_id.expect_local()).is_empty() {
-        return Err("it captures something");
+        return Err("it captures something".to_owned());
     }
     let mut uses = UsesLocal { locals: &HashSet::from([CLOSURE_ITSELF]), found: false };
     uses.visit_body(body);
     if uses.found {
-        return Err("it uses itself");
+        return Err("it uses itself".to_owned());
     }
     // A call does something with the references that it is given (see inlined.rs). Here a call stays a call, but do not rely on the details.
     let env = body.typing_env(tcx);
     let params_and_result = body.args_iter().skip(1).chain([mir::RETURN_PLACE]);
     if params_and_result.into_iter().any(|local| inlined::can_contain_refs(tcx, env, body.local_decls[local].ty)) {
-        return Err("a parameter or the result can contain a reference or a box");
+        return Err("a parameter or the result can contain a reference or a box".to_owned());
+    }
+    check_callees(tcx, body)
+}
+
+/// The named fn is at another line than the closure. A fn with #[track_caller] can return the line that it is called from. For a method of a trait, the
+/// attribute can also be on an impl that is not known here: that is a limit, as for all calls of such methods in the verified crate (G343).
+fn check_callees<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> Result<(), String> {
+    let env = body.typing_env(tcx);
+    let tracks_caller = |def_id: DefId| tcx.codegen_fn_attrs(def_id).flags.contains(CodegenFnAttrFlags::TRACK_CALLER);
+    for data in body.basic_blocks.iter() {
+        if let TerminatorKind::Call { func, .. } | TerminatorKind::TailCall { func, .. } = &data.terminator().kind {
+            if let ty::FnDef(callee, args) = func.ty(&body.local_decls, tcx).kind() {
+                let resolved = args
+                    .no_bound_vars()
+                    .and_then(|args| tcx.try_normalize_erasing_regions(env, ty::Unnormalized::new(args)).ok())
+                    .and_then(|args| ty::Instance::try_resolve(tcx, env, *callee, args).ok().flatten());
+                if tracks_caller(*callee) || resolved.is_some_and(|instance| tracks_caller(instance.def_id())) {
+                    return Err(format!("it calls {}, which has #[track_caller]", tcx.def_path_str(*callee)));
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -114,22 +135,8 @@ fn check_mapped_closure<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId, body: &mir::Body
         if uses.found {
             return Err("it does something else with itself than to copy a capture".to_owned());
         }
-        // The named fn is at another line. A fn with #[track_caller] can return that. For a method of a trait, the attribute can also be on an impl that is
-        // not known here: that is a limit, as for all calls of such methods in the verified crate.
-        if let TerminatorKind::Call { func, .. } | TerminatorKind::TailCall { func, .. } = &terminator.kind {
-            if let ty::FnDef(callee, args) = func.ty(&body.local_decls, tcx).kind() {
-                let tracks_caller = |def_id: DefId| tcx.codegen_fn_attrs(def_id).flags.contains(CodegenFnAttrFlags::TRACK_CALLER);
-                let resolved = args
-                    .no_bound_vars()
-                    .and_then(|args| tcx.try_normalize_erasing_regions(env, ty::Unnormalized::new(args)).ok())
-                    .and_then(|args| ty::Instance::try_resolve(tcx, env, *callee, args).ok().flatten());
-                if tracks_caller(*callee) || resolved.is_some_and(|instance| tracks_caller(instance.def_id())) {
-                    return Err(format!("it calls {}, which has #[track_caller]", tcx.def_path_str(*callee)));
-                }
-            }
-        }
     }
-    Ok(())
+    check_callees(tcx, body)
 }
 
 /// Whether this is `x = copy (_1.i)`, where x is a local. The refinement checker relies on this form (see with_captures_as_params there).

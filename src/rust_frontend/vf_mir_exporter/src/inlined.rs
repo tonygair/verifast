@@ -40,9 +40,9 @@ thread_local! {
 }
 
 /// Why the refinement checker must not inline a call that is given this closure, such as one of Option::map, even if the call of the closure itself stays a
-/// call; "" if it may. This is part of `problem`.
+/// call; "" if it may. This is part of `problem`. A closure that `analyze` did not see has a problem too.
 pub fn problem_of_caller(def_id: DefId) -> String {
-    PROBLEMS_OF_CALLER.with_borrow(|problems| problems.get(&def_id).cloned().unwrap_or_default())
+    PROBLEMS_OF_CALLER.with_borrow(|problems| problems.get(&def_id).cloned().unwrap_or_else(|| "it was not analyzed".to_owned()))
 }
 
 /// Why the refinement checker must not inline calls of this closure or fn in the original program; "" if it may.
@@ -60,9 +60,7 @@ pub fn analyze<'tcx>(tcx: TyCtxt<'tcx>, bodies: &[(mir::Body<'tcx>, Span)]) {
             if let Err(message) = analysis.check_closure(*def_id, body) {
                 problems.insert(*def_id, message);
             }
-            if let Err(message) = analysis.check_caller_of_closure(*def_id, body) {
-                problems_of_caller.insert(*def_id, message);
-            }
+            problems_of_caller.insert(*def_id, analysis.check_caller_of_closure(*def_id, body).err().unwrap_or_default());
         }
     }
     PROBLEMS.set(problems);
