@@ -668,6 +668,8 @@ struct Rvalue {
     struct RawPtrData {
         mutability @0: Mutability;
         place @1: Place;
+        # The place is in an immutable variable with a `~mut` label, and that variable is not an UnsafeCell.
+        placeInLabelledImmutableLocal @2: Bool;
     }
 
     struct BinaryOpData {
@@ -727,6 +729,7 @@ struct Rvalue {
         placeDoesNotNeedDrop @5: Bool;
         # The last dereference on the way to the place, if any, is of a raw pointer. So the compiler does not guarantee that the place is there.
         placeThroughRawPtr @6: Bool;
+        placeInLabelledImmutableLocal @7: Bool; # See RawPtrData
     }
 
     struct CastData {

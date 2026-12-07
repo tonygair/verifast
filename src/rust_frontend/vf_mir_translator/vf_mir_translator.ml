@@ -3733,6 +3733,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let bor_kind = BorrowKind.get bor_kind_cpn in
           let place_cpn = place_get ref_data_cpn in
           let place_does_not_need_drop = place_does_not_need_drop_get ref_data_cpn in
+          (* SOUNDNESS (G316): a closure that changes `*r` borrows r itself as if by `&mut r`, also if r is immutable. *)
+          if bor_kind = Mut && place_in_labelled_immutable_local_get ref_data_cpn then
+            Ast.static_error loc
+              "A mutable borrow (by a closure) of an immutable variable with a ~mut label is not supported"
+              None;
           let* place_expr, place_is_mutable = translate_place place_cpn loc in
           let (path, line, _), _ = Ast.lexed_loc loc in
           (* A shared borrow of a place that is never mutated and needs no drop is not tracked: the reference is the
@@ -3851,6 +3856,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           Rocq_writer.rocq_print_application TranslatorArgs.rocq_writer "RawPtr_" @@ fun () ->
           let mut_cpn = mutability_get raw_ptr_data_cpn in
           let place_cpn = place_get raw_ptr_data_cpn in
+          (* SOUNDNESS (G316): the label gives the proof all of the permission for the variable, but Rust does not allow
+             changing it. A shared reference to it is tracked, so it cannot be used to change it; a raw pointer is not. *)
+          if place_in_labelled_immutable_local_get raw_ptr_data_cpn then
+            Ast.static_error loc
+              "A raw borrow of an immutable variable with a ~mut label is not supported, unless the variable is an \
+               UnsafeCell"
+              None;
           let* place_expr, place_is_mutable =
             Rocq_writer.rocq_print_argument TranslatorArgs.rocq_writer @@ fun () ->
             translate_place place_cpn loc

@@ -35,6 +35,15 @@ verifast -allow_should_fail -allow_dead_code negative_fraction.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code lemma_dead_lifetime.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume fn_ptr_dead_lifetime.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_ref.rs
+verifast -allow_should_fail -allow_dead_code mut_label/ok.rs
+verifast -allow_should_fail -allow_dead_code mut_label/local.rs
+verifast -allow_should_fail -allow_dead_code mut_label/param_field.rs
+verifast -allow_should_fail -allow_dead_code mut_label/element.rs
+verifast -allow_should_fail -allow_dead_code mut_label/pattern.rs
+verifast -allow_should_fail -allow_dead_code mut_label/by_macro.rs
+verifast -allow_should_fail -allow_dead_code mut_label/cell_field.rs
+verifast -allow_should_fail -allow_dead_code mut_label/nested_cell_field.rs
+verifast -allow_should_fail -allow_dead_code mut_label/by_closure.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/mod_std.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/struct_std.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/match_other_type.rs

@@ -3003,6 +3003,24 @@ use rustc_span::RemapPathScopeComponents;
             local_decl.mutability
         }
 
+        /// Whether `place` is (part of) an immutable variable that only a `/*@~mut@*/` label makes mutable for VeriFast.
+        /// Rust allows changing the bytes of an immutable variable only inside an UnsafeCell. So a variable that is an UnsafeCell, or an
+        /// array of them, does not count. One that merely has a field of that type does: a pointer to that field also reaches the other fields.
+        fn is_place_in_labelled_immutable_local(enc_ctx: &mut EncCtx<'tcx, 'a>, place: &mir::Place<'tcx>) -> bool {
+            let local_decl = &enc_ctx.body().local_decls()[place.local];
+            if local_decl.mutability == mir::Mutability::Mut
+                || Self::compute_local_decl_effective_mutability(enc_ctx, local_decl) != mir::Mutability::Mut
+                || place.projection.iter().any(|elem| matches!(elem, mir::ProjectionElem::Deref))
+            {
+                return false;
+            }
+            let mut ty = local_decl.ty;
+            while let ty::TyKind::Array(elem_ty, _) = ty.kind() {
+                ty = *elem_ty;
+            }
+            !ty.ty_adt_def().is_some_and(|adt_def| adt_def.is_unsafe_cell())
+        }
+
         fn encode_local_decl(
             tcx: TyCtxt<'tcx>,
             enc_ctx: &mut EncCtx<'tcx, 'a>,
@@ -3542,6 +3560,7 @@ use rustc_span::RemapPathScopeComponents;
                         .last()
                         .map_or(false, |(base, _)| !base.ty(&enc_ctx.body().local_decls, tcx).ty.is_ref());
                     ref_data_cpn.set_place_through_raw_ptr(last_deref_of_raw_ptr);
+                    ref_data_cpn.set_place_in_labelled_immutable_local(Self::is_place_in_labelled_immutable_local(enc_ctx, place));
                 }
                 mir::Rvalue::ThreadLocalRef(def_id) => rvalue_cpn.set_thread_local_ref(()),
                 mir::Rvalue::RawPtr(raw_ptr_kind, place) => {
@@ -3552,6 +3571,7 @@ use rustc_span::RemapPathScopeComponents;
                         mir::RawPtrKind::Const => mir::Mutability::Not,
                         mir::RawPtrKind::FakeForPtrMetadata => mir::Mutability::Mut,
                     }, mutability_cpn);
+                    raw_ptr_data_cpn.set_place_in_labelled_immutable_local(Self::is_place_in_labelled_immutable_local(enc_ctx, place));
                     let place_cpn = raw_ptr_data_cpn.init_place();
                     Self::encode_place(enc_ctx, place, place_cpn);
                 }
