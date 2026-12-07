@@ -3771,6 +3771,42 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   let inductivemap = inductivemap1 @ inductivemap0
 
+  (* SOUNDNESS (G387). Types whose values VeriFast takes to be the same (e.g. u8 and u16 in ghost code, or &T, &mut T and all raw pointers) can have different
+     associated types. So for a type with an associated type in its definition, values at such type arguments are not the same: if `<u8 as Tr>::A` is bool and
+     `<u16 as Tr>::A` has one value, then an `I<u8>` is not an `I<u16>`. Hence the type arguments of structs must be exactly the same, apart from lifetimes. The
+     same goes for an enum or datatype, if a type parameter of it occurs in a type argument of a struct, or in an associated type, in its definition. In others,
+     e.g. list<T> and Option<T>, each T is the type of a value in it, so it is enough that those values are the same. *)
+  let targs_must_be_the_same =
+    let results = Hashtbl.create 100 in
+    let rec mentions_param t =
+      match unfold_inferred_type t with
+        RealTypeParam x | GhostTypeParam x | BoundedGhostTypeParam (x, _) -> not (is_lifetime_param x)
+      | t -> type_fold_open false (fun b t -> b || mentions_param t) t
+    in
+    let search i =
+      let visited = ref [] in
+      let rec datatype i =
+        not (List.mem i !visited) && begin
+          visited := i::!visited;
+          let (_, _, ctors, _, _, _, _, _, _) = List.assoc i inductivemap in
+          ctors |> List.exists (fun (_, (_, (_, _, _, pts, _))) -> List.exists (fun (_, t) -> occurs t) pts)
+        end
+      and occurs t =
+        match unfold_inferred_type t with
+          StructType (_, targs) -> List.exists mentions_param targs
+        | ProjectionType (t, _, traitArgs, _) -> List.exists mentions_param (t::traitArgs)
+        | InductiveType (i, targs) -> List.exists occurs targs || List.exists mentions_param targs && datatype i
+        | PtrType _ | RustRefType _ -> false (* All pointers are the same as values. *)
+        | t -> type_fold_open false (fun b t -> b || occurs t) t
+      in
+      datatype i
+    in
+    fun i ->
+      is_rust &&
+      match Hashtbl.find_opt results i with
+        Some b -> b
+      | None -> let b = search i in Hashtbl.replace results i b; b
+
   (* For finding the field that an expression of type [t] denotes: it does not matter there whether a raw pointer is a `*const`. *)
   let rec unfold_inferred_type_deep t =
     match unfold_inferred_type t with
@@ -3896,9 +3932,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end
     | (t, InferredType (obj0, t0)) | (InferredType (obj0, t0), t) -> type_satisfies_inferred_type_constraint !t0 t && check_inferred_type_lifetimes obj0 t && (resolve_inferred_type obj0 t0 t; true)
     | (InductiveType (i1, args1), InductiveType (i2, args2)) ->
-      i1=i2 && List.for_all2 unify_relaxed args1 args2
+      i1=i2 && List.for_all2 (if targs_must_be_the_same i1 then unify_targs else unify_relaxed) args1 args2
     | (StructType (s1, args1), StructType (s2, args2)) ->
-      s1 = s2 && List.length args1 = List.length args2 && List.for_all2 unify_relaxed args1 args2
+      s1 = s2 && List.length args1 = List.length args2 && List.for_all2 unify_targs args1 args2
     | (PureFuncType (d1, r1), PureFuncType(d2, r2)) -> unify_relaxed d1 d2 && unify_relaxed r1 r2
     | (PredType ([], ts1, inputParamCount1, inductiveness1), PredType ([], ts2, inputParamCount2, inductiveness2)) ->
       for_all2 unify_relaxed ts1 ts2 && inputParamCount1 = inputParamCount2 && inductiveness1 = inductiveness2
@@ -3930,9 +3966,35 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | (Slice t1, Slice t2) -> unify_relaxed t1 t2
     (* As in unify_strict: type parameters inside a projection are compared by name. *)
     | (ProjectionType (t1, tr1, targs1, a1), ProjectionType (t2, tr2, targs2, a2)) ->
-      tr1 = tr2 && a1 = a2 && unify_relaxed t1 t2 && List.length targs1 = List.length targs2 && List.for_all2 unify_relaxed targs1 targs2
+      tr1 = tr2 && a1 = a2 && unify_targs t1 t2 && List.length targs1 = List.length targs2 && List.for_all2 unify_targs targs1 targs2
     | (t1, t2) -> t1 = t2
-  
+
+  (* Whether two type arguments are the same type, apart from lifetimes (see targs_must_be_the_same). *)
+  and unify_targs t1 t2 =
+    if not is_rust then unify_relaxed t1 t2 else
+    t1 == t2 ||
+    match (unfold_inferred_type t1, unfold_inferred_type t2) with
+      (ConstPointee t1, ConstPointee t2) -> unify_targs t1 t2
+    | (ConstPointee _, _) | (_, ConstPointee _) -> false
+    | (PtrType t1, PtrType t2) -> unify_targs t1 t2
+    | (RustRefType (lft1, mut1, t1), RustRefType (lft2, mut2, t2)) ->
+      mut1 = mut2 && begin
+        match unfold_inferred_type lft1, unfold_inferred_type lft2 with
+          (LiteralConstType _, _) | (_, LiteralConstType _) -> unify_relaxed lft1 lft2 (* A lifetime that a fn pointer type itself binds *)
+        | (InferredType _, StaticLifetime) | (StaticLifetime, InferredType _) -> ignore (unify_relaxed lft1 lft2); true
+        | _ -> true
+      end && unify_targs t1 t2
+    | ((PtrType _ | RustRefType _ | InlineFuncType _), (PtrType _ | RustRefType _)) | ((PtrType _ | RustRefType _), InlineFuncType _) -> false
+    | (InlineFuncType (rt1, sig1), InlineFuncType (rt2, sig2)) ->
+      unify_targs rt1 rt2 && List.length sig1 = List.length sig2 && List.for_all2 unify_targs sig1 sig2
+    | (InductiveType (i1, args1), InductiveType (i2, args2)) -> i1 = i2 && List.for_all2 unify_targs args1 args2
+    | (PureFuncType (d1, r1), PureFuncType (d2, r2)) -> unify_targs d1 d2 && unify_targs r1 r2
+    | (PredType ([], ts1, inputParamCount1, inductiveness1), PredType ([], ts2, inputParamCount2, inductiveness2)) ->
+      for_all2 unify_targs ts1 ts2 && inputParamCount1 = inputParamCount2 && inductiveness1 = inductiveness2
+    | (StaticArrayType (t1, n1), StaticArrayType (t2, n2)) -> unify_targs t1 t2 && unify_targs n1 n2
+    | (Slice t1, Slice t2) -> unify_targs t1 t2
+    | _ -> unify_relaxed t1 t2 (* Unknown types, lifetimes, structs, associated types, and types without type arguments *)
+
   (* If [unify_strict t1 t2] returns [true], then t1 and t2 must have the same typeid.
    * unify_strict is used to match heap chunk type arguments if uppercase_type_params_carry_typeid. *)
   let rec unify_strict t1 t2 =
@@ -4045,7 +4107,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end
     | (PureFuncType (t1, t2), PureFuncType (t10, t20)) -> expect_type_core l msg inAnnotation t10 t1; expect_type_core l msg inAnnotation t2 t20
     | (InductiveType (_, _) as tp, AnyType) -> if not (type_satisfies_contains_any_constraint false true tp) then static_error l (msg ^ "Cannot cast type " ^ string_of_type tp ^ " to 'any' because it contains 'any' in a negative position.") None
-    | (InductiveType (i1, args1), InductiveType (i2, args2)) when i1 = i2 ->
+    | (InductiveType (i1, args1), InductiveType (i2, args2)) when i1 = i2 && not (targs_must_be_the_same i1) ->
       List.iter2 (expect_type_core l msg inAnnotation) args1 args2
     | (_, Void) -> ()
     | _ ->
@@ -5210,7 +5272,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let rec type_of_value t =
     match unfold_inferred_type t with
       PtrType (ConstPointee t) -> PtrType t
-    | InductiveType (i, targs) when targs <> [] && not (Hashtbl.mem rust_enum_names i) -> InductiveType (i, List.map type_of_value targs)
+    | InductiveType (i, targs) when targs <> [] && not (Hashtbl.mem rust_enum_names i || targs_must_be_the_same i) -> InductiveType (i, List.map type_of_value targs)
     | PredType ([], ts, inputParamCount, inductiveness) -> PredType ([], List.map type_of_value ts, inputParamCount, inductiveness)
     | PureFuncType (t1, t2) -> PureFuncType (type_of_value t1, type_of_value t2)
     | t -> t
