@@ -9685,6 +9685,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             let* loc = translate_span_data span_cpn in
             Ast.static_error loc "VeriFast knows the items of the standard library by their paths, which start with std:: or core::. This gives such a path to another item, or another path to the standard library's items." None
       in
+      (* SOUNDNESS (G375): so are all other items. *)
+      let* () =
+        match VfMirRd.VfMir.same_paths_get_list vf_mir_cpn with
+        | [] -> Ok ()
+        | error_cpn :: _ ->
+            let* loc = translate_span_data (VfMirRd.RewriteError.span_get error_cpn) in
+            Ast.static_error loc (VfMirRd.RewriteError.message_get error_cpn) None
+      in
       (* Soundness: the preprocessor's helpers are not verified, and calls of them are known by their names. *)
       let* () =
         match VfMirRd.VfMir.reserved_names_get_list vf_mir_cpn with

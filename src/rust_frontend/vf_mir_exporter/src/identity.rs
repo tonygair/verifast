@@ -19,6 +19,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 thread_local! {
     /// Each path that was written for the refinement checker, with the namespace and the identity of the item
     static WRITTEN_PATHS: RefCell<BTreeSet<(String, String, String)>> = const { RefCell::new(BTreeSet::new()) };
+    /// The same items. See same_paths.rs.
+    static WRITTEN_ITEMS: RefCell<HashMap<DefId, BTreeSet<String>>> = RefCell::new(HashMap::new());
     /// For each item of this crate, the number of closures directly inside it
     static CLOSURE_COUNTS: RefCell<Option<HashMap<LocalDefId, usize>>> = const { RefCell::new(None) };
 }
@@ -76,7 +78,16 @@ pub fn record(tcx: TyCtxt<'_>, path: String, def_id: DefId) -> String {
     let namespace = format!("{:?}", tcx.def_kind(def_id).ns());
     let identity = identity(tcx, def_id);
     WRITTEN_PATHS.with_borrow_mut(|paths| paths.insert((path.clone(), namespace, identity)));
+    WRITTEN_ITEMS.with_borrow_mut(|items| items.entry(def_id).or_default().insert(path.clone()));
     path
+}
+
+/// The paths that were written so far, with their items, in a fixed order
+pub fn written_items(tcx: TyCtxt<'_>) -> Vec<(String, DefId)> {
+    let mut result: Vec<_> = WRITTEN_ITEMS
+        .with_borrow(|items| items.iter().flat_map(|(def_id, paths)| paths.iter().map(|path| (path.clone(), *def_id))).collect());
+    result.sort_by_cached_key(|(path, def_id)| (path.clone(), identity(tcx, *def_id)));
+    result
 }
 
 /// The printed path of an item, remembered.
