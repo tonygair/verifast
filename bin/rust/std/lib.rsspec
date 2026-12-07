@@ -702,7 +702,7 @@ mod mem {
     //@ ens thread_token(t);
     //@ on_unwind_ens thread_token(t);
     
-    // TRUSTED, not approved (G80). std docs: "Takes ownership and "forgets" about the value without running its destructor." Core's body is
+    // TRUSTED, approved (G80). std docs: "Takes ownership and "forgets" about the value without running its destructor." Core's body is
     // `let _ = ManuallyDrop::new(t);`, and this contract is proved for that line in tests/rust/mem_forget.rs. `<T>.own(t, value)` isn't needed, because the
     // destructor doesn't run: a guard can be forgotten after its resources have gone elsewhere. A caller that has the ownership keeps it, and can leak it.
     // Not checked, as for ManuallyDrop::new: a reference or `Box` in `value` must still be valid when it is passed, and the only one in use if it is a `Box` or
@@ -786,7 +786,7 @@ mod mem {
     
     impl<T> MaybeUninit<T> {
     
-        // TRUSTED (G82). "Creates a new MaybeUninit<T> in an uninitialized state." Nothing is said about the result, so the
+        // TRUSTED, approved (G82). "Creates a new MaybeUninit<T> in an uninitialized state." Nothing is said about the result, so the
         // spec only promises that the call returns. The body is `MaybeUninit { uninit: () }`.
         fn uninit() -> MaybeUninit<T>;
         //@ req true;
@@ -3145,7 +3145,7 @@ mod iter {
 
 mod array {
 
-    // TRUSTED. By-value iteration over a [usize; 2] (`for x in [a, b]`). std docs, `impl IntoIterator for [T; N]`: "Creates a
+    // TRUSTED, approved (G79). By-value iteration over a [usize; 2] (`for x in [a, b]`). std docs, `impl IntoIterator for [T; N]`: "Creates a
     // consuming iterator, that is, one that moves each value out of the array (from start to end)." `IntoIter` is a
     // FusedIterator: after the last element, `next` keeps returning None. The iterator's `own` is what its drop needs.
     // Only for this element type and length: a parameter N here would be a type parameter.
