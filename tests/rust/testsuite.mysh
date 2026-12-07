@@ -147,6 +147,9 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code let_lft_outer_
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code let_lft_local_lemmas.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code local_lemma_outer_types.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code local_auto_lemma.rs
+verifast -allow_should_fail auto_lemma_prototype.rs
+verifast -allow_should_fail auto_lemma_prototype_mutual.rs
+verifast auto_lemma_prototype_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code func_lft_local_pred.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code func_lft_names.rs
 verifast -allow_should_fail -allow_dead_code typeid_param_name.rs
