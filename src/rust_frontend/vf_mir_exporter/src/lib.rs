@@ -2363,6 +2363,43 @@ use rustc_span::RemapPathScopeComponents;
             }
         }
 
+        /// Whether `ty` mentions an alias, such as an associated type, that stands for a type in which an UnsafeCell
+        /// occurs, or may occur. SOUNDNESS (G284): an alias that rustc can't resolve here may stand for anything, and
+        /// a kind of type that is not listed counts as "may". As in the translator's `ty_may_have_unsafe_cell`, the
+        /// type arguments of a struct are looked at, but not its fields: they count where the struct is defined.
+        fn alias_may_have_unsafe_cell(tcx: TyCtxt<'tcx>, typing_env: ty::TypingEnv<'tcx>, ty: ty::Ty<'tcx>) -> bool {
+            use ty::TypeVisitableExt;
+            ty.walk().filter_map(|arg| arg.as_type()).any(|alias| {
+                if !matches!(alias.kind(), ty::TyKind::Alias(..)) {
+                    return false;
+                }
+                if alias.has_escaping_bound_vars() {
+                    return true;
+                }
+                let Ok(resolved) = tcx.try_normalize_erasing_regions(typing_env, ty::Unnormalized::new(alias)) else {
+                    return true;
+                };
+                resolved.walk().filter_map(|arg| arg.as_type()).any(|part| match part.kind() {
+                    ty::TyKind::Adt(def, _) => def.is_unsafe_cell(),
+                    ty::TyKind::Bool
+                    | ty::TyKind::Char
+                    | ty::TyKind::Int(_)
+                    | ty::TyKind::Uint(_)
+                    | ty::TyKind::Float(_)
+                    | ty::TyKind::Param(_)
+                    | ty::TyKind::Never
+                    | ty::TyKind::Str
+                    | ty::TyKind::FnPtr(..)
+                    | ty::TyKind::RawPtr(..)
+                    | ty::TyKind::Ref(..)
+                    | ty::TyKind::Slice(_)
+                    | ty::TyKind::Array(..)
+                    | ty::TyKind::Tuple(_) => false,
+                    _ => true,
+                })
+            })
+        }
+
         fn encode_field_def(
             tcx: TyCtxt<'tcx>,
             enc_ctx: &mut EncCtx<'tcx, 'a>,
@@ -2378,6 +2415,7 @@ use rustc_span::RemapPathScopeComponents;
             // In the ADT's own generic parameters: a type parameter without a `Copy` bound needs drop.
             let typing_env = ty::TypingEnv::post_analysis(tcx, tcx.parent(fdef.did));
             fdef_cpn.set_needs_drop(ty.needs_drop(tcx, typing_env));
+            fdef_cpn.set_alias_may_have_unsafe_cell(Self::alias_may_have_unsafe_cell(tcx, typing_env, ty));
             let vis_cpn = fdef_cpn.reborrow().init_vis();
             Self::encode_visibility(fdef.vis, vis_cpn);
             let span_cpn = fdef_cpn.init_span();

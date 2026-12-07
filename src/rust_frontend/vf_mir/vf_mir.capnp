@@ -264,6 +264,8 @@ struct VariantDef {
         span @3: SpanData;
         # rustc's `needs_drop` for the field type: false only if dropping the field runs no code, for every instance.
         needsDrop @4: Bool;
+        # Whether the field type mentions an associated type (or another alias) that stands for a type in which an UnsafeCell occurs, or may occur.
+        aliasMayHaveUnsafeCell @5: Bool;
     }
 
     span @2: SpanData;

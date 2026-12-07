@@ -1836,7 +1836,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
   and generic_arg_has_unverified_fn (arg : D.generic_arg) =
     match arg.kind with Type ty -> ty_has_unverified_fn ty | Lifetime _ | Const _ -> false
 
-  (* Whether an UnsafeCell occurs in a type as it is written, or may occur in it. An associated type can stand for one. *)
+  (* Whether an UnsafeCell occurs in the type of a field as it is written, or may occur in it. What an associated type stands for is not looked at here:
+     the exporter does that (alias_may_have_unsafe_cell). *)
   and ty_may_have_unsafe_cell ({ kind } : D.ty) =
     let in_args =
       List.exists (fun (arg : D.generic_arg) -> match arg.kind with Type ty -> ty_may_have_unsafe_cell ty | Lifetime _ | Const _ -> false)
@@ -1844,7 +1845,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     match kind with
     | Bool | Int _ | UInt _ | Char | Float _ | Param _ | Never | Str -> false
     | Adt { id; substs } -> translate_adt_def_id id = "std::cell::UnsafeCell" || in_args substs
-    | Alias _ -> true
+    | Alias _ -> false
     | FnPtr _ -> false (* Always Send and Sync *)
     | RawPtr { ty } -> ty_may_have_unsafe_cell ty
     | Ref { ty } -> ty_may_have_unsafe_cell ty
@@ -8036,21 +8037,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              F<UnsafeCell<T>> is not. The same goes for is_Send, for example if F<T> is &T. So if an UnsafeCell may occur in the type of a field, there is
              no lemma that defines is_Send or is_Sync for the struct, unless the field is itself an UnsafeCell: UnsafeCell<T> is never Sync, and it is
              Send if T is. *)
-          let field_tys =
-            decoded_variants
-            |> Util.flatmap @@ fun ({fields}: D.variant_def) ->
-               fields |> List.map @@ fun ({ty}: D.variant_def_field_def) -> ty
-          in
+          let fields = decoded_variants |> Util.flatmap @@ fun ({fields}: D.variant_def) -> fields in
+          let field_tys = fields |> List.map @@ fun ({ty}: D.variant_def_field_def) -> ty in
+          (* A field type with an associated type that stands for a type with an UnsafeCell, or that is not known *)
+          let alias_may_have_cell = fields |> List.exists @@ fun (fd : D.variant_def_field_def) -> fd.alias_may_have_unsafe_cell in
           let cell_content (ty : D.ty) =
             match ty.kind with
             | Adt { id; substs = [ { kind = Type ty } ] } when translate_adt_def_id id = "std::cell::UnsafeCell" -> Some ty
             | _ -> None
           in
           let can_define_send =
+            not alias_may_have_cell &&
             field_tys |> List.for_all (fun ty -> not (ty_may_have_unsafe_cell (Option.value (cell_content ty) ~default:ty)))
           in
           let has_cell_field = List.exists (fun ty -> cell_content ty <> None) field_tys in
-          let can_define_sync = has_cell_field || not (List.exists ty_may_have_unsafe_cell field_tys) in
+          let can_define_sync = has_cell_field || not (alias_may_have_cell || List.exists ty_may_have_unsafe_cell field_tys) in
           let send_def_lemmas =
             if send_impls <> [] || not can_define_send then [] else
             [
