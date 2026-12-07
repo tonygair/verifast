@@ -955,9 +955,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          close_enum_variant_shared(p): [c]enum_variant_shared::<E>(p, i) and the field chunks, at fraction c, become [c]*p |-> V_i(..).
          Allowed for every non-generic enum, also if the layout stores the tag in a niche of a field. Each field of the
          active variant is stored at a fixed offset, and holds a valid value of its type. The field chunks plus the
-         remaining chunk for *p never add up to more than the original fraction for the field's bytes, and the part
-         kept in *p |-> .. is never given up, so nobody gets full (write) permission for a field or the tag: neither
-         the variant nor the fields can change until the parts are merged again. *)
+         remaining chunk for *p never add up to more than the original fraction for the field's bytes. So full (write)
+         permission for a field is possible only if all of *p was there at the start and the part kept in *p |-> .. is
+         split as well, with open_enum_variant. Then nothing is left of *p |-> .., so no chunk still claims the old
+         value. As long as any part of *p |-> .. is left, the fields and the variant cannot change. *)
       require_pure ();
       let e = match (targs, args) with ([], [LitPat e]) -> e | _ -> static_error l (cmd ^ " expects no type arguments and one argument.") None in
       let (w, tp) = check_expr (pn,ilist) tparams tenv e in
