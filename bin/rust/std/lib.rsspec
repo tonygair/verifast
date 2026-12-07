@@ -759,6 +759,13 @@ mod mem {
         req array_at_lft_(?k, self, ?n, ?elems_);
         ens array_at_lft(k, self as *MaybeUninit<T>, n, map(MaybeUninit::new_maybe_uninit, elems_));
     
+    // TRUSTED (G93). What is left of fraction `f` of the permission for the shared reference `p` after MaybeUninit::assume_init_ref.
+    pred ref_MaybeUninit_token<T>(p: *MaybeUninit<T>, f: real);
+    
+    lem close_ref_initialized_MaybeUninit<T>(p: *MaybeUninit<T>);
+        req ref_MaybeUninit_token::<T>(p, ?f) &*& [f]ref_initialized::<T>(p as *T);
+        ens [f]ref_initialized::<MaybeUninit<T>>(p);
+    
     lem_auto(std::mem::size_of::<MaybeUninit<T>>()) size_of_MaybeUninit<T: ?Sized>();
         req true;
         ens std::mem::size_of::<MaybeUninit<T>>() == std::mem::size_of::<T>();
@@ -792,10 +799,11 @@ mod mem {
         //@ on_unwind_ens false;
 
         // A shared reference made from a shared reference is the same pointer (see reborrow_ref in aliasing.rsspec).
-        // It covers the same bytes, so it can be reborrowed like `self`; the dummy fraction permits nothing else.
+        // It covers the same bytes, so it can be reborrowed like `self`. The permission for `self` is exchanged for the one
+        // for the result: close_ref_initialized_MaybeUninit gives it back.
         unsafe fn assume_init_ref<'a>(self: &'a MaybeUninit<T>) -> &'a T;
-        //@ req [?f](*self |-> ?m) &*& m.inner() == some(?v) &*& [_]ref_initialized(self);
-        //@ ens [f](*self |-> m) &*& result == self as *T &*& [_]ref_initialized(result);
+        //@ req [?f](*self |-> ?m) &*& m.inner() == some(?v) &*& [?g]ref_initialized(self);
+        //@ ens [f](*self |-> m) &*& result == self as *T &*& [g]ref_initialized(result) &*& ref_MaybeUninit_token::<T>(self, g);
         //@ on_unwind_ens false;
 
         // The result is the same pointer, as for every `&mut` expression: the MIR translator does not track the

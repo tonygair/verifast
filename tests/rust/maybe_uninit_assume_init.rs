@@ -19,8 +19,18 @@ unsafe fn read_uninit<T>(m: &MaybeUninit<T>) -> T
 }
 
 unsafe fn by_ref<T>(m: &MaybeUninit<T>) -> *const T
-//@ req [?f](*m |-> ?u) &*& u.inner() == some(?v) &*& [_]ref_initialized(m);
-//@ ens [f](*m |-> u) &*& result == m as *T;
+//@ req [?f](*m |-> ?u) &*& u.inner() == some(?v) &*& [?g]ref_initialized(m);
+//@ ens [f](*m |-> u) &*& [g]ref_initialized(m) &*& result == m as *T;
+{
+    let r = (*m).assume_init_ref() as *const T;
+    //@ std::mem::close_ref_initialized_MaybeUninit(m);
+    r
+}
+
+// The permission for `m` is not there while there is a reference to its contents.
+unsafe fn by_ref_not_ended<T>(m: &MaybeUninit<T>) -> *const T
+//@ req [?f](*m |-> ?u) &*& u.inner() == some(?v) &*& [?g]ref_initialized(m);
+//@ ens [f](*m |-> u) &*& [g]ref_initialized(m) &*& result == m as *T; //~should_fail
 {
     (*m).assume_init_ref() as *const T
 }
