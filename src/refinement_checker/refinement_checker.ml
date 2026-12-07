@@ -1789,6 +1789,61 @@ let fns_to_be_inlined: (string * body) list =
   }
 ]
 
+(* `o.map_or(default, Err)`, for `o: Option<T>` and `default: Result<A, T>`, without its last argument:
+   `match o { None => default, Some(payload) => Err::<A, T>(payload) }`. Blocks 0 and 1, and the statement that reads the payload, are those of
+   Option::map. See args_of_map_or_err for when it is used. *)
+let option_map_or_err: body =
+  let map = List.assoc "std::option::Option::<T>::map" fns_to_be_inlined in
+  let span = map.span in
+  let local x = {local={name=x}; projection=[]; local_is_mutable=false; kind=Other} in
+  let assign_result rhs_rvalue: statement = {kind=Assign {lhs_place=local "result"; rhs_rvalue}; source_info={span}} in
+  let returning_block i statements: basic_block =
+    {id={index=Stdint.Uint32.of_int i}; statements; terminator={kind=Return; source_info={span}}; is_cleanup=false}
+  in
+  let param x: Vf_mir_decoder.ty = {kind=Param x} in
+  let gen_args: Vf_mir_decoder.generic_arg list = [{kind=Type (param "A")}; {kind=Type (param "T")}] in
+  let result_ty: Vf_mir_decoder.ty = {kind=Adt {id={name="std::result::Result"}; kind=EnumKind; substs=gen_args}} in
+  let err =
+    Aggregate {
+      aggregate_kind=Adt {
+        adt_id={name="std::result::Result"};
+        variant_idx=Stdint.Uint32.of_int 1;
+        gen_args;
+        user_type_annotation_index=();
+        union_active_field=Stdint.Uint32.of_int 1;
+        variant_id="Err";
+        fields=[];
+        adt_kind=EnumKind;
+      };
+      operands=[Move (local "payload")]
+    }
+  in
+  let find_local x = List.find (fun ({id={name}}: local_decl) -> name = x) map.local_decls in
+  let read_discriminant, unreachable, read_payload =
+    match map.basic_blocks with
+      bb0::bb1::_::bb3::_ -> bb0, bb1, bb3.statements
+    | _ -> assert false
+  in
+  {map with
+    def_path="std::option::Option::map_or";
+    output=result_ty;
+    inputs=[List.hd map.inputs; result_ty];
+    local_decls=[
+      {id={name="result"}; ty=result_ty; mutability=Not; source_info={span}};
+      find_local "self";
+      {id={name="default"}; ty=result_ty; mutability=Not; source_info={span}};
+      find_local "discr";
+      find_local "payload";
+    ];
+    basic_blocks=[
+      read_discriminant;
+      unreachable;
+      returning_block 2 [assign_result (Use (Move (local "default")))];
+      returning_block 3 (read_payload @ [assign_result err]);
+    ];
+    generics=[{name="T"; kind=Type}; {name="A"; kind=Type}];
+  }
+
 (* In `Some(x) if x > 0 => ..`, rustc gives the guard a shared reference `r = &(L as Some).0` to the matched variant's field,
    and reads the field through it. `read_guard_refs` replaces such a reference by a copy of the field: `r = copy (L as Some).0`,
    and `copy *r` by `copy r`. So a verified version that tests a copy of the field can be checked against it.
@@ -2239,6 +2294,27 @@ let rec drop_is_no_op = function
 | Adt (name, Struct, [Type ty]) -> List.mem (canonicalize_item_name name) ["std::ops::Range"; "std::ops::RangeInclusive"] && drop_is_no_op ty
 | _ -> false
 
+(* Values of these types contain no references and no boxes, and dropping them does nothing. Type parameters are not among them. *)
+let rec is_plain_data = function
+  Bool | Int _ | UInt _ | Char -> true
+| Tuple tys -> List.for_all is_plain_data tys
+| Adt (name, Struct, [Type ty]) -> canonicalize_item_name name = "std::num::NonZero" && is_plain_data ty
+| _ -> false
+
+(* For a call of Option::map_or with these generic args: `Some [T; A]`, for option_map_or_err, if the call is replaced by that.
+   SOUNDNESS: the fn that it is given must be the constructor Result::Err itself. A call of that only makes the value: it runs no other code, and cannot
+   panic. A closure or another fn is not supported here: for those, the checks of G330 (see vf_mir_exporter/src/inlined.rs) are needed.
+   T and A must be plain data, because
+   - map_or requires that the references it is given are valid, and protects them until it returns. Inlining loses that (G330).
+   - map_or drops `default` if the option is Some, and option_map_or_err does not (compare G332). *)
+let args_of_map_or_err = function
+  [Type t; Type (Adt (result, Enum, [Type a; Type e])); Type (FnDef (fn, fn_args))]
+  when canonicalize_item_name result = "std::result::Result" &&
+       List.mem (canonicalize_item_name fn) ["std::prelude::v1::Err"; "std::result::Result::Err"] && (* rustc gives the path in the prelude *)
+       e = t && fn_args = [Type a; Type t] && is_plain_data t && is_plain_data a ->
+  Some [Type t; Type a]
+| _ -> None
+
 (* SOUNDNESS (G353): the fns in fns_to_be_inlined of which a call is not inlined in the original program, because something could conflict with the
    references that the call is given:
    - Box::into_inner runs the allocator's `deallocate`, which can be any code. The allocator, which is an argument too, can contain references.
@@ -2413,6 +2489,11 @@ let rec process_commands is_call_not_to_inline has_mapped_fn bodies (local_tys: 
         inline_call0 closureName (closure_generic_params bodies closureName) closureGenArgs call body
       else if String.ends_with ~suffix:"__VeriFast_wrapper" funcName then
         inline_call funcName substs call (find_body_to_inline bodies funcPath)
+      else if funcName = "std::option::Option::<T>::map_or" then
+        begin match args_of_map_or_err substs, call.args with
+          Some substs, [option; default; _] -> inline_call funcName substs {call with args=[option; default]} option_map_or_err
+        | _ -> done_ ()
+        end
       else begin match List.assoc_opt funcName fns_to_be_inlined, substs with
         Some _, _ when is_call_not_to_inline i_bb -> done_ ()
       | Some body, [t; u; Type (Closure (path, _))]
