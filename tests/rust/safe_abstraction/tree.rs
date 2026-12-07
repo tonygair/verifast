@@ -9,16 +9,17 @@ lem_auto bitand_zero(y: usize)
     assume(false);
 }
 
+// The parent of the root is null, so the arithmetic has to be wrapping: `offset` on a null pointer is undefined behavior.
 lem set_lsb(x: *mut u8)
     req x as usize & 1 == 0;
-    ens (x + 1) as usize & 1 == 1;
+    ens ptr_wrapping_sub(x, 1) as usize & 1 == 1;
 {
     assume(false);
 }
 
 lem clear_lsb(x: *mut u8)
     req x as usize & 1 != 0;
-    ens (x - 1) as usize & 1 == 0;
+    ens ptr_wrapping_add(x, 1) as usize & 1 == 0;
 {
     assume(false);
 }
@@ -75,13 +76,11 @@ pred Tree(node: *mut Node; parent: *mut Node, shape: tree) =
     std::alloc::alloc_block(node as *u8, std::alloc::Layout::new::<Node>()) &*&
     struct_Node_padding(node) &*&
     node as usize & 1 == 0 &*&
-    pointer_within_limits(node as *mut u8 + 1) == true &*&
     (*node).data |-> ?data &*&
     (*node).left |-> ?left &*&
     (*node).right |-> ?right &*&
     (*node).parent |-> parent &*&
     parent as usize & 1 == 0 &*&
-    pointer_within_limits(parent as *mut u8 + 1) == true &*&
     if left == 0 {
         right == 0 &*&
         shape == empty(node)
@@ -95,8 +94,7 @@ pred Tree(node: *mut Node; parent: *mut Node, shape: tree) =
 lem_auto Tree_inv()
     req Tree(?node, ?parent, ?shape);
     ens Tree(node, parent, shape) &*& node != 0 &*& node == tree_root(shape) &*&
-        node as usize & 1 == 0 &*& pointer_within_limits(node as *mut u8 + 1) == true &*&
-        parent as usize & 1 == 0 &*& pointer_within_limits(parent as *mut u8 + 1) == true;
+        node as usize & 1 == 0 &*& parent as usize & 1 == 0;
 {
     open Tree(node, parent, shape);
     close Tree(node, parent, shape);
@@ -113,23 +111,20 @@ pred stack(parent: *mut Node, current: *mut Node, cShape: tree, root: *mut Node,
         std::alloc::alloc_block(parent as *u8, std::alloc::Layout::new::<Node>()) &*&
         struct_Node_padding(parent) &*&
         parent as usize & 1 == 0 &*&
-        pointer_within_limits(parent as *mut u8 + 1) == true &*&
         (*parent).data |-> ?data &*&
         (*parent).left |-> ?left &*&
         (*parent).right |-> ?right &*&
         (*parent).parent |-> current &*&
         if right as usize & 1 != 0 {
-            pointer_within_limits(right as *mut u8 - 1) == true &*&
             Tree(left, parent, ?rightShape) &*& left != 0 &*&
-            stack((right as *mut u8 - 1) as *mut Node, parent, nonempty(data, parent, cShape, rightShape), root, rootShape, ?stepsLeft1, ?elems_todo0) &*&
+            stack(ptr_wrapping_add(right as *mut u8, 1) as *mut Node, parent, nonempty(data, parent, cShape, rightShape), root, rootShape, ?stepsLeft1, ?elems_todo0) &*&
             stepsLeft1 >= 0 &*&
             stepsLeft == node_count(rightShape) * 2 + 1 + stepsLeft1 &*&
             elems_todo == append(tree_elems(rightShape), elems_todo0)
         } else {
             left as usize & 1 != 0 &*&
-            pointer_within_limits(left as *mut u8 - 1) == true &*&
             Tree(right, parent, ?leftShape) &*& right != 0 &*&
-            stack((left as *mut u8 - 1) as *mut Node, parent, nonempty(data, parent, leftShape, cShape), root, rootShape, ?stepsLeft1, elems_todo) &*&
+            stack(ptr_wrapping_add(left as *mut u8, 1) as *mut Node, parent, nonempty(data, parent, leftShape, cShape), root, rootShape, ?stepsLeft1, elems_todo) &*&
             stepsLeft1 >= 0 &*& stepsLeft == 1 + stepsLeft1
         }
     };
@@ -253,7 +248,7 @@ impl Tree {
                     //@ end_reborrow(kk1, k, <V>.full_borrow_content(t, visitor));
                     
                     //@ set_lsb((*x).parent as *mut u8);
-                    (*x).parent = ((*x).parent as *mut u8).offset(1) as *mut Node;
+                    (*x).parent = ((*x).parent as *mut u8).wrapping_sub(1) as *mut Node;
                 }
                 let mut y = (*x).left;
                 (*x).left = (*x).right;
@@ -261,7 +256,7 @@ impl Tree {
                 x_is_new = y as usize & 1 == 0;
                 if !x_is_new {
                     //@ clear_lsb(y as *mut u8);
-                    y = (y as *mut u8).offset(-1) as *mut Node;
+                    y = (y as *mut u8).wrapping_add(1) as *mut Node;
                 }
                 (*x).parent = y;
                 /*@
