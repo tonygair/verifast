@@ -90,6 +90,23 @@ begin_parallel
   !refinement-checker type-enum-args_orig.rs type-enum-args_verified_bad.rs
   !refinement-checker type-nested_orig.rs type-nested_verified_bad.rs
   !refinement-checker type-nested-impl_orig.rs type-nested-impl_verified_bad.rs
+  refinement-checker specialized_orig.rs specialized_verified.rs
+  !refinement-checker specialized_orig.rs specialized-body_verified_bad.rs
+  !refinement-checker specialized_orig.rs specialized-other-fn_verified_bad.rs
+  !refinement-checker specialized_orig.rs specialized-arg_verified_bad.rs
+  !refinement-checker specialized-public_orig.rs specialized-public_verified_bad.rs
+  refinement-checker specialized-type_orig.rs specialized-type_verified.rs
+  !refinement-checker specialized-type_orig.rs specialized-type_verified_bad.rs
+  !refinement-checker specialized-drop_orig.rs specialized-drop_verified_bad.rs
+  refinement-checker specialized-abi_orig.rs specialized-abi_verified.rs
+  !refinement-checker specialized-abi_orig.rs specialized-abi_verified_bad.rs
+  !refinement-checker specialized-abi_orig.rs specialized-inner-attribute_verified_bad.rs
+  !refinement-checker specialized-hides-glob_orig.rs specialized-hides-glob_verified_bad.rs
+  !refinement-checker specialized-track-caller_orig.rs specialized-track-caller_verified_bad.rs
+  !refinement-checker specialized-trait_orig.rs specialized-trait_verified_bad.rs
+  !refinement-checker specialized-foreign_orig.rs specialized-foreign_verified_bad.rs
+  !refinement-checker specialized-static_orig.rs specialized-static_verified_bad.rs
+  !refinement-checker specialized-no-mangle_orig.rs specialized-no-mangle_verified_bad.rs
   refinement-checker raw-ptr_orig.rs raw-ptr_verified.rs
   !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad1.rs
   !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad2.rs
@@ -262,6 +279,13 @@ begin_parallel
   !refinement-checker nested-fn-in-const-closure_orig.rs nested-fn-in-const-closure_verified_bad.rs
   !refinement-checker nested-fn-VF_orig.rs nested-fn-VF_verified_bad.rs
   !refinement-checker nested-alias-named-as-fn_orig.rs nested-alias-named-as-fn_verified_bad.rs
+  !refinement-checker impl-trait-params_orig.rs impl-trait-params_verified_bad.rs
+  !refinement-checker specialized-impl-trait-params_orig.rs specialized-impl-trait-params_verified_bad.rs
+  !refinement-checker specialized-hides-concat_orig.rs specialized-hides-concat_verified_bad.rs
+  !refinement-checker wrapper-hides-concat_orig.rs wrapper-hides-concat_verified_bad.rs
+  !refinement-checker specialized-nested-no-mangle_orig.rs specialized-nested-no-mangle_verified_bad.rs
+  !refinement-checker wrapper-nested-no-mangle_orig.rs wrapper-nested-no-mangle_verified_bad.rs
+  !refinement-checker header-closure_orig.rs header-closure_verified_bad.rs
   !refinement-checker identity-fn-or-trait_orig.rs identity-fn-or-trait_verified_bad.rs
   !refinement-checker identity-fn-or-module_orig.rs identity-fn-or-module_verified_bad.rs
   !refinement-checker identity-statics_orig.rs identity-statics_verified_bad.rs
@@ -281,6 +305,12 @@ begin_sequential
     call testsuite.mysh
   cd ..
   cd hidden-names
+    call testsuite.mysh
+  cd ..
+  cd closure-fns
+    call testsuite.mysh
+  cd ..
+  cd mapped-closure-fns
     call testsuite.mysh
   cd ..
   cd linked

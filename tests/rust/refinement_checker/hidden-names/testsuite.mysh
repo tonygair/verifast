@@ -6,3 +6,5 @@ rustc --edition 2021 --crate-type rlib --crate-name foo --extern bar=libbar.rlib
 !refinement-checker --rustc-args "--edition 2021 -L . --extern foo=libfoo.rlib" ambiguous_orig.rs ambiguous_verified_bad.rs
 !refinement-checker --rustc-args "--edition 2021" concat_orig.rs concat_verified_bad.rs
 refinement-checker --rustc-args "--edition 2021 -L . --extern foo=libfoo.rlib" other_orig.rs other_verified.rs
+!refinement-checker --rustc-args "--edition 2021 -L . --extern foo=libfoo.rlib" copy_orig.rs copy_verified_bad.rs
+refinement-checker --rustc-args "--edition 2021 -L . --extern foo=libfoo.rlib" copy-ok_orig.rs copy-ok_verified.rs

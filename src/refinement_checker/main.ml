@@ -116,7 +116,7 @@ let () =
     vf_mir.same_name_params |> List.iter @@ fun {path; identity=name} ->
       failwith (Printf.sprintf "%s: %s has two generic parameters that are both called %s; that is not supported" crate path name)
 
-(* Soundness: both crates have the same items, apart from the wrapper fns and what is inside them. An item can matter even if nothing mentions
+(* Soundness: both crates have the same items, apart from the wrapper fns and specialized copies, and what is inside them. An item can matter even if nothing mentions
    it: e.g. an impl, or a fn that other code can call by its symbol. *)
 let () =
   let items (vf_mir: vf_mir) =
@@ -128,11 +128,23 @@ let () =
   let verified_items = items verified_vf_mir in
   let wrapper_re = Str.regexp_string "__VeriFast_wrapper\")#" in
   let is_in_wrapper identity = try ignore (Str.search_forward wrapper_re identity 0); true with Not_found -> false in
+  (* The verified crate can also have specialized copies of fns (see specialized_marker), and what is inside them. Soundness: each one is compared
+     with the original fn, but only if it is a fn with a body (see check_specialized_fns). So not e.g. a static, or a fn in an `extern` block. *)
+  let specialized_step = Printf.sprintf "ValueNs(\"[^\"]*%s[^\"]*\")#[0-9]+" specialized_marker in
+  let specialized_re = Str.regexp (Printf.sprintf "\\(Fn\\|AssocFn\\) .*%s$" specialized_step) in
+  let in_specialized_re = Str.regexp (Printf.sprintf ".*%s::" specialized_step) in
+  let closure_fn_re = Str.regexp (Printf.sprintf "\\(Fn\\|AssocFn\\) .*ValueNs(\"[^\"]*%s\")#[0-9]+$" closure_fn_marker) in
+  let is_in_foreign_mod identity = try ignore (Str.search_forward (Str.regexp_string "::ForeignMod#") identity 0); true with Not_found -> false in
+  let is_in_specialized identity =
+    not (is_in_foreign_mod identity) && (Str.string_match specialized_re identity 0 || Str.string_match in_specialized_re identity 0 ||
+     (* A named fn in place of a closure (see closure_fn_marker and check_named_closure_fns). Nothing may be inside it. *)
+     Str.string_match closure_fn_re identity 0)
+  in
   original_vf_mir.items |> List.iter (fun ({path; identity}: item_path) ->
     if not (Hashtbl.mem verified_items identity) then
       failwith (Printf.sprintf "Only the original crate has the item %s (%s)" path identity));
   verified_vf_mir.items |> List.iter (fun ({path; identity}: item_path) ->
-    if not (Hashtbl.mem original_items identity || is_in_wrapper identity) then
+    if not (Hashtbl.mem original_items identity || is_in_wrapper identity || is_in_specialized identity) then
       failwith (Printf.sprintf "Only the verified crate has the item %s (%s)" path identity))
 
 let ensure_unique_keys kvs =
@@ -345,7 +357,7 @@ and enclosing_fns_are_identical visited vf_mir (body: body) =
 
 let wrapper_fn_spans =
   verified_bodies |> List.map (fun (fn, (body: body)) ->
-    if String.ends_with ~suffix:"__VeriFast_wrapper" fn && not (find_verified_fn_item body.def_path).text_matters then
+    if (String.ends_with ~suffix:"__VeriFast_wrapper" fn || specialized_fn_of fn <> None || fn_around_closure_of fn <> None) && not (find_verified_fn_item body.def_path).text_matters then
       [decode_body_span body]
     else []) |> List.flatten
 
@@ -466,8 +478,14 @@ let () =
     if item.fn_header <> "" && String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path item.item_path) && not item.is_plain_fn then
       failwith (Printf.sprintf "Wrapper function %s must be a plain function: not in a trait or impl, not const, async or extern, and without attributes: %s" item.item_path item.fn_header);
     item.enclosing_fns |> List.iter (fun enclosing_fn ->
-      if String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path enclosing_fn) then
-        check_nested_item_kind (Printf.sprintf "Function %s" enclosing_fn) verified_vf_mir item))
+      if fn_around_closure_of (canonicalize_def_path enclosing_fn) <> None then
+        failwith (Printf.sprintf "Function %s, which is in place of a closure, declares %s (%s); that is not supported" enclosing_fn item.item_path item.item_kind);
+      if String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path enclosing_fn) || specialized_fn_of (canonicalize_def_path enclosing_fn) <> None then begin
+        (* Nor are the attributes of a fn that it declares, e.g. #[no_mangle]. *)
+        if List.mem item.item_kind ["Fn"; "AssocFn"] then
+          failwith (Printf.sprintf "Function %s declares %s (%s); that is not supported" enclosing_fn item.item_path item.item_kind);
+        check_nested_item_kind (Printf.sprintf "Function %s" enclosing_fn) verified_vf_mir item
+      end))
 
 (* Name resolution and calls from other languages depend on these. The attributes of a fn are not in its span, so for a fn inside
    another fn their text is not compared. *)
@@ -627,18 +645,33 @@ let tokens_outside_spans vf_mir path spans =
   in
   iter 0 "" (outermost ranges) [] (List.map2 (fun (text, start, end_) in_macro_args -> (text, start, end_, in_macro_args)) tokens (are_in_macro_args tokens))
 
-(* Soundness: a wrapper fn in the verified crate can hide another item with its name, e.g. from a `use m::*`. *)
+let verifast_markers = ["__VeriFast_wrapper"; specialized_marker; closure_fn_marker]
+
+(* Soundness: what a fn is compared with depends on the marker in its name. So there must be only one. *)
 let () =
-  let has_marker text = try ignore (Str.search_forward (Str.regexp_string "__VeriFast_wrapper") text 0); true with Not_found -> false in
+  verified_bodies |> List.iter (fun (_, (body: body)) ->
+    let name = match String.rindex_opt body.def_path ':' with Some i -> String.sub body.def_path i (String.length body.def_path - i) | None -> body.def_path in
+    let rec count marker i =
+      match Str.search_forward (Str.regexp_string marker) name i with
+        i -> 1 + count marker (i + 1)
+      | exception Not_found -> 0
+    in
+    if List.fold_left (fun n marker -> n + count marker 0) 0 verifast_markers > 1 then
+      failwith (Printf.sprintf "The name of %s has more than one of %s" body.def_path (String.concat ", " verifast_markers)))
+
+(* Soundness: a wrapper fn or specialized copy in the verified crate can hide another item with its name, e.g. from a `use m::*`. *)
+let () =
   if wrapper_fn_spans <> [] then
     (* G369: the name can come from another crate or from a macro, and not be in the text. *)
     original_vf_mir.verifast_names |> List.iter (fun name ->
-      if has_marker name then
-        failwith (Printf.sprintf "The name of a wrapper function ends in __VeriFast_wrapper, but the original crate has the name %s too, from a macro or a `use` with `*`" name));
+      verifast_markers |> List.iter (fun marker ->
+        if try ignore (Str.search_forward (Str.regexp_string marker) name 0); true with Not_found -> false then
+          failwith (Printf.sprintf "The verified crate has wrapper functions or specialized copies, but the original crate has the name %s too, from a macro or a `use` with `*`" name)));
     original_vf_mir.read_files |> List.iter (fun (file: read_file) ->
       let contents, _ = load_file file.read_path in
-      if has_marker contents then
-        failwith (Printf.sprintf "The name of a wrapper function ends in __VeriFast_wrapper, but the original crate uses such a name too, in %s" file.read_path))
+      verifast_markers |> List.iter (fun marker ->
+        if try ignore (Str.search_forward (Str.regexp_string marker) contents 0); true with Not_found -> false then
+          failwith (Printf.sprintf "The verified crate has wrapper functions or specialized copies, but the original crate uses a name with %s too, in %s" marker file.read_path)))
 
 (* Checks that the two files have the same tokens, apart from the functions checked by the refinement checker *)
 let check_files_match (path0, path1) =
@@ -685,6 +718,72 @@ let check_bodies () =
                def_path)
      | Some verified_body -> check_body_refines_body def_path body verified_body
 
+(* Check each specialized copy of a generic function against that function (see specialized_marker) *)
+let check_specialized_fns () =
+  (* A header (see NestedItem.fnHeader) without the visibility, which is `pub` or `pub(in PATH)` *)
+  let without_visibility header =
+    let n = String.length header in
+    let rec skip depth i =
+      if i >= n then failwith (Printf.sprintf "Internal error: unexpected fn header: %s" header) else
+      match header.[i] with
+        '(' -> skip (depth + 1) (i + 1)
+      | ')' -> skip (depth - 1) (i + 1)
+      | ' ' when depth = 0 -> String.sub header i (n - i)
+      | _ -> skip depth (i + 1)
+    in
+    skip 0 0
+  in
+  verified_bodies |> List.iter @@ fun (fn, (verified_body: body)) ->
+    match specialized_fn_of fn with
+      None -> ()
+    | Some fn0 ->
+      match List.assoc_opt fn0 original_bodies with
+        None -> failwith (Printf.sprintf "%s is a specialized copy of a function that is not in the original crate" fn)
+      | Some body ->
+        if verified_body.is_from_expansion then failwith (Printf.sprintf "Specialized copy %s comes from a macro expansion; that is not supported" fn);
+        (* Soundness: an impl can have its own version of the fn, and not of the copy, or the other way around. *)
+        if verified_body.def_kind = AssocFn && verified_body.impl_self_ty = Nothing then
+          failwith (Printf.sprintf "Specialized copy %s is declared in a trait; that is not supported" fn);
+        let {unusual_attributes}: nested_item = find_verified_fn_item verified_body.def_path in
+        (* Soundness: also if the original fn has the same attribute. With #[no_mangle], the copy would be a second symbol, with its own name, and other
+           code could call it. The attributes that are left can only matter to callers, and are compared here. *)
+        if unusual_attributes <> "" then
+          failwith (Printf.sprintf "Specialized copy %s has attributes that can matter even if nothing calls it (%s); that is not supported" fn unusual_attributes);
+        (* Soundness: e.g. a panic does not leave an `extern "C"` fn, and #[track_caller] decides what Location::caller() gives. The
+           visibility can differ: the copy must be private. *)
+        let header0 = without_visibility (find_original_fn_item body.def_path).fn_header in
+        let header1 = without_visibility (find_verified_fn_item verified_body.def_path).fn_header in
+        if header0 <> header1 then
+          failwith (Printf.sprintf "Function %s and its specialized copy %s differ in their ABI, receiver or attributes:\n%s\n%s" fn0 fn header0 header1);
+        Refinement_checker.check_body_refines_body ~is_specialized:true original_bodies verified_bodies fn0 body verified_body
+
+(* Check each named fn in place of a closure against that closure (see closure_fn_marker) *)
+let check_named_closure_fns () =
+  verified_bodies |> List.iter @@ fun (fn, (verified_body: body)) ->
+    if fn_around_closure_of fn <> None then begin
+      let closure, (body: body) = closure_of_named_fn original_bodies verified_bodies verified_body.def_path in
+      (* Which of the two applies depends on where the named fn is called: in a specialized copy (see closure_call_of), or where Option::map is written out
+         (see mapped_fns). *)
+      if body.named_fn_problem <> "" && body.mapped_fn_problem <> "" then
+        failwith (Printf.sprintf "There must not be a named function in place of %s. In a specialized copy: %s. For Option::map: %s" closure body.named_fn_problem body.mapped_fn_problem);
+      if body.is_from_expansion || verified_body.is_from_expansion then
+        failwith (Printf.sprintf "Closure %s or function %s comes from a macro expansion; that is not supported" closure fn);
+      let closure_item = find_original_fn_item body.def_path in
+      if closure_item.fn_header <> "closure" then
+        failwith (Printf.sprintf "Closure %s has attributes (%s); a named function in its place is not supported" closure closure_item.fn_header);
+      if closure_item.text_matters then failwith (Printf.sprintf "More depends on the text of closure %s than its MIR; that is not supported" closure);
+      original_vf_mir.nested_items |> List.iter (fun (item: nested_item) ->
+        if List.mem body.def_path item.enclosing_fns then
+          failwith (Printf.sprintf "Closure %s declares %s (%s); a named function in its place is not supported" closure item.item_path item.item_kind));
+      let item = find_verified_fn_item verified_body.def_path in
+      if not item.is_plain_inherent_fn || item.unusual_attributes <> "" then
+        failwith (Printf.sprintf "Function %s must be a plain function: not in a trait or the impl of one, without self, not const, async or extern, and without attributes: %s" fn item.fn_header);
+      (* A tail call ends the named fn's protection of the references that it is given. (rustc does not allow `become` in a closure.) *)
+      if List.exists (fun (bb: basic_block) -> bb.terminator.kind = TailCall) verified_body.basic_blocks then
+        failwith (Printf.sprintf "Function %s, which is in place of a closure, makes a tail call; that is not supported" fn);
+      Refinement_checker.check_named_fn_refines_closure original_bodies verified_bodies closure body fn verified_body
+    end
+
 (* Compare the text of a checked fn or closure after all if
    - something else depends on it too (see NestedItem.textMatters), or
    - it is in the definition of a macro, and another use of the macro gives a fn or closure that was not checked. *)
@@ -728,7 +827,7 @@ let check_const_bodies () =
     | [], [] -> ()
     | const0 :: consts0, const1 :: consts1 when const0.const_path = const1.const_path ->
       if const0.const_text <> const1.const_text then
-        failwith (Printf.sprintf "The MIR of the two constants %s differs:\n%s\n%s" const0.const_path const0.const_text const1.const_text);
+        failwith (Printf.sprintf "The MIR of the two constants %s differs:\\n%s\\n%s" const0.const_path const0.const_text const1.const_text);
       iter consts0 consts1
     | const :: _, _ | [], const :: _ -> failwith (Printf.sprintf "The two crates do not have the same constants, from %s on" const.const_path)
   in
@@ -769,7 +868,10 @@ let check_other_files () =
 
 let () =
   try
+    (* First, because it tells why there must not be a named fn. Otherwise the fn around the closure fails, without saying why. *)
+    check_named_closure_fns ();
     check_bodies ();
+    check_specialized_fns ();
     keep_text_that_matters ();
     check_modules ();
     check_const_bodies ();

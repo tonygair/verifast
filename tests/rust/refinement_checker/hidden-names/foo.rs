@@ -19,6 +19,10 @@ pub mod ambiguous {
     pub use crate::b::*;
 }
 
+pub mod copies {
+    pub fn g__VeriFast_specialized(_x: u8) -> u32 { 1 }
+}
+
 pub mod other {
     pub fn k(_x: u8) -> u32 { 1 }
 }

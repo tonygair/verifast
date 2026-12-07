@@ -36,25 +36,38 @@ use std::collections::{HashMap, HashSet};
 
 thread_local! {
     static PROBLEMS: RefCell<HashMap<DefId, String>> = RefCell::new(HashMap::new());
+    static PROBLEMS_OF_CALLER: RefCell<HashMap<DefId, String>> = RefCell::new(HashMap::new());
 }
 
-/// Why the refinement checker must not inline calls of this closure or fn in the original program; "" if it may.
-pub fn problem(def_id: DefId) -> String {
-    PROBLEMS.with_borrow(|problems| problems.get(&def_id).cloned().unwrap_or_default())
+/// Why the refinement checker must not inline a call that is given this closure, such as one of Option::map, even if the call of the closure itself stays a
+/// call; "" if it may. This is part of `problem`.
+pub fn problem_of_caller(closure: DefId) -> String {
+    PROBLEMS_OF_CALLER.with_borrow(|problems| find(problems, closure))
+}
+
+/// Why the refinement checker must not inline calls of this closure in the original program; "" if it may.
+pub fn problem(closure: DefId) -> String {
+    PROBLEMS.with_borrow(|problems| find(problems, closure))
+}
+
+/// `analyze` gives each closure that it sees a message, which is "" if there is no problem. So a closure without one has a problem.
+fn find(problems: &HashMap<DefId, String>, closure: DefId) -> String {
+    problems.get(&closure).cloned().unwrap_or_else(|| "it was not analyzed".to_owned())
 }
 
 pub fn analyze<'tcx>(tcx: TyCtxt<'tcx>, bodies: &[(mir::Body<'tcx>, Span)]) {
     let bodies: HashMap<DefId, &mir::Body<'tcx>> = bodies.iter().map(|(body, _)| (body.source.def_id(), body)).collect();
     let analysis = Analysis { tcx, bodies };
     let mut problems = HashMap::new();
+    let mut problems_of_caller = HashMap::new();
     for (def_id, body) in &analysis.bodies {
         if tcx.def_kind(*def_id) == DefKind::Closure {
-            if let Err(message) = analysis.check_closure(*def_id, body) {
-                problems.insert(*def_id, message);
-            }
+            problems.insert(*def_id, analysis.check_closure(*def_id, body).err().unwrap_or_default());
+            problems_of_caller.insert(*def_id, analysis.check_caller_of_closure(*def_id, body).err().unwrap_or_default());
         }
     }
     PROBLEMS.set(problems);
+    PROBLEMS_OF_CALLER.set(problems_of_caller);
 }
 
 /// The references and boxes in the fields of a value
@@ -64,6 +77,16 @@ enum Refs {
     Shared,
     /// A mutable reference or a box, or a type that can contain one
     Mutable,
+}
+
+/// Whether a value of this type can contain a reference or a box in its fields
+pub fn can_contain_refs<'tcx>(tcx: TyCtxt<'tcx>, env: ty::TypingEnv<'tcx>, ty: Ty<'tcx>) -> bool {
+    Analysis { tcx, bodies: HashMap::new() }.refs_in(env, ty, 0) != Refs::None
+}
+
+/// Whether a value of this type can contain a mutable reference or a box in its fields
+pub fn can_contain_mutable_refs<'tcx>(tcx: TyCtxt<'tcx>, env: ty::TypingEnv<'tcx>, ty: Ty<'tcx>) -> bool {
+    Analysis { tcx, bodies: HashMap::new() }.refs_in(env, ty, 0) == Refs::Mutable
 }
 
 struct Analysis<'tcx, 'b> {
@@ -96,7 +119,8 @@ impl<'tcx, 'b> Analysis<'tcx, 'b> {
         }
     }
 
-    fn check_closure(&self, def_id: DefId, body: &mir::Body<'tcx>) -> Result<(), String> {
+    /// What matters if a call that is given the closure is inlined, apart from what the closure's own call does. Returns whether it captures references.
+    fn check_caller_of_closure(&self, def_id: DefId, body: &mir::Body<'tcx>) -> Result<bool, String> {
         let tcx = self.tcx;
         let env = body.typing_env(tcx);
         let mut any = false;
@@ -123,6 +147,12 @@ impl<'tcx, 'b> Analysis<'tcx, 'b> {
         if any {
             self.check_borrowed_right_before_call(def_id)?;
         }
+        Ok(any)
+    }
+
+    fn check_closure(&self, def_id: DefId, body: &mir::Body<'tcx>) -> Result<(), String> {
+        let env = body.typing_env(self.tcx);
+        let mut any = self.check_caller_of_closure(def_id, body)?;
         // The first parameter of a closure's body is the closure itself.
         for param in body.args_iter().skip(1) {
             let ty = body.local_decls[param].ty;
