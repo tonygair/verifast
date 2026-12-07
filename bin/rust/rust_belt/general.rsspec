@@ -524,12 +524,14 @@ lem_auto lft_of_typeid_of_lft(k: lifetime_t);
 
 fix is_subtype_of<T0, T1>() -> bool; // T0 is a subtype of T1
 
-fix upcast<t0, t1>(x: t0) -> t1; // Cast a value of type t0 to a supertype t1 of t0
+// Cast a value of type T0 to a supertype T1 of T0.
+// SOUNDNESS (G390). The names of the type parameters must start with a capital letter: then they are arguments in the logic too. Otherwise `upcast::<usize, One>(5)` and
+// `upcast::<usize, usize>(5)` would be the same.
+fix upcast<T0, T1>(x: T0) -> T1;
 
 // Subtyping in Rust only concerns lifetimes, so it never changes an integer, a char or an array of bytes. These
 // lemmas say so for one value at a time, for a struct's variance obligation (`S_own_mono`), which wraps every field
-// in `upcast`. They are deliberately not auto lemmas: VeriFast's logic is untyped and `upcast`'s type arguments are
-// erased, so an auto lemma would make `upcast` the identity on every value.
+// in `upcast`.
 lem upcast_usize(x: usize);
     req true;
     ens upcast::<usize, usize>(x) == x;
