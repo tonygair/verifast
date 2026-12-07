@@ -6436,7 +6436,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     iter (List.map BodyRd.def_path_get fn_bodies_cpn) (List.filter is_supported closure_bodies_cpn)
 
   (* The structs of this crate that got a placeholder: without public fields and without a user-defined .own (.own = false) or .share
-     (.share = true, or false if it implements Copy). These are not the interpretation of the struct. See -trust_fn. *)
+     (.share = shareable_place, or false if it implements Copy). These are not the interpretation of the struct. See -trust_fn. *)
   let placeholder_structs : string list ref = ref []
 
   let translate_visibility (vis : D.visibility) =
@@ -10065,16 +10065,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           adt_defs_cpn
       in
       let adt_defs = List.filter_map Fun.id adt_defs in
-      (* Soundness: a type is known by its path, so two types must not have the same one. rustc allows that: the struct `f::S` in a module f, and an
-         enum S inside a fn f next to it; or two types S in two blocks of one fn. *)
-      let () =
-        let seen = Hashtbl.create (List.length adt_defs) in
-        adt_defs
-        |> List.iter (fun (adt_def : Mir.adt_def_tr) ->
-               if Hashtbl.mem seen adt_def.name then
-                 Ast.static_error adt_def.loc (Printf.sprintf "Another type has the same path: %s" adt_def.name) None
-               else Hashtbl.add seen adt_def.name ())
-      in
       (* Todo @Nima: External definitions and their corresponding ghost headers inclusion should be handled in a better way *)
       (* Todo @Nima: The MIR exporter encodes `ADT`s and adds the `ADT` declarations used in them later in the same array.
          For a Tree hierarchy of types just reversing the array works but obviously
