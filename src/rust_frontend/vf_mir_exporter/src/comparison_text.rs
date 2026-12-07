@@ -162,7 +162,9 @@ pub fn fns_whose_text_matters(tcx: TyCtxt<'_>) -> HashSet<LocalDefId> {
 }
 
 /// Leaves out what depends on where the code is, or on the crate: in `{closure@src/lib.rs:1:2: 3:4}` everything from the `@`, the number in
-/// `alloc12`, and what is in `DefId(..)`. Printer writes which closure, allocation or static it is.
+/// `{alloc12: &T}`, and what is in `DefId(0:3 ~ ..)`. Printer writes which closure, allocation or static it is.
+///
+/// Only where the text is as rustc writes these: the names `alloc12` and `DefId` can also be the program's own.
 fn without_positions(text: &str) -> String {
     let mut result = String::new();
     let mut rest = text;
@@ -172,14 +174,14 @@ fn without_positions(text: &str) -> String {
         let is_in_type_name = || {
             result.rfind('{').is_some_and(|j| j + 1 < result.len() && result[j + 1..].chars().all(|c| c.is_ascii_lowercase() || c == ' '))
         };
-        if rest.starts_with('@') && is_in_type_name() {
-            rest = &rest[rest.find('}').unwrap_or(rest.len())..];
-        } else if rest.starts_with("DefId(") {
+        if let Some(after) = rest.strip_prefix('@').filter(|_| is_in_type_name()).and_then(after_position) {
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("DefId(").and_then(after_def_id) {
             result.push_str("DefId(");
-            rest = &rest[rest.find(')').unwrap_or(rest.len())..];
-        } else if let Some(after) = rest.strip_prefix("alloc") {
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("alloc").and_then(|after| after_alloc_number(&result, after)) {
             result.push_str("alloc");
-            rest = after.trim_start_matches(|c: char| c.is_ascii_digit());
+            rest = after;
         } else {
             result.push_str(&rest[..1]);
             rest = &rest[1..];
@@ -187,6 +189,45 @@ fn without_positions(text: &str) -> String {
     }
     result.push_str(rest);
     result
+}
+
+/// If this starts with `src/lib.rs:1:2: 3:4`, perhaps with ` (#0)` after it, or with `no-location`, and then a `}`: the rest, from the `}`
+fn after_position(text: &str) -> Option<&str> {
+    fn without_number(text: &str) -> Option<&str> {
+        let rest = text.trim_end_matches(|c: char| c.is_ascii_digit());
+        (rest.len() < text.len()).then_some(rest)
+    }
+    let (position, rest) = text.split_at(text.find('}')?);
+    let without_context = position.strip_suffix(')').and_then(without_number).and_then(|text| text.strip_suffix(" (#"));
+    let mut file = Some(without_context.unwrap_or(position));
+    for separator in [":", ": ", ":", ":"] {
+        file = file.and_then(without_number).and_then(|text| text.strip_suffix(separator));
+    }
+    // With one of these, it can be that the `@` is in a string, and the position is that of something else.
+    let is_position = position == "no-location" || file.is_some_and(|file| !file.contains(['"', '{']));
+    is_position.then_some(rest)
+}
+
+/// If this starts as what rustc writes after `DefId(`, which is `0:3 ~ ..)`: the rest, from the `)`
+fn after_def_id(text: &str) -> Option<&str> {
+    fn without_number(text: &str) -> Option<&str> {
+        let rest = text.trim_start_matches(|c: char| c.is_ascii_digit());
+        (rest.len() < text.len()).then_some(rest)
+    }
+    let path = without_number(text)?.strip_prefix(':').and_then(without_number)?.strip_prefix(" ~ ")?;
+    Some(&path[path.find(')')?..])
+}
+
+/// What comes after the number of an allocation, if `after` starts with one. `before` is the text up to and not including `alloc`. rustc
+/// writes pointers as `{alloc12+0x4<imm>: &T}`. Constants that it has no syntax for start with `Indirect { alloc_id: alloc12, offset: Size(`
+/// or `Slice { alloc_id: alloc12, meta: `. In what it writes for a struct or a field called `alloc12`, there is a space after the brace.
+fn after_alloc_number<'a>(before: &str, after: &'a str) -> Option<&'a str> {
+    let rest = after.trim_start_matches(|c: char| c.is_ascii_digit());
+    let is_number = rest.len() < after.len()
+        && (before.ends_with('{') && [": ", "<imm>: ", "+0x"].iter().any(|s| rest.starts_with(s))
+            || before.ends_with("Indirect { alloc_id: ") && rest.starts_with(", offset: Size(")
+            || before.ends_with("Slice { alloc_id: ") && rest.starts_with(", meta: "));
+    is_number.then_some(rest)
 }
 
 struct Printer<'tcx> {

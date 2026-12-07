@@ -127,6 +127,8 @@ begin_parallel
   !refinement-checker --rustc-args "--edition 2021" async-static_orig.rs async-static_verified_bad.rs
   !refinement-checker --rustc-args "--edition 2021" async-static_orig.rs async-fn_verified_bad.rs
   !refinement-checker --rustc-args "--edition 2021" async-closure_orig.rs async-closure_verified_bad.rs
+  !refinement-checker alloc-names_orig.rs alloc-names_verified_bad.rs
+  refinement-checker --verbose 0 alloc-names_orig.rs alloc-names_verified_bad.rs | grep "{alloc: &u8}.*E::alloc2"
   refinement-checker raw-ptr_orig.rs raw-ptr_verified.rs
   !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad1.rs
   !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad2.rs
