@@ -26,6 +26,13 @@ mod hint {
     //@ ens true;
     //@ on_unwind_ens false;
 
+    // TRUSTED. std docs: "functionally equivalent to" `if b { true_val } else { false_val }`. The other value is dropped, and that can panic; then
+    // the chosen value is dropped as well.
+    fn select_unpredictable<T>(condition: bool, true_val: T, false_val: T) -> T;
+    //@ req thread_token(?t) &*& <T>.own(t, true_val) &*& <T>.own(t, false_val);
+    //@ ens thread_token(t) &*& <T>.own(t, result) &*& result == if condition { true_val } else { false_val };
+    //@ on_unwind_ens thread_token(t);
+
 }
 
 mod ops {
@@ -242,7 +249,13 @@ mod num {
         //@ req true;
         //@ ens result == (if self < other { 0 } else { self - other });
         //@ on_unwind_ens false;
-        
+
+        // TRUSTED. std docs: "Returns `true` if `self` is an integer multiple of `rhs`, and false otherwise." Only 0 is a multiple of 0.
+        fn is_multiple_of(self: usize, rhs: usize) -> bool;
+        //@ req true;
+        //@ ens result == if rhs == 0 { self == 0 } else { self % rhs == 0 };
+        //@ on_unwind_ens false;
+
     }
     
     impl std::cmp::Ord for usize {
@@ -353,6 +366,12 @@ mod intrinsics {
     fn ub_checks() -> bool;
     //@ req true;
     //@ ens result == false; // TODO: Also check the case where `ub_checks()` returns `true`. https://github.com/verifast/verifast/issues/931
+    //@ on_unwind_ens false;
+
+    // TRUSTED. std docs: "Aborts the execution of the process." It never returns, and it does not unwind (`rustc_nounwind`). As `std::process::abort`.
+    fn abort() -> !;
+    //@ req true;
+    //@ ens false;
     //@ on_unwind_ens false;
 
     // TRUSTED. Also the spec of `<*const T>::offset_from` and `<*mut T>::offset_from` (the MIR translator maps them to this name). std docs:
@@ -1156,6 +1175,14 @@ mod slice {
     @*/
 
     impl<T> [T] {
+
+        // TRUSTED (G216). "Returns an unsafe mutable pointer to the slice's buffer." The body is the cast
+        // `self as *mut [T] as *mut T`. SOUNDNESS: the elements are asked for because `self` must be a valid reference when
+        // the call starts: without them, the slice's memory could be gone. The caller gets no more permission than it had.
+        fn as_mut_ptr<'a>(self: &'a mut [T]) -> *mut T;
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
+        //@ ens [f](self as *T)[..self.len()] |-> vs &*& result == self as *T;
+        //@ on_unwind_ens false;
 
         // "Returns a reference to an element [...] depending on the type of index. If given a position,
         // returns a reference to the element at that position or None if out of bounds."

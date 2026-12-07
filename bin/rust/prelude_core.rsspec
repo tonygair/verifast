@@ -438,6 +438,17 @@ lem_auto slice_of_elems_slice_elems<T: ?Sized>(slice: [T]);
     req true;
     ens slice_of_elems(slice_elems(slice)) == slice;
 
+// The size of a type that is passed as a type parameter. (For a written-out array type, std::mem::size_of::<[T; N]>() is
+// N * size_of::<T>(), but nothing links that to the size of a type parameter U that is [T; N], e.g. in from_u8s_.)
+fix size_of_tparam<U>() -> i32 { std::mem::size_of::<U>() }
+
+// TRUSTED (G83). Rust Reference, Type Layout: "An array of [T; N] has a size of size_of::<T>() * N". It needs a [T; N] in memory, which
+// shows that the type exists. Without that it would be unsound: ghost code can name arrays that are too big to exist, and
+// the size of every type is at most isize::MAX. `0 <= N` is there for the same reason as in the two lemmas below.
+lem size_of_array_in_memory<T, N>(p: *[T; N]);
+    req [?f](*p |-?-> ?array_) &*& 0 <= int_of_const(typeid(N));
+    ens [f](*p |-?-> array_) &*& size_of_tparam::<[T; N]>() == int_of_const(typeid(N)) * std::mem::size_of::<T>();
+
 // Ghost code can mention `[T; N]` for a negative N. Its size is 0 if that of T is, so `from_u8s_` can make a chunk of that type; but there is no
 // array of N elements. So these two lemmas ask for `0 <= N`.
 lem Array__to_array_<T, N>(p: *[T; N]);
