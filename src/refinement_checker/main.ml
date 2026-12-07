@@ -629,10 +629,15 @@ let tokens_outside_spans vf_mir path spans =
 
 (* Soundness: a wrapper fn in the verified crate can hide another item with its name, e.g. from a `use m::*`. *)
 let () =
+  let has_marker text = try ignore (Str.search_forward (Str.regexp_string "__VeriFast_wrapper") text 0); true with Not_found -> false in
   if wrapper_fn_spans <> [] then
+    (* G369: the name can come from another crate or from a macro, and not be in the text. *)
+    original_vf_mir.verifast_names |> List.iter (fun name ->
+      if has_marker name then
+        failwith (Printf.sprintf "The name of a wrapper function ends in __VeriFast_wrapper, but the original crate has the name %s too, from a macro or a `use` with `*`" name));
     original_vf_mir.read_files |> List.iter (fun (file: read_file) ->
       let contents, _ = load_file file.read_path in
-      if try ignore (Str.search_forward (Str.regexp_string "__VeriFast_wrapper") contents 0); true with Not_found -> false then
+      if has_marker contents then
         failwith (Printf.sprintf "The name of a wrapper function ends in __VeriFast_wrapper, but the original crate uses such a name too, in %s" file.read_path))
 
 (* Checks that the two files have the same tokens, apart from the functions checked by the refinement checker *)

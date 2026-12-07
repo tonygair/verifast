@@ -1153,6 +1153,8 @@ struct VfMir {
     # What is linked with this crate: the other crates, in rustc's order, this crate's native libraries, and whether there is a global allocator
     linked @24: List(Text);
     constantStructs @25: List(ConstantStruct); # See constant_structs.rs
+    # The names that contain `__VeriFast_` and that this crate has after macro expansion, or that a `use m::*` can give it. For the refinement checker.
+    verifastNames @26: List(Text);
 }
 
 struct ConstantStruct {
