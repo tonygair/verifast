@@ -539,6 +539,7 @@ let nonnull_ref_fn name mutability: string * body =
       is_implicit=false;
       place_does_not_need_drop=false; place_through_raw_ptr=false;
       place_in_labelled_immutable_local=false; only_for_slice_len=false; place_is_cell_struct=false;
+      is_two_phase=false; is_same_as_ordinary=false;
     })
   in
   let basic_blocks =
@@ -681,6 +682,8 @@ let fns_to_be_inlined: (string * body) list =
                   place_in_labelled_immutable_local=false;
                   only_for_slice_len=false;
                   place_is_cell_struct=false;
+                  is_two_phase=false;
+                  is_same_as_ordinary=false;
                 }
               };
               source_info={span}
@@ -2787,6 +2790,30 @@ let is_same_cast_kind (kind0: cast_kind) (kind1: cast_kind) =
     Unsize _, Unsize _ -> true
   | _ -> kind0 = kind1
 
+(* Whether this borrow can allow more than an ordinary one of the same kind would. In Stacked Borrows, an ordinary `&mut` is a write, but a two-phase
+   one is not: older pointers to the place stay usable, and the new reference stays usable after other accesses (G404). So it only has the original
+   program's two-phase borrow as its counterpart. The reverse is fine: an ordinary borrow in the verified program only causes more UB. *)
+let allows_more_than_ordinary (ref_data: rvalue_ref_data) = ref_data.is_two_phase && not ref_data.is_same_as_ordinary
+
+let check_bor_kinds_match (ref0: rvalue_ref_data) (ref1: rvalue_ref_data) =
+  if ref0.bor_kind <> ref1.bor_kind then failwith "Ref: The bor_kinds do not match";
+  if allows_more_than_ordinary ref1 && not ref0.is_two_phase then
+    failwith "Ref: The original program has an ordinary `&mut` borrow where the verified program has a two-phase one, which allows more"
+
+(* If the commands start with `x = &..`: the number of reborrows `y = &*x; z = &*y; ..` that follow it directly *)
+let rec nb_reborrows (cmds: command list) =
+  let rec skip: command list -> command list = function
+    (SourceInfo _ | BeginStorage _ | EndStorage _)::cmds -> skip cmds
+  | cmds -> cmds
+  in
+  match cmds with
+    Ref _::Store {local={name=x}; projection=[]}::cmds ->
+    begin match skip cmds with
+      Ref {place={local={name}; projection=[Deref]}}::_ as cmds when name = x -> 1 + nb_reborrows cmds
+    | _ -> 0
+    end
+  | _ -> 0
+
 (* Checks that the two rvalues evaluate to the same value *)
 let check_rvalue_refines_rvalue genv0 env0 span0 caller0 rhsRvalue0 genv1 env1 span1 caller1 rhsRvalue1 =
   match rhsRvalue0, rhsRvalue1 with
@@ -2796,13 +2823,7 @@ let check_rvalue_refines_rvalue genv0 env0 span0 caller0 rhsRvalue0 genv1 env1 s
   failwith "Rvalue::Repeat not supported"
 | Ref ref_data_cpn0, Ref ref_data_cpn1 ->
   (* We ignore the region because it does not affect the run-time behavior *)
-  let borKind0 = ref_data_cpn0.bor_kind in
-  let borKind1 = ref_data_cpn1.bor_kind in
-  begin match borKind0, borKind1 with
-    | Shared, Shared -> ()
-    | Mut, Mut -> ()
-    | _ -> failwith "Rvalue::Ref: borrow kinds do not match"
-  end;
+  check_bor_kinds_match ref_data_cpn0 ref_data_cpn1;
   let placeExpr0 = ref_data_cpn0.place in
   let placeExpr1 = ref_data_cpn1.place in
   begin match check_place_refines_place env0 caller0 placeExpr0 env1 caller1 placeExpr1 with
@@ -3777,7 +3798,7 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
               error "Constant: The constant values do not match";
             cont env0 (v0::opnds0) env1 (v1::opnds1)
         | Ref ref0, Ref ref1 ->
-            if ref0.bor_kind <> ref1.bor_kind then failwith "Ref: The bor_kinds do not match";
+            check_bor_kinds_match ref0 ref1;
             begin match check_place_refines_place env0 caller0 ref0.place env1 caller1 ref1.place with
               (Local x0, Local x1) | (LocalProjection x0, LocalProjection x1) -> local_address_taken x0 x1
             | Nonlocal, Nonlocal ->
@@ -3852,24 +3873,30 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
           else
             error (Printf.sprintf "In function %s, cannot prove that statement %d of basic block %s in the original version refines the terminator of basic block %s in the verified version" def_path i_s0 i_bb0#to_string i_bb1#to_string)
         end
-      | Ref {bor_kind=bor_kind0; place={projection=[Deref]; local={name=x0}}}::_, _
+      | Ref {bor_kind=bor_kind0; place={projection=[Deref]; local={name=x0}}; is_two_phase=is_two_phase0}::_, _
         when
           (* If the verified program's next command is a reborrow of another kind or of another pointer, it is not the
-             counterpart of this one but an inserted one: see the next case. This one still needs a counterpart. *)
+             counterpart of this one but an inserted one: see the next case. This one still needs a counterpart.
+             The same if this one is two-phase, and the verified program has an ordinary one that is reborrowed more often: then the counterpart
+             is among those. *)
           begin match ss_i1 with
-            Ref {bor_kind=bor_kind1; place={projection=[Deref]; local={name=x1}}}::_ ->
+            Ref {bor_kind=bor_kind1; place={projection=[Deref]; local={name=x1}}; is_two_phase=is_two_phase1}::_ ->
             bor_kind0 = bor_kind1 &&
             begin match List.assoc_opt {lv_caller=caller0; lv_name=x0} env0, List.assoc_opt {lv_caller=caller1; lv_name=x1} env1 with
-              Some (Value v0), Some (Value v1) -> values_equal env0 env1 v0 v1
+              Some (Value v0), Some (Value v1) ->
+              values_equal env0 env1 v0 v1 && not (is_two_phase0 && not is_two_phase1 && nb_reborrows ss_i1 > nb_reborrows ss_i0)
             | _ -> true
             end
           | _ -> true
           end ->
         check_command_refines_command ()
-      | _, Ref {place={projection=[Deref]; local={name=rhsPlaceLocalName1}}}::ss_i1_plus_1 ->
+      | _, Ref ({place={projection=[Deref]; local={name=rhsPlaceLocalName1}}} as ref1)::ss_i1_plus_1 ->
         (* Process assignments of the form `x = &*y;` where x and y are locals whose address is not taken.
           * We are here using the property that inserting such statements can only cause a program to have more UB, so if it verifies, the original program is also safe.
+          * That is not so for each two-phase borrow: x can stay usable where y does not.
           *)
+        if allows_more_than_ordinary ref1 then
+          error (Printf.sprintf "In function %s, the statement at position %d of basic block %s in the verified version is a two-phase reborrow that the original version does not have, and that allows more than the use of the reference itself" def_path i_s1 i_bb1#to_string);
         let rhsPlaceLocalPath1 = {lv_caller=caller1; lv_name=rhsPlaceLocalName1} in
         let fail () = error (Printf.sprintf "In function %s, cannot prove that code position %d of basic block %s in the original version refines the statement at position %d of basic block %s in the verified version" def_path i_s0 i_bb0#to_string i_s1 i_bb1#to_string) in
         begin match List.assoc_opt rhsPlaceLocalPath1 env1 with

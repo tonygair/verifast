@@ -63,8 +63,8 @@ let string_of_operand = function
   | Constant {const} -> string_of_mir_const const
   | RuntimeChecks _ -> "<RuntimeChecks>"
 
-let string_of_rvalue_ref_data {region; bor_kind; place} =
-  Printf.sprintf "&%s%s %s" (match bor_kind with Shared -> "" | Mut -> "mut ") region.id (string_of_place place)
+let string_of_rvalue_ref_data {region; bor_kind; place; is_two_phase} =
+  Printf.sprintf "&%s%s %s" (match bor_kind with Shared -> "" | Mut -> if is_two_phase then "two-phase mut " else "mut ") region.id (string_of_place place)
 
 let string_of_bin_op = function
   | Add -> "+"

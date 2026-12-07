@@ -27,7 +27,7 @@ const MAX_BINDERS: u32 = 0x1000;
 /// The name under which a region variable is exported, if it stands for a bound lifetime.
 pub fn bound_lifetime_name(vid: ty::RegionVid) -> Option<String> {
     let n = vid.as_u32();
-    (n >= FIRST_BOUND).then(|| format!("'<bound{}>", n - FIRST_BOUND))
+    (FIRST_BOUND..crate::clause_lifetimes::FIRST_IN_CLAUSE).contains(&n).then(|| format!("'<bound{}>", n - FIRST_BOUND))
 }
 
 /// Numbers the lifetimes of the outermost binder. Those of the binders inside it are numbered when the types there are exported.

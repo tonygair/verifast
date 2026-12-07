@@ -597,9 +597,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
 
   let translate_region (reg_cpn : RegionRd.t) = RegionRd.id_get reg_cpn
 
-  (* The late-bound lifetimes of the where-clause being translated (see translate_projection_clause). *)
-  let bound_regions_in_scope : string list ref = ref []
-
   let vf_ty_arg_of_region loc (reg : string) =
     match reg with
     | "'static" -> Ast.ManifestTypeExpr (loc, StaticLifetime)
@@ -607,7 +604,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | x when String.starts_with ~prefix:"'<tied" x -> Ast.TiedLifetimeTypeExpr (loc, x)
     (* A lifetime that a fn pointer type binds itself, as in `for<'x> fn(&'x u8)`: a number (see fn_ptrs.rs in the exporter). *)
     | x when String.starts_with ~prefix:"'<bound" x -> Ast.LiteralConstTypeExpr (loc, Z.of_int (int_of_string (String.sub x 7 (String.length x - 8))))
-    | x when List.mem x !bound_regions_in_scope -> Ast.InferredTypeExpr loc
+    (* A lifetime that a where-clause binds itself (see clause_lifetimes.rs in the exporter, and translate_projection_clause). *)
+    | x when String.starts_with ~prefix:"'<clause" x -> Ast.InferredTypeExpr loc
     | x -> Ast.IdentTypeExpr (loc, None, x)
 
   (* The lifetime argument of a call. The lifetimes that MIR erases are chosen by the type checker or in ghost code; the others
@@ -1166,7 +1164,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let trait_name = String.sub def_id 0 (def_id_separator - 1) in
     let trait_name = canonicalize_item_name trait_name in
     let alias_name = String.sub def_id (def_id_separator + 1) (String.length def_id - def_id_separator - 1) in
-    let vf_ty = ProjectionTypeExpr (loc, self_ty.vf_ty, trait_name, vf_targs, alias_name) in
+    (* SOUNDNESS (G411): the `::` says that the name is complete. Otherwise VeriFast would first look for it in the current module, which can
+       have a trait `std::iter::Iterator` of its own. *)
+    let vf_ty = ProjectionTypeExpr (loc, self_ty.vf_ty, "::" ^ trait_name, vf_targs, alias_name) in
     let size = SizeofExpr (loc, TypeExpr vf_ty) in
     (* As for a type parameter (see translate_param_ty), the type predicates
        of a projection type are the general ones, applied to its typeid. *)
@@ -6121,18 +6121,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
   (* A clause with late-bound lifetimes (`for<'a> ...`, e.g. from `F: FnMut(&T) -> bool`) holds for every
      instantiation of them, so each becomes a lifetime wildcard (InferredTypeExpr) in the registered
      projection; VeriFast's instantiate_type matches a wildcard against any lifetime. *)
-  let rec translate_projection_clause (loc : Ast.loc)
-      (proj_clause_cpn : D.clause_projection) =
-    let saved = !bound_regions_in_scope in
-    bound_regions_in_scope := proj_clause_cpn.bound_regions @ saved;
-    let result =
-      try translate_projection_clause_core loc proj_clause_cpn
-      with e -> bound_regions_in_scope := saved; raise e
-    in
-    bound_regions_in_scope := saved;
-    result
-
-  and translate_projection_clause_core (loc : Ast.loc)
+  let translate_projection_clause (loc : Ast.loc)
       (proj_clause_cpn : D.clause_projection) =
     let* assoc_type_def_id, tparam :: trait_args =
       let projection_term_cpn = proj_clause_cpn.projection_term in
