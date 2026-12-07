@@ -2,6 +2,7 @@
 
 // Specs of MaybeUninit::{as_mut_ptr, assume_init_*}, [T]::get_unchecked_mut and usize::from(u16).
 
+use std::alloc::{Layout, alloc, dealloc, handle_alloc_error};
 use std::mem::MaybeUninit;
 
 unsafe fn read<T>(m: &MaybeUninit<T>) -> T
@@ -67,9 +68,36 @@ unsafe fn write_through_ptr(m: &mut MaybeUninit<u8>)
     //@ std::mem::close_MaybeUninit(m);
 }
 
-// as_mut_ptr gives no permission to the contents.
-unsafe fn write_through_ptr_no_perm(m: &mut MaybeUninit<u8>)
+// The place's memory could be gone.
+unsafe fn ptr_no_place(m: &mut MaybeUninit<u8>)
 //@ req true;
+//@ ens true;
+{
+    (*m).as_mut_ptr(); //~should_fail
+}
+
+unsafe fn ptr_after_free()
+//@ req true;
+//@ ens true;
+{
+    let layout = Layout::new::<MaybeUninit<u8>>();
+    let p = alloc(layout);
+    if p.is_null() { handle_alloc_error(layout) }
+    let m = p as *mut MaybeUninit<u8>;
+    dealloc(p, layout);
+    (&mut *m).as_mut_ptr(); //~should_fail
+}
+
+// A part of the permission is enough, also if there is no value. as_mut_ptr gives no more permission than the caller had.
+unsafe fn ptr_read_only(m: &mut MaybeUninit<u8>) -> *mut u8
+//@ req [1/2](*m |-> ?u);
+//@ ens [1/2](*m |-> u) &*& result == m as *u8;
+{
+    (*m).as_mut_ptr()
+}
+
+unsafe fn write_through_ptr_read_only(m: &mut MaybeUninit<u8>)
+//@ req [1/2](*m |-> ?u);
 //@ ens true;
 {
     let p = (*m).as_mut_ptr();
@@ -77,10 +105,36 @@ unsafe fn write_through_ptr_no_perm(m: &mut MaybeUninit<u8>)
 }
 
 unsafe fn elem_mut(s: &mut [u8], i: usize) -> *mut u8
-//@ req i < s.len();
-//@ ens result == s as *u8 + i;
+//@ req [?f](s as *u8)[..s.len()] |-> ?vs &*& slice_ptr_valid::<u8>(s as *u8, s.len()) == true &*& i < s.len();
+//@ ens [f](s as *u8)[..s.len()] |-> vs &*& result == s as *u8 + i;
 {
     s.get_unchecked_mut(i) as *mut u8
+}
+
+unsafe fn elem_mut_no_elements(s: &mut [u8], i: usize)
+//@ req slice_ptr_valid::<u8>(s as *u8, s.len()) == true &*& i < s.len();
+//@ ens true;
+{
+    s.get_unchecked_mut(i); //~should_fail
+}
+
+unsafe fn elem_mut_address_not_valid(s: &mut [u8], i: usize)
+//@ req (s as *u8)[..s.len()] |-> ?vs &*& i < s.len();
+//@ ens (s as *u8)[..s.len()] |-> vs;
+{
+    s.get_unchecked_mut(i); //~should_fail
+}
+
+unsafe fn elem_mut_after_free()
+//@ req true;
+//@ ens true;
+{
+    let layout = Layout::new::<u8>();
+    let p = alloc(layout);
+    if p.is_null() { handle_alloc_error(layout) }
+    let s = std::ptr::slice_from_raw_parts_mut(p, 1);
+    dealloc(p, layout);
+    (&mut *s).get_unchecked_mut(0); //~should_fail
 }
 
 unsafe fn elem_mut_oob(s: &mut [u8]) -> *mut u8

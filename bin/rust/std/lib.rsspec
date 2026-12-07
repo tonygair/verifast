@@ -785,11 +785,12 @@ mod mem {
         //@ ens *self |-> MaybeUninit::new(value);
         //@ on_unwind_ens false;
 
-        // TRUSTED (G93). "Gets a mutable pointer to the contained value." No access: the body is the cast
-        // `self as *mut _ as *mut T`. Reading or dereferencing the result needs its own permission.
+        // TRUSTED (G93). "Gets a mutable pointer to the contained value." The body is the cast `self as *mut _ as *mut T`.
+        // SOUNDNESS: the place is asked for because `self` must be a valid reference when the call starts: without it, the
+        // memory could be gone. It need not be initialized. The caller gets no more permission than it had.
         fn as_mut_ptr<'a>(self: &'a mut MaybeUninit<T>) -> *mut T;
-        //@ req true;
-        //@ ens result == self as *T;
+        //@ req [?f](*self |-> ?m);
+        //@ ens [f](*self |-> m) &*& result == self as *T;
         //@ on_unwind_ens false;
 
         // TRUSTED (G93). Safety of the three below (std docs): "It is up to the caller to guarantee that the
@@ -1167,12 +1168,13 @@ mod ptr {
 mod array {
 
     // TRUSTED (G97). "Returns a mutable slice containing the entire array. Equivalent to `&mut s[..]`." The body is `self`: an unsizing
-    // coercion, which VeriFast translates to the same function.
+    // coercion, which VeriFast translates to the same function. SOUNDNESS: the elements are asked for because `self` must be a valid
+    // reference when the call starts: without them, the array's memory could be gone. The caller gets no more permission than it had.
     impl<T, N> [T; N] {
 
         fn as_mut_slice<'a>(self: &'a mut [T; N]) -> &'a mut [T];
-        //@ req true;
-        //@ ens result == ptr_unsize_array::<T>(self as pointer, int_of_const(typeid(N)));
+        //@ req [?f](self as *T)[..int_of_const(typeid(N))] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, int_of_const(typeid(N))) == true;
+        //@ ens [f](self as *T)[..int_of_const(typeid(N))] |-> vs &*& result == ptr_unsize_array::<T>(self as pointer, int_of_const(typeid(N)));
         //@ on_unwind_ens false;
 
     }
@@ -1415,18 +1417,26 @@ mod slice {
 
         }
 
-        // TRUSTED (G93, G97). Safety as for get_unchecked: the index must be in bounds. No permission is asked for or given.
+        // TRUSTED (G93, G97). Safety as for get_unchecked: the index must be in bounds. SOUNDNESS: the elements are asked for because
+        // `self` must be a valid reference when the call starts: without them, the slice's memory could be gone. The caller gets no
+        // more permission than it had.
         unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: I) -> &'a mut <I as std::slice::SliceIndex<[T]>>::Output;
-        //@ req slice_index_in_bounds::<I>(index, self.len()) == true;
-        //@ ens result as pointer == slice_index_ptr::<T, I>(self as *T, index);
+        /*@
+        req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*&
+            slice_index_in_bounds::<I>(index, self.len()) == true;
+        @*/
+        //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as pointer == slice_index_ptr::<T, I>(self as *T, index);
         //@ on_unwind_ens false;
 
         // The same for `usize`, where `Output` is T.
         impl<I> for I = usize {
 
             unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: usize) -> &'a mut T;
-            //@ req 0 <= index &*& index < self.len();
-            //@ ens result as *T == self as *T + index;
+            /*@
+            req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*&
+                0 <= index &*& index < self.len();
+            @*/
+            //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as *T == self as *T + index;
             //@ on_unwind_ens false;
 
         }

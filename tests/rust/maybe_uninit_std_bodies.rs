@@ -8,8 +8,8 @@ use std::mem::MaybeUninit;
 //@ use std::mem::MaybeUninit;
 
 unsafe fn as_mut_ptr<'a, T>(self_: &'a mut MaybeUninit<T>) -> *mut T
-//@ req true;
-//@ ens result == self_ as *T;
+//@ req [?f](*self_ |-> ?m);
+//@ ens [f](*self_ |-> m) &*& result == self_ as *T;
 {
     self_ as *mut MaybeUninit<T> as *mut T
 }
