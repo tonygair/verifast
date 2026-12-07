@@ -413,6 +413,9 @@ verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -allow_should_
 !verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn one -trust_fn not_safe trust_fn/trust_fn.rs
 !verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn one -trust_fn with_spec trust_fn/trust_fn.rs
 !verifast -ignore_unwind_paths -allow_dead_code -trust_fn one trust_fn/trust_fn.rs
+verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn "<S as WithoutContract>::g" trust_fn/inherited_contract.rs
+!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn "<S as WithoutContract>::g" -trust_fn "<S as WithContract>::f" trust_fn/inherited_contract.rs
+!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code -trust_fn "<S as WithoutContract>::g" -trust_fn "<E as WithContract>::f" trust_fn/inherited_contract.rs
 verifast -allow_should_fail -allow_dead_code slice_ptr_field_facts.rs
 verifast -allow_should_fail -allow_dead_code transmute_nonnull_null.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code own_mono_generic_slice_fields2.rs

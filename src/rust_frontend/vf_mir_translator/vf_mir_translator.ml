@@ -10483,6 +10483,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let inherited_names =
         trait_impl_prototypes |> List.filter_map (function Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _) -> Some g | _ -> None)
       in
+      (* The user's claim for a trusted fn is that it satisfies its generated contract. If its trait fn has a contract, callers rely on
+         that one, which can say more. So such a fn is refused. *)
+      trusted_bodies_cpn |> List.iter (fun body_cpn ->
+        let name = TrName.translate_def_path (BodyRd.def_path_get body_cpn) in
+        if List.mem name inherited_names || List.mem name skipped_without_prototype then
+          raise (Parser.CompilationError (Printf.sprintf "-trust_fn %s: the function implements a trait function that has a contract, and callers rely on that contract, not on the generated one" name)));
       (* A safe default method of a safe trait, with an explicit spec. Its body is checked against the spec, but safe code, possibly in
          another crate, can override it, and is only known to satisfy the generated contract. So, as for a required fn (see
          translate_trait_required_fn), the explicit spec must follow from the generated contract (G155). We check this by verifying
@@ -10563,11 +10569,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                         Some ([ Ast.ReturnStmt (l, Some call) ], l), virt, overrides) )
           | body_sig -> body_sig)
       in
-      let trusted_sigs =
-        AstAux.sort_decls_lexically trusted_sigs |> List.filter (function
-          | (_, Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _)) -> not (List.mem g inherited_names)
-          | _ -> true)
-      in
+      let trusted_sigs = AstAux.sort_decls_lexically trusted_sigs in
       (* Under -skip_specless_fns, an impl fn without an explicit spec is skipped like any specless fn, also when the
          trait fn has an explicit spec (whose declaration stays, for default bodies and generic code). Such impls are
          not checked against the inherited contract, so they are reported, for a check that none of them matters. *)
