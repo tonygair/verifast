@@ -77,6 +77,38 @@ lem RefCell_share_mono<T>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *Ref
     close [df]RefCell_share::<T>(k1, t, l);
 }
 
+// The value itself can be lent out, so this is about the field mutably_borrowed.
+lem RefCell_share_memory<T>(k: lifetime_t, t: thread_id_t, l: *RefCell<T>)
+    req type_interp::<T>() &*& atomic_mask(MaskTop) &*& thread_token(t) &*& [?q]lifetime_token(k) &*& [_]RefCell_share::<T>(k, t, l);
+    ens type_interp::<T>() &*& exists::<i32>(?i) &*&
+        if i == 0 { place_has_memory(ref_origin(l)) } else {
+        if i == 1 { field_has_memory(&(*ref_origin(l)).value) } else {
+        if i == 2 { field_has_memory(&(*ref_origin(l)).mutably_borrowed) } else {
+        if i == 3 { field_has_memory(&(*ref_origin(l)).immutable_borrows) } else { false } } } };
+{
+    open RefCell_share::<T>(k, t, l);
+    assert [_]nonatomic_borrow(k, t, ?m, ?P);
+    open thread_token(t);
+    thread_token_split(t, MaskTop, m);
+    open_nonatomic_borrow_m(k, t, m, q);
+    assert [_]exists::<lifetime_t>(?klong) &*& [_]exists::<i32>(?gid);
+    open na_borrow_content::<T>(ref_origin(l), t, klong, gid)();
+    assert (*ref_origin(l)).mutably_borrowed |-> ?borrowed &*& (*ref_origin(l)).immutable_borrows |-> ?immutables;
+    if !borrowed {
+        if immutables > 0 {
+            leak end_reborrow_token(_, _, _);
+        } else {
+            leak full_borrow(_, _);
+        }
+    }
+    open RefCell_mutably_borrowed(ref_origin(l), _);
+    close exists(false);
+    close place_has_memory(&(*ref_origin(l)).mutably_borrowed);
+    close field_has_memory(&(*ref_origin(l)).mutably_borrowed);
+    close exists::<i32>(2);
+    leak atomic_mask(_) &*& partial_thread_token(_, _) &*& close_nonatomic_borrow_token(_, _, _, _, _) &*& counting(_, _, _, _) &*& (*ref_origin(l)).immutable_borrows |-> _;
+}
+
 lem RefCell_share_full<T>(k: lifetime_t, t: thread_id_t, l: *RefCell<T>)
     req type_interp::<T>() &*& atomic_mask(MaskTop) &*& full_borrow(k, RefCell_full_borrow_content::<T>(t, l)) &*& [?q]lifetime_token(k) &*& l == ref_origin(l);
     ens type_interp::<T>() &*& atomic_mask(MaskTop) &*& [_]RefCell_share::<T>(k, t, l) &*& [q]lifetime_token(k);

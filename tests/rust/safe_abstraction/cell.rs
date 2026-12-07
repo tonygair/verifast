@@ -77,6 +77,22 @@ lem init_ref_Cell<T>(p: *Cell<T>)
     leak borrow_end_token(_, _);
 }
 
+lem Cell_share_memory<T>(k: lifetime_t, t: thread_id_t, l: *Cell<T>)
+    req type_interp::<T>() &*& atomic_mask(MaskTop) &*& thread_token(t) &*& [?q]lifetime_token(k) &*& [_](<Cell<T>>.share(k, t, l));
+    ens type_interp::<T>() &*& exists::<i32>(?i) &*& if i == 0 { place_has_memory(ref_origin(l)) } else { if i == 1 { field_has_memory(&(*ref_origin(l)).v) } else { false } };
+{
+    open <Cell<T>>.share(k, t, l);
+    let m = MaskNshrSingle(ref_origin(l));
+    open thread_token(t);
+    thread_token_split(t, MaskTop, m);
+    open_nonatomic_borrow_m(k, t, m, q);
+    open <Cell<T>>.full_borrow_content(t, ref_origin(l))();
+    close exists(false);
+    close place_has_memory(ref_origin(l));
+    close exists::<i32>(0);
+    leak atomic_mask(_) &*& partial_thread_token(_, _) &*& close_nonatomic_borrow_token(_, _, _, _, _) &*& <Cell<T>>.own(_, _);
+}
+
 @*/
 
 impl<T> Cell<T> {
