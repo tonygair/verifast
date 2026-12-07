@@ -3085,6 +3085,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 Ok
                   ( tmp_rvalue_binders,
                     FnCallResult (Ast.CastExpr (fn_loc, PtrTypeExpr (fn_loc, gen_arg_ty_info.vf_ty), arg)) )
+            (* TRUSTED (G282): the body is `self as *mut T`. Only the method of raw pointers. *)
+            | "std::ptr::mut_ptr::<impl *mut [T]>::as_mut_ptr" ->
+                let [ Mir.GenArgType gen_arg_ty_info ] = substs in
+                let [ arg ] = args in
+                Ok
+                  ( tmp_rvalue_binders,
+                    FnCallResult (Ast.CastExpr (fn_loc, PtrTypeExpr (fn_loc, gen_arg_ty_info.vf_ty), arg)) )
             | "std::str::<impl str>::len" | "std::slice::<impl [T]>::len" | "std::ptr::const_ptr::<impl *const [T]>::len" | "std::ptr::mut_ptr::<impl *mut [T]>::len" ->
                 let [ arg ] = args in
                 Ok
