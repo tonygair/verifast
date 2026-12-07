@@ -97,6 +97,7 @@ verifast -allow_should_fail -allow_dead_code slice_as_mut_ptr.rs
 verifast -allow_should_fail -allow_dead_code slice_as_mut_ptr_freed.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code size_of_array_in_memory.rs
 verifast -allow_should_fail -allow_dead_code select_unpredictable.rs
+verifast -allow_should_fail -allow_dead_code intrinsics_abort.rs
 verifast -allow_should_fail -allow_dead_code fn_item_operand.rs
 verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail atomic_weak_orderings.rs
 !verifast -ignore_unwind_paths atomic_race_raw.rs

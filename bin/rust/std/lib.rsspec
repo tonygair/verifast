@@ -362,6 +362,12 @@ mod intrinsics {
     //@ ens result == false; // TODO: Also check the case where `ub_checks()` returns `true`. https://github.com/verifast/verifast/issues/931
     //@ on_unwind_ens false;
 
+    // TRUSTED. std docs: "Aborts the execution of the process." It never returns, and it does not unwind (`rustc_nounwind`). As `std::process::abort`.
+    fn abort() -> !;
+    //@ req true;
+    //@ ens false;
+    //@ on_unwind_ens false;
+
     // TRUSTED. Also the spec of `<*const T>::offset_from` and `<*mut T>::offset_from` (the MIR translator maps them to this name). std docs:
     // the distance "in units of T: the distance in bytes divided by `size_of::<T>()`". Safety: both pointers are derived from a pointer to
     // the same allocation and in bounds of it, and the distance in bytes is an exact multiple of the size of T (and fits in isize).
