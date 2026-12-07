@@ -144,6 +144,7 @@ pub fn from_the_bound<T: Freeze + IsF>(x: T) {
         }
     }
     std::mem::forget(x);
+    //@ leak <T>.own(_, _);
 }
 
 pub fn g<T: Freeze + IsF>(x: T) {
@@ -166,4 +167,5 @@ pub fn g<T: Freeze + IsF>(x: T) {
         }
     }
     std::mem::forget(x);
+    //@ leak <T>.own(_, _);
 }
