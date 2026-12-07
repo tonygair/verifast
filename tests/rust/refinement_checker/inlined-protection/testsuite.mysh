@@ -14,4 +14,6 @@ begin_parallel
   !refinement-checker --rustc-args "--edition 2021" drop-unwrap_orig.rs drop-unwrap_verified_bad.rs
   !refinement-checker --rustc-args "--edition 2021" drop-result-map_orig.rs drop-result-map_verified_bad.rs
   !refinement-checker --rustc-args "--edition 2021" drop-map-err_orig.rs drop-map-err_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021" into_orig.rs into_verified.rs
+  !refinement-checker --rustc-args "--edition 2021" into-write_orig.rs into-write_verified_bad.rs
 end_parallel

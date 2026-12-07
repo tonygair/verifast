@@ -301,6 +301,28 @@ impl<'tcx, 'b> Analysis<'tcx, 'b> {
         if callee.is_local() {
             return self.check_writes_nothing(callee, visited).map_err(|message| format!("calls a fn: {}", message));
         }
+        // The only impl of Into in core is `impl<T, U: From<T>> Into<U> for T`, and its `into` is just `U::from(self)`.
+        let into = tcx.get_diagnostic_item(rustc_span::sym::Into);
+        if into.is_some() && tcx.trait_of_assoc(*def_id) == into && into.is_some_and(|into| into.krate == callee.krate) {
+            let from = tcx.get_diagnostic_item(rustc_span::sym::From).and_then(|from| tcx.associated_item_def_ids(from).first().copied());
+            let Some(from) = from else { return unknown() };
+            let from = Ty::new_fn_def(tcx, from, ty::Binder::dummy(tcx.mk_args(&[args[1], args[0]])));
+            return self.check_callee_writes_nothing(env, from, arg_tys, visited);
+        }
+        // TRUSTED: the body of `<TryReserveError as From<TryReserveErrorKind>>::from` in alloc is `Self { kind }`.
+        let is_in_alloc = |def_id: DefId| tcx.lang_items().owned_box().is_some_and(|owned_box| owned_box.krate == def_id.krate);
+        let is_alloc_type = |ty: Ty<'tcx>, path: &str| {
+            ty.ty_adt_def().is_some_and(|def| is_in_alloc(def.did()) && tcx.def_path(def.did()).to_string_no_crate_verbose() == path)
+        };
+        let from = tcx.get_diagnostic_item(rustc_span::sym::From);
+        if from.is_some()
+            && tcx.trait_of_assoc(*def_id) == from
+            && is_in_alloc(callee)
+            && is_alloc_type(args.type_at(0), "::collections::TryReserveError")
+            && is_alloc_type(args.type_at(1), "::collections::TryReserveErrorKind")
+        {
+            return Ok(());
+        }
         if tcx.lang_items().sized_trait().is_some_and(|sized| sized.krate == callee.krate) {
             // A safe fn of core that is given only numbers, such as `usize::from(x)`
             let is_scalar = |ty: Ty<'tcx>| ty.is_integral() || ty.is_floating_point() || ty.is_bool() || ty.is_char();
