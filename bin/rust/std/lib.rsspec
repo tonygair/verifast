@@ -100,6 +100,61 @@ mod ops {
 
     }
 
+    // TRUSTED (G99). `start..=end`. The fields are private, and std does not fix what they are once the range is exhausted. So the specs
+    // only say which values are still to come: `first`, `first + 1`, ..., `past - 1`.
+    struct RangeInclusive<Idx>;
+
+    /*@
+
+    fix RangeInclusive::of<Idx>(start: Idx, end: Idx) -> RangeInclusive<Idx>;
+    fix RangeInclusive_first(r: RangeInclusive<usize>) -> i32;
+    fix RangeInclusive_past(r: RangeInclusive<usize>) -> i32;
+
+    lem_auto(RangeInclusive_first(RangeInclusive::of::<usize>(start, end))) RangeInclusive_first_of(start: usize, end: usize);
+        req true;
+        ens RangeInclusive_first(RangeInclusive::of::<usize>(start, end)) == start;
+
+    lem_auto(RangeInclusive_past(RangeInclusive::of::<usize>(start, end))) RangeInclusive_past_of(start: usize, end: usize);
+        req true;
+        ens RangeInclusive_past(RangeInclusive::of::<usize>(start, end)) == end + 1;
+
+    @*/
+
+    impl<Idx> RangeInclusive<Idx> {
+
+        fn new(start: Idx, end: Idx) -> RangeInclusive<Idx>;
+        //@ req true;
+        //@ ens result == RangeInclusive::of::<Idx>(start, end);
+        //@ on_unwind_ens false;
+
+    }
+
+    impl std::iter::IntoIterator for std::ops::RangeInclusive<usize> {
+
+        fn into_iter(self: RangeInclusive<usize>) -> RangeInclusive<usize>;
+        //@ req true;
+        //@ ens result == self;
+        //@ on_unwind_ens false;
+
+    }
+
+    impl std::iter::Iterator for std::ops::RangeInclusive<usize> {
+
+        fn next<'a>(self: &'a mut RangeInclusive<usize>) -> std::option::Option<usize>;
+        //@ req *self |-> ?self0;
+        /*@
+        ens *self |-> ?self1 &*&
+            if RangeInclusive_first(self0) < RangeInclusive_past(self0) {
+                RangeInclusive_first(self1) == RangeInclusive_first(self0) + 1 &*& RangeInclusive_past(self1) == RangeInclusive_past(self0) &*&
+                result == std::option::Option::Some(RangeInclusive_first(self0))
+            } else {
+                self1 == self0 &*& result == std::option::Option::None
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
     struct RangeTo<Idx> {
         end: Idx,
     }
@@ -338,8 +393,18 @@ mod num {
     lem NonZero_usize_limits(nz: NonZero<usize>);
         req true;
         ens 0 < nz.get() &*& nz.get() <= usize::MAX;
-    
+
     @*/
+
+    impl<T> NonZero<T> {
+
+        // TRUSTED (G99). "Creates a non-zero if the given value is not zero." Nothing is said about when the result is None.
+        fn new(n: T) -> std::option::Option<NonZero<T>>;
+        //@ req true;
+        //@ ens match result { Option::None => true, Option::Some(nz) => nz.get() == n };
+        //@ on_unwind_ens false;
+
+    }
 
 }
 
@@ -3075,6 +3140,16 @@ mod convert {
         fn from(value: u16) -> usize;
         //@ req true;
         //@ ens result == value;
+        //@ on_unwind_ens false;
+
+    }
+
+    // TRUSTED (G99). `impl From<NonZero<T>> for T`: the body is `nonzero.get()`. (`into` goes through it.)
+    impl std::convert::Into<usize> for std::num::NonZero<usize> {
+
+        fn into(self: std::num::NonZero<usize>) -> usize;
+        //@ req true;
+        //@ ens result == self.get();
         //@ on_unwind_ens false;
 
     }
