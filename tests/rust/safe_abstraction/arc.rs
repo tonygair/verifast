@@ -369,6 +369,7 @@ impl<T: Sync + Send> Drop for Arc<T> {
         //@ open Arc_full_borrow_content::<T>(_t, self)();
         //@ open Arc_own::<T>(_t, ?arc);
         //@ assert [_]exists::<lifetime_t>(?dk) &*& [_]exists::<isize>(?gid) &*& [_]exists::<*ArcInner<T>>(?ptr);
+        //@ std::ptr::NonNull_Sized_as_ptr(arc.ptr);
         //@ let sp = &(*ptr).strong;
         unsafe {
             {

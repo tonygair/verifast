@@ -7796,8 +7796,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       ctxt#assert_term (mk_pointer_within_limits term)
     | _ -> ()
   
-  let assert_mk_pointer p pointeeType =
-    let metadata = if is_rust && sizedness_of_type pointeeType = Some true then snd (pointer_metadata_none_symb ()) else mk_ptr_metadata p in
+  (* SOUNDNESS (G392). A Rust pointer to a Sized type has no metadata. But that is known only for the values of real code. Ghost code can use a slice pointer as a
+     `*_`, and that as a `*u8`, without a cast, also inside a list or as a predicate argument. Nor does a `*_` in real code say what it points to. *)
+  let assert_mk_pointer p pointeeType ghost =
+    let is_thin = is_rust && not ghost && unfold_inferred_type pointeeType <> Void && sizedness_of_type pointeeType = Some true in
+    let metadata = if is_thin then snd (pointer_metadata_none_symb ()) else mk_ptr_metadata p in
     ctxt#assert_term (ctxt#mk_eq p (mk_pointer (mk_ptr_provenance p) (mk_ptr_address p) metadata));
     if assume_no_provenance then ctxt#assert_term (ctxt#mk_eq (mk_ptr_provenance p) (snd (null_pointer_provenance_symb ())))
 
@@ -7805,13 +7808,13 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let result = get_unique_var_symb x t in
     if not ghost then assume_bounds result t;
     begin match language, t with
-      CLang, (PtrType pointeeType|RustRefType (_, _, pointeeType)) -> assert_mk_pointer result pointeeType
+      CLang, (PtrType pointeeType|RustRefType (_, _, pointeeType)) -> assert_mk_pointer result pointeeType ghost
     | _ -> ()
     end;
     result
 
   let () = 
-    globalmap1 |> List.iter (fun (x, (lg, tp, symb, ref_init)) -> assert_mk_pointer symb tp)
+    globalmap1 |> List.iter (fun (x, (lg, tp, symb, ref_init)) -> assert_mk_pointer symb tp false)
 
   let get_unique_var_symb_non_ghost x t = 
     get_unique_var_symb_ x t false

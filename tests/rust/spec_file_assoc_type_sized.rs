@@ -16,19 +16,22 @@ fn std_item<I: Iterator>(p: *mut I::Item)
     takes_sized::<I::Item>(p);
 }
 
+// Not lemmas: for the pointers of ghost code it isn't known (see thin_pointers_ghost.rs).
+fn std_item_thin<I: Iterator>(p: *mut I::Item)
+//@ req true;
+//@ ens true;
+{
+    //@ assert (p as pointer).metadata == pointer_metadata_none;
+}
+
+fn crate_item_not_known_thin<I: Iterator2>(p: *mut I::Item)
+//@ req true;
+//@ ens true;
+{
+    //@ assert (p as pointer).metadata == pointer_metadata_none; //~should_fail
+}
+
 /*@
-
-lem std_item_thin<I>(p: *<I as std::iter::Iterator>::Item)
-    req true;
-    ens (p as pointer).metadata == pointer_metadata_none;
-{
-}
-
-lem crate_item_not_known_thin<I>(p: *<I as Iterator2>::Item)
-    req true;
-    ens (p as pointer).metadata == pointer_metadata_none; //~should_fail
-{
-}
 
 lem items_of_two_types<I, J>()
     req true;

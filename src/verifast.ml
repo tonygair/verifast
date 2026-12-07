@@ -1391,7 +1391,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             rocq_print_local_addr_taken true;
             begin let Some block = !blockPtr in if not (List.mem_assoc x !block) then block := (x, is_const_var)::!block end;
             let addr_name = x ^ "_addr" in 
-            let addr = get_unique_var_symb_non_ghost addr_name (PtrType Void) in
+            let addr = get_unique_var_symb_non_ghost addr_name (PtrType t) in
             match e, dialect with
             | Some (CallExpr _ as e), Some Cxx ->
               let w = check_expr_t (pn, ilist) tparams tenv e t in

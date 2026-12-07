@@ -148,14 +148,15 @@ unsafe fn after_free_range()
     part_mut(&mut *s, 2..4); //~should_fail
 }
 
-/*@
-
 // `Output` is declared `?Sized`: a pointer to it is not known to be thin.
-lem output_not_known_thin<I, T>(p: *<I as std::slice::SliceIndex<[T]>>::Output)
-    req true;
-    ens (p as pointer).metadata == pointer_metadata_none; //~should_fail
+fn output_not_known_thin<T, I: SliceIndex<[T]>>(p: *mut I::Output)
+//@ req true;
+//@ ens true;
 {
+    //@ assert (p as pointer).metadata == pointer_metadata_none; //~should_fail
 }
+
+/*@
 
 lem consistent(p: *u8, r: std::ops::Range<usize>, s: std::ops::RangeTo<usize>, i: usize)
     req std::slice::slice_index_in_bounds::<usize>(i, 8) == true &*&
