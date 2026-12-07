@@ -338,7 +338,13 @@ mod num {
         //@ req true;
         //@ ens result == if self < other { other } else { self };
         //@ on_unwind_ens false;
-    
+
+        // TRUSTED, pending a ruling (Ch18, ArrayWindows::nth). The twin of `max`, and the same as `std::cmp::min` above.
+        fn min(self: usize, other: usize) -> usize;
+        //@ req true;
+        //@ ens result == if self < other { self } else { other };
+        //@ on_unwind_ens false;
+
     }
     
     mod niche_types {
