@@ -123,7 +123,7 @@ and ty =
 | Str
 | Array of ty * const_expr
 | Slice of ty
-| Dyn of string (* trait def id *) (* `dyn T` *)
+| Dyn of string (* trait def id *) * region (* `dyn T + 'a` *)
 | AliasProjection of string * gen_arg list (* `<T as Trait<A>>::Assoc<B>`: the associated type's def id, and T, A, B *)
 and gen_arg =
   Lifetime of region
@@ -171,7 +171,7 @@ let rec string_of_ty = function
 | Str -> "Str"
 | Array (ty, size) -> Printf.sprintf "Array %s %s" (string_of_ty ty) (string_of_const_expr size)
 | Slice ty -> Printf.sprintf "Slice %s" (string_of_ty ty)
-| Dyn trait_def_id -> Printf.sprintf "Dyn %s" trait_def_id
+| Dyn (trait_def_id, region) -> Printf.sprintf "Dyn %s %s" trait_def_id (string_of_region region)
 | AliasProjection (id, args) -> Printf.sprintf "AliasProjection %s %s" id (String.concat "; " (List.map string_of_gen_arg args))
 and string_of_gen_arg = function
   Lifetime region -> Printf.sprintf "Lifetime %s" (string_of_region region)
@@ -261,9 +261,10 @@ let rec decode_ty (genv: generic_env) (ty_cpn: Vf_mir_decoder.ty) =
     let args = List.map (decode_gen_arg genv) fn_def_ty_cpn.substs in
     FnDef (id, args)
   | FnPtr {header; erased_inputs_and_output; bound_regions} -> FnPtr (header, List.map (decode_ty genv) erased_inputs_and_output, bound_regions)
-  | Dynamic {is_just_trait; trait_def_id} ->
+  | Dynamic {is_just_trait; trait_def_id; region} ->
     if is_just_trait then
-      Dyn trait_def_id
+      (* In `Box<dyn T>`, the lifetime is 'static *)
+      Dyn (trait_def_id, if region.id = "'static" then Region "'static" else decode_lifetime genv region)
     else
       failwith "TODO: Dynamic"
   | Closure closure_ty_cpn ->
@@ -2031,6 +2032,47 @@ let check_local_tys_match (local_tys0: local_tys) x0 (local_tys1: local_tys) x1 
   if ty0 <> ty1 then
     failwith (Printf.sprintf "The types of the locals %s and %s do not match: %s versus %s" (string_of_lv_path x0) (string_of_lv_path x1) (string_of_ty ty0) (string_of_ty ty1))
 
+(* The body of a closure or fn of the crate that `bodies` is from, for inlining.
+   SOUNDNESS (G287): by its own path, which is unique in the crate. Not by its key in `bodies`, nor by its canonical path: these leave out the
+   lifetimes' names, so they do not tell the closures in two impls apart if the impls differ only in their lifetimes. *)
+let find_body_to_inline bodies path: body =
+  match List.filter (fun (_, (body: body)) -> body.def_path = path) bodies with
+    [_, body] -> body
+  | [] -> failwith (Printf.sprintf "Cannot inline %s: it has no body in this crate" path)
+  | _ -> failwith (Printf.sprintf "Cannot inline %s: several bodies have this path" path)
+
+(* The generic params that the body of the closure `path` mentions: those of the fn it is in, in the order of the closure's generic args.
+   SOUNDNESS (G288): with the names they have in the closure's own crate. So not read off from the decoded generic args of the closure's type: these
+   have the names from the original crate, so if the verified crate names its params otherwise (say, swaps `T` and `U`), the closure's `T` would get the
+   wrong arg. They are read off from the expression that creates the closure, where the generic args are the params of the fn themselves. *)
+let closure_generic_params bodies path: generic_param_def list =
+  let gen_args_of_statement (statement: statement) =
+    match statement.kind with
+      Assign {rhs_rvalue=Aggregate {aggregate_kind=Closure {closure_id; gen_args}}} when closure_id = path -> Some gen_args
+    | _ -> None
+  in
+  let gen_args_of_body (_, (body: body)) =
+    List.concat_map (fun (bb: basic_block) -> List.filter_map gen_args_of_statement bb.statements) body.basic_blocks
+  in
+  let param_of_gen_arg (arg: generic_arg): generic_param_def =
+    match arg.kind with
+      Lifetime {id} -> {name=id; kind=Lifetime}
+    | Type {kind=Param name} -> {name; kind=Type}
+    | Const {kind=Param {name}} -> {name; kind=Const}
+    | _ -> failwith (Printf.sprintf "Cannot inline %s: a generic argument is not a generic parameter" path)
+  in
+  (* The last three args are the closure's kind, its signature and the types of its captures. *)
+  let params_of_gen_args gen_args = List.map param_of_gen_arg (List.filteri (fun i _ -> i < List.length gen_args - 3) gen_args) in
+  match List.sort_uniq compare (List.map params_of_gen_args (List.concat_map gen_args_of_body bodies)) with
+    [params] ->
+    (* Two params can have the same name: `impl Tr` as the type of two arguments *)
+    let names = List.filter_map (fun ({name; kind}: generic_param_def) -> if kind = Lifetime then None else Some name) params in
+    if List.length (List.sort_uniq compare names) <> List.length names then
+      failwith (Printf.sprintf "Cannot inline %s: two generic parameters have the same name" path);
+    params
+  | [] -> failwith (Printf.sprintf "Cannot inline %s: the expression that creates it was not found" path)
+  | _ -> failwith (Printf.sprintf "Cannot inline %s: it is created with different generic arguments" path)
+
 let rec process_commands bodies (local_tys: local_tys) (env: env) opnds (i_bb: basic_block_info) i_s (ss_i: command list) =
   let load_from_lv_path: 'r. local_variable_path -> (string -> 'r) -> (term -> 'r) -> 'r = fun localPath fallback cont ->
     begin match List.assoc localPath env with
@@ -2134,23 +2176,18 @@ let rec process_commands bodies (local_tys: local_tys) (env: env) opnds (i_bb: b
     assert (opnds = []);
     begin match i_bb#terminator.kind with
       Call ({func=Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name=funcName}; substs}}}}} as call) ->
+      let funcPath = funcName in
       let funcName = canonicalize_item_name funcName in
       let substs = List.map (decode_gen_arg i_bb#genv) substs in
       if funcName = "std::ops::FnOnce::call_once--VeriFast" then
         let [Type (Closure (closureName, closureGenArgs)); Type (Tuple paramTypes)] = substs in
-        let body = List.assoc (canonicalize_def_path closureName) bodies in
+        let body = find_body_to_inline bodies closureName in
         if !verbosity >= verbosity_call then Printf.printf "======== Inlined function ========\n%s" (Stringifier.string_of_body body);
         let closureGenArgs = Array.of_list closureGenArgs in
         let closureGenArgs = Array.to_list @@ Array.sub closureGenArgs 0 (Array.length closureGenArgs - 3) in
-        let genericParams = closureGenArgs |> List.map @@ fun arg ->
-          match arg with
-            Lifetime (Region name) -> {name; kind=Lifetime}
-          | Type (Param name) -> {name; kind=Type}
-          | Const (ParamConstExpr name) -> {name; kind=Const}
-        in
-        inline_call0 closureName genericParams closureGenArgs call body
+        inline_call0 closureName (closure_generic_params bodies closureName) closureGenArgs call body
       else if String.ends_with ~suffix:"__VeriFast_wrapper" funcName then
-        inline_call funcName substs call (List.assoc funcName bodies)
+        inline_call funcName substs call (find_body_to_inline bodies funcPath)
       else begin match List.assoc_opt funcName fns_to_be_inlined with
         Some body -> inline_call funcName substs call body
       | None -> done_ ()

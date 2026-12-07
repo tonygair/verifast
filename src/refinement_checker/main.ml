@@ -277,8 +277,15 @@ let private_trait_unsafe_keyword_spans =
         | _ -> None)
     | _ -> []
 
+(* What is in a span that the comparison of the text leaves out *)
+type checked_span_kind =
+  CheckedBody of string (* A fn or closure that is checked against the one with the same key in the other crate *)
+| WrapperFn (* Only in the verified crate *)
+| UnsafeKeyword (* Only in the verified crate *)
+
 let original_checked_spans = ref []
-let verified_checked_spans = ref (private_trait_unsafe_keyword_spans @ wrapper_fn_spans)
+let verified_checked_spans =
+  ref (List.map (fun span -> (UnsafeKeyword, span)) private_trait_unsafe_keyword_spans @ List.map (fun span -> (WrapperFn, span)) wrapper_fn_spans)
 
 (* Outside the functions that are checked, the two crates are textually identical, so a name means the same in both. That is
    not so for what is declared inside a function whose text differs: the checker only compares function bodies, not
@@ -307,7 +314,19 @@ let check_nested_items def_path body verified_body =
   items |> List.iter (fun (item: nested_item) ->
     if is_type item && List.exists (fun (item1: nested_item) -> is_type item1 && canonicalize_def_path item1.item_path = canonicalize_def_path item.item_path) verified_items then
       failwith (Printf.sprintf "The bodies of function %s differ, and both declare type %s; comparing types declared in a function body is not supported" def_path item.item_path));
+  (* A type in a module `f` can have the same path as one in the fn `f`. *)
+  let check_no_other_type_with_path vf_mir (item: nested_item) =
+    let path = canonicalize_def_path item.item_path in
+    if is_type item && List.exists (fun (adt_def: adt_def) -> canonicalize_def_path adt_def.id.name = path) (list_of_ind_list vf_mir.adt_defs) then
+      failwith (Printf.sprintf "The bodies of function %s differ, and only one declares type %s, but the other crate has another type with that path" def_path item.item_path)
+  in
+  List.iter (check_no_other_type_with_path verified_vf_mir) items;
+  List.iter (check_no_other_type_with_path original_vf_mir) verified_items;
   let message = Printf.sprintf "The bodies of function %s differ, and one" def_path in
+  (* A closure need not be checked against the one with its path: calls of closures are inlined. Its attributes are not in the MIR. *)
+  items @ verified_items |> List.iter (fun (item: nested_item) ->
+    if item.item_kind = "Closure" && item.fn_header <> "closure" then
+      failwith (Printf.sprintf "%s declares a closure with attributes (%s: %s); that is not supported" message item.item_path item.fn_header));
   List.iter (check_nested_item_kind message original_vf_mir) items;
   List.iter (check_nested_item_kind message verified_vf_mir) verified_items
 
@@ -318,7 +337,29 @@ let () =
       if String.ends_with ~suffix:"__VeriFast_wrapper" (canonicalize_def_path enclosing_fn) then
         check_nested_item_kind (Printf.sprintf "Function %s" enclosing_fn) verified_vf_mir item))
 
+let fn_headers vf_mir =
+  let headers = Hashtbl.create 1000 in
+  vf_mir.nested_items |> List.iter (fun (item: nested_item) -> if item.fn_header <> "" then Hashtbl.add headers item.item_path item.fn_header);
+  headers
+
+let original_fn_headers = fn_headers original_vf_mir
+let verified_fn_headers = fn_headers verified_vf_mir
+
+(* Name resolution and calls from other languages depend on these. The attributes of a fn are not in its span, so for a fn inside
+   another fn their text is not compared. *)
+let check_fn_headers_match def_path (body: body) (verified_body: body) =
+  let header headers (body: body) =
+    match Hashtbl.find_all headers body.def_path with
+      [header] -> header
+    | _ -> failwith (Printf.sprintf "Internal error: the header of %s is not known" body.def_path)
+  in
+  let header0 = header original_fn_headers body in
+  let header1 = header verified_fn_headers verified_body in
+  if header0 <> header1 then
+    failwith (Printf.sprintf "The two functions %s differ in their visibility, ABI, receiver, attributes or `impl Trait` bounds:\n%s\n%s" def_path header0 header1)
+
 let check_body_refines_body def_path body verified_body =
+  check_fn_headers_match def_path body verified_body;
   if bodies_are_identical def_path body verified_body then begin
     if !verbosity >= verbosity_body then
       Printf.printf "Function bodies for %s are identical\n" def_path
@@ -328,46 +369,138 @@ let check_body_refines_body def_path body verified_body =
         "Function bodies for %s are different; checking refinement...\n" def_path;
     check_nested_items def_path body verified_body;
     check_body_refines_body original_bodies verified_bodies def_path body verified_body;
-    push original_checked_spans (decode_body_span body);
-    push verified_checked_spans (decode_body_span verified_body))
+    push original_checked_spans (CheckedBody def_path, decode_body_span body);
+    push verified_checked_spans (CheckedBody def_path, decode_body_span verified_body))
 
-(* The tokens of a file, as rustc's lexer gives them, outside the given spans: their text, offset, and whether something (whitespace,
-   a comment, or such a span) separates them from the token before. Doc comments are tokens: a macro can see them. *)
-let tokens_outside_spans vf_mir path spans =
+(* The tokens of a file, as rustc's lexer gives them: their text, start and end *)
+let tokens_of_file vf_mir path =
   let contents, _ = load_file path in
-  let bounds =
-    match List.find_opt (fun (file: read_file) -> file.read_path = path && file.token_bounds <> "") vf_mir.read_files with
-      Some file -> file.token_bounds |> String.split_on_char ' ' |> List.filter (fun s -> s <> "") |> List.map int_of_string
-    | None -> failwith (Printf.sprintf "Internal error: the tokens of %s are not known" path)
+  match List.find_opt (fun (file: read_file) -> file.read_path = path && file.token_bounds <> "") vf_mir.read_files with
+    Some file ->
+    let rec iter acc = function
+      | start :: end_ :: bounds -> iter ((String.sub contents start (end_ - start), start, end_) :: acc) bounds
+      | _ -> List.rev acc
+    in
+    file.token_bounds |> String.split_on_char ' ' |> List.filter (fun s -> s <> "") |> List.map int_of_string |> iter []
+  | None -> failwith (Printf.sprintf "Internal error: the tokens of %s are not known" path)
+
+(* Whether other crates might use a `macro_rules!` macro of this crate. The attribute can come from another macro, so this does not look
+   at where it is. *)
+let exports_macros =
+  [original_vf_mir; verified_vf_mir] |> List.exists (fun vf_mir ->
+    vf_mir.read_files |> List.exists (fun (file: read_file) ->
+      file.token_bounds <> "" &&
+      tokens_of_file vf_mir file.read_path |> List.exists (fun (text, _, _) -> text = "macro_export" || text = "r#macro_export")))
+
+(* For each token, whether it is in the arguments of a macro call `m!(..)`, or in the definition of a macro that other crates might use:
+   a fn in there is checked only as this crate uses it. This goes for `macro m(..) { .. }`, and for `macro_rules! m { .. }` if
+   exports_macros. Otherwise, the latter does not count, but the macro calls in it do. *)
+let are_in_macro_args tokens =
+  let is_name text =
+    text <> "" && (match text.[0] with 'a'..'z' | 'A'..'Z' | '_' | '\128'..'\255' -> true | _ -> false) &&
+    (* E.g. `if !(a && b) { .. }` *)
+    not (List.mem text ["if"; "while"; "match"; "return"; "in"; "else"; "break"; "loop"; "let"; "mut"; "move"; "as"; "yield"])
   in
+  (* decl_macro: if we are in `macro m(..) { .. }`, the length of the stack at its start *)
+  let rec iter stack decl_macro prevs acc = function
+    | [] -> List.rev acc
+    | (text, _, _) :: tokens ->
+      let in_args = match stack with in_args :: _ -> in_args | [] -> false in
+      let stack' =
+        match text with
+        | "(" | "[" | "{" ->
+          let is_macro_call =
+            match prevs with
+            | "!" :: name :: _ when is_name name -> name <> "macro_rules" || exports_macros
+            | _ :: "!" :: name :: _ when is_name name -> name <> "macro_rules" || exports_macros (* m! name { .. } *)
+            | _ -> false
+          in
+          (in_args || is_macro_call || decl_macro <> None) :: stack
+        | ")" | "]" | "}" -> (match stack with _ :: stack -> stack | [] -> [])
+        | _ -> stack
+      in
+      let decl_macro' =
+        match decl_macro with
+        | None -> if text = "macro" then Some (List.length stack) else None
+        | Some depth -> if text = "}" && List.length stack' <= depth then None else decl_macro
+      in
+      let prevs' = match prevs with prev :: prev' :: _ -> [text; prev; prev'] | _ -> text :: prevs in
+      iter stack' decl_macro' prevs' (in_args :: acc) tokens
+  in
+  iter [] None [] [] tokens
+
+(* The tokens of a file outside the given spans: their text, offset, and whether something (whitespace, a comment, or such a span)
+   separates them from the token before. Doc comments are tokens: a macro can see them.
+   Soundness: for a checked fn or closure there is a token with its key, so that it is in the same place in the two crates: in the same
+   impl, and after the same attributes. *)
+let tokens_outside_spans vf_mir path spans =
   let ranges =
     spans
-    |> List.filter (fun ((span_path, _, _), _) -> span_path = path)
-    |> List.map (fun (start, end_) -> (offset_of_loc start, offset_of_loc end_))
-    |> List.sort compare
+    |> List.filter (fun (_, ((span_path, _, _), _)) -> span_path = path)
+    |> List.map (fun (kind, (start, end_)) -> (offset_of_loc start, offset_of_loc end_, kind))
+    (* If one is inside another, the outer one comes first. *)
+    |> List.sort_uniq (fun (start0, end0, kind0) (start1, end1, kind1) -> compare (start0, - end0, kind0) (start1, - end1, kind1))
   in
-  let rec iter prev_end ranges acc = function
-    | start :: end_ :: bounds ->
-      let rec skip_ranges = function
-        | (_, range_end) :: ranges when range_end <= start -> skip_ranges ranges
-        | ranges -> ranges
+  (* The outermost ranges, each with all that have exactly this range: the instances of a fn in a macro definition have the same one *)
+  let rec outermost = function
+    | [] -> []
+    | (start, end_, kind) :: ranges ->
+      let same, ranges = List.partition (fun (start', end', _) -> start' = start && end' = end_) ranges in
+      let inside, ranges = List.partition (fun (start', _, _) -> start' < end_) ranges in
+      inside |> List.iter (fun (_, end', _) -> if end' > end_ then failwith (Printf.sprintf "%s: two checked functions overlap, at offset %d" path end_));
+      (start, end_, kind :: List.map (fun (_, _, kind) -> kind) same) :: outermost ranges
+  in
+  let tokens = tokens_of_file vf_mir path in
+  let rec iter prev_end prev_text ranges acc tokens =
+    match ranges, tokens with
+    (* A macro can see its arguments, and need not use them for a fn only. So compare the text of a fn that is in there. *)
+    | (range_start, _, kinds) :: ranges, (_, start, _, true) :: _ when range_start <= start && kinds <> [UnsafeKeyword] ->
+      iter prev_end prev_text ranges acc tokens
+    | (range_start, range_end, kinds) :: ranges, (_, start, _, _) :: _ when range_start <= start ->
+      let rec skip_tokens = function
+        | (_, start, end_, _) :: tokens when start < range_end ->
+          if range_end < end_ then failwith (Printf.sprintf "%s: the end of a checked function is inside a token, at offset %d" path range_end);
+          skip_tokens tokens
+        | tokens -> tokens
       in
-      (* Of two ranges, one can be inside the other. They are sorted, so the outer one comes first. *)
-      begin match skip_ranges ranges with
-      | (range_start, range_end) :: _ as ranges when range_start <= start ->
-        if range_end < end_ then failwith (Printf.sprintf "%s: the end of a checked function is inside a token, at offset %d" path range_end);
-        iter prev_end ranges acc bounds
-      | ranges ->
-        begin match ranges with
-        | (range_start, _) :: _ when range_start < end_ ->
-          failwith (Printf.sprintf "%s: the start of a checked function is inside a token, at offset %d" path range_start)
-        | _ -> ()
-        end;
-        iter end_ ranges ((String.sub contents start (end_ - start), start, prev_end < start) :: acc) bounds
+      let tokens = skip_tokens tokens in
+      let keys = List.filter_map (function CheckedBody key -> Some key | _ -> None) kinds in
+      if keys <> [] then
+        let text = Printf.sprintf "the checked function %s" (String.concat ", " keys) in
+        iter range_end text ranges ((text, range_start, prev_end < range_start) :: acc) tokens
+      else begin
+        (* An attribute before a wrapper fn is meant for the fn after it. *)
+        if List.mem WrapperFn kinds && not (List.mem prev_text [""; "{"; "}"; ";"] || String.starts_with ~prefix:"the checked function " prev_text) then
+          failwith (Printf.sprintf "%s: there is something before the wrapper function at offset %d that belongs to it: %s" path range_start prev_text);
+        iter prev_end prev_text ranges acc tokens
       end
-    | _ -> List.rev acc
+    | (range_start, _, _) :: _, (_, _, end_, _) :: _ when range_start < end_ ->
+      failwith (Printf.sprintf "%s: the start of a checked function is inside a token, at offset %d" path range_start)
+    (* An inner attribute, such as `#![no_std]`, belongs to what it is in, not to what comes after it. *)
+    | _, (("#", _, _, _) :: ("!", _, _, _) :: ("[", _, _, _) :: _ as tokens) ->
+      let rec copy_attribute depth prev_end acc = function
+        | (text, start, end_, _) :: tokens ->
+          if List.exists (fun (range_start, _, _) -> range_start < end_) ranges then
+            failwith (Printf.sprintf "%s: there is a checked function in the attribute at offset %d" path start);
+          let acc = (text, start, prev_end < start) :: acc in
+          let depth = match text with "[" | "(" | "{" -> depth + 1 | "]" | ")" | "}" -> depth - 1 | _ -> depth in
+          if depth = 0 && text = "]" then iter end_ ";" ranges acc tokens else copy_attribute depth end_ acc tokens
+        | [] -> List.rev acc
+      in
+      copy_attribute 0 prev_end acc tokens
+    | _, (text, start, end_, _) :: tokens ->
+      iter end_ text ranges ((text, start, prev_end < start) :: acc) tokens
+    | _, [] -> List.rev acc
   in
-  iter 0 ranges [] bounds
+  iter 0 "" (outermost ranges) [] (List.map2 (fun (text, start, end_) in_macro_args -> (text, start, end_, in_macro_args)) tokens (are_in_macro_args tokens))
+
+(* Soundness: a wrapper fn in the verified crate can hide another item with its name, e.g. from a `use m::*`. *)
+let () =
+  if wrapper_fn_spans <> [] then
+    original_vf_mir.read_files |> List.iter (fun (file: read_file) ->
+      let contents, _ = load_file file.read_path in
+      if try ignore (Str.search_forward (Str.regexp_string "__VeriFast_wrapper") contents 0); true with Not_found -> false then
+        failwith (Printf.sprintf "The name of a wrapper function ends in __VeriFast_wrapper, but the original crate uses such a name too, in %s" file.read_path))
 
 (* Checks that the two files have the same tokens, apart from the functions checked by the refinement checker *)
 let check_files_match (path0, path1) =

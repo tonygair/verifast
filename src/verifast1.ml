@@ -764,6 +764,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   let get_dummy_frac_term () =
     let t = get_unique_var_symb "dummy" RealType in
+    ctxt#assert_term (ctxt#mk_real_lt real_zero t); (* The fraction of a chunk is positive. See coef_is_positive. *)
     dummy_frac_terms := t::!dummy_frac_terms;
     t
   
@@ -792,10 +793,21 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       else
         static_error (Lexed l) "Should fail directives are not allowed; use the -allow_should_fail command-line option to allow them." None
 
+  (** How deep the automation rules are nested in the current chunk consumption (see consume_chunk_core in assertions.ml). *)
+  let consume_chunk_recursion_depth = ref 0
+
   let check_should_fail default body =
+    (* A consumption that does not complete (because of an expected failure, for example) does not restore the depth. If it were kept, the
+       automation rules would at some point no longer be tried in the rest of the file, and code could fail for that reason only. *)
+    consume_chunk_recursion_depth := 0;
     let locs_match ((path0, line0, _), _) ((path1, line1, _), _) = path0 = path1 && line0 = line1 in
     let should_fail l = let l = root_caller_token l in List.exists (locs_match l) !shouldFailLocs in
-    let has_failed l = let l = root_caller_token l in shouldFailLocs := remove (locs_match l) !shouldFailLocs; default in
+    let has_failed l =
+      let l = root_caller_token l in
+      shouldFailLocs := remove (locs_match l) !shouldFailLocs;
+      consume_chunk_recursion_depth := 0;
+      default
+    in
     let loc_of_ctxts ctxts l = match get_root_caller ctxts with None -> l | Some l -> l in
     try
       body ()
@@ -4365,6 +4377,25 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             static_error l "A type predicate definition for a struct type is allowed only in the file that declares the struct" None;
           | _ -> () (* TODO: Do other ADTs need such constraints? *)
         in
+        (* SOUNDNESS (G262). The spec files say what <T>.own, <T>.share and <T>.full_borrow_content mean for every T (share_full_borrow, for example). Only for a struct
+           does VeriFast check that a definition fits this: the translator generates proof obligations. So a program can define them for its own structs only. The
+           <E>.own of an enum E is generated. Another type predicate that a spec file declares can be defined for the program's own types only (the orphan rule).
+           Type predicates that the program declares itself are its own business. *)
+        if filepath = path && List.mem_assoc predName typepreddeclmap0 then begin
+          let ok =
+            match tp with
+              StructType (sn, _) -> not (List.mem_assoc sn structmap0)
+            | InductiveType (i, _) when List.mem_assoc i inductivemap1 ->
+              begin match predName with
+                "own" -> Hashtbl.mem rust_enum_names i
+              | "share" | "full_borrow_content" -> false
+              | _ -> true
+              end
+            | _ -> false
+          in
+          if not ok then
+            static_error l (Printf.sprintf "Type predicate %s is declared in a spec file, so it cannot be defined here for type %s: only for a struct that this program declares." predName (string_of_type tp)) None
+        end;
         let predType' = instantiate_type [selfTypeName, tp] predType in
         let rhs, rhs_type = if tparams = [] then
           match resolve Ghost (pn,ilist) lrhs rhs predfammap with
@@ -4400,6 +4431,13 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           | None ->
             static_error lrhs "No such predicate constructor" None
         in
+        (* SOUNDNESS (G262). The proof obligations for a struct S are about the predicates called S_own and S_share. So <S>.own and <S>.share have to be these. *)
+        begin match tp with
+          StructType (sn, targs) when filepath = path && (predName = "own" || predName = "share") ->
+          if rhs <> sn ^ "_" ^ predName || targs <> List.map (fun x -> GhostTypeParam x) tparams then
+            static_error l (Printf.sprintf "Type predicate %s of struct %s must be defined for all its type arguments, and as %s_%s: the proof obligations for the struct are about that predicate. Write `pred <%s>.%s(...) = ...;` instead." predName sn sn predName sn predName) None
+        | _ -> ()
+        end;
         ((tparams, tp, predName), (l, rhs, rhs_type))::tpdm
 
   let typepreddefmap = typepreddefmap1 @ typepreddefmap0

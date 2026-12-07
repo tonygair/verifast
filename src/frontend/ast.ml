@@ -1406,7 +1406,9 @@ let expr_fold_open iter state e =
   and iterpat state pat =
     match pat with
       LitPat e -> iter state e
-    | _ -> state
+    | CtorPat (l, g, pats) -> iterpats state pats
+    | WCtorPat (l, i, targs, g, ts0, ts, pats, e_opt) -> iterpats state pats
+    | VarPat _ | DummyPat | DummyVarPat -> state
   and iterpatopt state patopt =
     match patopt with
       None -> state
@@ -1512,7 +1514,7 @@ let expr_fold_open iter state e =
   | ExprAsn (l, e) -> iter state e
   | MatchAsn (l, e, pat) -> iterpat (iter state e) pat
   | WMatchAsn (l, e, pat, tp) -> iterpat (iter state e) pat
-  | LetTypeAsn (l, x, t, p) -> state
+  | LetTypeAsn (l, x, t, p) -> iter state p
   | TypePredExpr (l, t, x) -> state
   | WTypePredExpr (l, t, x) -> state
   | Sep (l, p1, p2) -> iter (iter state p1) p2
@@ -1520,7 +1522,7 @@ let expr_fold_open iter state e =
   | WSwitchAsn (l, e, i, sacs) ->
     let rec iter' state = function
       [] -> state
-    | WSwitchAsnClause (l, _, _, _, _, a)::sacs -> iter' (iter state e) sacs
+    | WSwitchAsnClause (l, _, _, _, _, a)::sacs -> iter' (iter state a) sacs
     in
     iter' (iter state e) sacs
   | EmpAsn l -> state

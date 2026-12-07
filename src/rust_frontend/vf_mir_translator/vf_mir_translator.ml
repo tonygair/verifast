@@ -1836,6 +1836,24 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
   and generic_arg_has_unverified_fn (arg : D.generic_arg) =
     match arg.kind with Type ty -> ty_has_unverified_fn ty | Lifetime _ | Const _ -> false
 
+  (* Whether an UnsafeCell occurs in a type as it is written, or may occur in it. An associated type is treated as a type parameter: it can stand for an
+     UnsafeCell, but then is_Send_S_lemma and is_Sync_S_lemma don't know that either, so they can't contradict is_Send_S_def and is_Sync_S_def. *)
+  and ty_may_have_unsafe_cell ({ kind } : D.ty) =
+    let in_args =
+      List.exists (fun (arg : D.generic_arg) -> match arg.kind with Type ty -> ty_may_have_unsafe_cell ty | Lifetime _ | Const _ -> false)
+    in
+    match kind with
+    | Bool | Int _ | UInt _ | Char | Float _ | Param _ | Never | Str -> false
+    | Adt { id; substs } -> translate_adt_def_id id = "std::cell::UnsafeCell" || in_args substs
+    | Alias { args } -> in_args args
+    | FnPtr _ -> false (* Always Send and Sync *)
+    | RawPtr { ty } -> ty_may_have_unsafe_cell ty
+    | Ref { ty } -> ty_may_have_unsafe_cell ty
+    | Slice ty -> ty_may_have_unsafe_cell ty
+    | Array { elem_ty } -> ty_may_have_unsafe_cell elem_ty
+    | Tuple tys -> List.exists ty_may_have_unsafe_cell tys
+    | _ -> true
+
   (* The interpretation of a type of which nothing is known but its type predicates *)
   and type_pred_ty_interp (vf_ty : Ast.type_expr) (loc : Ast.loc) : RustBelt.ty_interp =
     let open Ast in
@@ -2057,17 +2075,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | FnDef fn_def_ty_cpn -> translate_fn_def_ty fn_def_ty_cpn loc
     | FnPtr fn_ptr_ty_cpn -> translate_fn_ptr_ty fn_ptr_ty_cpn loc
     | Dynamic _ -> Ast.static_error loc "Dynamic types are not yet supported" None
-    | Closure { def_id } ->
+    | Closure { def_id; substs } ->
         (* Each closure has a type of its own: if two closures, or a closure and `()`, had the same type, then so would
            e.g. `<F as FnOnce<()>>::Output`, for both (G230). *)
-        let closure_ty name =
-          Ast.StructTypeExpr (loc, Some name, None, [], [ Rust_parser.closure_id_type_expr loc def_id ])
+        let closure_ty name args =
+          Ast.StructTypeExpr (loc, Some name, None, [], Rust_parser.closure_id_type_expr loc def_id :: args)
         in
         if List.mem def_id !verified_closure_paths then
           (* The closure captures nothing and is not inside a generic item (see `closure_bodies_to_verify`), so it is a
              zero-sized value with trivial ownership, like `()`; sharing it (`&{closure}`, the environment of an `Fn`
              closure) gives nothing to read, so its sharing predicate is `True`. *)
-          let vf_ty = closure_ty "std_closure_" in
+          let vf_ty = closure_ty "std_closure_" [] in
           let interp = type_pred_ty_interp vf_ty loc in
           Ok
             {
@@ -2077,8 +2095,29 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         else
           (* The body is not verified, so the closure is not known to be a well-typed value: an opaque type, whose
              ownership cannot be made (G231). So it cannot be passed on in a way that lets the callee call it, and it
-             cannot be dropped if its captures need drop (G232). *)
-          let vf_ty = closure_ty "std_opaque_closure_" in
+             cannot be dropped if its captures need drop (G232).
+             SOUNDNESS (G257): its size depends on the type and const arguments of the items that it is in, so these are
+             part of the type. Its size does not depend on their lifetime arguments. *)
+          let rec parent_args = function
+            | [ _kind; _sig; _upvars ] -> Ok []
+            | arg :: args ->
+                let* arg = translate_generic_arg arg loc in
+                let* args = parent_args args in
+                Ok
+                  (match arg with
+                  | Mir.GenArgLifetime _ -> args
+                  | Mir.GenArgType { vf_ty } -> vf_ty :: args
+                  | Mir.GenArgConst ty -> ty :: args)
+            | [] -> Ast.static_error loc "The type of a closure must have a kind, a signature and captures" None
+          in
+          let* args = parent_args substs in
+          let args =
+            List.fold_right
+              (fun arg args -> Ast.StructTypeExpr (loc, Some "std_closure_args_", None, [], [ arg; args ]))
+              args
+              (Ast.StructTypeExpr (loc, Some "std_tuple_0_", None, [], []))
+          in
+          let vf_ty = closure_ty "std_opaque_closure_" [ args ] in
           Ok { Mir.vf_ty; interp = type_pred_ty_interp vf_ty loc }
     | CoroutineClosure ->
         Ast.static_error loc "Coroutine closure types are not yet supported"
@@ -3494,7 +3533,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           Ok Mir.(AggKindAdt { adt_kind; adt_name; variant_name; fields })
       | Closure closure_data_cpn ->
           let def_id = VfMirRd.AggregateKind.ClosureData.closure_id_get closure_data_cpn in
-          let* { Mir.vf_ty } = translate_decoded_ty { kind = Closure { def_id; substs = [] } } loc in
+          let substs = List.map D.decode_generic_arg (VfMirRd.AggregateKind.ClosureData.gen_args_get_list closure_data_cpn) in
+          let* { Mir.vf_ty } = translate_decoded_ty { kind = Closure { def_id; substs } } loc in
           Ok (Mir.AggKindClosure vf_ty)
       | Coroutine -> failwith "Todo: AggregateKind::Coroutine"
       | CoroutineClosure -> failwith "Todo: AggregateKind::CoroutineClosure"
@@ -7765,12 +7805,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             in
             iter false e
           in
+          (* SOUNDNESS (G283). The default own and share of a struct with public fields are those of the fields. If the compiler decides that the struct is
+             Send, then so are its fields, and nothing has to be proved. An explicit impl says nothing about the fields, so S_send is needed. The same goes
+             for Sync. (Without public fields, the default own is false, and the default share is true.) *)
+          let has_positive_impl impls = List.exists (fun { is_negative } -> not is_negative) impls in
+          let default_own_needs_send = has_public_fields && has_positive_impl send_impls in
+          let default_share_needs_sync = has_public_fields && has_positive_impl sync_impls in
           let own_proof_obligs =
             match send_preds with
             | Some xs when
+                (* SOUNDNESS (G272). S_send can be left out only if <S>.own clearly does not depend on the thread. In `type_pred_def <S>.own = S_own`, the
+                   body is elsewhere, so S_send is needed. *)
                 match user_provided_own_defs with
-                  [ Right ([ t; v ], _, body) ] -> variable_occurs_in_expr t body
-                | _ -> false
+                | [] -> default_own_needs_send
+                | [ Right ([ t; v ], _, body) ] -> variable_occurs_in_expr t body
+                | _ -> true
               ->
                 [
                   gen_send_proof_oblig def_loc name tparams vf_tparams_with_bounds
@@ -7808,6 +7857,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               in
               gen_share_proof_obligs def lft_params tparams_with_bounds send_tparams
                 sync_preds
+            else if default_share_needs_sync then
+              Ok [ gen_sync_proof_oblig def_loc name lft_params tparams_with_bounds ]
             else Ok []
           in
           let share_proof_obligs = share_variance_proof_obligs @ share_proof_obligs in
@@ -7987,8 +8038,27 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               if rhs_conjuncts = [] then [] else
               [mk_sync_lemma (List.fold_left (fun e e1 -> Ast.Operation (def_loc, And, [e; e1])) (mk_sync_expr def_loc structTypeExpr) rhs_conjuncts)]
           in
+          (* SOUNDNESS (G284). In VeriFast, UnsafeCell<T> is the same type as T. So is_Sync(typeid(F<UnsafeCell<T>>)) is about F<T>, which can be Sync when
+             F<UnsafeCell<T>> is not. The same goes for is_Send, for example if F<T> is &T. So if an UnsafeCell may occur in the type of a field, there is
+             no lemma that defines is_Send or is_Sync for the struct, unless the field is itself an UnsafeCell: UnsafeCell<T> is never Sync, and it is
+             Send if T is. *)
+          let field_tys =
+            decoded_variants
+            |> Util.flatmap @@ fun ({fields}: D.variant_def) ->
+               fields |> List.map @@ fun ({ty}: D.variant_def_field_def) -> ty
+          in
+          let cell_content (ty : D.ty) =
+            match ty.kind with
+            | Adt { id; substs = [ { kind = Type ty } ] } when translate_adt_def_id id = "std::cell::UnsafeCell" -> Some ty
+            | _ -> None
+          in
+          let can_define_send =
+            field_tys |> List.for_all (fun ty -> not (ty_may_have_unsafe_cell (Option.value (cell_content ty) ~default:ty)))
+          in
+          let has_cell_field = List.exists (fun ty -> cell_content ty <> None) field_tys in
+          let can_define_sync = has_cell_field || not (List.exists ty_may_have_unsafe_cell field_tys) in
           let send_def_lemmas =
-            if send_impls <> [] then [] else
+            if send_impls <> [] || not can_define_send then [] else
             [
               let rhs =
                 let rhs_conjuncts =
@@ -8035,9 +8105,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             ]
           in
           let sync_def_lemmas =
-            if sync_impls <> [] then [] else
+            if sync_impls <> [] || not can_define_sync then [] else
             [
               let rhs =
+                if has_cell_field then Ast.False def_loc else
                 let rhs_conjuncts =
                   fds |> List.map (fun fd -> mk_sync_expr def_loc fd.Mir.ty.Mir.vf_ty)
                 in
@@ -8413,7 +8484,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let close_ref_initialized_lemma =
             let pre =
               let ref_padding_initialized_asn =
-                match fds_no_zst with [_] -> Ast.EmpAsn def_loc | _ ->
+                match fds_no_zst with
+                | [_] ->
+                  (* Here `f` is a parameter. If the field is an UnsafeCell, no chunk shows that `f` is positive. *)
+                  Ast.ExprAsn
+                    ( def_loc,
+                      Operation
+                        ( def_loc,
+                          Lt,
+                          [
+                            IntLit (def_loc, Big_int.zero_big_int, true, false, NoLSuffix);
+                            Var (def_loc, "f");
+                          ] ) )
+                | _ ->
                 Ast.CoefAsn
                   ( def_loc,
                     VarPat (def_loc, "f"),
@@ -9549,6 +9632,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             let* loc = translate_span_data span_cpn in
             Ast.static_error loc "An explicit impl of Freeze is not supported: VeriFast cannot check that the type has no interior mutability" None
       in
+      (* SOUNDNESS (G283). Only for a struct, VeriFast can ask for a proof that the type is Send or Sync. *)
+      let () =
+        trait_impls |> List.iter @@ fun { loc; is_negative; of_trait; self_ty; self_ty_is_struct } ->
+          if not self_ty_is_struct && not is_negative then
+            match of_trait with
+            | "std::marker::Send" | "core::marker::Send" | "std::marker::Sync" | "core::marker::Sync" ->
+                Ast.static_error loc
+                  (Printf.sprintf "An explicit impl of Send or Sync for %s is not supported: VeriFast can check such an impl only for a struct" self_ty)
+                  None
+            | _ -> ()
+      in
       (* Impls whose self type is not a struct are only used to check their fns against the trait's contracts. *)
       let struct_trait_impls = List.filter (fun { self_ty_is_struct } -> self_ty_is_struct) trait_impls in
       let fn_specialisations =
@@ -10082,6 +10176,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               else modularize_fn_decl module_imports_map ((trait_module, "::" ^ full_name), d)
             | _ -> modularize_decl module_imports_map d)
           trait_impl_prototypes
+        @ [ Rust_parser.closure_id_struct_decl ]
         @ List.map
           (modularize_decl module_imports_map)
           (adt_decls @ aux_decls

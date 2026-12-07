@@ -33,6 +33,7 @@ extern crate rustc_ast;
 extern crate rustc_borrowck;
 extern crate rustc_driver;
 extern crate rustc_hir;
+extern crate rustc_hir_pretty;
 extern crate rustc_index;
 extern crate rustc_infer;
 extern crate rustc_interface;
@@ -538,9 +539,22 @@ thread_local! {
 /// inside them. All but the first fn with the same path, in source order, get a suffix `#n`, which no path in Rust code has,
 /// and the path of a closure is made from the unique path of what it is in.
 /// The path of a trait's own fn is never changed: calls through the trait, and the specs of the trait, use it.
+///
+/// SOUNDNESS (G278): for a closure of another crate, the result is not a path but rustc's own identity of the closure: the crate's
+/// stable id, which differs between two versions of a crate, and the definition path with its disambiguators, which differs between two
+/// items with the same printed path. `extern ` keeps it apart from the paths of this crate. VeriFast uses it only to tell closures apart.
+/// The path of a fn of another crate stays as it is: the fn's spec is found by it.
 fn unique_path<'tcx>(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId) -> String {
     use rustc_hir::def::DefKind;
     if !def_id.is_local() {
+        if let DefKind::Closure = tcx.def_kind(def_id) {
+            return format!(
+                "extern {}[{:016x}]{}",
+                tcx.crate_name(def_id.krate),
+                tcx.stable_crate_id(def_id.krate).as_u64(),
+                tcx.def_path(def_id).to_string_no_crate_verbose()
+            );
+        }
         return tcx.def_path_str(def_id);
     }
     match tcx.def_kind(def_id) {
@@ -658,8 +672,14 @@ impl<'tcx, 'b> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx, 'b> {
                         }
                         // The fns of an impl of a local trait are checked against the trait fns' contracts, so such an
                         // impl must not be left out, whatever its self type is. Nor must one whose fns have contracts in a
-                        // .rsspec file that generic code can rely on.
+                        // .rsspec file that generic code can rely on. Nor must an explicit impl of Send or Sync: the translator
+                        // refuses it if the self type is not a struct.
+                        let is_send_or_sync = matches!(
+                            self.tcx.def_path_str(of_trait).as_str(),
+                            "std::marker::Send" | "core::marker::Send" | "std::marker::Sync" | "core::marker::Sync"
+                        );
                         if self_struct.is_some()
+                            || is_send_or_sync
                             || of_trait.is_local()
                             || items.iter().any(|item| item.is_external_unsafe)
                         {
@@ -1188,6 +1208,95 @@ use rustc_span::RemapPathScopeComponents;
             Some(format!("[{}] {}", scope.join(", "), text))
         }
 
+        /// See `NestedItem.fnHeader`.
+        fn fn_header(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId) -> String {
+            let visibility = match tcx.visibility(def_id) {
+                ty::Visibility::Public => "pub".to_string(),
+                ty::Visibility::Restricted(module) => format!("pub(in crate::{})", tcx.def_path_str(module)),
+            };
+            let sig = tcx.fn_sig(def_id).skip_binder();
+            let is_method = tcx.opt_associated_item(def_id).is_some_and(|item| item.is_method());
+            format!(
+                "{visibility} {:?}{}{} {:?} {} {}",
+                sig.abi(),
+                if sig.c_variadic() { " variadic" } else { "" },
+                if is_method { " method" } else { "" },
+                tcx.codegen_fn_attrs(def_id),
+                Self::attributes(tcx, def_id.expect_local()).join(" "),
+                Self::impl_trait_bounds(tcx, sig.output().skip_binder())
+            )
+        }
+
+        /// See `NestedItem.fnHeader`. `#[inline]` does not change what a closure does.
+        fn closure_header(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::LocalDefId) -> String {
+            let mut header = "closure".to_string();
+            for attribute in Self::attributes(tcx, def_id) {
+                if !attribute.starts_with("#[attr = Inline(") {
+                    header = header + " " + &attribute;
+                }
+            }
+            header
+        }
+
+        /// The attributes of a fn or closure, without doc comments, lint levels and cfg.The attributes that matter are not only those for code
+        /// generation: there is also e.g. #[rustc_intrinsic].
+        fn attributes(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::LocalDefId) -> Vec<String> {
+            let hir_tcx: &dyn rustc_hir::intravisit::HirTyCtxt<'_> = &tcx;
+            tcx.hir_attrs(tcx.local_def_id_to_hir_id(def_id))
+                .iter()
+                .filter(|attribute| {
+                    // What is left of a #[cfg] or #[cfg_attr]; it includes spans
+                    let is_cfg_trace = matches!(
+                        attribute,
+                        rustc_hir::Attribute::Parsed(
+                            rustc_hir::attrs::AttributeKind::CfgTrace(..) | rustc_hir::attrs::AttributeKind::CfgAttrTrace(..)
+                        )
+                    );
+                    attribute.is_doc_comment().is_none() && !is_cfg_trace
+                })
+                .map(|attribute| rustc_hir_pretty::attribute_to_string(&hir_tcx, attribute).trim().to_string())
+                .filter(|text| !["allow", "expect", "warn", "deny", "forbid"].iter().any(|level| text.starts_with(&format!("#[{level}("))))
+                .collect()
+        }
+
+        /// The bounds of each `impl Trait` in the output type of a fn, and in these bounds themselves, and which generic params it captures.
+        /// Callers can rely on these, but they are not in the type.
+        fn impl_trait_bounds(tcx: TyCtxt<'tcx>, output: ty::Ty<'tcx>) -> String {
+            let mut result = String::new();
+            let mut seen = Vec::new();
+            let mut todo: Vec<ty::GenericArg<'tcx>> = vec![output.into()];
+            while let Some(arg) = todo.pop() {
+                for arg in arg.walk() {
+                    let Some(ty) = arg.as_type() else { continue };
+                    let ty::Alias(_, alias) = *ty.kind() else { continue };
+                    let def_id = match alias.kind {
+                        ty::AliasTyKind::Opaque { def_id } => def_id,
+                        // In the declaration of a trait fn
+                        ty::AliasTyKind::Projection { def_id } if tcx.is_impl_trait_in_trait(def_id) => def_id,
+                        _ => continue,
+                    };
+                    if seen.contains(&def_id) {
+                        continue;
+                    }
+                    seen.push(def_id);
+                    result += &format!(" impl {:?} [", tcx.variances_of(def_id));
+                    for (clause, _) in tcx.explicit_item_bounds(def_id).skip_binder() {
+                        result += &ty::print::with_no_trimmed_paths!(format!("{clause}; "));
+                        match clause.kind().skip_binder() {
+                            ty::ClauseKind::Trait(clause) => todo.extend(clause.trait_ref.args.iter().skip(1)),
+                            ty::ClauseKind::Projection(clause) => {
+                                todo.extend(clause.projection_term.args.iter().skip(1));
+                                todo.extend(clause.term.as_type().map(|ty| ty::GenericArg::from(ty)));
+                            }
+                            _ => {}
+                        }
+                    }
+                    result += "]";
+                }
+            }
+            result
+        }
+
         /// Exports all fns and closures, and whatever else is declared inside one. This goes by rustc's definitions, not by spans: the
         /// span of an item that comes from a macro can be anywhere. The paths are those of the bodies (`Body.defPath`).
         fn encode_nested_items(&mut self, vf_mir_cpn: &mut vf_mir_cpn::Builder<'_>) {
@@ -1233,10 +1342,18 @@ use rustc_span::RemapPathScopeComponents;
                     } else {
                         String::new()
                     };
-                    nested_items.push((super::unique_path(tcx, def_id.to_def_id()), kind, enclosing_fns, const_block_text));
+                    let fn_header = if matches!(def_kind, DefKind::Fn | DefKind::AssocFn) {
+                        Self::fn_header(tcx, def_id.to_def_id())
+                    } else if def_kind == DefKind::Closure {
+                        Self::closure_header(tcx, def_id)
+                    } else {
+                        String::new()
+                    };
+                    nested_items.push((super::unique_path(tcx, def_id.to_def_id()), kind, enclosing_fns, const_block_text, fn_header));
                 }
             }
-            vf_mir_cpn.fill_nested_items(&nested_items, |mut item_cpn, (def_path, kind, enclosing_fns, const_block_text)| {
+            vf_mir_cpn.fill_nested_items(&nested_items, |mut item_cpn, (def_path, kind, enclosing_fns, const_block_text, fn_header)| {
+                item_cpn.set_fn_header(fn_header);
                 item_cpn.set_const_block_text(const_block_text);
                 item_cpn.set_item_path(def_path);
                 item_cpn.set_item_kind(kind);
@@ -2982,6 +3099,7 @@ use rustc_span::RemapPathScopeComponents;
                 ty::TyKind::Dynamic(preds, region) => {
                     let mut dynamic_ty_cpn = ty_kind_cpn.init_dynamic();
                     dynamic_ty_cpn.set_is_just_trait(false);
+                    Self::encode_region(tcx, *region, dynamic_ty_cpn.reborrow().init_region());
                     if preds.len() == 1 {
                         let pred = preds[0];
                         if let Some(pred) = pred.no_bound_vars() {

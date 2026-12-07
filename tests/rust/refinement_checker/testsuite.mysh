@@ -103,6 +103,15 @@ begin_parallel
   refinement-checker closure-generics_orig.rs closure-generics_verified.rs
   !refinement-checker closure-generics_orig.rs closure-generics_verified_bad1.rs
   !refinement-checker closure-generics_orig.rs closure-generics_verified_bad2.rs
+  refinement-checker closure-lifetime-impls_orig.rs closure-lifetime-impls_verified.rs
+  !refinement-checker closure-lifetime-impls_orig.rs closure-lifetime-impls_verified_bad.rs
+  refinement-checker wrapper-lifetime-impls_orig.rs wrapper-lifetime-impls_verified.rs
+  !refinement-checker wrapper-lifetime-impls_orig.rs wrapper-lifetime-impls_verified_bad.rs
+  refinement-checker closure-param-names_orig.rs closure-param-names_verified.rs
+  refinement-checker closure-param-names_orig.rs closure-param-names_verified2.rs
+  !refinement-checker closure-param-types_orig.rs closure-param-types_verified_bad.rs
+  !refinement-checker closure-param-consts_orig.rs closure-param-consts_verified_bad.rs
+  !refinement-checker closure-param-wrapper_orig.rs closure-param-wrapper_verified_bad.rs
   refinement-checker projection-type_orig.rs projection-type_verified.rs
   !refinement-checker projection-type-size_orig.rs projection-type-size_verified_bad.rs
   refinement-checker raw-ptr-two-locals_orig.rs raw-ptr-two-locals_verified.rs
@@ -193,6 +202,29 @@ begin_parallel
   !refinement-checker text-spaces-in-string_orig.rs text-spaces-in-string_verified_bad.rs
   !refinement-checker text-doc-comment_orig.rs text-doc-comment_verified_bad.rs
   !refinement-checker text-non-ascii_orig.rs text-non-ascii_verified_bad.rs
+  refinement-checker headers_orig.rs headers_verified.rs
+  !refinement-checker header-track-caller_orig.rs header-track-caller_verified_bad.rs
+  !refinement-checker header-export-name_orig.rs header-export-name_verified_bad.rs
+  !refinement-checker header-inner-attribute_orig.rs header-inner-attribute_verified_bad.rs
+  !refinement-checker header-visibility_orig.rs header-visibility_verified_bad.rs
+  !refinement-checker header-abi_orig.rs header-abi_verified_bad.rs
+  !refinement-checker header-receiver_orig.rs header-receiver_verified_bad.rs
+  refinement-checker headers2_orig.rs headers2_verified.rs
+  !refinement-checker header-closure-track-caller_orig.rs header-closure-track-caller_verified_bad.rs
+  !refinement-checker header-intrinsic_orig.rs header-intrinsic_verified_bad.rs
+  !refinement-checker header-dyn-lifetime_orig.rs header-dyn-lifetime_verified_bad.rs
+  !refinement-checker header-dyn-lifetime-arg_orig.rs header-dyn-lifetime-arg_verified_bad.rs
+  !refinement-checker header-opaque-bound_orig.rs header-opaque-bound_verified_bad.rs
+  !refinement-checker header-opaque-bound-nested_orig.rs header-opaque-bound-nested_verified_bad.rs
+  !refinement-checker macro-exported_orig.rs macro-exported_verified_bad.rs
+  !refinement-checker macro-decl_orig.rs macro-decl_verified_bad.rs
+  !refinement-checker fn-in-other-impl_orig.rs fn-in-other-impl_verified_bad.rs
+  !refinement-checker wrapper-takes-attribute_orig.rs wrapper-takes-attribute_verified_bad.rs
+  !refinement-checker wrapper-takes-must-use_orig.rs wrapper-takes-must-use_verified_bad.rs
+  !refinement-checker wrapper-shadows-glob_orig.rs wrapper-shadows-glob_verified_bad.rs
+  !refinement-checker macro-args-stringify_orig.rs macro-args-stringify_verified_bad.rs
+  !refinement-checker macro-args-hidden-item_orig.rs macro-args-hidden-item_verified_bad.rs
+  !refinement-checker nested-type-named-as-other_orig.rs nested-type-named-as-other_verified_bad.rs
   refinement-checker include_orig/lib.rs include_verified/lib.rs
   !refinement-checker include_orig/lib.rs include_verified_bad/lib.rs
   refinement-checker promoted-empty_orig.rs promoted-empty_verified.rs

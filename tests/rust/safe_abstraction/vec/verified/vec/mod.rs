@@ -1736,6 +1736,10 @@ impl<T, A: Allocator> Vec<T, A> {
     @*/
     //@ ens Vec(t, result, alloc_id, ptr, ?capacity_, length) &*& capacity <= capacity_;
     {
+        #[rustc_no_mir_inline]
+        #[inline]
+        #[rustc_nounwind]
+        #[track_caller]
         const fn precondition_check(length: usize, capacity: usize) {
             if !(length <= capacity) {
                 let msg = concat!("unsafe precondition(s) violated: ", "Vec::from_raw_parts_in requires that length <= capacity",
@@ -1874,6 +1878,10 @@ impl<T, A: Allocator> Vec<T, A> {
     @*/
     //@ ens Vec(t, result, alloc_id, ptr.as_ptr(), ?capacity_, length) &*& capacity <= capacity_;
     {
+        #[rustc_no_mir_inline]
+        #[inline]
+        #[rustc_nounwind]
+        #[track_caller]
         const fn precondition_check(length: usize, capacity: usize) {
             if !(length <= capacity) {
                 let msg = concat!("unsafe precondition(s) violated: ", "Vec::from_parts_in requires that length <= capacity",
@@ -3197,6 +3205,10 @@ impl<T, A: Allocator> Vec<T, A> {
     //@ req *self |-> ?self0 &*& Vec(?t, self0, ?alloc_id, ?ptr, ?capacity, ?length) &*& new_len <= capacity;
     //@ ens *self |-> ?self1 &*& Vec(t, self1, alloc_id, ptr, capacity, new_len);
     {
+        #[rustc_no_mir_inline]
+        #[inline]
+        #[rustc_nounwind]
+        #[track_caller]
         const fn precondition_check(new_len: usize, capacity: usize) {
             if !(new_len <= capacity) {
                 let msg = concat!("unsafe precondition(s) violated: ", "Vec::set_len requires that new_len <= capacity()",

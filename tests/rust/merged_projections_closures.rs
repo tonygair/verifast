@@ -12,7 +12,7 @@ unsafe fn out<'a, F: FnOnce() -> &'a u8>(f: *const F)
 // Without the line that should fail, this would be verified for every 'a, and then all lifetimes would be equal.
 unsafe fn learn<'a>()
 //@ req true;
-//@ ens typeid(<std_closure_<0> as std::ops::FnOnce<()>>::Output) == typeid(&'a u8);
+//@ ens typeid(<std_closure_<{closure 0}> as std::ops::FnOnce<()>>::Output) == typeid(&'a u8);
 {
     let c = || -> &'a u8 { std::process::abort() };
     out/*@::<'a, std_closure_<{closure 0}>>@*/(&raw const c); //~should_fail

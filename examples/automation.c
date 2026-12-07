@@ -60,7 +60,7 @@ void test6(int* i)
 }
 
 void test7(char* c)
-  //@ requires [_]exists<real>(?f);
+  //@ requires [_]exists<real>(?f) &*& 0 < f;
   //@ ensures [f]chars(c, 0, nil);
 {
 }

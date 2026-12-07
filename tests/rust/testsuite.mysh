@@ -2,6 +2,27 @@ begin_parallel
 verifast -allow_should_fail unsized_cast.rs
 verifast -allow_should_fail size_of_ptr_unsized.rs
 verifast -allow_should_fail -allow_dead_code leaked_fraction_merge.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/ref_share.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/ref_own.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/ptr_share.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/array_share.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/every_type.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/std_enum_share.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/own_enum_share.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/struct_decoy.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/ok.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code send_sync_obligations/left_own.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code send_sync_obligations/ctor_pat_own.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume send_sync_obligations/ctor_pat_share.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code send_sync_obligations/ok.rs
+verifast -allow_should_fail send_sync_obligations/default_own.rs
+verifast -allow_should_fail send_sync_obligations/default_share.rs
+verifast -allow_should_fail send_sync_obligations/enum_send.rs
+verifast -allow_should_fail send_sync_obligations/union_sync.rs
+verifast send_sync_obligations/default_ok.rs
+verifast -allow_should_fail send_sync_obligations/unsafe_cell.rs
+verifast -allow_should_fail -allow_dead_code frac_borrow_scaled_negative.rs
+verifast -allow_should_fail -allow_dead_code negative_fraction.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code lemma_dead_lifetime.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume fn_ptr_dead_lifetime.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_ref.rs
@@ -64,6 +85,7 @@ verifast -skip_specless_fns -allow_should_fail -allow_dead_code merged_projectio
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code merged_projections_raw_ptr.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code merged_projections_unsafe_cell.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code merged_projections_variants.rs
+verifast -allow_should_fail should_fail_recursion_depth.rs
 verifast -allow_should_fail -allow_dead_code merged_projections_crash.rs
 verifast -skip_specless_fns -allow_dead_code merged_projections_ok.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code merged_projections_closures.rs
@@ -102,6 +124,13 @@ verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_types.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_nested.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_drop.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_generic_size.rs
+cd closure_other_crate
+  cargo verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code
+  cd with_spec
+    cargo verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code
+  cd ..
+cd ..
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code specialized_impls.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code specialized_impls_trait_spec.rs
 verifast -ignore_unwind_paths -allow_should_fail generic_required_fn_spec.rs

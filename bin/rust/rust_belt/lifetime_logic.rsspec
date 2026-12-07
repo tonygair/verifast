@@ -321,8 +321,9 @@ lem frac_borrow_sep(k: lifetime_t, P: pred(;), Q: pred(;));
 
 pred_ctor scaledp(coef: real, P: pred(;))(;) = [coef]P();
 
+// Soundness: without 0 < coef, a full chunk gives scaledp(-1, N) with N = [-1]chunk, and then a borrow of N, that is, of a negative fraction.
 lem frac_borrow_implies_scaled(k: lifetime_t, coef: real, P: pred(;));
-    req [_]frac_borrow(k, scaledp(coef, P));
+    req [_]frac_borrow(k, scaledp(coef, P)) &*& 0 < coef;
     ens [_]frac_borrow(k, P);
 
 pred close_frac_borrow_token_strong(k1: lifetime_t, P: pred(;), q: real, k: lifetime_t, f: real);

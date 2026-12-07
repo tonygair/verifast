@@ -341,7 +341,7 @@ mod marker {
         ens <PhantomData<T>>.own(t, marker);
     
     lem close_ref_initialized_PhantomData<T>(marker: *PhantomData<T>, f: real);
-        req true;
+        req 0 < f;
         ens [f]ref_initialized::<PhantomData<T>>(marker);
     
     @*/
