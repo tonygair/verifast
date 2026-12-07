@@ -2121,8 +2121,16 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let rec instantiate_type tpenv t =
     if tpenv = [] then t else
     match t with
-      RealTypeParam x | GhostTypeParam x | BoundedGhostTypeParam (x, _) -> (try List.assoc x tpenv  with _ -> failwith 
-        (Printf.sprintf "not found! looking for %s in env %s" x (String.concat ", " (List.map (fun (a,b) -> a ^ "->" ^ (string_of_type b)) tpenv))))
+      RealTypeParam x | GhostTypeParam x | BoundedGhostTypeParam (x, _) -> 
+      begin match List.assoc_opt x tpenv with
+        Some t -> t
+      | None ->
+        let env = String.concat ", " (List.map (fun (a,b) -> a ^ "->" ^ (string_of_type b)) tpenv) in
+        (* It can be in the header of a local lemma, if the type of a variable that is declared outside the lemma was inferred to mention it. *)
+        match List.find_map (function Executing (_, _, l, _) -> Some l | _ -> None) !contextStack with
+          Some l -> static_error l (Printf.sprintf "Type parameter %s is not in scope where the lemma that is used here is declared. The type of a variable that is declared outside a local lemma cannot mention a type parameter of the lemma. (Type arguments: %s)" x env) None
+        | None -> failwith (Printf.sprintf "not found! looking for %s in env %s" x env)
+      end
     | PtrType t -> PtrType (instantiate_type tpenv t)
     | RustRefType (lft, kind, t) -> RustRefType (instantiate_type tpenv lft, kind, instantiate_type tpenv t)
     | InductiveType (i, targs) -> InductiveType (i, List.map (instantiate_type tpenv) targs)
@@ -2342,6 +2350,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     incr function_lifetime_count;
     Printf.sprintf "'func_lft@fn%d" !function_lifetime_count
 
+  let rec mentions_function_lifetime_out_of_scope t =
+    match unfold_inferred_type t with
+      GhostTypeParam x | BoundedGhostTypeParam (x, _) ->
+      String.starts_with ~prefix:"'func_lft@fn" x && not (List.mem (x ^ "_typeid") !lifetime_decls_in_scope)
+    | t -> type_fold_open false (fun b t -> b || mentions_function_lifetime_out_of_scope t) t
+
   (* Executes the rest of the path. *)
   let with_function_lifetime l name func_lft typeid_term cont =
     let function_lifetime0 = !function_lifetime in
@@ -2366,6 +2380,17 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         Some (x, t)
     end
   
+  (* For a call of a local lemma with type parameters of its own. The lemma's header can also mention the type parameters that are in scope where the
+     lemma is declared. They stand for themselves. SOUNDNESS: `funenv` is the environment of the declaration. So a type parameter of another local
+     lemma, from which this one is called, is not among them, and neither is a function lifetime.
+     `tparams`: the type parameters in scope at the call. *)
+  let add_outer_tparams funenv tparams tpenv =
+    if tpenv = [] || funenv = [] || language = Java then tpenv else
+    tpenv @ flatmap begin fun x ->
+      if List.mem_assoc x tpenv || tparam_carries_typeid x && not (List.mem_assoc (x ^ "_typeid") funenv) then [] else
+      [x, match lookup_tparam_bounds_opt x with None -> GhostTypeParam x | Some bounds -> BoundedGhostTypeParam (x, bounds)]
+    end tparams
+
   (* Region: check_pure_type: checks validity of type expressions *)
   (* The lifetimes of the TiedLifetimeTypeExprs in the generic arguments of the call being checked *)
   let tied_lifetimes: (string, type_) Hashtbl.t = Hashtbl.create 4
@@ -5789,6 +5814,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           in
           reportUseSite declKind lg l;
           let (targs, tpenv) = process_targes callee_tparams in
+          let tpenv = add_outer_tparams funenv tparams tpenv in
           let wcall = WFunCall (l, g, targs, es, fb) in
           begin match tr with 
           | None -> wcall, Void, None 

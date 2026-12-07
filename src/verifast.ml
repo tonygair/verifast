@@ -2898,7 +2898,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       in
       (* SOUNDNESS (G361). The type of a variable that is declared outside a local lemma can still be unknown. It cannot become a type that mentions a type
          parameter of the lemma: another local lemma would take that for its own type parameter of the same name. What is inferred is never undone, so it
-         is enough to look after each lemma. *)
+         is enough to look after each lemma. Nor can it become a type that mentions the function lifetime of the lemma (G356): that is another lifetime in
+         each call of the lemma. *)
       let outer_vars_of_unknown_type =
         let rec has_unknown b tp =
           match unfold_inferred_type tp with
@@ -2915,7 +2916,9 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         in
         outer_vars_of_unknown_type |> List.iter begin fun (x, tp) ->
           if mentions_tparam false tp then
-            static_error l (Printf.sprintf "The type of variable '%s', which is declared outside this lemma, cannot mention a type parameter of the lemma. Inferred type: %s. Write the type arguments where the lemma uses the variable, or make its type known before the lemma." x (string_of_type tp)) None
+            static_error l (Printf.sprintf "The type of variable '%s', which is declared outside this lemma, cannot mention a type parameter of the lemma. Inferred type: %s. Write the type arguments where the lemma uses the variable, or make its type known before the lemma." x (string_of_type tp)) None;
+          if mentions_function_lifetime_out_of_scope tp then
+            static_error l (Printf.sprintf "The type of variable '%s', which is declared outside this lemma, cannot mention the function lifetime of the lemma. Inferred type: %s. Write the type arguments where the lemma uses the variable, or make its type known before the lemma." x (string_of_type tp)) None
         end
       in
       let funcmap' =
