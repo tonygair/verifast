@@ -476,7 +476,7 @@ lem Vec_inv2<T, A>()
             mul_mono_l(isize::MAX / std::mem::size_of::<T>() + 1, len, std::mem::size_of::<T>());
             assert (isize::MAX / std::mem::size_of::<T>() + 1) * std::mem::size_of::<T>() <= len * std::mem::size_of::<T>();
             assert isize::MAX < (isize::MAX / std::mem::size_of::<T>() + 1) * std::mem::size_of::<T>();
-            mul_mono_l(std::mem::size_of::<T>(), stride, capacity);
+            mul_mono_l(std::mem::size_of::<T>(), stride, capacity - 1);
             assert capacity * std::mem::size_of::<T>() <= allocLayout.size();
             mul_mono_l(len, capacity, std::mem::size_of::<T>());
             assert len * std::mem::size_of::<T>() <= allocLayout.size();
@@ -582,7 +582,7 @@ lem Vec_share__inv<T, A>()
             mul_mono_l(isize::MAX / std::mem::size_of::<T>() + 1, len, std::mem::size_of::<T>());
             assert (isize::MAX / std::mem::size_of::<T>() + 1) * std::mem::size_of::<T>() <= len * std::mem::size_of::<T>();
             assert isize::MAX < (isize::MAX / std::mem::size_of::<T>() + 1) * std::mem::size_of::<T>();
-            mul_mono_l(std::mem::size_of::<T>(), stride, capacity);
+            mul_mono_l(std::mem::size_of::<T>(), stride, capacity - 1);
             assert capacity * std::mem::size_of::<T>() <= allocLayout.size();
             mul_mono_l(len, capacity, std::mem::size_of::<T>());
             assert len * std::mem::size_of::<T>() <= allocLayout.size();

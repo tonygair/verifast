@@ -1570,12 +1570,13 @@ mod alloc {
         req true;
         ens Layout::from_size_align(l.size(), l.align()) == l;
     
+    // std: `repeat` does not include padding after the last element.
     lem Layout_repeat_some(layout: Layout, n: usize);
         req layout.repeat(n) == some(pair(?result, ?stride));
         ens layout.size() <= stride &*&
             stride % layout.align() == 0 &*&
             stride - layout.size() < layout.align() &*&
-            result.size() == n * stride &*&
+            result.size() == (if n == 0 { 0 } else { (n - 1) * stride + layout.size() }) &*&
             result.align() == layout.align();
     
     lem Layout_repeat_some_size_aligned(layout: Layout, n: usize);
@@ -1651,7 +1652,7 @@ mod alloc {
             match result {
                 Result::Ok(r) =>
                     l.repeat(n) == some(pair(r.0, r.1)) &*&
-                    r.0.size() == n * r.1 &*&
+                    r.0.size() == (if n == 0 { 0 } else { (n - 1) * r.1 + l.size() }) &*& // no padding after the last element
                     l.size() <= r.1 &*&
                     r.1 % l.align() == 0 &*&
                     r.1 - l.size() < l.align() &*&

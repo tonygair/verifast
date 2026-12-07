@@ -1381,8 +1381,7 @@ impl<T, A: Allocator> RawVec<T, A> {
                     assert Layout::new::<T>().repeat(capacity) == some(pair(?allocLayout, ?stride));
                     std::alloc::Layout_repeat_some(Layout::new::<T>(), capacity);
                     div_rem_nonneg(isize::MAX, std::mem::align_of::<T>());
-                    mul_mono_l(1, std::mem::size_of::<T>(), capacity);
-                    mul_mono_l(std::mem::size_of::<T>(), stride, capacity);
+                    mul_mono_l(1, stride, capacity - 1);
                     std::alloc::Layout_inv(allocLayout);
                 }
             }
@@ -1431,8 +1430,7 @@ impl<T, A: Allocator> RawVec<T, A> {
                 std::alloc::Layout_repeat_some(Layout::new::<T>(), capacity);
                 std::alloc::Layout_inv(allocLayout);
                 div_rem_nonneg(isize::MAX, std::mem::align_of::<T>());
-                mul_mono_l(1, std::mem::size_of::<T>(), capacity);
-                mul_mono_l(std::mem::size_of::<T>(), stride, capacity);
+                mul_mono_l(1, stride, capacity - 1);
             }
             @*/
             let capacity = new_cap::<T>(capacity);
@@ -1962,7 +1960,7 @@ const impl<A: [const] Allocator + [const] Destruct> RawVecInner<A> {
         //@ let layout_ = layout;
         //@ assert elemLayout.repeat(capacity) == some(pair(layout_, ?stride));
         //@ std::alloc::Layout_repeat_some(elemLayout, capacity);
-        //@ mul_mono_l(elemLayout.size(), stride, capacity);
+        //@ if capacity != 0 { mul_mono_l(elemLayout.size(), stride, capacity - 1); }
         // Don't allocate here because `Drop` will not deallocate when `capacity` is 0.
         if layout.size() == 0 {
             let elem_layout_alignment = elem_layout.alignment();
