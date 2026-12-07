@@ -84,6 +84,19 @@ let () =
         if identity0 <> identity then
           failwith (Printf.sprintf "Two different items have the same path, up to the names of lifetimes; that is not supported:\n%s: %s (%s)\n%s: %s (%s)" crate0 path0 identity0 crate path identity)
 
+(* Soundness (G334): the same crates and native libraries are linked with both crates, in the same order. One that the code does not use can
+   matter too: e.g. it can have the global allocator. *)
+let () =
+  let rec check originals verifieds =
+    match originals, verifieds with
+      [], [] -> ()
+    | original::originals, verified::verifieds when original = verified -> check originals verifieds
+    | _ ->
+      let first = function [] -> "nothing more" | x::_ -> x in
+      failwith (Printf.sprintf "The two crates are not linked with the same crates and libraries, in the same order; the first difference:\n%s: %s\n%s: %s" original_path (first originals) verified_path (first verifieds))
+  in
+  check original_vf_mir.linked verified_vf_mir.linked
+
 (* Soundness (G321): type and const parameters are known by their names. *)
 let () =
   [original_path, original_vf_mir; verified_path, verified_vf_mir] |> List.iter @@ fun (crate, (vf_mir: vf_mir)) ->

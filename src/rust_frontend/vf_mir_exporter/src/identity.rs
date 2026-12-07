@@ -87,6 +87,40 @@ pub fn written_paths() -> Vec<(String, String, String)> {
     WRITTEN_PATHS.with_borrow(|paths| paths.iter().cloned().collect())
 }
 
+/// SOUNDNESS (G334): what is linked with this crate can change what its code does, even if the code does not use it: another crate can have the
+/// global allocator, or code that runs before `main`. rustc links a crate as soon as its name occurs somewhere: in an `extern crate`, but also in a
+/// `use`, a type or an array length, in any fn or closure. So this asks rustc which crates it has loaded, and does not look for the places.
+///
+/// The file that a crate comes from is there because two builds of one crate with different native libraries have the same stable id and hash.
+/// Their order is there because the linker can take the first of two definitions of a symbol.
+pub fn linked(tcx: TyCtxt<'_>) -> Vec<String> {
+    let mut result = Vec::new();
+    for &krate in tcx.crates(()) {
+        let source = tcx.used_crate_source(krate);
+        let mut text = format!(
+            "crate {}[{:016x} {}] {:?}",
+            tcx.crate_name(krate),
+            tcx.stable_crate_id(krate).as_u64(),
+            tcx.crate_hash(krate),
+            tcx.crate_dep_kind(krate)
+        );
+        for path in source.paths() {
+            write!(text, " {}", path.display()).unwrap();
+        }
+        result.push(text);
+    }
+    for lib in tcx.native_libraries(LOCAL_CRATE) {
+        result.push(format!("native library {} {:?} {:?} {:?}", lib.name, lib.kind, lib.verbatim, lib.cfg));
+    }
+    if tcx.has_global_allocator(LOCAL_CRATE) {
+        result.push("global allocator in this crate".to_string());
+    }
+    if tcx.has_alloc_error_handler(LOCAL_CRATE) {
+        result.push("alloc error handler in this crate".to_string());
+    }
+    result
+}
+
 /// SOUNDNESS (G321): the refinement checker knows type and const parameters by their names. With macros, two parameters can have names that print
 /// the same and are not the same. The items of this crate where that is so, each with such a name.
 pub fn same_name_params(tcx: TyCtxt<'_>) -> Vec<(String, String)> {
@@ -119,8 +153,8 @@ pub fn same_name_params(tcx: TyCtxt<'_>) -> Vec<(String, String)> {
 /// and MIR, and so is the constant's own body if the MIR mentions it. Items inside the constant are listed. A `const { .. }` block is listed too: it
 /// is code that can fail.
 ///
-/// And without a `use` that is directly in a fn. It only says what names mean in that fn, which the MIR shows, and in the items inside the fn. For
-/// those, see check_nested_items in the refinement checker.
+/// And without a `use` that is directly in a fn. It says what names mean in that fn, which the MIR shows, and in the items inside the fn. For
+/// those, see check_nested_items in the refinement checker. It can also link another crate. For that, see `linked`.
 pub fn items(tcx: TyCtxt<'_>) -> Vec<(String, String)> {
     let mut result = Vec::new();
     for def_id in tcx.iter_local_def_id().collect::<Vec<_>>() {

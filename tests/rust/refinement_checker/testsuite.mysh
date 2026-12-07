@@ -278,6 +278,9 @@ begin_sequential
   cd crate-versions
     call testsuite.mysh
   cd ..
+  cd linked
+    call testsuite.mysh
+  cd ..
   cd inlined-protection
     call testsuite.mysh
   cd ..

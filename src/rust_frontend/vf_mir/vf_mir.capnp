@@ -1143,6 +1143,8 @@ struct VfMir {
     items @22: List(ItemPath);
     # The items of this crate where two type or const parameters have the same printed name. The identity is that name.
     sameNameParams @23: List(ItemPath);
+    # What is linked with this crate: the other crates, in rustc's order, this crate's native libraries, and whether there is a global allocator
+    linked @24: List(Text);
 }
 
 # A path with what it stands for. For the refinement checker.

@@ -1130,6 +1130,7 @@ use rustc_span::RemapPathScopeComponents;
                 path_cpn.set_path(path);
                 path_cpn.set_identity(name);
             });
+            vf_mir_cpn.fill_linked(crate::identity::linked(tcx).iter().map(|x| x.as_str()));
             msg_cpn
         }
 
