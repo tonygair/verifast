@@ -344,6 +344,21 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_deallo
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_layout.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_tail_ref.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_tail_let_ref.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_tail_temporary.rs
+verifast -ignore_unwind_paths -allow_dead_code rewrite_tail_temporary_forms.rs
+!verifast -rustc_args "--cfg block" -ignore_unwind_paths -allow_dead_code rewrite_tail_temporary_forms.rs
+!verifast -rustc_args "--cfg arm" -ignore_unwind_paths -allow_dead_code rewrite_tail_temporary_forms.rs
+!verifast -rustc_args "--cfg a_match" -ignore_unwind_paths -allow_dead_code rewrite_tail_temporary_forms.rs
+!verifast -rustc_args "--cfg an_if" -ignore_unwind_paths -allow_dead_code rewrite_tail_temporary_forms.rs
+!verifast -rustc_args "--cfg a_struct" -ignore_unwind_paths -allow_dead_code rewrite_tail_temporary_forms.rs
+!verifast -rustc_args "--cfg a_constructor" -ignore_unwind_paths -allow_dead_code rewrite_tail_temporary_forms.rs
+!verifast -rustc_args "--cfg an_array" -ignore_unwind_paths -allow_dead_code rewrite_tail_temporary_forms.rs
+!verifast -rustc_args "--cfg a_cast" -ignore_unwind_paths -allow_dead_code rewrite_tail_temporary_forms.rs
+!verifast -rustc_args "--cfg parentheses" -ignore_unwind_paths -allow_dead_code rewrite_tail_temporary_forms.rs
+!verifast -rustc_args "--cfg a_field" -ignore_unwind_paths -allow_dead_code rewrite_tail_temporary_forms.rs
+!verifast -rustc_args "--cfg an_inner_block" -ignore_unwind_paths -allow_dead_code rewrite_tail_temporary_forms.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_tail_box.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_tail_temporary_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_macro.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_return.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code rewrite_attribute.rs
@@ -524,6 +539,7 @@ verifast -allow_should_fail spec_type_path_str.rs
 verifast -allow_should_fail -allow_dead_code -allow_assume -skip_specless_fns closure_args.rs
 verifast -allow_should_fail -allow_dead_code -skip_specless_fns nested_file_module_ghost/main.rs
 verifast -allow_should_fail -allow_dead_code -ignore_ref_creation -ignore_unwind_paths enum_variant_place.rs
+verifast -allow_should_fail -allow_dead_code -ignore_ref_creation -ignore_unwind_paths enum_variant_other_type.rs
 verifast -allow_should_fail -allow_dead_code tuple_2_own.rs
 verifast -allow_should_fail -allow_dead_code simple_type_share.rs
 verifast -allow_should_fail -allow_dead_code own_mono_fat_ref_fields.rs

@@ -3239,8 +3239,9 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          address is present), read the variant from that chunk, which owns the tag; otherwise read the value. *)
       eval_h h env w_addr $. fun h env a ->
       let enum_variant_symb = get_pred_symb "enum_variant" in
+      (* SOUNDNESS (G418): the chunk must be for the enum type that is read. Through a cast, the same address can be read as another enum. *)
       let variant_chunk =
-        h |> List.find_opt (function Chunk ((g, true), _, _, a'::_, _) -> g == enum_variant_symb && definitely_equal a' a | _ -> false)
+        h |> List.find_opt (function Chunk ((g, true), [t'], _, a'::_, _) -> g == enum_variant_symb && unfold_inferred_type_deep t' = unfold_inferred_type_deep t && definitely_equal a' a | _ -> false)
       in
       begin match variant_chunk with
         None -> eval_h h env (WFunCall (l, "#inductive_discriminant", [t], w::discrExprs, Static)) cont
