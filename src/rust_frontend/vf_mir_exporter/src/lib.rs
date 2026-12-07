@@ -43,6 +43,7 @@ extern crate rustc_session;
 extern crate rustc_span;
 extern crate rustc_trait_selection;
 
+mod exposed_macros;
 mod hir_utils;
 mod may_dangle;
 mod merged_types;
@@ -473,7 +474,9 @@ impl rustc_driver::Callbacks for CompilerCalls {
 
         let mut vf_mir_capnp_builder = vf_mir_builder::VfMirCapnpBuilder::new(tcx);
         vf_mir_capnp_builder.set_reserved_names(helpers.reserved_names(tcx, &bodies));
-        vf_mir_capnp_builder.set_rewrite_errors(helpers.rewrite_errors(tcx));
+        let mut errors = helpers.rewrite_errors(tcx);
+        errors.extend(exposed_macros::exposed_macros(tcx));
+        vf_mir_capnp_builder.set_rewrite_errors(errors);
         vf_mir_capnp_builder.set_unverified_code(unverified_code::find_unverified_code(tcx, |span| helpers.is_item(span)));
 
         trace!("Ghost Ranges:\n{:#?}", ghost_ranges);

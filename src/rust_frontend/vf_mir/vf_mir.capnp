@@ -1096,7 +1096,7 @@ struct VfMir {
     reservedNames @13: List(SpanData);
     # The first names of paths that can be those of other items than the items of the (only) crate with that name
     rootNames @14: List(RootName);
-    # Changes by the preprocessor that do not have the meaning that VeriFast gives them
+    # Changes by the preprocessor that do not have the meaning that VeriFast gives them, and macros that give other crates access to private items
     rewriteErrors @15: List(RewriteError);
     # Code that VeriFast does not verify, but that other code relies on
     unverifiedCode @16: List(RewriteError);

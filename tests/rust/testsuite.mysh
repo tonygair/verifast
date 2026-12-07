@@ -176,6 +176,9 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code symbol_export_
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code symbol_link_section.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code foreign_safe.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code initializer_ok.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_field.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_field_indirect.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_nothing.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value_loop.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_arg_by_value_loop_enum.rs

@@ -9564,7 +9564,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             let* loc = translate_span_data span_cpn in
             Ast.static_error loc "Names that start with VeriFast_ or VF_ are reserved for VeriFast's own helper functions" None
       in
-      (* Soundness: the preprocessor's changes to the program must not change its meaning. *)
+      (* Soundness: the preprocessor's changes to the program must not change its meaning, and the program's macros must not give other crates access to private items. *)
       let* () =
         match VfMirRd.VfMir.rewrite_errors_get_list vf_mir_cpn with
         | [] -> Ok ()
