@@ -659,8 +659,14 @@ impl<'tcx, 'b> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx, 'b> {
                         }
                         // The fns of an impl of a local trait are checked against the trait fns' contracts, so such an
                         // impl must not be left out, whatever its self type is. Nor must one whose fns have contracts in a
-                        // .rsspec file that generic code can rely on.
+                        // .rsspec file that generic code can rely on. Nor must an explicit impl of Send or Sync: the translator
+                        // refuses it if the self type is not a struct.
+                        let is_send_or_sync = matches!(
+                            self.tcx.def_path_str(of_trait).as_str(),
+                            "std::marker::Send" | "core::marker::Send" | "std::marker::Sync" | "core::marker::Sync"
+                        );
                         if self_struct.is_some()
+                            || is_send_or_sync
                             || of_trait.is_local()
                             || items.iter().any(|item| item.is_external_unsafe)
                         {

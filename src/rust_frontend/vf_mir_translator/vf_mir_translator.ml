@@ -7750,13 +7750,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             in
             iter false e
           in
+          (* SOUNDNESS (G283). The default own and share of a struct with public fields are those of the fields. If the compiler decides that the struct is
+             Send, then so are its fields, and nothing has to be proved. An explicit impl says nothing about the fields, so S_send is needed. The same goes
+             for Sync. (Without public fields, the default own is false, and the default share is true.) *)
+          let has_positive_impl impls = List.exists (fun { is_negative } -> not is_negative) impls in
+          let default_own_needs_send = has_public_fields && has_positive_impl send_impls in
+          let default_share_needs_sync = has_public_fields && has_positive_impl sync_impls in
           let own_proof_obligs =
             match send_preds with
             | Some xs when
                 (* SOUNDNESS (G272). S_send can be left out only if <S>.own clearly does not depend on the thread. In `type_pred_def <S>.own = S_own`, the
                    body is elsewhere, so S_send is needed. *)
                 match user_provided_own_defs with
-                | [] -> false
+                | [] -> default_own_needs_send
                 | [ Right ([ t; v ], _, body) ] -> variable_occurs_in_expr t body
                 | _ -> true
               ->
@@ -7796,6 +7802,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               in
               gen_share_proof_obligs def lft_params tparams_with_bounds send_tparams
                 sync_preds
+            else if default_share_needs_sync then
+              Ok [ gen_sync_proof_oblig def_loc name lft_params tparams_with_bounds ]
             else Ok []
           in
           let share_proof_obligs = share_variance_proof_obligs @ share_proof_obligs in
@@ -9536,6 +9544,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         | span_cpn :: _ ->
             let* loc = translate_span_data span_cpn in
             Ast.static_error loc "An explicit impl of Freeze is not supported: VeriFast cannot check that the type has no interior mutability" None
+      in
+      (* SOUNDNESS (G283). Only for a struct, VeriFast can ask for a proof that the type is Send or Sync. *)
+      let () =
+        trait_impls |> List.iter @@ fun { loc; is_negative; of_trait; self_ty; self_ty_is_struct } ->
+          if not self_ty_is_struct && not is_negative then
+            match of_trait with
+            | "std::marker::Send" | "core::marker::Send" | "std::marker::Sync" | "core::marker::Sync" ->
+                Ast.static_error loc
+                  (Printf.sprintf "An explicit impl of Send or Sync for %s is not supported: VeriFast can check such an impl only for a struct" self_ty)
+                  None
+            | _ -> ()
       in
       (* Impls whose self type is not a struct are only used to check their fns against the trait's contracts. *)
       let struct_trait_impls = List.filter (fun { self_ty_is_struct } -> self_ty_is_struct) trait_impls in
