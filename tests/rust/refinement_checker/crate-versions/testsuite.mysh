@@ -1,0 +1,13 @@
+rustc --edition 2021 --crate-type rlib --crate-name foo -C metadata=2 -o libfoo.rlib foo.rs
+rustc --edition 2021 --crate-type rlib --crate-name foo -C metadata=1 -o libfoo_old.rlib foo_old.rs
+refinement-checker --rustc-args "--edition 2021 --extern foo=libfoo.rlib" same_orig.rs same_verified.rs
+!refinement-checker --rustc-args "--edition 2021 --extern foo=libfoo.rlib --extern foo_old=libfoo_old.rlib" fn_orig.rs fn_verified_bad.rs
+!refinement-checker --rustc-args "--edition 2021 --extern foo=libfoo.rlib --extern foo_old=libfoo_old.rlib" type_orig.rs type_verified_bad.rs
+!refinement-checker --rustc-args "--edition 2021 --extern foo=libfoo.rlib --extern foo_old=libfoo_old.rlib" trait_orig.rs trait_verified_bad.rs
+!refinement-checker --rustc-args "--edition 2021 --extern foo=libfoo.rlib --extern foo_old=libfoo_old.rlib" bound_orig.rs bound_verified_bad.rs
+refinement-checker --rustc-args "--edition 2021 --extern foo=libfoo.rlib" module-ok_orig.rs module-ok_verified.rs
+!refinement-checker --rustc-args "--edition 2021 --extern foo=libfoo.rlib" module-fn_orig.rs module-fn_verified_bad.rs
+!refinement-checker --rustc-args "--edition 2021 --extern foo=libfoo.rlib" module-wrapper_orig.rs module-wrapper_verified_bad.rs
+# The same stable crate id as foo
+rustc --edition 2021 --crate-type rlib --crate-name foo -C metadata=2 -o libfoo_same.rlib foo_old.rs
+!refinement-checker --rustc-args "--edition 2021 --extern foo=libfoo.rlib --extern foo_old=libfoo_same.rlib" fn_orig.rs fn_verified_bad.rs

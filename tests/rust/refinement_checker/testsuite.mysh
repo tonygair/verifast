@@ -218,6 +218,31 @@ begin_parallel
   !refinement-checker header-opaque-bound-nested_orig.rs header-opaque-bound-nested_verified_bad.rs
   !refinement-checker macro-exported_orig.rs macro-exported_verified_bad.rs
   !refinement-checker macro-decl_orig.rs macro-decl_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021" lifetimes_orig.rs lifetimes_verified.rs
+  !refinement-checker lifetime-outlives_orig.rs lifetime-outlives_verified_bad.rs
+  !refinement-checker lifetime-for_orig.rs lifetime-for_verified_bad.rs
+  !refinement-checker lifetime-for-fnmut_orig.rs lifetime-for-fnmut_verified_bad.rs
+  !refinement-checker lifetime-fn-ptr_orig.rs lifetime-fn-ptr_verified_bad.rs
+  !refinement-checker lifetime-fn-ptr-bound_orig.rs lifetime-fn-ptr-bound_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" lifetime-nested-use_orig.rs lifetime-nested-use_verified_bad.rs
+  !refinement-checker lifetime-elided-name_orig.rs lifetime-elided-name_verified_bad.rs
+  refinement-checker same-text_orig.rs same-text_verified.rs
+  !refinement-checker unsafe-changes-method_orig.rs unsafe-changes-method_verified_bad.rs
+  !refinement-checker safe-changes-method_orig.rs safe-changes-method_verified_bad.rs
+  !refinement-checker unsafe-changes-impl_orig.rs unsafe-changes-impl_verified_bad.rs
+  !refinement-checker trait-unsafe-changes-method_orig.rs trait-unsafe-changes-method_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" closure-changes-const_orig.rs closure-changes-const_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" closure-changes-discriminant_orig.rs closure-changes-discriminant_verified_bad.rs
+  !refinement-checker closure-in-macro_orig.rs closure-in-macro_verified_bad.rs
+  !refinement-checker type-in-macro_orig.rs type-in-macro_verified_bad.rs
+  refinement-checker attribute-macro_orig.rs attribute-macro_verified.rs
+  !refinement-checker attribute-macro-measures_orig.rs attribute-macro-measures_verified_bad.rs
+  refinement-checker nested-fn-attributes_orig.rs nested-fn-attributes_verified.rs
+  !refinement-checker nested-fn-attributes_orig.rs nested-fn-attributes_verified_bad.rs
+  !refinement-checker nested-no-mangle_orig.rs nested-no-mangle_verified_bad.rs
+  !refinement-checker wrapper-export-name_orig.rs wrapper-export-name_verified_bad.rs
+  !refinement-checker wrapper-abi_orig.rs wrapper-abi_verified_bad.rs
+  !refinement-checker wrapper-in-trait_orig.rs wrapper-in-trait_verified_bad.rs
   !refinement-checker fn-in-other-impl_orig.rs fn-in-other-impl_verified_bad.rs
   !refinement-checker wrapper-takes-attribute_orig.rs wrapper-takes-attribute_verified_bad.rs
   !refinement-checker wrapper-takes-must-use_orig.rs wrapper-takes-must-use_verified_bad.rs
@@ -238,3 +263,11 @@ begin_parallel
   !refinement-checker nested-fn-VF_orig.rs nested-fn-VF_verified_bad.rs
   !refinement-checker nested-alias-named-as-fn_orig.rs nested-alias-named-as-fn_verified_bad.rs
 end_parallel
+begin_sequential
+  cd crate-versions
+    call testsuite.mysh
+  cd ..
+  cd inlined-protection
+    call testsuite.mysh
+  cd ..
+end_sequential

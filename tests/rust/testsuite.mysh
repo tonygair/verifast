@@ -476,7 +476,11 @@ cd safe_abstraction
   verifast -ignore_unwind_paths -allow_assume my_range_iterator.rs
   cd linked_list
     verifast -rustc_args "--edition 2021 --cfg test" -ignore_unwind_paths -skip_specless_fns -allow_assume verified/lib.rs
-    refinement-checker --rustc-args "--edition 2021 --cfg test" orig/lib.rs verified/lib.rs
+    # Refused since G330, and it must stay so until there is an argument for accepting it. The original pop_front_node gives Option::map a closure that
+    # captures mutable references to fields of self. The verified version has no closure. Inlining the call in the original would lose the protection of
+    # these references. The protection of self does not make up for that: there is none if LinkedList<T, A> is not Unpin, that is, if A is not.
+    # See refinement_checker/inlined-protection/self-not-unpin_orig.rs.
+    !refinement-checker --rustc-args "--edition 2021 --cfg test" orig/lib.rs verified/lib.rs
   cd ..
   verifast -ignore_unwind_paths -skip_specless_fns -allow_assume btree_node.rs
   # TODO: verifast -skip_specless_fns -ignore_unwind_paths -allow_assume atomic.rs

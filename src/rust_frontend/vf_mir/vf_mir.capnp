@@ -961,6 +961,9 @@ struct Body {
         ty @1: Ty;
     }
     intConstParams @32: List(IntConstParam);
+    # For a closure: why the refinement checker must not inline its calls in the original program; "" if it may.
+    # See vf_mir_exporter/src/inlined.rs.
+    inliningProblem @33: Text;
     visibility @22: Visibility;
 }
 
@@ -1071,10 +1074,29 @@ struct NestedItem {
     # For a const block that does not come from a macro: the type and const params that are in scope, with the where-clauses, and
     # the text of the block. Otherwise empty.
     constBlockText @3: Text;
-    # For a fn: what its header and attributes say, apart from the types: the visibility, the ABI, whether it can be called as a
-    # method, the attributes other than doc comments, lint levels and cfg, and the bounds of each `impl Trait` in the output type.
+    # For a fn: what its header and attributes say: the visibility, the ABI, whether it can be called as a method, the attributes
+    # other than doc comments, lint levels and cfg. For its types, see fnSignature.
     # For a closure: "closure", followed by its attributes other than those and #[inline]. Otherwise empty.
     fnHeader @4: Text;
+    # For a fn, closure, const or static with a body: its MIR, without source positions (see comparison_text.rs). Otherwise empty.
+    bodyText @5: Text;
+    # For a fn or closure: whether more depends on its text than its own MIR. Something else can come from an attribute macro that sees
+    # it, or it is in a struct, enum or union, so that a derive macro can see it.
+    textMatters @6: Bool;
+    # For a fn: whether this crate does more with it than call it by its name. Then its type can be the argument of a trait or generic fn.
+    usedAsValue @7: Bool;
+    # Its attributes, except for those that can matter only to code that uses it, or not at all. E.g. #[no_mangle], but not #[inline].
+    unusualAttributes @8: Text;
+    fnSignature @9: Text; # For a fn: its generic params, type and where-clauses (see comparison_text.rs). Otherwise empty.
+    # Whether it is a fn, not in a trait or impl, with the Rust ABI and without attributes other than doc comments, lint levels and cfg,
+    # that is not const, async or variadic. It can be unsafe, and have generic params.
+    isPlainFn @10: Bool;
+}
+
+# A const, static, array length, discriminant, ... that is not inside a fn or closure. For the refinement checker.
+struct ConstBody {
+    constPath @0: Text;
+    constText @1: Text; # As NestedItem.bodyText
 }
 
 struct VfMir {
@@ -1107,6 +1129,18 @@ struct VfMir {
     initializerAdts @17: List(RootName);
     nestedItems @18: List(NestedItem);
     readFiles @19: List(ReadFile);
+    constBodies @20: List(ConstBody);
+    externItems @21: List(ExternItem);
+}
+
+# An item that the message refers to by its path. For the refinement checker: the path does not say which version of a crate the item is
+# from, nor whether it is from a crate foo or from this crate's module foo.
+struct ExternItem {
+    externPath @0: Text;
+    externNamespace @1: Text; # rustc's namespace of the item. E.g. a tuple struct and its constructor have the same path.
+    # For an item of another crate: the crate's name, stable id and hash, and the item's definition path with its disambiguators.
+    # For all items of this crate: the same text.
+    externIdentity @2: Text;
 }
 
 # A file that rustc read for this crate: the crate root, the file of a module, or a file that is included. For the refinement checker.
