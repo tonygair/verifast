@@ -1109,8 +1109,6 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     in
     Printf.sprintf "%s%s%s(%s)" coef predname targs (String.concat ", " (List.map string_of_pat0 pats))
 
-  let consume_chunk_recursion_depth = ref 0
-  
   (** consume_chunk_core attempts to consume a chunk matching the specified predicate assertion from the specified heap.
       If no matching chunk is found in the heap, automation rules are tried (e.g. auto-open and auto-close rules).
       Parameters:

@@ -792,10 +792,21 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       else
         static_error (Lexed l) "Should fail directives are not allowed; use the -allow_should_fail command-line option to allow them." None
 
+  (** How deep the automation rules are nested in the current chunk consumption (see consume_chunk_core in assertions.ml). *)
+  let consume_chunk_recursion_depth = ref 0
+
   let check_should_fail default body =
+    (* A consumption that does not complete (because of an expected failure, for example) does not restore the depth. If it were kept, the
+       automation rules would at some point no longer be tried in the rest of the file, and code could fail for that reason only. *)
+    consume_chunk_recursion_depth := 0;
     let locs_match ((path0, line0, _), _) ((path1, line1, _), _) = path0 = path1 && line0 = line1 in
     let should_fail l = let l = root_caller_token l in List.exists (locs_match l) !shouldFailLocs in
-    let has_failed l = let l = root_caller_token l in shouldFailLocs := remove (locs_match l) !shouldFailLocs; default in
+    let has_failed l =
+      let l = root_caller_token l in
+      shouldFailLocs := remove (locs_match l) !shouldFailLocs;
+      consume_chunk_recursion_depth := 0;
+      default
+    in
     let loc_of_ctxts ctxts l = match get_root_caller ctxts with None -> l | Some l -> l in
     try
       body ()

@@ -84,6 +84,7 @@ verifast -skip_specless_fns -allow_should_fail -allow_dead_code merged_projectio
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code merged_projections_raw_ptr.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code merged_projections_unsafe_cell.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code merged_projections_variants.rs
+verifast -allow_should_fail should_fail_recursion_depth.rs
 verifast -allow_should_fail -allow_dead_code merged_projections_crash.rs
 verifast -skip_specless_fns -allow_dead_code merged_projections_ok.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code merged_projections_closures.rs
