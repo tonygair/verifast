@@ -4144,7 +4144,13 @@ use rustc_span::RemapPathScopeComponents;
                             .map_or(false, |(base, _)| !base.ty(&enc_ctx.body().local_decls, tcx).ty.is_ref()),
                     };
                     ref_data_cpn.set_place_through_raw_ptr(through_raw_ptr);
-                    ref_data_cpn.set_place_is_cell_struct(Self::has_unsafe_cell_field(tcx, typing_env, place_ty.ty));
+                    ref_data_cpn.set_place_is_cell_struct(match place_ty.ty.kind() {
+                        // For a slice: whether its elements are or have UnsafeCells.
+                        ty::TyKind::Slice(elem_ty) => {
+                            Self::is_or_has_unsafe_cell(tcx, typing_env, *elem_ty, false, &mut std::collections::HashSet::new())
+                        }
+                        _ => Self::has_unsafe_cell_field(tcx, typing_env, place_ty.ty),
+                    });
                     ref_data_cpn.set_place_in_labelled_immutable_local(Self::is_place_in_labelled_immutable_local(enc_ctx, place));
                     ref_data_cpn.set_place_is_promoted_empty_array(
                         matches!(bor_kind, mir::BorrowKind::Mut { .. }) && Self::is_promoted_empty_array(tcx, enc_ctx.body(), place),
