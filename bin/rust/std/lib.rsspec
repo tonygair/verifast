@@ -847,22 +847,14 @@ mod mem {
         req true;
         ens <MaybeUninit<T>>.own(t, v);
 
-    fix MaybeUninit_is_init<T>(m: MaybeUninit<T>) -> bool { m.inner() != none }
-
     @*/
 
-    // TRUSTED (G122). The slice methods of `impl<T> [MaybeUninit<T>]`. "Gets a shared [mutable] reference to the
-    // contained value. [...] it is up to the caller to guarantee that the MaybeUninit<T> elements really are in an
-    // initialized state." For assume_init_mut, the elements' points-to chunks at type T say exactly that. As for
+    // TRUSTED (G122). A slice method of `impl<T> [MaybeUninit<T>]` (for assume_init_ref, see slice_assume_init_ref). "Gets a mutable
+    // reference to the contained value. [...] it is up to the caller to guarantee that the MaybeUninit<T> elements really are in an
+    // initialized state." The elements' points-to chunks at type T say exactly that. As for
     // `from_raw_parts_mut`, the result is the same pointer and the chunk stays with the caller. SOUNDNESS: the address has to be
     // valid too, because an empty slice has no elements that show it.
     impl<T> [MaybeUninit<T>] {
-
-        // The contract is Ch4's (39a79aae).
-        unsafe fn assume_init_ref<'a>(self: &'a [MaybeUninit<T>]) -> &'a [T];
-        //@ req [?f](self as *MaybeUninit<T>)[..self.len()] |-> ?ms &*& 0 < f &*& forall(ms, MaybeUninit_is_init) == true;
-        //@ ens [f](self as *MaybeUninit<T>)[..self.len()] |-> ms &*& result as *T == self as *T &*& result.len() == self.len();
-        //@ on_unwind_ens false;
 
         unsafe fn assume_init_mut<'a>(self: &'a mut [MaybeUninit<T>]) -> &'a mut [T];
         //@ req (self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
