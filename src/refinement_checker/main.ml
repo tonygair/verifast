@@ -531,6 +531,10 @@ let check_body_refines_body def_path body verified_body =
       if body.def_kind = Closure || verified_body.def_kind = Closure || body.is_from_expansion || verified_body.is_from_expansion ||
          has_closure original_vf_mir body || has_closure verified_vf_mir verified_body then
         failwith msg;
+      (* Soundness (G380): the same text can have another MIR. The comparison of the text leaves out wrapper fns and specialized copies, and one
+         right after a tail expression makes it a statement. Then, before edition 2024, its temporaries are dropped before the local variables. *)
+      if not (have_same_mir body verified_body) then
+        failwith (msg ^ ". The function cannot be compared as text either, because its MIR, or that of a constant in it, differs");
       if !verbosity >= verbosity_body then
         Printf.printf "Function %s will be compared as text: %s\n" def_path msg)
 
@@ -842,7 +846,7 @@ let check_const_bodies () =
     | [], [] -> ()
     | const0 :: consts0, const1 :: consts1 when const0.const_path = const1.const_path ->
       if const0.const_text <> const1.const_text then
-        failwith (Printf.sprintf "The MIR of the two constants %s differs:\\n%s\\n%s" const0.const_path const0.const_text const1.const_text);
+        failwith (Printf.sprintf "The MIR of the two constants %s differs:\n%s\n%s" const0.const_path const0.const_text const1.const_text);
       iter consts0 consts1
     | const :: _, _ | [], const :: _ -> failwith (Printf.sprintf "The two crates do not have the same constants, from %s on" const.const_path)
   in
