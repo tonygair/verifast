@@ -65,7 +65,8 @@ unsafe fn or_bits_assumed<'a>(it: std::slice::Iter<'a, u8>) -> u64
     it.fold(0, |acc, &b| acc | (b as u64))
 }
 
-// The same closure in a verified function is verified. Its read through `&u8` uses the share and the
+// The same closure in a verified function is verified. Its read through `&u8` gets the ghost steps that
+// a function would need (see closure_shared_read.rs); without them, the read could also use the share and the
 // lifetime token from the closure's contract (see try_read_through_share in verify_expr.ml).
 unsafe fn or_bits<'a>(it: std::slice::Iter<'a, u8>) -> u64
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
