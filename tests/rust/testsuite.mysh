@@ -5,6 +5,8 @@ verifast -allow_should_fail -allow_dead_code alloc_zero_size.rs
 verifast -track_raw_ref_mut -ignore_unwind_paths -allow_should_fail -allow_dead_code track_raw_ref_mut.rs
 verifast -track_ref_mut -ignore_unwind_paths -allow_should_fail -allow_dead_code track_ref_mut.rs
 verifast -track_ref_mut -ignore_unwind_paths -allow_should_fail -allow_dead_code lend_ref_mut.rs
+verifast -track_raw_ref_mut -ignore_unwind_paths -allow_should_fail -allow_dead_code track_raw_slice.rs
+verifast -track_ref_mut -ignore_unwind_paths -allow_should_fail -allow_dead_code track_raw_slice.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code open_ref_mut_own.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code from_raw_parts_mut.rs
 verifast -allow_should_fail -allow_dead_code const_param_limits.rs

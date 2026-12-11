@@ -203,6 +203,16 @@ lem slice_mut_ends_split<T>(p: *T, x: *T, n: i32, i: i32)
 }
 @*/
 
+// TRUSTED, approved by Tony 2026-12-07 23:26 (G235). `&mut *x`, where x is a raw slice pointer: slice::from_raw_parts_mut's contract, for x's address and length.
+// Only used with -track_raw_ref_mut or -track_ref_mut.
+fn create_slice_ref_mut<T>(x: &'static [T]) -> &'static [T];
+//@ req (x as *T)[..x.len()] |-> ?vs &*& slice_ptr_valid::<T>(x as *T, x.len()) == true;
+/*@
+ens (result as *T)[..x.len()] |-> vs &*& result.len() == x.len() &*& slice_mut_ends::<T>(result as *T, x as *T, x.len()) &*&
+    (result as *T as pointer).address == (x as *T as pointer).address;
+@*/
+//@ on_unwind_ens false;
+
 fn reborrow_slice_ref<T>(x: &'static [T]) -> &'static [T];
 //@ req true; // TODO
 //@ ens result == x;
