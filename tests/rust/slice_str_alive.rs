@@ -123,6 +123,7 @@ unsafe fn index_to<T>(s: &[T], n: usize) -> usize
 //@ req [?f](s as *T)[..s.len()] |-> ?vs &*& 0 < s.len();
 //@ ens [f](s as *T)[..n] |-> take(n, vs) &*& [f](s as *T + n)[..s.len() - n] |-> drop(n, vs) &*& result == n &*& n <= s.len();
 {
+    //@ close std::slice::whole_slice::<T>(s, std::slice::ReadPart(f, vs));
     let r = &s[..n];
     r.len()
 }
@@ -132,20 +133,23 @@ unsafe fn index_to_freed()
 //@ ens true;
 {
     let s = freed_slice();
-    let _r = &s[..1]; //~should_fail
+    //@ close std::slice::whole_slice::<u8>(s, std::slice::ReadPart(1, nil)); //~should_fail
+    let _r = &s[..1];
 }
 
 unsafe fn index_to_too_few(s: &[u8])
 //@ req [?f](s as *u8)[..s.len() - 1] |-> ?vs &*& 1 < s.len();
 //@ ens true;
 {
-    let _r = &s[..1]; //~should_fail
+    //@ close std::slice::whole_slice::<u8>(s, std::slice::ReadPart(f, vs)); //~should_fail
+    let _r = &s[..1];
 }
 
 unsafe fn index_to_consistent(s: &[u8], n: usize)
 //@ req [?f](s as *u8)[..s.len()] |-> ?vs &*& 0 < s.len();
 //@ ens false; //~should_fail
 {
+    //@ close std::slice::whole_slice::<u8>(s, std::slice::ReadPart(f, vs));
     let _r = &s[..n];
     //@ leak [f](s as *u8)[..n] |-> take(n, vs) &*& [f](s as *u8 + n)[..s.len() - n] |-> drop(n, vs);
 }
@@ -154,6 +158,7 @@ unsafe fn index_from<T>(s: &[T], n: usize) -> usize
 //@ req [?f](s as *T)[..s.len()] |-> ?vs &*& 0 < s.len();
 //@ ens [f](s as *T)[..n] |-> take(n, vs) &*& [f](s as *T + n)[..s.len() - n] |-> drop(n, vs) &*& result == s.len() - n &*& n <= s.len();
 {
+    //@ close std::slice::whole_slice::<T>(s, std::slice::ReadPart(f, vs));
     let r = &s[n..];
     r.len()
 }
@@ -163,20 +168,23 @@ unsafe fn index_from_freed()
 //@ ens true;
 {
     let s = freed_slice();
-    let _r = &s[0..]; //~should_fail
+    //@ close std::slice::whole_slice::<u8>(s, std::slice::ReadPart(1, nil)); //~should_fail
+    let _r = &s[0..];
 }
 
 unsafe fn index_from_too_few(s: &[u8])
 //@ req [?f](s as *u8)[..s.len() - 1] |-> ?vs &*& 1 < s.len();
 //@ ens true;
 {
-    let _r = &s[1..]; //~should_fail
+    //@ close std::slice::whole_slice::<u8>(s, std::slice::ReadPart(f, vs)); //~should_fail
+    let _r = &s[1..];
 }
 
 unsafe fn index_from_consistent(s: &[u8], n: usize)
 //@ req [?f](s as *u8)[..s.len()] |-> ?vs &*& 0 < s.len();
 //@ ens false; //~should_fail
 {
+    //@ close std::slice::whole_slice::<u8>(s, std::slice::ReadPart(f, vs));
     let _r = &s[n..];
     //@ leak [f](s as *u8)[..n] |-> take(n, vs) &*& [f](s as *u8 + n)[..s.len() - n] |-> drop(n, vs);
 }
@@ -221,6 +229,7 @@ unsafe fn index_to_empty(s: &[u8]) -> usize
 //@ ens result == 0;
 {
     //@ close std::slice::elems_or_empty::<u8>(s as *u8, s.len(), nil);
+    //@ close std::slice::whole_slice::<u8>(s, std::slice::ReadPart(1, nil));
     let r = (&s[..0]).len();
     //@ open std::slice::elems_or_empty::<u8>(s as *u8, s.len(), nil);
     r
@@ -231,6 +240,7 @@ unsafe fn index_to_empty_no_access(s: &[u8])
 //@ ens [_](s as *u8)[..1] |-> _; //~should_fail
 {
     //@ close std::slice::elems_or_empty::<u8>(s as *u8, s.len(), nil);
+    //@ close std::slice::whole_slice::<u8>(s, std::slice::ReadPart(1, nil));
     let _r = &s[..0];
     //@ open std::slice::elems_or_empty::<u8>(s as *u8, s.len(), nil);
 }
