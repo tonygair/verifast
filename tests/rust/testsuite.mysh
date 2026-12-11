@@ -529,6 +529,14 @@ verifast maybe_uninit_std_bodies.rs
 verifast -allow_should_fail -allow_dead_code range_inclusive_nonzero.rs
 verifast -allow_should_fail -allow_dead_code slice_index_generic.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code raw_slice_get_unchecked.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code raw_slice_get_unchecked_range.rs
+verifast -ignore_unwind_paths -allow_should_fail raw_slice_range_to_refused.rs
+verifast -ignore_unwind_paths -allow_should_fail raw_slice_range_from_refused.rs
+verifast -ignore_unwind_paths -allow_should_fail raw_slice_range_to_inclusive_refused.rs
+verifast -ignore_unwind_paths -allow_should_fail raw_slice_range_generic_refused.rs
+verifast -ignore_unwind_paths -allow_should_fail raw_slice_range_const_refused.rs
+verifast -allow_should_fail usize_checked_mul.rs
+verifast -track_ref_mut -ignore_unwind_paths -allow_should_fail -allow_dead_code track_ref_mut_empty_array.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_get_unchecked_range_to.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_get_unchecked_index.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_assume_init_ref.rs

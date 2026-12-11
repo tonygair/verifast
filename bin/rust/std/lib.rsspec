@@ -323,6 +323,12 @@ mod num {
         //@ ens if self + other > usize::MAX { result == std::option::Option::None } else { result == std::option::Option::Some(self + other) };
         //@ on_unwind_ens false;
         
+        // TRUSTED, approved by Tony 2026-12-07 23:30 (Ch18). "Checked integer multiplication. Computes `self * rhs`, returning `None` if overflow occurred."
+        fn checked_mul(self: usize, other: usize) -> std::option::Option<usize>;
+        //@ req true;
+        //@ ens if self * other > usize::MAX { result == std::option::Option::None } else { result == std::option::Option::Some(self * other) };
+        //@ on_unwind_ens false;
+
         fn unchecked_mul(self: usize, other: usize) -> usize;
         //@ req self * other <= usize::MAX;
         //@ ens result == self * other;
@@ -1405,6 +1411,32 @@ mod ptr {
                 result.1 as *T == self as *T + mid &*& result.1.len() == self.len() - mid;
             @*/
             //@ on_unwind_ens true;
+
+            // Only for the specialization below, for a Range<usize>. For a usize, the MIR translator uses slice_get_unchecked_usize, and it refuses the
+            // other index types.
+            unsafe fn get_unchecked_mut<I>(self: *mut [T], index: I) -> *mut T;
+            //@ req false;
+            //@ ens true;
+            //@ on_unwind_ens false;
+
+            // TRUSTED, approved by Tony 2026-12-07 23:30 (Ch18). std docs: "Calling this method with an out-of-bounds index or when `self` is not dereferenceable is undefined
+            // behavior even if the resulting pointer is not used." SOUNDNESS: so the caller must have the full permission for the whole slice. It gets
+            // exactly that permission back, and the result gives no new access. The conditions are those of Ch4's contract for the method of `&mut [T]`.
+            // Proved for a copy of core's body.
+            impl<I> for I = std::ops::Range<usize> {
+
+                unsafe fn get_unchecked_mut<I>(self: *mut [T], index: std::ops::Range<usize>) -> *mut [T];
+                /*@
+                req (self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*&
+                    0 <= index.start &*& index.start <= index.end &*& index.end <= self.len();
+                @*/
+                /*@
+                ens (self as *T)[..self.len()] |-> vs &*&
+                    result as *T == self as *T + index.start &*& result.len() == index.end - index.start;
+                @*/
+                //@ on_unwind_ens false;
+
+            }
 
         }
 

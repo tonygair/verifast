@@ -540,6 +540,7 @@ let nonnull_ref_fn name mutability: string * body =
       place_does_not_need_drop=false; place_through_raw_ptr=false;
       place_in_labelled_immutable_local=false; only_for_slice_len=false; place_is_cell_struct=false;
       is_two_phase=false; is_same_as_ordinary=false;
+      place_is_promoted_empty_array=false;
     })
   in
   let basic_blocks =
@@ -684,6 +685,7 @@ let fns_to_be_inlined: (string * body) list =
                   place_is_cell_struct=false;
                   is_two_phase=false;
                   is_same_as_ordinary=false;
+                  place_is_promoted_empty_array=false;
                 }
               };
               source_info={span}

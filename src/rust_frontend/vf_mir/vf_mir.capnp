@@ -751,6 +751,8 @@ struct Rvalue {
         isTwoPhase @10: Bool; # Only for Mut: the borrow of e.g. the receiver of a method call
         # Only for a two-phase borrow: an ordinary `&mut` would do the same here. See two_phase.rs.
         isSameAsOrdinary @11: Bool;
+        # Mut: the place is the empty array of `&mut []`, in rustc's own constant (see is_promoted_empty_array in the exporter).
+        placeIsPromotedEmptyArray @12: Bool;
     }
 
     struct CastData {

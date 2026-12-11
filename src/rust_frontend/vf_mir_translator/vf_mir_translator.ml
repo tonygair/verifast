@@ -3819,7 +3819,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             && List.exists
                  (fun elem -> match PlaceElementRd.get elem with PlaceElementRd.Deref -> true | _ -> false)
                  (PlaceRd.projection_get_list place_cpn)
-            && not (List.mem (LocalDeclIdRd.name_get (PlaceRd.local_get place_cpn)) !State.handed_on_refs))
+            && not (List.mem (LocalDeclIdRd.name_get (PlaceRd.local_get place_cpn)) !State.handed_on_refs)
+            (* Approved by Tony 2026-12-07 23:30 (Ch18). `&mut []` is a borrow from a constant of rustc's own, an array of length 0. It has no bytes, so there is no permission to move,
+               and a proof can't have a chunk for it. Only that borrow: see is_promoted_empty_array in the MIR exporter. *)
+            && not (place_is_promoted_empty_array_get ref_data_cpn))
       &&
       match decode_ty (D.decode_ty (place_ty_get ref_data_cpn)) with
       | `Str | `Slice _ -> false

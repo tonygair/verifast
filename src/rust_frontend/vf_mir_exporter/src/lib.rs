@@ -3339,6 +3339,44 @@ use rustc_span::RemapPathScopeComponents;
             false
         }
 
+        /// Approved by Tony 2026-12-07 23:30 (Ch18). Whether a `&mut` borrow of `place` is the one that rustc makes for `&mut []`: `t = const f::promoted[i]; r = &mut (*t)`.
+        /// Only if all of this holds:
+        /// - the place is `*t`, where t is a temporary of type `&mut [T; 0]`, and the length is the literal 0, not a const parameter;
+        /// - t has two mentions in the whole body: this borrow, and an assignment of a promoted constant. (In the MIR of a fn, the only ones are its own.)
+        fn is_promoted_empty_array(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, place: &mir::Place<'tcx>) -> bool {
+            use rustc_middle::ty::consts::ConstExt;
+            struct Mentions {
+                local: mir::Local,
+                count: usize,
+            }
+            impl<'tcx> mir::visit::Visitor<'tcx> for Mentions {
+                fn visit_local(&mut self, local: mir::Local, context: mir::visit::PlaceContext, _: mir::Location) {
+                    if local == self.local && !context.is_storage_marker() {
+                        self.count += 1;
+                    }
+                }
+            }
+            let local = place.local;
+            if !matches!(place.projection.as_slice(), [mir::ProjectionElem::Deref])
+                || body.local_kind(local) != mir::LocalKind::Temp
+                || !matches!(body.local_decls[local].ty.kind(), ty::TyKind::Ref(_, _, mir::Mutability::Mut))
+            {
+                return false;
+            }
+            let ty::TyKind::Array(_, len) = place.ty(&body.local_decls, tcx).ty.kind() else { return false };
+            if len.try_to_target_usize(tcx) != Some(0) {
+                return false;
+            }
+            let is_assigned_promoted = body.basic_blocks.iter().flat_map(|block| block.statements.iter()).any(|statement| {
+                let mir::StatementKind::Assign((lhs, mir::Rvalue::Use(mir::Operand::Constant(constant), _))) = &statement.kind else { return false };
+                lhs.as_local() == Some(local)
+                    && matches!(constant.const_, mir::Const::Unevaluated(unevaluated, _) if unevaluated.promoted.is_some())
+            });
+            let mut mentions = Mentions { local, count: 0 };
+            mir::visit::Visitor::visit_body(&mut mentions, body);
+            is_assigned_promoted && mentions.count == 2
+        }
+
         fn encode_local_decl(
             tcx: TyCtxt<'tcx>,
             enc_ctx: &mut EncCtx<'tcx, 'a>,
@@ -3928,6 +3966,9 @@ use rustc_span::RemapPathScopeComponents;
                     ref_data_cpn.set_place_through_raw_ptr(through_raw_ptr);
                     ref_data_cpn.set_place_is_cell_struct(Self::has_unsafe_cell_field(tcx, typing_env, place_ty.ty));
                     ref_data_cpn.set_place_in_labelled_immutable_local(Self::is_place_in_labelled_immutable_local(enc_ctx, place));
+                    ref_data_cpn.set_place_is_promoted_empty_array(
+                        matches!(bor_kind, mir::BorrowKind::Mut { .. }) && Self::is_promoted_empty_array(tcx, enc_ctx.body(), place),
+                    );
                     ref_data_cpn.set_only_for_slice_len(
                         place_ty.ty.is_slice() && Self::is_only_for_slice_len(tcx, enc_ctx.body(), rvalue),
                     );
