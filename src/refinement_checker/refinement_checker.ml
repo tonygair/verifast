@@ -526,7 +526,7 @@ let nonnull_ref_fn name mutability: string * body =
       target=Something {index=Stdint.Uint32.of_int target};
       unwind_action=Continue;
       call_span=span;
-      ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false
+      ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false; is_as_ref_of_cells=false
     }
   in
   let load_self = assign "nn" (Use (Copy (place ~projection:[Deref] "self"))) in
@@ -746,7 +746,7 @@ let fns_to_be_inlined: (string * body) list =
               target=Something {index=Stdint.Uint32.of_int 1};
               unwind_action=Cleanup {index=Stdint.Uint32.of_int 3};
               call_span=span;
-              ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false
+              ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false; is_as_ref_of_cells=false
             };
             source_info={span}
           };
@@ -1094,7 +1094,7 @@ let fns_to_be_inlined: (string * body) list =
             target=Something {index=Stdint.Uint32.of_int 4};
             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
             call_span=span;
-            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false
+            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false; is_as_ref_of_cells=false
           };
           source_info={span}
         };
@@ -1333,7 +1333,7 @@ let fns_to_be_inlined: (string * body) list =
             target=Something {index=Stdint.Uint32.of_int 4};
             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
             call_span=span;
-            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false
+            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false; is_as_ref_of_cells=false
           };
           source_info={span}
         };
@@ -1552,7 +1552,7 @@ let fns_to_be_inlined: (string * body) list =
             target=Something {index=Stdint.Uint32.of_int 4};
             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
             call_span=span;
-            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false
+            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false; is_as_ref_of_cells=false
           };
           source_info={span}
         };
@@ -1716,7 +1716,7 @@ let fns_to_be_inlined: (string * body) list =
             target=Something {index=Stdint.Uint32.of_int 6};
             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
             call_span=span;
-            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false
+            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false; is_as_ref_of_cells=false
           };
           source_info={span}
         };

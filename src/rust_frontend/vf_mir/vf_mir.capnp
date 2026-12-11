@@ -299,6 +299,11 @@ struct AdtDef {
     implementsCopy @16: Bool; # Whether there is an impl of Copy for at least some instances
     # The type has no type parameters, and there is no UnsafeCell in its own bytes.
     isFreeze @17: Bool;
+    # A struct with an UnsafeCell in it, or a type that can have one, where no other field has to have memory for a reference to the struct.
+    isCellsOnly @18: Bool;
+    # Whether S_share_memory can be about the shares of the fields, or say that they have no bytes. If so, the struct is sized, whatever its type arguments
+    # are, and it does not contain itself.
+    shareMemoryFromFields @19: Bool;
 }
 
 enum AliasTyKind {
@@ -855,6 +860,7 @@ struct TerminatorKind {
         boundsUnknown @9: Bool; # The same for the trait bounds of the callee and of the types in its generic args (see callee_bounds.rs)
         # A call of `<[T; N]>::as_mut_slice` that can be replaced by a coercion of its argument. For the refinement checker. See array_to_slice.rs.
         isArrayToSliceCoercion @10: Bool;
+        isAsRefOfCells @11: Bool; # A call of NonNull::<T>::as_ref, where T is or has an UnsafeCell, or is a slice of such elements
     }
 
     struct DropData {

@@ -83,7 +83,19 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ghost_int_rang
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code phantom_data_ref.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_struct_ref.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_struct_ref_memory.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_slice_ref_memory.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_array_ref_freed.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code share_memory/missing.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume share_memory/address_only.rs
+verifast -ignore_unwind_paths -allow_dead_code -allow_assume share_memory/atomic_ok.rs
+verifast -allow_dead_code share_memory/knot.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code share_memory/generic_missing.rs
+verifast -allow_should_fail -allow_dead_code -allow_assume share_memory/assoc_missing.rs
+verifast -allow_should_fail -allow_dead_code -allow_assume share_memory/from_fields.rs
+verifast -allow_should_fail -allow_dead_code -allow_assume share_memory/field_share_true.rs
+verifast -allow_should_fail -allow_dead_code -allow_assume share_memory/unsized_no_bytes.rs
+verifast -allow_should_fail -allow_dead_code -allow_assume share_memory/knot_shared.rs
+verifast -allow_should_fail -allow_dead_code share_memory/atomic_no_bytes.rs
 verifast -ignore_unwind_paths unsafecell_struct_ref_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_assume -allow_dead_code align_struct_ref.rs
 verifast -ignore_unwind_paths -allow_dead_code align_struct_ref_ok.rs
@@ -148,6 +160,9 @@ verifast -ignore_unwind_paths -skip_specless_fns -allow_dead_code skipped_librar
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code trait_default_override_contra.rs
 verifast -allow_should_fail -allow_dead_code nonnull_unsized.rs
 verifast -allow_should_fail -allow_dead_code nonnull_as_ref.rs
+verifast -allow_should_fail -allow_dead_code nonnull_as_ref_neighbour.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code nonnull_as_ref_cells.rs
+verifast -ignore_unwind_paths nonnull_as_ref_cells_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_ref_creation.rs
 verifast -allow_should_fail -allow_dead_code slice_ref_for_len.rs
 verifast -allow_should_fail -allow_dead_code own_mono_generic_slice_field.rs

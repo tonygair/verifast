@@ -71,6 +71,20 @@ lem init_ref_F<X>(p: *F<X>)
         }
     }
 }
+
+lem F_share_memory<X>(k: lifetime_t, t: thread_id_t, l: *F<X>)
+    req type_interp::<X>() &*& atomic_mask(MaskTop) &*& thread_token(t) &*& [?q]lifetime_token(k) &*& [_]F_share::<X>(k, t, l);
+    ens type_interp::<X>() &*& exists::<i32>(?i) &*& if i == 0 { place_has_memory(ref_origin(l)) } else { if i == 1 { field_has_memory(&(*ref_origin(l)).v) } else { false } };
+{
+    open F_share::<X>(k, t, l);
+    open thread_token(t);
+    open_nonatomic_borrow_m(k, t, MaskTop, q);
+    open F_full_borrow_content::<X>(t, ref_origin(l))();
+    close exists(false);
+    close place_has_memory(ref_origin(l));
+    close exists::<i32>(0);
+    leak atomic_mask(_) &*& close_nonatomic_borrow_token(_, _, _, _, _) &*& F_own::<X>(_, _);
+}
 @*/
 
 impl F<D> {

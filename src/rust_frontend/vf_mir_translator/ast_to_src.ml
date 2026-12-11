@@ -48,6 +48,9 @@ let rec string_of_expr = function
 | Select (l, e, f) -> Printf.sprintf "%s.%s" (string_of_expr e) f
 | Operation (l, Eq, [e1; e2]) -> Printf.sprintf "%s == %s" (string_of_expr e1) (string_of_expr e2)
 | True l -> "true"
+| False l -> "false"
+| IntLit (l, n, _, _, _) -> Big_int.string_of_big_int n
+| AddressOf (l, Read (_, e, f)) -> Printf.sprintf "&(*%s).%s" (string_of_expr e) f
 | CastExpr (l, StructTypeExpr (_, Some sn, _, [], targs), InitializerList (_, fs)) ->
   Printf.sprintf "%s%s { %s }" sn (string_of_val_targs targs) (String.concat ", " (List.map (fun (Some (_, f), e) -> Printf.sprintf "%s: %s" f (string_of_expr e)) fs))
 | CastExpr (l, te, e) -> Printf.sprintf "%s as %s" (string_of_expr e) (string_of_type_expr te)
@@ -73,6 +76,7 @@ let rec string_of_asn = function
 | ExprAsn (l, e) -> string_of_bool_expr e
 | CoefAsn (l, coef_pat, e) -> Printf.sprintf "[%s]%s" (string_of_pat coef_pat) (string_of_asn e)
 | EmpAsn l -> "emp"
+| IfExpr (l, e, a1, a2) -> Printf.sprintf "if %s { %s } else { %s }" (string_of_expr e) (string_of_asn a1) (string_of_asn a2)
 | e -> string_of_bool_expr e
 
 let string_of_decl (d: decl) =

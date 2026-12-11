@@ -57,14 +57,22 @@ unsafe fn field_with_cell(p: *const Outer)
 
 // The padding is needed (G382, see cell_align_padding.rs), and the alignment as well.
 lem cell(r: *C)
-    req ref_padding_initialized::<C>(r) &*& r as usize != 0 &*& r as usize % 2 == 0 &*& pointer_within_limits(r) == true;
+    req ref_padding_initialized::<C>(r) &*& r as usize % 2 == 0 &*& object_pointer_within_limits(r, std::mem::size_of::<C>()) == true;
+    ens ref_initialized::<C>(r);
+{
+    close_ref_initialized_C(r); //~should_fail
+}
+
+// So is the end of the C, not only its start (G258).
+lem cell_start_only(r: *C)
+    req ref_padding_initialized::<C>(r) &*& r as usize != 0 &*& r as usize % std::mem::align_of::<C>() == 0 &*& pointer_within_limits(r) == true;
     ens ref_initialized::<C>(r);
 {
     close_ref_initialized_C(r); //~should_fail
 }
 
 lem cell_ok(r: *C)
-    req ref_padding_initialized::<C>(r) &*& r as usize != 0 &*& r as usize % std::mem::align_of::<C>() == 0 &*& pointer_within_limits(r) == true;
+    req ref_padding_initialized::<C>(r) &*& r as usize % std::mem::align_of::<C>() == 0 &*& object_pointer_within_limits(r, std::mem::size_of::<C>()) == true;
     ens ref_initialized::<C>(r);
 {
     close_ref_initialized_C(r);
