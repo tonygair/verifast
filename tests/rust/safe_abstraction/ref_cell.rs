@@ -51,16 +51,16 @@ pred_ctor na_borrow_content<T>(ptr: *RefCell<T>, t: thread_id_t, klong: lifetime
     (*ptr).immutable_borrows |-> ?immutables &*&
     pointer_within_limits(&(*ptr).immutable_borrows) == true &*&
     pointer_within_limits(&(*ptr).mutably_borrowed) == true &*&
-    pointer_within_limits(&(*ptr).value) == true &*&
+    pointer_within_limits((&(*ptr).value as *T)) == true &*&
     borrowed == false || immutables == 0 &*&
     counting(dlft_pred, gid, immutables, ?o_dlft_max) &*&
     if !borrowed {
         if immutables > 0 {
             o_dlft_max == Option::Some(?dlft_max) &*&
-            [_](<T>.share)(lifetime_intersection(klong, dlft_max), t, &(*ptr).value) &*&
-            end_reborrow_token(lifetime_intersection(klong, dlft_max), klong, <T>.full_borrow_content(t, &(*ptr).value))
+            [_](<T>.share)(lifetime_intersection(klong, dlft_max), t, (&(*ptr).value as *T)) &*&
+            end_reborrow_token(lifetime_intersection(klong, dlft_max), klong, <T>.full_borrow_content(t, (&(*ptr).value as *T)))
         } else {
-            full_borrow(klong, <T>.full_borrow_content(t, &(*ptr).value))
+            full_borrow(klong, <T>.full_borrow_content(t, (&(*ptr).value as *T)))
         }
     } else {
         immutables == 0
@@ -81,37 +81,37 @@ lem RefCell_share_full<T>(k: lifetime_t, t: thread_id_t, l: *RefCell<T>)
     req type_interp::<T>() &*& atomic_mask(MaskTop) &*& full_borrow(k, RefCell_full_borrow_content::<T>(t, l)) &*& [?q]lifetime_token(k) &*& l == ref_origin(l);
     ens type_interp::<T>() &*& atomic_mask(MaskTop) &*& [_]RefCell_share::<T>(k, t, l) &*& [q]lifetime_token(k);
 {
-    produce_lem_ptr_chunk implies(RefCell_full_borrow_content(t, l), sep(RefCell_padding(l), sep(<T>.full_borrow_content(t, &(*l).value), refcell_inv_::<T>(l))))() {
+    produce_lem_ptr_chunk implies(RefCell_full_borrow_content(t, l), sep(RefCell_padding(l), sep(<T>.full_borrow_content(t, (&(*l).value as *T)), refcell_inv_::<T>(l))))() {
         open RefCell_full_borrow_content::<T>(t, l)();
         assert (*l).value |-> ?value &*& (*l).mutably_borrowed |-> ?mutably_borrowed &*& (*l).immutable_borrows |-> ?immutable_borrows;
         open RefCell_own::<T>()(t, RefCell::<T> { value, mutably_borrowed, immutable_borrows});
-        close_full_borrow_content::<T>(t, &(*l).value);
+        close_full_borrow_content::<T>(t, (&(*l).value as *T));
         close refcell_inv_::<T>(l)();
-        close sep(<T>.full_borrow_content(t, &(*l).value), refcell_inv_::<T>(l))();
+        close sep(<T>.full_borrow_content(t, (&(*l).value as *T)), refcell_inv_::<T>(l))();
         close RefCell_padding::<T>(l)();
-        close sep(RefCell_padding(l), sep(<T>.full_borrow_content(t, &(*l).value), refcell_inv_::<T>(l)))();
+        close sep(RefCell_padding(l), sep(<T>.full_borrow_content(t, (&(*l).value as *T)), refcell_inv_::<T>(l)))();
     } {
-        produce_lem_ptr_chunk implies(sep(RefCell_padding(l), sep(<T>.full_borrow_content(t, &(*l).value), refcell_inv_::<T>(l))), RefCell_full_borrow_content(t, l))() {
-            open sep(RefCell_padding(l), sep(<T>.full_borrow_content(t, &(*l).value), refcell_inv_::<T>(l)))();
+        produce_lem_ptr_chunk implies(sep(RefCell_padding(l), sep(<T>.full_borrow_content(t, (&(*l).value as *T)), refcell_inv_::<T>(l))), RefCell_full_borrow_content(t, l))() {
+            open sep(RefCell_padding(l), sep(<T>.full_borrow_content(t, (&(*l).value as *T)), refcell_inv_::<T>(l)))();
             open RefCell_padding::<T>(l)();
-            open sep(<T>.full_borrow_content(t, &(*l).value), refcell_inv_::<T>(l))();
+            open sep(<T>.full_borrow_content(t, (&(*l).value as *T)), refcell_inv_::<T>(l))();
             open refcell_inv_::<T>(l)();
-            open_full_borrow_content::<T>(t, &(*l).value);
+            open_full_borrow_content::<T>(t, (&(*l).value as *T));
             assert (*l).value |-> ?value &*& (*l).mutably_borrowed |-> ?mutably_borrowed &*& (*l).immutable_borrows |-> ?immutable_borrows;
             close RefCell_own::<T>(t, RefCell::<T> { value: value, mutably_borrowed: mutably_borrowed, immutable_borrows });
             close RefCell_full_borrow_content::<T>(t, l)();
         } {
-            full_borrow_implies(k, RefCell_full_borrow_content(t, l), sep(RefCell_padding(l), sep(<T>.full_borrow_content(t, &(*l).value), refcell_inv_::<T>(l))));
+            full_borrow_implies(k, RefCell_full_borrow_content(t, l), sep(RefCell_padding(l), sep(<T>.full_borrow_content(t, (&(*l).value as *T)), refcell_inv_::<T>(l))));
         }
     }
-    full_borrow_split_m(k, RefCell_padding(l), sep(<T>.full_borrow_content(t, &(*l).value), refcell_inv_::<T>(l)));
-    full_borrow_split_m(k, <T>.full_borrow_content(t, &(*l).value), refcell_inv_::<T>(l));
+    full_borrow_split_m(k, RefCell_padding(l), sep(<T>.full_borrow_content(t, (&(*l).value as *T)), refcell_inv_::<T>(l)));
+    full_borrow_split_m(k, <T>.full_borrow_content(t, (&(*l).value as *T)), refcell_inv_::<T>(l));
 
-    open_full_borrow_m(q, k, <T>.full_borrow_content(t, &(*l).value));
-    open_full_borrow_content(t, &(*l).value);
-    points_to_limits(&(*l).value);
-    close_full_borrow_content(t, &(*l).value);
-    close_full_borrow_m(<T>.full_borrow_content(t, &(*l).value));
+    open_full_borrow_m(q, k, <T>.full_borrow_content(t, (&(*l).value as *T)));
+    open_full_borrow_content(t, (&(*l).value as *T));
+    points_to_limits((&(*l).value as *T));
+    close_full_borrow_content(t, (&(*l).value as *T));
+    close_full_borrow_m(<T>.full_borrow_content(t, (&(*l).value as *T)));
     let gid = create_ghost_cell::<Option<lifetime_t>>(Option::None);
     close exists(gid);
 
@@ -121,7 +121,7 @@ lem RefCell_share_full<T>(k: lifetime_t, t: thread_id_t, l: *RefCell<T>)
         open na_borrow_content::<T>(l, t, k, gid)();
         leak counting(_, _, _, _);
         if (*l).mutably_borrowed == false && (*l).immutable_borrows == 0{
-            leak full_borrow(_, <T>.full_borrow_content(t, &(*l).value));
+            leak full_borrow(_, <T>.full_borrow_content(t, (&(*l).value as *T)));
         } else {
             if (*l).mutably_borrowed == false && (*l).immutable_borrows != 0 {
                 leak [_](<T>.share)(_, _, _);
@@ -136,13 +136,13 @@ lem RefCell_share_full<T>(k: lifetime_t, t: thread_id_t, l: *RefCell<T>)
         assert RefCell_immutable_borrows(l, ?immutables);
 
         if borrowed == true && immutables == 0 {
-            leak full_borrow(_, <T>.full_borrow_content(t, &(*l).value));
+            leak full_borrow(_, <T>.full_borrow_content(t, (&(*l).value as *T)));
             start_counting(dlft_pred, gid);
         }
         else if borrowed == false && immutables > 0 {
             let dlft_max = begin_lifetime_m();
             let dlft = lifetime_intersection(k, dlft_max);
-            reborrow_m(dlft, k, <T>.full_borrow_content(t, &(*l).value));
+            reborrow_m(dlft, k, <T>.full_borrow_content(t, (&(*l).value as *T)));
             ghost_cell_mutate(gid, Option::Some(dlft_max));
             start_counting(dlft_pred, gid);
             let i = 0;
@@ -171,7 +171,7 @@ lem RefCell_share_full<T>(k: lifetime_t, t: thread_id_t, l: *RefCell<T>)
                 minimal_frac = frac;
             }
             close_lifetime_intersection_token(minimal_frac, k, dlft_max);
-            share_full_borrow_m::<T>(dlft, t, &(*l).value);
+            share_full_borrow_m::<T>(dlft, t, (&(*l).value as *T));
             open_lifetime_intersection_token(minimal_frac, k, dlft_max);
 
             leak ticket(dlft_pred, gid, frac);
@@ -231,7 +231,7 @@ impl<T> RefCell<T> {
         //@ thread_token_merge(_t, mask0, mask);
         //@ close thread_token(_t);
         // Return a RefMut object that will reset the mutably_borrowed flag when dropped
-        //@ assert full_borrow(?kv, <T>.full_borrow_content(_t, &(*ref_origin(this)).value));
+        //@ assert full_borrow(?kv, <T>.full_borrow_content(_t, (&(*ref_origin(this)).value as *T)));
         //@ close exists(kv);
         let r = RefMut { refcell: this };
         //@ close RefMut_own::<'a, T>(_t, r);
@@ -265,7 +265,7 @@ impl<T> RefCell<T> {
                 {
                     let dlft_max = begin_lifetime();
                     let dlft = lifetime_intersection(klong, dlft_max);
-                    reborrow(dlft, klong, <T>.full_borrow_content(_t, &(*ref_origin(this)).value));
+                    reborrow(dlft, klong, <T>.full_borrow_content(_t, (&(*ref_origin(this)).value as *T)));
                     assert counting(dlft_pred, gid, immutables, ?o_dlft_max);
                     stop_counting(dlft_pred, gid);
                     open dlft_pred(gid, o_dlft_max);
@@ -285,7 +285,7 @@ impl<T> RefCell<T> {
                     close_lifetime_intersection_token(qklong, klong, dlft_max);
 
                     produce_type_interp::<T>();
-                    share_full_borrow::<T>(dlft, _t, &(*ref_origin(this)).value);
+                    share_full_borrow::<T>(dlft, _t, (&(*ref_origin(this)).value as *T));
                     leak type_interp::<T>();
 
                     open_lifetime_intersection_token(qklong, klong, dlft_max);
@@ -305,7 +305,7 @@ impl<T> RefCell<T> {
             //@ thread_token_merge(_t, mask0, mask);
             //@ close thread_token(_t);
         }
-        //@ assert [_](<T>.share)(?dlft, _t, &(*ref_origin(this)).value);
+        //@ assert [_](<T>.share)(?dlft, _t, (&(*ref_origin(this)).value as *T));
         let r = Ref { refcell: this };
         //@ leak exists(klong);
         //@ close Ref_own::<'a, T>(_t, r);
@@ -338,8 +338,8 @@ pred<'a, T> <RefMut<'a, T>>.own(t, cell) =
     [_]exists::<lifetime_t>(?klong) &*&
     exists(?gid) &*&
     lifetime_inclusion('a, klong) == true &*&
-    pointer_within_limits(&(*cell.refcell).value) == true &*&
-    full_borrow(klong, <T>.full_borrow_content(t, &(*ref_origin(cell.refcell)).value)) &*&
+    pointer_within_limits((&(*cell.refcell).value as *T)) == true &*&
+    full_borrow(klong, <T>.full_borrow_content(t, (&(*ref_origin(cell.refcell)).value as *T))) &*&
     [_]nonatomic_borrow('a, t, MaskNshrSingle(ref_origin(cell.refcell)), na_borrow_content::<T>(ref_origin(cell.refcell), t, klong, gid));
 
 lem RefMut_own_mono<'a0, 'a1, T>()
@@ -406,34 +406,34 @@ impl<'b, T> DerefMut for RefMut<'b, T> {
             //@ lifetime_inclusion_trans('a, 'b, k);
             //@ lifetime_token_trade('b, _q_b, k);
             //@ assert [?qk]lifetime_token(k);
-            //@ open_full_borrow(qk, k, <T>.full_borrow_content(_t, &(*refcell).value));
-            //@ open_full_borrow_content::<T>(_t, &(*refcell).value);
-            //@ close_full_borrow_content::<T>(_t, &(*refcell).value);
-            //@ close_full_borrow(<T>.full_borrow_content(_t, &(*refcell).value));
+            //@ open_full_borrow(qk, k, <T>.full_borrow_content(_t, (&(*refcell).value as *T)));
+            //@ open_full_borrow_content::<T>(_t, (&(*refcell).value as *T));
+            //@ close_full_borrow_content::<T>(_t, (&(*refcell).value as *T));
+            //@ close_full_borrow(<T>.full_borrow_content(_t, (&(*refcell).value as *T)));
             //@ lifetime_token_trade_back(qk, k);
             let r = &mut *self.refcell.value.get();
             //@ assert exists::<i32>(?gid);
             /*@
             produce_lem_ptr_chunk full_borrow_convert_strong(True,
-                sep(RefMut_bc_rest::<'b, T>(self, mutcell.refcell, _t, k, gid), full_borrow_(k, <T>.full_borrow_content(_t, &(*refcell).value))),
+                sep(RefMut_bc_rest::<'b, T>(self, mutcell.refcell, _t, k, gid), full_borrow_(k, <T>.full_borrow_content(_t, (&(*refcell).value as *T)))),
                 kstrong,
                 RefMut_full_borrow_content::<'b, T>(_t, self))() {
-                    open sep(RefMut_bc_rest::<'b, T>(self, mutcell.refcell, _t, k, gid), full_borrow_(k, <T>.full_borrow_content(_t, &(*refcell).value)))();
+                    open sep(RefMut_bc_rest::<'b, T>(self, mutcell.refcell, _t, k, gid), full_borrow_(k, <T>.full_borrow_content(_t, (&(*refcell).value as *T))))();
                     open RefMut_bc_rest::<'b, T>(self, mutcell.refcell, _t, k, gid)();
-                    open full_borrow_(k, <T>.full_borrow_content(_t, &(*refcell).value))();
+                    open full_borrow_(k, <T>.full_borrow_content(_t, (&(*refcell).value as *T)))();
                     close exists(k); leak exists(k);
                     close exists(gid);
                     close RefMut_own::<'b, T>(_t, mutcell);
                     close RefMut_full_borrow_content::<'b, T>(_t, self)();
                 }{
                     close RefMut_bc_rest::<'b, T>(self, mutcell.refcell, _t, k, gid)();
-                    close full_borrow_(k, <T>.full_borrow_content(_t, &(*refcell).value))();
-                    close sep(RefMut_bc_rest::<'b, T>(self, mutcell.refcell, _t, k, gid), full_borrow_(k, <T>.full_borrow_content(_t, &(*refcell).value)))();
-                    close_full_borrow_strong(kstrong, RefMut_full_borrow_content::<'b, T>(_t, self), sep(RefMut_bc_rest::<'b, T>(self, mutcell.refcell, _t, k, gid), full_borrow_(k, <T>.full_borrow_content(_t, &(*refcell).value))));
-                    full_borrow_split(kstrong, RefMut_bc_rest::<'b, T>(self, mutcell.refcell, _t, k, gid), full_borrow_(k, <T>.full_borrow_content(_t, &(*refcell).value)));
-                    full_borrow_unnest(kstrong, k, <T>.full_borrow_content(_t, &(*refcell).value));
+                    close full_borrow_(k, <T>.full_borrow_content(_t, (&(*refcell).value as *T)))();
+                    close sep(RefMut_bc_rest::<'b, T>(self, mutcell.refcell, _t, k, gid), full_borrow_(k, <T>.full_borrow_content(_t, (&(*refcell).value as *T))))();
+                    close_full_borrow_strong(kstrong, RefMut_full_borrow_content::<'b, T>(_t, self), sep(RefMut_bc_rest::<'b, T>(self, mutcell.refcell, _t, k, gid), full_borrow_(k, <T>.full_borrow_content(_t, (&(*refcell).value as *T)))));
+                    full_borrow_split(kstrong, RefMut_bc_rest::<'b, T>(self, mutcell.refcell, _t, k, gid), full_borrow_(k, <T>.full_borrow_content(_t, (&(*refcell).value as *T))));
+                    full_borrow_unnest(kstrong, k, <T>.full_borrow_content(_t, (&(*refcell).value as *T)));
                     lifetime_inclusion_glb('a, kstrong, k);
-                    full_borrow_mono(lifetime_intersection(kstrong, k), 'a, <T>.full_borrow_content(_t, &(*refcell).value));
+                    full_borrow_mono(lifetime_intersection(kstrong, k), 'a, <T>.full_borrow_content(_t, (&(*refcell).value as *T)));
                 }
             @*/
             //@ leak full_borrow(kstrong, _);
@@ -467,19 +467,19 @@ pred_ctor points_to__<'a, T>(l: *Ref<'a, T>, cell: *RefCell<T>)(;) = Ref_refcell
 
 pred_ctor Ctx<'a, T>(dlft_max: lifetime_t, klong: lifetime_t, t: thread_id_t, gid: isize, l: *Ref<'a, T>, refcell: *RefCell<T>)() =
     [_]exists(dlft_max) &*& [_]exists(klong) &*& [_]exists::<i32>(gid) &*&
-    [_](<T>.share)(lifetime_intersection(klong, dlft_max), t, &(*ref_origin(refcell)).value) &*&
+    [_](<T>.share)(lifetime_intersection(klong, dlft_max), t, (&(*ref_origin(refcell)).value as *T)) &*&
     [_]nonatomic_borrow('a, t, MaskNshrSingle(ref_origin(refcell)), na_borrow_content::<T>(ref_origin(refcell), t, klong, gid));
 
 
 pred<'a, T> <Ref<'a, T>>.own(t, cell) =
-    pointer_within_limits(&(*cell.refcell).value) == true &*&
+    pointer_within_limits((&(*cell.refcell).value as *T)) == true &*&
     [_]exists::<i32>(?gid) &*&
     ticket(dlft_pred, gid, ?frac) &*&
     [frac]dlft_pred(gid, ?o_dlft_max) &*&
     o_dlft_max == Option::Some(?dlft_max) &*&
     [_]exists(?klong) &*&
     lifetime_inclusion('a, klong) == true &*&
-    [_](<T>.share)(lifetime_intersection(klong, dlft_max), t, &(*ref_origin(cell.refcell)).value) &*&
+    [_](<T>.share)(lifetime_intersection(klong, dlft_max), t, (&(*ref_origin(cell.refcell)).value as *T)) &*&
     [_]nonatomic_borrow('a, t, MaskNshrSingle(ref_origin(cell.refcell)), na_borrow_content::<T>(ref_origin(cell.refcell), t, klong, gid));
 
 lem Ref_own_mono<'a0, 'a1, T>()
@@ -499,8 +499,8 @@ pred<'a, T> <Ref<'a, T>>.share(k, t, cell) =
     exists(?frac) &*&
     exists(?refcell) &*&
     [_]frac_borrow(k, lifetime_token_(frac, dlft_max)) &*& [_]frac_borrow(k, points_to__(cell, refcell)) &*&
-    pointer_within_limits(&(*refcell).value) == true &*&
-    [_](<T>.share)(lifetime_intersection(klong, dlft_max), t, &(*ref_origin(refcell)).value);
+    pointer_within_limits((&(*refcell).value as *T)) == true &*&
+    [_](<T>.share)(lifetime_intersection(klong, dlft_max), t, (&(*ref_origin(refcell)).value as *T));
 
 lem Ref_share_mono<'a, T>(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *_)
     req type_interp::<T>() &*& lifetime_inclusion(k1, k) == true &*& [_]Ref_share::<'a, T>(k, t, l);
@@ -630,7 +630,7 @@ impl<'a, T> Drop for Ref<'a, T> {
                     end_lifetime(dlft_max);
                     close_lifetime_intersection_dead_token(dlft_max, klong);
                     lifetime_intersection_symm(dlft_max, klong);
-                    end_reborrow(lifetime_intersection(klong, dlft_max), klong,  <T>.full_borrow_content(_t, &(*ref_origin(cell)).value));
+                    end_reborrow(lifetime_intersection(klong, dlft_max), klong,  <T>.full_borrow_content(_t, (&(*ref_origin(cell)).value as *T)));
                 }
             @*/
             //@ close na_borrow_content::<T>(ref_origin(cell), _t, klong, gid)();
