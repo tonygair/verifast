@@ -1913,20 +1913,74 @@ mod slice {
     // It gets that permission back, cut at the bounds of the range, so that a call on the result (as in `f(&s[i..])`) finds its
     // elements; or in one piece if the call panics or the slice is empty. The result gives no new access.
 
+    // TRUSTED (Tony, 2026-12-11): `&v[i..]` and `&v[..n]`, with read permission (as before) or for a shared slice.
+    // SharedPart is only sound where T is a type parameter; VeriFast does not check that.
+
+    /*@
+
+    inductive part_access<T> = ReadPart(real, list<T>) | SharedPart(lifetime_t, thread_id_t, real);
+
+    pred whole_slice<T>(s: *[T], a: part_access<T>) =
+        match a {
+            ReadPart(f, vs) => [f]std::slice::elems_or_empty::<T>(s as *T, s.len(), vs) &*& 0 < f,
+            SharedPart(k, t, q) => thread_token(t) &*& [_](<[T]>.share)(k, t, s) &*& [q]lifetime_token(k) &*& 0 < q
+        };
+
+    @*/
+
+    impl<T> std::ops::Index<std::ops::RangeFrom<usize>> for [T] {
+
+        fn index<'a>(self: &'a [T], index: std::ops::RangeFrom<usize>) -> &'a [T];
+        //@ req std::slice::whole_slice::<T>(self, ?a);
+        /*@
+        ens index.start <= self.len() &*& result.len() == self.len() - index.start &*&
+            match a {
+                ReadPart(f, vs) =>
+                    result as *T == self as *T + index.start &*&
+                    if self.len() <= 0 {
+                        [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs)
+                    } else {
+                        [f](self as *T)[..index.start] |-> take(index.start, vs) &*&
+                        [f](result as *T)[..result.len()] |-> drop(index.start, vs)
+                    },
+                SharedPart(k, t, q) => thread_token(t) &*& [q]lifetime_token(k) &*& [_](<[T]>.share)(k, t, result)
+            };
+        @*/
+        /*@
+        on_unwind_ens
+            match a {
+                ReadPart(f, vs) => [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs),
+                SharedPart(k, t, q) => thread_token(t) &*& [q]lifetime_token(k)
+            };
+        @*/
+
+    }
+
     impl<T> std::ops::Index<std::ops::RangeTo<usize>> for [T] {
 
         fn index<'a>(self: &'a [T], index: std::ops::RangeTo<usize>) -> &'a [T];
-        //@ req [?f]std::slice::elems_or_empty::<T>(self as *T, self.len(), ?vs) &*& 0 < f;
+        //@ req std::slice::whole_slice::<T>(self, ?a);
         /*@
-        ens index.end <= self.len() &*& result as *T == self as *T &*& result.len() == index.end &*&
-            if self.len() <= 0 {
-                [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs)
-            } else {
-                [f](result as *T)[..result.len()] |-> take(index.end, vs) &*&
-                [f](self as *T + index.end)[..self.len() - index.end] |-> drop(index.end, vs)
+        ens index.end <= self.len() &*& result.len() == index.end &*&
+            match a {
+                ReadPart(f, vs) =>
+                    result as *T == self as *T &*&
+                    if self.len() <= 0 {
+                        [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs)
+                    } else {
+                        [f](result as *T)[..result.len()] |-> take(index.end, vs) &*&
+                        [f](self as *T + index.end)[..self.len() - index.end] |-> drop(index.end, vs)
+                    },
+                SharedPart(k, t, q) => thread_token(t) &*& [q]lifetime_token(k) &*& [_](<[T]>.share)(k, t, result)
             };
         @*/
-        //@ on_unwind_ens [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs);
+        /*@
+        on_unwind_ens
+            match a {
+                ReadPart(f, vs) => [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs),
+                SharedPart(k, t, q) => thread_token(t) &*& [q]lifetime_token(k)
+            };
+        @*/
 
     }
 
@@ -1955,22 +2009,6 @@ mod slice {
 
     }
 
-    impl<T> std::ops::Index<std::ops::RangeFrom<usize>> for [T] {
-
-        fn index<'a>(self: &'a [T], index: std::ops::RangeFrom<usize>) -> &'a [T];
-        //@ req [?f]std::slice::elems_or_empty::<T>(self as *T, self.len(), ?vs) &*& 0 < f;
-        /*@
-        ens index.start <= self.len() &*& result as *T == self as *T + index.start &*& result.len() == self.len() - index.start &*&
-            if self.len() <= 0 {
-                [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs)
-            } else {
-                [f](self as *T)[..index.start] |-> take(index.start, vs) &*&
-                [f](result as *T)[..result.len()] |-> drop(index.start, vs)
-            };
-        @*/
-        //@ on_unwind_ens [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs);
-
-    }
 
     impl<T> std::ops::Index<std::ops::Range<usize>> for [T] {
 

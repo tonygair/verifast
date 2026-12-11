@@ -7,6 +7,7 @@ unsafe fn prefix(s: &[u8], n: usize) -> usize
 //@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& 0 < s.len();
 //@ ens [f](s as *u8)[..n] |-> take(n, bs) &*& [f](s as *u8 + n)[..s.len() - n] |-> drop(n, bs) &*& result == n &*& n <= s.len();
 {
+    //@ close std::slice::whole_slice::<u8>(s, std::slice::ReadPart(f, bs));
     let p = &s[..n];
     p.len()
 }
@@ -15,6 +16,7 @@ unsafe fn suffix(s: &[u8], n: usize) -> *const u8
 //@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& 0 < s.len();
 //@ ens [f](s as *u8)[..n] |-> take(n, bs) &*& [f](s as *u8 + n)[..s.len() - n] |-> drop(n, bs) &*& result == s as *u8 + n &*& n <= s.len();
 {
+    //@ close std::slice::whole_slice::<u8>(s, std::slice::ReadPart(f, bs));
     let p = &s[n..];
     p as *const [u8] as *const u8
 }
@@ -35,6 +37,7 @@ unsafe fn suffix_wrong(s: &[u8], n: usize) -> *const u8
 //@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& 0 < s.len() &*& 0 < n;
 //@ ens [f](s as *u8)[..n] |-> take(n, bs) &*& [f](s as *u8 + n)[..s.len() - n] |-> drop(n, bs) &*& result == s as *u8; //~should_fail
 {
+    //@ close std::slice::whole_slice::<u8>(s, std::slice::ReadPart(f, bs));
     let p = &s[n..];
     p as *const [u8] as *const u8
 }
