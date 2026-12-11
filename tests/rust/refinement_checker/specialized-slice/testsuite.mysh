@@ -1,0 +1,30 @@
+refinement-checker orig.rs verified.rs
+!refinement-checker --rustc-args "--cfg range_to_inclusive" orig.rs verified.rs
+!refinement-checker --rustc-args "--cfg range_from_0" orig.rs verified.rs
+!refinement-checker --rustc-args "--cfg range_to" orig.rs verified.rs
+!refinement-checker --rustc-args "--cfg swapped" orig.rs verified.rs
+!refinement-checker --rustc-args "--cfg body_swapped" orig.rs verified.rs
+!refinement-checker --rustc-args "--cfg body_start" orig.rs verified.rs
+!refinement-checker --rustc-args "--cfg other_length" orig.rs verified.rs
+!refinement-checker --rustc-args "--cfg body_shorter" orig.rs verified.rs
+!refinement-checker --rustc-args "--cfg returns_shorter" orig.rs verified.rs
+!refinement-checker --rustc-args "--cfg returns_rest" orig.rs verified.rs
+!refinement-checker --rustc-args "--cfg returns_longer" orig.rs verified.rs
+!refinement-checker --rustc-args "--cfg returns_all" orig.rs verified.rs
+!refinement-checker --rustc-args "--cfg returns_array" orig.rs verified.rs
+refinement-checker elem_orig.rs elem_verified.rs
+!refinement-checker --rustc-args "--cfg u8_for_u16" elem_orig.rs elem_verified.rs
+!refinement-checker --rustc-args "--cfg t_for_u16" elem_orig.rs elem_verified.rs
+!refinement-checker --rustc-args "--cfg u16_for_t" elem_orig.rs elem_verified.rs
+!refinement-checker --rustc-args "--cfg array_for_slice" elem_orig.rs elem_verified.rs
+refinement-checker shared_orig.rs shared_verified.rs
+!refinement-checker shared_orig.rs shared_verified_bad1.rs
+!refinement-checker shared_orig.rs shared_verified_bad2.rs
+!refinement-checker shared_orig.rs shared_verified_bad3.rs
+refinement-checker refused_orig.rs refused_orig.rs
+!refinement-checker refused_orig.rs refused-str_verified_bad.rs
+!refinement-checker refused_orig.rs refused-lifetime_verified_bad.rs
+!refinement-checker refused_orig.rs refused-inner_verified_bad.rs
+!refinement-checker refused_orig.rs refused-box_verified_bad.rs
+!refinement-checker refused_orig.rs refused-param_verified_bad.rs
+!refinement-checker dyn_orig.rs dyn_verified_bad.rs

@@ -370,6 +370,15 @@ begin_sequential
   cd hidden-names
     call testsuite.mysh
   cd ..
+  cd specialized-output
+    call testsuite.mysh
+  cd ..
+  cd specialized-slice
+    call testsuite.mysh
+  cd ..
+  cd array-to-slice
+    call testsuite.mysh
+  cd ..
   cd closure-fns
     call testsuite.mysh
   cd ..

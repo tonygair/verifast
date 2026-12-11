@@ -853,6 +853,8 @@ struct TerminatorKind {
         realSubsts @7: List(GenericArg);
         traitArgsUnknown @8: Bool; # A call of a trait fn for which those lifetimes could not be determined (see trait_args.rs)
         boundsUnknown @9: Bool; # The same for the trait bounds of the callee and of the types in its generic args (see callee_bounds.rs)
+        # A call of `<[T; N]>::as_mut_slice` that can be replaced by a coercion of its argument. For the refinement checker. See array_to_slice.rs.
+        isArrayToSliceCoercion @10: Bool;
     }
 
     struct DropData {

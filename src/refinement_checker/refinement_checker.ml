@@ -526,7 +526,7 @@ let nonnull_ref_fn name mutability: string * body =
       target=Something {index=Stdint.Uint32.of_int target};
       unwind_action=Continue;
       call_span=span;
-      ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false
+      ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false
     }
   in
   let load_self = assign "nn" (Use (Copy (place ~projection:[Deref] "self"))) in
@@ -588,6 +588,36 @@ let nonnull_ref_fn name mutability: string * body =
     is_drop_fn=false; is_derived=false;
     visibility=Public;
   }
+
+(* `<[T; N]>::as_mut_slice`: `self as &mut [T]`. SOUNDNESS: only used for a call with is_array_to_slice_coercion, in the original program. Then the exporter
+   has seen that this is all that the fn does, in the MIR of the core library, that the call is given a new reference, and that its result goes straight to
+   get_unchecked_mut (see vf_mir_exporter/src/array_to_slice.rs). So a verified version can write the coercion, and have ghost code between the borrow of the array and the use of the slice. *)
+let array_as_mut_slice: body =
+  let _, (body: body) = nonnull_ref_fn "as_mut" Mut in
+  let def_path = "std::array::<impl [T; N]>::as_mut_slice" in
+  let span =
+    let loc = {file={name=Real (LocalPath "<core>/array/mod.rs:as_mut_slice")}; line=Stdint.Uint64.of_int 1; col={pos=Stdint.Uint64.of_int 1}} in
+    Regular {lo=loc; hi=loc}
+  in
+  let place x = {local={name=x}; projection=[]; local_is_mutable=false; kind=Other} in
+  let reference ty: Vf_mir_decoder.ty = {kind=Ref {region={id="'<erased>"}; mutability=Mut; ty}} in
+  let array = reference {kind=Array {elem_ty={kind=Param "T"}; size={kind=Param {index=Stdint.Uint32.of_int 1; name="N"}}}} in
+  let slice = reference {kind=Slice {kind=Param "T"}} in
+  let local_decl (x, ty): local_decl = {id={name=x}; ty; mutability=Not; source_info={span}} in
+  let coercion = Cast {kind=Unsize ""; operand=Move (place "self"); ty=slice; operand_ty=array; transmute_validity=Valid} in
+  {body with
+    fn_sig_span=span; def_path; module_def_path="std::array"; contract={annotations=[]; span}; span; imp_span=span;
+    output=slice;
+    inputs=[array];
+    local_decls=List.map local_decl ["result", slice; "self", array];
+    basic_blocks=[{
+      id={index=Stdint.Uint32.of_int 0};
+      statements=[{kind=Assign {lhs_place=place "result"; rhs_rvalue=coercion}; source_info={span}}];
+      terminator={kind=Return; source_info={span}};
+      is_cleanup=false
+    }];
+    unsafety=Safe;
+    generics=[{name="T"; kind=Type}; {name="N"; kind=Const}]}
 
 let fns_to_be_inlined: (string * body) list =
   nonnull_ref_fn "as_ref" Not ::
@@ -716,7 +746,7 @@ let fns_to_be_inlined: (string * body) list =
               target=Something {index=Stdint.Uint32.of_int 1};
               unwind_action=Cleanup {index=Stdint.Uint32.of_int 3};
               call_span=span;
-              ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false
+              ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false
             };
             source_info={span}
           };
@@ -1064,7 +1094,7 @@ let fns_to_be_inlined: (string * body) list =
             target=Something {index=Stdint.Uint32.of_int 4};
             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
             call_span=span;
-            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false
+            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false
           };
           source_info={span}
         };
@@ -1303,7 +1333,7 @@ let fns_to_be_inlined: (string * body) list =
             target=Something {index=Stdint.Uint32.of_int 4};
             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
             call_span=span;
-            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false
+            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false
           };
           source_info={span}
         };
@@ -1522,7 +1552,7 @@ let fns_to_be_inlined: (string * body) list =
             target=Something {index=Stdint.Uint32.of_int 4};
             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
             call_span=span;
-            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false
+            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false
           };
           source_info={span}
         };
@@ -1686,7 +1716,7 @@ let fns_to_be_inlined: (string * body) list =
             target=Something {index=Stdint.Uint32.of_int 6};
             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
             call_span=span;
-            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false
+            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false
           };
           source_info={span}
         };
@@ -2356,11 +2386,18 @@ let is_given_unshared_local (bb: basic_block_info) =
     end
   | _ -> false
 
-(* If the block ends with a call that is not to be inlined in the original program: the fn that is called *)
+let ends_with_array_to_slice_coercion (bb: basic_block_info) =
+  match bb#terminator.kind with
+    Call {is_array_to_slice_coercion} -> is_array_to_slice_coercion
+  | _ -> false
+
+(* If the block ends with a call that is not to be inlined in the original program: the fn that is called.
+   For as_mut_slice, see check_codepos_refines_codepos. *)
 let call_not_to_inline_in_original (bb: basic_block_info) =
   match bb#terminator.kind with
     Call {func=Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name}}}}}} ->
     let fn = canonicalize_item_name name in
+    if fn = array_as_mut_slice.def_path then Some fn else
     if List.mem fn fns_not_to_inline_in_original && not (fn = "std::ptr::NonNull::<T>::as_mut" && is_given_unshared_local bb) then Some fn else None
   | _ -> None
 
@@ -2494,6 +2531,9 @@ let rec process_commands is_call_not_to_inline has_mapped_fn bodies (local_tys: 
         inline_call0 closureName (closure_generic_params bodies closureName) closureGenArgs call body
       else if String.ends_with ~suffix:"__VeriFast_wrapper" funcName then
         inline_call funcName substs call (find_body_to_inline bodies funcPath)
+      else if call.is_array_to_slice_coercion then
+        if is_call_not_to_inline i_bb then done_ () else
+        inline_call funcName (List.filter (function (Lifetime _: gen_arg) -> false | _ -> true) substs) call array_as_mut_slice
       else if funcName = "std::option::Option::<T>::map_or" then
         begin match args_of_map_or_err substs, call.args with
           Some substs, [option; default; _] -> inline_call funcName substs {call with args=[option; default]} option_map_or_err
@@ -3055,9 +3095,11 @@ let ignore_unneeded_mut_of_params (body: body): body =
    have a copy of a generic fn `f` for particular type arguments, and call the copy where the original calls `f`. The copy has the name
    of `f` followed by `__VeriFast_specialized` and anything, is private, and has the same generic parameters (with the same names), except
    for some type parameters of `f`. What each of those stands for follows from the first parameter of `f` whose type it is: it is the type
-   of that parameter of the copy.
+   of that parameter of the copy. If there is no such parameter, but `f` returns a reference to that type, it is the type that the copy
+   returns a reference to. E.g. `Output` in `fn f<I: SliceIndex<[T], Output = Output>, Output: ?Sized>(&mut self, index: I) -> &mut Output`.
    Each copy's body must refine the body of `f` with those types filled in. A call of `f` matches a call of the copy if its generic
-   arguments are the ones that the copy is for. Then the copy does what `f` does with these arguments. *)
+   arguments are the ones that the copy is for. Then the copy does what `f` does with these arguments.
+   Soundness: so it does not matter how the types are chosen, as long as it is done in the same way for the body and for the calls. *)
 let specialized_marker = "__VeriFast_specialized"
 
 (* `Some f` if this is the name of a specialized copy of `f`. *)
@@ -3080,6 +3122,13 @@ let rec check_specialized_ty: ty -> unit = function
 | Tuple tys -> List.iter check_specialized_ty tys
 | RawPtr (ty, _) | Array (ty, _) -> check_specialized_ty ty
 | ty -> failwith (Printf.sprintf "Specializing a type parameter to %s is not supported" (string_of_ty ty))
+
+(* For a type parameter that `f` returns a reference to. It can also be `[T]`, which is what a range gives for `Output` in the example above.
+   Soundness: the length of the slice is not part of the type. It is part of the returned reference, so it is compared as a part of that value: the copy must
+   get the reference by the same steps as `f`, and the types in each cast are compared, with their element types. *)
+let check_specialized_returned_ty: ty -> unit = function
+  Slice elem_ty -> check_specialized_ty elem_ty
+| ty -> check_specialized_ty ty
 
 (* Named fns in place of closures (G214)
    VeriFast cannot verify a closure in a generic fn. So where the original has `g(a, |x, y| e)`, with `g<F: FnOnce(X, Y) -> R, R>(a: A, result: F) -> R`,
@@ -3213,7 +3262,11 @@ let specialized_ty_arg closure_call genv1 (body0: body) (body1: body) x: ty =
     | _ ->
       match closure_call with
         Some _ when body0.output.kind = Param x -> erase_lifetimes (decode_ty genv1 body1.output)
-      | _ -> failwith (Printf.sprintf "The fn has no parameter of type %s, so it is not known what it stands for in the specialized copy" x)
+      | _ ->
+        match closure_call, body0.output.kind, body1.output.kind with
+          None, Ref {ty={kind=Param y}; mutability=mutability0}, Ref {ty; mutability=mutability1} when x = y && mutability0 = mutability1 ->
+          let ty = decode_ty genv1 ty in check_specialized_returned_ty ty; ty
+        | _ -> failwith (Printf.sprintf "The fn has no parameter of type %s, and does not return a reference to it, so it is not known what it stands for in the specialized copy" x)
   in
   match closure_call with
     Some {closure_param; closure_path; named_fn_args} when x = closure_param -> Closure (closure_path, List.map (decode_gen_arg genv1) named_fn_args)
@@ -3899,6 +3952,7 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
         error (Printf.sprintf "In function %s, cannot prove that the terminator of basic block %s in the original version refines statement %d of basic block %s in the verified version\nTerminator: %s\n%s" def_path i_bb0#to_string i_s1 i_bb1#to_string t0 bb1)
       | _ -> check_command_refines_command ()
     and check_codepos_refines_codepos env0 opnds0 i_bb0 i_s0 ss_i0 env1 opnds1 i_bb1 i_s1 ss_i1 =
+      let unprocessed1 = (env1, opnds1, i_bb1, i_s1, ss_i1) in
       let (env0, opnds0, i_bb0, i_s0, ss_i0) = process_commands (fun bb -> call_not_to_inline_in_original bb <> None) (fun path -> List.mem_assoc path mapped_fns) bodies0 local_tys0 env0 opnds0 i_bb0 i_s0 ss_i0 in
       (* If the original program is at such a call, then that only refines the same call. Otherwise, the verified program may inline it: that only loses
          checks that the verified program passes. *)
@@ -3908,7 +3962,16 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
           Some fn, Call {func=Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name}}}}}} -> canonicalize_item_name name = fn
         | _ -> false
       in
-      let (env1, opnds1, i_bb1, i_s1, ss_i1) = process_commands is_same_call (fun _ -> false) bodies1 local_tys1 env1 opnds1 i_bb1 i_s1 ss_i1 in
+      (* SOUNDNESS: a call of as_mut_slice in the verified program is never replaced by a coercion. *)
+      let is_call_not_to_inline1 bb = is_same_call bb || ends_with_array_to_slice_coercion bb in
+      let (env1, opnds1, i_bb1, i_s1, ss_i1) = process_commands is_call_not_to_inline1 (fun _ -> false) bodies1 local_tys1 env1 opnds1 i_bb1 i_s1 ss_i1 in
+      if ss_i0 = [] && ends_with_array_to_slice_coercion i_bb0 && not (is_same_call i_bb1) then
+        (* The verified program does not make this call of as_mut_slice next, so it must have the coercion. *)
+        let is_call_not_to_inline0 (bb: basic_block_info) = bb#id <> i_bb0#id && call_not_to_inline_in_original bb <> None in
+        let (env0, opnds0, i_bb0, i_s0, ss_i0) = process_commands is_call_not_to_inline0 (fun path -> List.mem_assoc path mapped_fns) bodies0 local_tys0 env0 opnds0 i_bb0 i_s0 ss_i0 in
+        let (env1, opnds1, i_bb1, i_s1, ss_i1) = unprocessed1 in
+        check_codepos_refines_codepos env0 opnds0 i_bb0 i_s0 ss_i0 env1 opnds1 i_bb1 i_s1 ss_i1
+      else
       let rec iter env0 env1 =
         try
           check_codepos_refines_codepos_core env0 opnds0 i_bb0 i_s0 ss_i0 env1 opnds1 i_bb1 i_s1 ss_i1

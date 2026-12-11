@@ -45,6 +45,7 @@ extern crate rustc_session;
 extern crate rustc_span;
 extern crate rustc_trait_selection;
 
+mod array_to_slice;
 mod callee_bounds;
 mod clause_lifetimes;
 mod comparison_text;
@@ -4252,7 +4253,8 @@ use rustc_span::RemapPathScopeComponents;
                     call_source,
                     fn_span,
                 } => {
-                    let fn_call_data_cpn = terminator_kind_cpn.init_call();
+                    let mut fn_call_data_cpn = terminator_kind_cpn.init_call();
+                    fn_call_data_cpn.set_is_array_to_slice_coercion(crate::array_to_slice::is_replaceable_by_coercion(tcx, enc_ctx.body(), terminator_kind));
                     Self::encode_fn_call_data(
                         tcx,
                         enc_ctx,
