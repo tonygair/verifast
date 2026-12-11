@@ -1,4 +1,3 @@
-use std::cell::UnsafeCell;
 pub unsafe trait It {
     unsafe fn g() -> usize;
     //@ req true;
@@ -23,27 +22,14 @@ unsafe impl It for W<u8> {
     //@ ens result == 3;
     { 3 }
 }
-unsafe impl It for W<UnsafeCell<u8>> {
-    unsafe fn g() -> usize
-    //@ req true;
-    //@ ens result == 4;
-    { 4 }
-}
+// G284: `unsafe impl It for W<UnsafeCell<u8>>` (W<u8>'s lookalike) is now refused at the impl, as an UnsafeCell is in its header (see
+// send_sync_obligations/impl_header_cell_*.rs); before that, calls of it were refused. So it is no longer here.
 unsafe fn a() -> usize
 //@ req true;
 //@ ens result == 123;
 { <W<*const u8> as It>::g() * 100 + <W<*mut u8> as It>::g() * 10 + <W<u8> as It>::g() }
-// Since G284's repair, a call with an UnsafeCell in its generic arguments is refused.
-unsafe fn b() -> usize
-//@ req true;
-//@ ens result == 4;
-{ <W<UnsafeCell<u8>> as It>::g() } //~should_fail
 unsafe fn c() -> usize
 //@ req true;
 //@ ens result == 1; //~should_fail
 { <W<*mut u8> as It>::g() }
-unsafe fn d() -> usize
-//@ req true;
-//@ ens result == 3;
-{ <W<UnsafeCell<u8>> as It>::g() } //~should_fail
 fn main() {}
