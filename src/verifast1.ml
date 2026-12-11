@@ -3691,6 +3691,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                   (check_inhabited i0 l0 ctors0 status0; true)
                 end
               | StructType (_, _) when dialect = Some Rust -> true (* We don't support ghost fields in Rust *)
+              (* An associated type of which VeriFast does not know what it stands for (G284), as for a type parameter *)
+              | ProjectionType _ when dialect = Some Rust -> true
               in
             if List.for_all type_is_inhabited pts then () else find_ctor ctors
         in
@@ -3724,6 +3726,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             | GhostTypeParam x -> Some [x]
             | Int (_, _) | RustChar | RealType | PtrType _ | RustRefType _ | PredType (_, _, _, _) | ObjType _ | ArrayType _ | BoxIdType | HandleIdType | AnyType | AbstractType _ | Str | Slice _ -> None
             | PureFuncType (_, _) -> None (* CAVEAT: This assumes we do *not* have extensionality *)
+            | ProjectionType _ when dialect = Some Rust -> None (* Not known (G284) *)
             | StructType _ -> Some []
             | InductiveType (i0, targs) ->
               begin match try_assoc i0 infinite_map with
@@ -5968,7 +5971,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let (x, tp) = List.nth param_names_types (int_of_big_int arg_index) in
       let tp = instantiate_type tpenv tp in
       (WFunCall (l, "#inductive_projection", [t], [w; i1; i2], Static), tp, None)
-    | CallExpr (l, ("#verifast_call_with_closure_genargs" | "#verifast_call_with_unknown_trait_args" | "#verifast_call_with_unknown_bounds" | "#verifast_unchecked_transmute" as g), _, _, _, Static) ->
+    | CallExpr (l, ("#verifast_call_with_closure_genargs" | "#verifast_call_with_unknown_trait_args" | "#verifast_call_with_unknown_bounds" | "#verifast_call_with_unsafe_cell_genargs" | "#verifast_unchecked_transmute" as g), _, _, _, Static) ->
       let rt = mk_inferred_type () in
       (WFunCall (l, g, [], [], Static), rt, None)
     | CallExpr (l, ("#verifast_unsupported_unsizing" as g), [], [], [LitPat (StringLit _ as types)], Static) ->
