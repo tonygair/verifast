@@ -589,9 +589,15 @@ let are_in_macro_args tokens =
         | "(" | "[" | "{" ->
           let is_macro_call =
             match prevs with
+            (* SOUNDNESS (G421): in the rules of a macro, the name of another macro can also be `$x`, where x can be a keyword, `${concat(..)}`, or a
+               repetition such as `$($x)*`. *)
+            | "!" :: _ :: "$" :: _ | "!" :: ("}" | "*" | "+" | "?") :: _ -> true
             (* SOUNDNESS (G416): also `macro_rules! { .. }`. Without a name, that is a call of a macro that is called macro_rules here. *)
             | "!" :: name :: _ when is_name name -> true
+            | _ :: "!" :: _ :: "$" :: _ | _ :: "!" :: "}" :: _ -> true
             | _ :: "!" :: name :: _ when is_name name -> name <> "macro_rules" || exports_macros (* m! name { .. } *)
+            (* `$($x)*! name { .. }`, or `macro_rules! n { .. }` with such a name n *)
+            | _ :: "!" :: ("*" | "+" | "?") :: _ | ("}" | "*" | "+" | "?") :: _ -> exports_macros
             | _ -> false
           in
           (in_args || is_macro_call || decl_macro <> None) :: stack
@@ -603,7 +609,7 @@ let are_in_macro_args tokens =
         | None -> if text = "macro" then Some (List.length stack) else None
         | Some depth -> if text = "}" && List.length stack' <= depth then None else decl_macro
       in
-      let prevs' = match prevs with prev :: prev' :: _ -> [text; prev; prev'] | _ -> text :: prevs in
+      let prevs' = match prevs with prev :: prev' :: prev'' :: _ -> [text; prev; prev'; prev''] | _ -> text :: prevs in
       iter stack' decl_macro' prevs' (in_args :: acc) tokens
   in
   iter [] None [] [] tokens

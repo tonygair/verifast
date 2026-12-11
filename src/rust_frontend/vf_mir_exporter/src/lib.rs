@@ -45,6 +45,7 @@ extern crate rustc_session;
 extern crate rustc_span;
 extern crate rustc_trait_selection;
 
+mod array_to_slice;
 mod callee_bounds;
 mod clause_lifetimes;
 mod comparison_text;
@@ -326,15 +327,30 @@ impl rustc_span::source_map::FileLoader for RecordingFileLoader {
 }
 
 /// See `ReadFile.tokenBounds`.
-fn token_bounds(contents: &str) -> String {
-    use rustc_lexer::TokenKind;
+/// SOUNDNESS (G422, G423): rustc_lexer does not know the edition, and in older editions rustc reads some of its tokens otherwise. A string
+/// that ends elsewhere for the two can make a `/*` hide code from the refinement checker's comparison of the text. So such tokens are
+/// refused: c and cr strings and raw lifetimes before edition 2021, and `#"` and `##` before edition 2024. Frontmatter is refused in every
+/// edition: rustc_lexer reads it only if asked to, and then a `/*` in it hides nothing.
+fn token_bounds(contents: &str, edition: rustc_span::edition::Edition) -> Result<String, String> {
+    use rustc_lexer::{LiteralKind, TokenKind};
     use std::fmt::Write;
     // rustc leaves out a byte order mark.
     let mut pos = if contents.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
     pos += rustc_lexer::strip_shebang(&contents[pos..]).unwrap_or(0);
     let mut result = String::from(" "); // Not empty, also if there are no tokens
-    for token in rustc_lexer::tokenize(&contents[pos..], rustc_lexer::FrontmatterAllowed::No) {
+    for token in rustc_lexer::tokenize(&contents[pos..], rustc_lexer::FrontmatterAllowed::Yes) {
         let end = pos + token.len as usize;
+        let refused = match token.kind {
+            TokenKind::Frontmatter { .. } => Some("frontmatter"),
+            TokenKind::Literal { kind: LiteralKind::CStr { .. } | LiteralKind::RawCStr { .. }, .. } if !edition.at_least_rust_2021() =>
+                Some("a c or cr string before edition 2021"),
+            TokenKind::RawLifetime if !edition.at_least_rust_2021() => Some("a raw lifetime before edition 2021"),
+            TokenKind::GuardedStrPrefix if !edition.at_least_rust_2024() => Some("`#\"` or `##` before edition 2024"),
+            _ => None,
+        };
+        if let Some(what) = refused {
+            return Err(format!("VeriFast does not support {what} (at byte {pos}): its comparison of the text might not read it as rustc does"));
+        }
         let is_trivia = matches!(
             token.kind,
             TokenKind::Whitespace
@@ -346,7 +362,7 @@ fn token_bounds(contents: &str) -> String {
         }
         pos = end;
     }
-    result
+    Ok(result)
 }
 
 struct FileLoader {
@@ -1147,7 +1163,10 @@ use rustc_span::RemapPathScopeComponents;
                 read_file_cpn.set_read_path(&*path.to_string_lossy());
                 if *is_text {
                     let contents = std::fs::read_to_string(path).expect("a file that has been read before");
-                    read_file_cpn.set_token_bounds(&super::token_bounds(&contents));
+                    match super::token_bounds(&contents, tcx.sess.edition()) {
+                        Ok(bounds) => read_file_cpn.set_token_bounds(&bounds),
+                        Err(msg) => tcx.dcx().fatal(format!("{}: {msg}", path.display())),
+                    }
                 }
             });
             drop(read_files);
@@ -3321,6 +3340,44 @@ use rustc_span::RemapPathScopeComponents;
             false
         }
 
+        /// Approved by Tony 2026-12-07 23:30 (Ch18). Whether a `&mut` borrow of `place` is the one that rustc makes for `&mut []`: `t = const f::promoted[i]; r = &mut (*t)`.
+        /// Only if all of this holds:
+        /// - the place is `*t`, where t is a temporary of type `&mut [T; 0]`, and the length is the literal 0, not a const parameter;
+        /// - t has two mentions in the whole body: this borrow, and an assignment of a promoted constant. (In the MIR of a fn, the only ones are its own.)
+        fn is_promoted_empty_array(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, place: &mir::Place<'tcx>) -> bool {
+            use rustc_middle::ty::consts::ConstExt;
+            struct Mentions {
+                local: mir::Local,
+                count: usize,
+            }
+            impl<'tcx> mir::visit::Visitor<'tcx> for Mentions {
+                fn visit_local(&mut self, local: mir::Local, context: mir::visit::PlaceContext, _: mir::Location) {
+                    if local == self.local && !context.is_storage_marker() {
+                        self.count += 1;
+                    }
+                }
+            }
+            let local = place.local;
+            if !matches!(place.projection.as_slice(), [mir::ProjectionElem::Deref])
+                || body.local_kind(local) != mir::LocalKind::Temp
+                || !matches!(body.local_decls[local].ty.kind(), ty::TyKind::Ref(_, _, mir::Mutability::Mut))
+            {
+                return false;
+            }
+            let ty::TyKind::Array(_, len) = place.ty(&body.local_decls, tcx).ty.kind() else { return false };
+            if len.try_to_target_usize(tcx) != Some(0) {
+                return false;
+            }
+            let is_assigned_promoted = body.basic_blocks.iter().flat_map(|block| block.statements.iter()).any(|statement| {
+                let mir::StatementKind::Assign((lhs, mir::Rvalue::Use(mir::Operand::Constant(constant), _))) = &statement.kind else { return false };
+                lhs.as_local() == Some(local)
+                    && matches!(constant.const_, mir::Const::Unevaluated(unevaluated, _) if unevaluated.promoted.is_some())
+            });
+            let mut mentions = Mentions { local, count: 0 };
+            mir::visit::Visitor::visit_body(&mut mentions, body);
+            is_assigned_promoted && mentions.count == 2
+        }
+
         fn encode_local_decl(
             tcx: TyCtxt<'tcx>,
             enc_ctx: &mut EncCtx<'tcx, 'a>,
@@ -3910,6 +3967,9 @@ use rustc_span::RemapPathScopeComponents;
                     ref_data_cpn.set_place_through_raw_ptr(through_raw_ptr);
                     ref_data_cpn.set_place_is_cell_struct(Self::has_unsafe_cell_field(tcx, typing_env, place_ty.ty));
                     ref_data_cpn.set_place_in_labelled_immutable_local(Self::is_place_in_labelled_immutable_local(enc_ctx, place));
+                    ref_data_cpn.set_place_is_promoted_empty_array(
+                        matches!(bor_kind, mir::BorrowKind::Mut { .. }) && Self::is_promoted_empty_array(tcx, enc_ctx.body(), place),
+                    );
                     ref_data_cpn.set_only_for_slice_len(
                         place_ty.ty.is_slice() && Self::is_only_for_slice_len(tcx, enc_ctx.body(), rvalue),
                     );
@@ -4193,7 +4253,8 @@ use rustc_span::RemapPathScopeComponents;
                     call_source,
                     fn_span,
                 } => {
-                    let fn_call_data_cpn = terminator_kind_cpn.init_call();
+                    let mut fn_call_data_cpn = terminator_kind_cpn.init_call();
+                    fn_call_data_cpn.set_is_array_to_slice_coercion(crate::array_to_slice::is_replaceable_by_coercion(tcx, enc_ctx.body(), terminator_kind));
                     Self::encode_fn_call_data(
                         tcx,
                         enc_ctx,
@@ -4502,6 +4563,8 @@ use rustc_span::RemapPathScopeComponents;
             let variant_idx = rustc_abi::VariantIdx::from_usize(index as usize);
             // SOUNDNESS (G414): only then is a value stored as its discriminant, so that the index is also what it is stored as.
             // E.g. in `enum G { A(bool), B }`, B has index 1 but is stored as 2, and A(true) is stored as 1.
+            // This also refuses honest programs: one variant with a field, even a unit one, is enough. E.g. in `enum G { A(()), B, C }`,
+            // `{ G::B }` and `{ G::A(()) }` as const arguments are refused, though there each value is stored as its index (round 122).
             adt_def.variants().iter().all(|variant| variant.fields.is_empty())
                 && adt_def.discriminant_for_variant(tcx, variant_idx).val == index
         }

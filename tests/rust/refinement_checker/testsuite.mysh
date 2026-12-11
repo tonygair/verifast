@@ -60,6 +60,16 @@ begin_parallel
   !refinement-checker --rustc-args "--edition 2021" macro_rules_name_trait_orig.rs macro_rules_name_trait_verified_bad.rs
   !refinement-checker --rustc-args "--edition 2021" macro_rules_name_fn_orig.rs macro_rules_name_fn_verified_bad.rs
   refinement-checker --rustc-args "--edition 2021" macro_rules_name_ok_orig.rs macro_rules_name_ok_verified.rs
+  !refinement-checker --rustc-args "--edition 2021 --crate-type lib" macro-keyword-variable_orig.rs macro-keyword-variable_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021 --crate-type lib" macro-concat-name_orig.rs macro-concat-name_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021 --crate-type lib" macro-repeated-name_orig.rs macro-repeated-name_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021 --crate-type lib" macro-keyword-variable-ok_orig.rs macro-keyword-variable-ok_verified.rs
+  !refinement-checker --rustc-args "--edition 2018 --crate-type lib" lexer-cr-string_orig.rs lexer-cr-string_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2015 --crate-type lib" lexer-cr-string_orig.rs lexer-cr-string_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021 --crate-type lib" lexer-cr-string-ok_orig.rs lexer-cr-string-ok_verified.rs
+  !refinement-checker --rustc-args "--edition 2021 --crate-type lib" lexer-guarded-string_orig.rs lexer-guarded-string_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021 --crate-type lib" lexer-hash-ok_orig.rs lexer-hash-ok_verified.rs
+  !refinement-checker --rustc-args "--edition 2021 --crate-type lib" lexer-frontmatter_orig.rs lexer-frontmatter_verified_bad.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified0.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified2.rs
@@ -358,6 +368,15 @@ begin_sequential
     call testsuite.mysh
   cd ..
   cd hidden-names
+    call testsuite.mysh
+  cd ..
+  cd specialized-output
+    call testsuite.mysh
+  cd ..
+  cd specialized-slice
+    call testsuite.mysh
+  cd ..
+  cd array-to-slice
     call testsuite.mysh
   cd ..
   cd closure-fns

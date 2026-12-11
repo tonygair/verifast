@@ -52,10 +52,30 @@ mod ops {
     
         fn call_mut<'a>(self: &'a mut Self, args: Args) -> <Self as std::ops::FnOnce<Args>>::Output;
         //@ req thread_token(?t) &*& *self |-> ?self0 &*& <Self>.own(t, self0) &*& <Args>.own(t, args);
-        //@ ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& < <Self as std::ops::FnOnce<Args>>::Output>.own(t, result);
+        /*@
+        ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& < <Self as std::ops::FnOnce<Args>>::Output>.own(t, result) &*&
+            fn_called::<Self, Args, <Self as std::ops::FnOnce<Args>>::Output>(self0, args, result, self1) == true;
+        @*/
         //@ on_unwind_ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1);
-        
+
     }
+
+    /*@
+    // TRUSTED, approved by Tony 2026-12-07 23:33 (Ch8): what a comparator answers.
+
+    // f was called in state f0 with args. It returned res and left the state f1.
+    fix fn_called<F, Args, r>(f0: F, args: Args, res: r, f1: F) -> bool;
+
+    // A call in this run, from state f0, with references to the values a and b, answered c and left the state f1.
+    fix answered<F, T>(f0: F, a: T, b: T, c: bool, f1: F) -> bool;
+
+    lem answered_intro<'a, 'b, F, T>(f0: F, x: &'a T, a: T, qa: real, y: &'b T, b: T, qb: real, c: bool, f1: F);
+        req fn_called::<F, (&'a T, &'b T), bool>(f0, std_tuple_2_::<&'a T, &'b T> { 0: x, 1: y }, c, f1) == true &*&
+            is_Freeze(typeid(T)) == true &*&
+            0 < qa &*& [qa]lifetime_token('a) &*& [_]frac_borrow('a, mk_points_to::<T>(x, a)) &*&
+            0 < qb &*& [qb]lifetime_token('b) &*& [_]frac_borrow('b, mk_points_to::<T>(y, b));
+        ens [qa]lifetime_token('a) &*& [qb]lifetime_token('b) &*& answered::<F, T>(f0, a, b, c, f1) == true;
+    @*/
     
     trait Fn<Args> {
     
@@ -323,6 +343,12 @@ mod num {
         //@ ens if self + other > usize::MAX { result == std::option::Option::None } else { result == std::option::Option::Some(self + other) };
         //@ on_unwind_ens false;
         
+        // TRUSTED, approved by Tony 2026-12-07 23:30 (Ch18). "Checked integer multiplication. Computes `self * rhs`, returning `None` if overflow occurred."
+        fn checked_mul(self: usize, other: usize) -> std::option::Option<usize>;
+        //@ req true;
+        //@ ens if self * other > usize::MAX { result == std::option::Option::None } else { result == std::option::Option::Some(self * other) };
+        //@ on_unwind_ens false;
+
         fn unchecked_mul(self: usize, other: usize) -> usize;
         //@ req self * other <= usize::MAX;
         //@ ens result == self * other;
@@ -606,14 +632,37 @@ mod intrinsics {
     // TRUSTED (continued): exchange and read-modify-write intrinsics. Each is a write, so each needs
     // the full backing fraction. All five orderings are legal for them.
     // - xchg writes the given value: it must satisfy the slot invariant.
-    // - The read-modify-write intrinsics (xadd, xsub, and, nand, or, xor, max, min, umax, umin) write a
+    // - The read-modify-write intrinsics xadd, xsub, nand, max, min, umax and umin write a
     //   value computed from the old one. These specs make no claim about that value, so they require
     //   a slot whose invariant holds for every value (`atomic_inv_true`), as for integers and raw
     //   pointers, where every bit pattern is valid.
+    // - Approved by Tony 2026-12-07 23:31 (Ch7): and, or, xor also allow another invariant, if the caller proves that the operation keeps it: for every
+    //   old value with inv_(old), inv_ holds for the value written. atomic_and_value(old, src) etc. stand for that value.
+    //   All that is said about them is below, for a u8 that is 0 or 1 (an AtomicBool's byte).
 
     /*@
 
     fix atomic_inv_true<T>(v: T) -> bool { true }
+
+    fix atomic_and_value<T, U>(old: T, src: U) -> T;
+    fix atomic_or_value<T, U>(old: T, src: U) -> T;
+    fix atomic_xor_value<T, U>(old: T, src: U) -> T;
+
+    lem atomic_and_value_bit(old: u8, src: u8);
+        req (old == 0 || old == 1) &*& (src == 0 || src == 1);
+        ens atomic_and_value::<u8, u8>(old, src) == if old == 1 { src } else { 0 };
+
+    lem atomic_or_value_bit(old: u8, src: u8);
+        req (old == 0 || old == 1) &*& (src == 0 || src == 1);
+        ens atomic_or_value::<u8, u8>(old, src) == if old == 1 { 1 } else { src };
+
+    lem atomic_xor_value_bit(old: u8, src: u8);
+        req (old == 0 || old == 1) &*& (src == 0 || src == 1);
+        ens atomic_xor_value::<u8, u8>(old, src) == if old == src { 0 } else { 1 };
+
+    lem_type atomic_op_keeps<T, U>(op: fix(T, U, T), inv_: fix(T, bool), src: U) = lem(old: T);
+        req inv_(old) == true;
+        ens inv_(op(old, src)) == true;
 
     @*/
 
@@ -636,8 +685,11 @@ mod intrinsics {
     //@ on_unwind_ens false;
 
     unsafe fn atomic_and<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
-    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
-    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
+    /*@
+    req [?f]atomic_points_to(dst, 1, ?inv_) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4 &*&
+        if inv_ == atomic_inv_true { true } else { [_]is_atomic_op_keeps::<T, U>(_, atomic_and_value, inv_, src) };
+    @*/
+    //@ ens [f]atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
     //@ on_unwind_ens false;
 
     unsafe fn atomic_nand<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
@@ -646,13 +698,19 @@ mod intrinsics {
     //@ on_unwind_ens false;
 
     unsafe fn atomic_or<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
-    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
-    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
+    /*@
+    req [?f]atomic_points_to(dst, 1, ?inv_) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4 &*&
+        if inv_ == atomic_inv_true { true } else { [_]is_atomic_op_keeps::<T, U>(_, atomic_or_value, inv_, src) };
+    @*/
+    //@ ens [f]atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
     //@ on_unwind_ens false;
 
     unsafe fn atomic_xor<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
-    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
-    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
+    /*@
+    req [?f]atomic_points_to(dst, 1, ?inv_) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4 &*&
+        if inv_ == atomic_inv_true { true } else { [_]is_atomic_op_keeps::<T, U>(_, atomic_xor_value, inv_, src) };
+    @*/
+    //@ ens [f]atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
     //@ on_unwind_ens false;
 
     unsafe fn atomic_max<T, ORD: ?Sized>(dst: *mut T, src: T) -> T;
@@ -1375,9 +1433,67 @@ mod ptr {
         //@ req true;
         //@ ens result == Unique::from_non_null(value) &*& result.as_non_null_ptr() == value;
         //@ on_unwind_ens false;
-    
+
     }
-    
+
+    mod mut_ptr {
+
+        // TRUSTED, approved by Tony 2026-12-07 23:26 (Ch18). Proved for copies of core's bodies (library/core/src/ptr/mut_ptr.rs). The results are raw pointers: no access
+        // comes with them. As with `add`, nothing here asks that the memory is still allocated (G377).
+        impl<T> *mut [T] {
+
+            fn is_empty(self: *mut [T]) -> bool;
+            //@ req true;
+            //@ ens result == (self.len() == 0);
+            //@ on_unwind_ens false;
+
+            unsafe fn split_at_mut_unchecked(self: *mut [T], mid: usize) -> (*mut [T], *mut [T]);
+            //@ req mid <= self.len() &*& mid * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(self as *T + mid) == true;
+            /*@
+            ens result.0 as *T == self as *T &*& result.0.len() == mid &*&
+                result.1 as *T == self as *T + mid &*& result.1.len() == self.len() - mid;
+            @*/
+            //@ on_unwind_ens false;
+
+            // Panics if mid is past the end.
+            unsafe fn split_at_mut(self: *mut [T], mid: usize) -> (*mut [T], *mut [T]);
+            //@ req mid * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(self as *T + mid) == true;
+            /*@
+            ens mid <= self.len() &*& result.0 as *T == self as *T &*& result.0.len() == mid &*&
+                result.1 as *T == self as *T + mid &*& result.1.len() == self.len() - mid;
+            @*/
+            //@ on_unwind_ens true;
+
+            // Only for the specialization below, for a Range<usize>. For a usize, the MIR translator uses slice_get_unchecked_usize, and it refuses the
+            // other index types.
+            unsafe fn get_unchecked_mut<I>(self: *mut [T], index: I) -> *mut T;
+            //@ req false;
+            //@ ens true;
+            //@ on_unwind_ens false;
+
+            // TRUSTED, approved by Tony 2026-12-07 23:30 (Ch18). std docs: "Calling this method with an out-of-bounds index or when `self` is not dereferenceable is undefined
+            // behavior even if the resulting pointer is not used." SOUNDNESS: so the caller must have the full permission for the whole slice. It gets
+            // exactly that permission back, and the result gives no new access. The conditions are those of Ch4's contract for the method of `&mut [T]`.
+            // Proved for a copy of core's body.
+            impl<I> for I = std::ops::Range<usize> {
+
+                unsafe fn get_unchecked_mut<I>(self: *mut [T], index: std::ops::Range<usize>) -> *mut [T];
+                /*@
+                req (self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*&
+                    0 <= index.start &*& index.start <= index.end &*& index.end <= self.len();
+                @*/
+                /*@
+                ens (self as *T)[..self.len()] |-> vs &*&
+                    result as *T == self as *T + index.start &*& result.len() == index.end - index.start;
+                @*/
+                //@ on_unwind_ens false;
+
+            }
+
+        }
+
+    }
+
 }
 
 mod array {

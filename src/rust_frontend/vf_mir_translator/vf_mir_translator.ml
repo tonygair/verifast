@@ -3819,11 +3819,29 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             && List.exists
                  (fun elem -> match PlaceElementRd.get elem with PlaceElementRd.Deref -> true | _ -> false)
                  (PlaceRd.projection_get_list place_cpn)
-            && not (List.mem (LocalDeclIdRd.name_get (PlaceRd.local_get place_cpn)) !State.handed_on_refs))
+            && not (List.mem (LocalDeclIdRd.name_get (PlaceRd.local_get place_cpn)) !State.handed_on_refs)
+            (* Approved by Tony 2026-12-07 23:30 (Ch18). `&mut []` is a borrow from a constant of rustc's own, an array of length 0. It has no bytes, so there is no permission to move,
+               and a proof can't have a chunk for it. Only that borrow: see is_promoted_empty_array in the MIR exporter. *)
+            && not (place_is_promoted_empty_array_get ref_data_cpn))
       &&
       match decode_ty (D.decode_ty (place_ty_get ref_data_cpn)) with
       | `Str | `Slice _ -> false
       | _ -> true
+
+    (* -track_raw_ref_mut (G235): `&mut *p`, where p is a raw pointer to a slice. The permission for the elements moves to the new slice
+       (create_slice_ref_mut), and only the proof ends it (end_slice_mut, end_ref_mut): find_ref_mut_ends doesn't look at slices. Not if the last
+       dereference is of a reference, also if that one is reached through a raw pointer, and not for a part of `*p`. *)
+    let is_tracked_raw_slice_ref_mut (ref_data_cpn : RvalueRd.RefData.t) =
+      let open RvalueRd.RefData in
+      let place_cpn = place_get ref_data_cpn in
+      TranslatorArgs.track_raw_ref_mut
+      && not TranslatorArgs.ignore_ref_creation
+      && (match BorrowKind.get (bor_kind_get ref_data_cpn) with Mut -> true | _ -> false)
+      && (match VfMirRd.PlaceKind.get (PlaceRd.kind_get place_cpn) with Other -> true | _ -> false)
+      && (match List.rev (PlaceRd.projection_get_list place_cpn) with
+         | last :: _ -> ( match PlaceElementRd.get last with PlaceElementRd.Deref -> true | _ -> false)
+         | [] -> false)
+      && match decode_ty (D.decode_ty (place_ty_get ref_data_cpn)) with `Slice _ -> true | _ -> false
 
     (* Whether a value of this type could hold the reference that was passed to the call that returned it, or a pointer made from it. Only used to choose
        where to insert an end. "No" only for types without a lifetime, a pointer or a type parameter. The fields of a struct or enum are not looked at,
@@ -4083,7 +4101,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               None;
           let* place_expr, place_is_mutable = translate_place place_cpn loc in
           let (path, line, _), _ = Ast.lexed_loc loc in
-          let is_tracked = is_tracked_raw_ref_mut ref_data_cpn in
+          let is_tracked_slice = is_tracked_raw_slice_ref_mut ref_data_cpn in
+          let is_tracked = is_tracked_slice || is_tracked_raw_ref_mut ref_data_cpn in
           let ignore_ref_creation =
             bor_kind = Mut && not is_tracked
             ||
@@ -4134,10 +4153,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             *)
             let fn_name =
               match (place_ty, bor_kind, place_kind, is_implicit) with
+              | _ when is_tracked_slice -> "create_slice_ref_mut"
               | _ when is_tracked -> "create_ref_mut"
               | `Str, Shared, SharedRef, _ -> "reborrow_str_ref"
               | `Str, Shared, _, _ -> "create_str_ref"
-              | `Slice _, Mut, _, _ -> "create_slice_ref_mut"
               | `Slice _, Shared, SharedRef, _ -> "reborrow_slice_ref"
               | `Slice _, Shared, _, _ when only_for_slice_len_get ref_data_cpn ->
                   "create_slice_ref_for_len"

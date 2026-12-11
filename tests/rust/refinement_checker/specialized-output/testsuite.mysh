@@ -1,0 +1,13 @@
+refinement-checker orig.rs verified.rs
+refinement-checker node_orig.rs node_verified.rs
+!refinement-checker view_orig.rs output_verified_bad.rs
+!refinement-checker view_orig.rs swapped_verified_bad.rs
+!refinement-checker view_orig.rs generic_verified_bad.rs
+!refinement-checker view_orig.rs other-arg_verified_bad.rs
+!refinement-checker view_orig.rs body_verified_bad.rs
+!refinement-checker view_orig.rs transmute_verified_bad.rs
+!refinement-checker view_orig.rs shared_verified_bad.rs
+!refinement-checker index_orig.rs index_verified_bad.rs
+!refinement-checker impl_orig.rs impl_verified_bad.rs
+!refinement-checker lifetime_orig.rs lifetime_verified_bad.rs
+!refinement-checker node_orig.rs node-vals_verified_bad.rs

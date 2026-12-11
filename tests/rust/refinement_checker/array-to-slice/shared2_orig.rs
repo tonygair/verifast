@@ -1,0 +1,6 @@
+pub unsafe fn f<'a>(a: &'a mut [u8; 4], b: &'a mut [u8; 4], i: usize) -> &'a u8 {
+    b[0] = 1;
+    unsafe { a.as_mut_slice().get_unchecked_mut(i) }
+}
+
+fn main() { println!("{}", unsafe { f(&mut [0; 4], &mut [0; 4], 0) }); }

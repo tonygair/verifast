@@ -9,6 +9,10 @@ pred False() = false;
 
 pred tok(k: lifetime_t) = lifetime_token(k);
 
+pred part_tok(k: lifetime_t;) = lifetime_token(k);
+
+pred half_tok(k: lifetime_t;) = [1/2]lifetime_token(k);
+
 @*/
 
 // Verified, because nobody can call it with a lifetime that outlives the call
@@ -56,11 +60,6 @@ unsafe fn part<'b>()
     //@ assert false; //~should_fail
 }
 
-unsafe fn touch<'a>(r: &'a u8)
-//@ req [?q]lifetime_token('a);
-//@ ens [q]lifetime_token('a);
-{}
-
 unsafe fn ends_arg<'a>(r: &'a u8)
 //@ req lifetime_token('a);
 //@ ens false;
@@ -72,14 +71,12 @@ unsafe fn ends_arg<'a>(r: &'a u8)
     //@ open False();
 }
 
-// The first call makes the function lifetime part of r's type, and the second one takes it from there.
-unsafe fn from_argument<'b>(p: *const u8)
+// The same for the lifetime of a reference that is an argument
+unsafe fn for_reference<'b>(p: *const u8)
 //@ req true;
 //@ ens false;
 {
-    let s = &*p;
-    touch(s);
-    ends_arg(s); //~should_fail
+    ends_arg(&*p); //~should_fail
 }
 
 // Named in ghost code: the block of `let_lft` holds back a part too.
@@ -105,12 +102,12 @@ unsafe fn through_trait<'b, T: Ends>(p: *const T)
     (*p).ends(); //~should_fail
 }
 
-// The same for a token that the callee gets in another predicate
-unsafe fn ends_tok<'a>(r: &'a u8)
-//@ req tok('a);
+// The callee gets the whole token in two parts.
+unsafe fn ends_parts<'a>()
+//@ req [?b]part_tok('a) &*& [1 - b]lifetime_token('a);
 //@ ens false;
 {
-    //@ open tok('a);
+    //@ open [b]part_tok('a);
     //@ end_lifetime('a);
     //@ let q1 = lifetime_token_trade(func_lft, 1/2, 'a);
     //@ full_borrow_fake('a, False);
@@ -118,14 +115,35 @@ unsafe fn ends_tok<'a>(r: &'a u8)
     //@ open False();
 }
 
-unsafe fn in_predicate<'b>(p: *const u8)
+// A dummy fraction does not show that a part of this token was leaked: this one comes from the token of another lifetime.
+unsafe fn dummy_from_elsewhere<'b>()
 //@ req true;
 //@ ens false;
 {
-    let s = &*p;
-    touch(s);
-    //@ close tok(func_lft);
-    ends_tok(s); //~should_fail
+    //@ let k = begin_lifetime();
+    //@ leak lifetime_token(k);
+    //@ assert [?d]lifetime_token(k);
+    //@ lifetime_token_inv(k);
+    //@ close [d]half_tok(func_lft);
+    //@ close [1 - d/2]part_tok(func_lft);
+    //@ open [d]half_tok(func_lft);
+    ends_parts(); //~should_fail
+}
+
+// The same split, for a callee that gets only one of the parts
+unsafe fn good_dummy<'b>()
+//@ req true;
+//@ ens true;
+{
+    //@ let k = begin_lifetime();
+    //@ leak lifetime_token(k);
+    //@ assert [?d]lifetime_token(k);
+    //@ lifetime_token_inv(k);
+    //@ close [d]half_tok(func_lft);
+    //@ close [1 - d/2]part_tok(func_lft);
+    //@ open [d]half_tok(func_lft);
+    less_than_one();
+    //@ open [1 - d/2]part_tok(func_lft);
 }
 
 // The body may assume that the lifetimes in T outlive the call too.
@@ -186,6 +204,28 @@ unsafe fn good_other_type<'b>(x: *const u8)
     //@ close tok(func_lft);
     not_in_type(x);
     //@ open tok(func_lft);
+}
+
+// Such a call can get the whole token.
+unsafe fn lends<T>(x: *const T)
+//@ req lifetime_token(?k);
+//@ ens lifetime_token(k);
+{}
+
+unsafe fn good_lends<'b>(x: *const u8)
+//@ req true;
+//@ ens true;
+{
+    lends(x);
+}
+
+// The lifetime in this type is not known, so it could still become the function lifetime.
+unsafe fn lends_unknown<'b>(x: *const u8)
+//@ req true;
+//@ ens true;
+{
+    let r = &*x;
+    lends(&raw const r); //~should_fail
 }
 
 fn main() {}

@@ -5,6 +5,8 @@ verifast -allow_should_fail -allow_dead_code alloc_zero_size.rs
 verifast -track_raw_ref_mut -ignore_unwind_paths -allow_should_fail -allow_dead_code track_raw_ref_mut.rs
 verifast -track_ref_mut -ignore_unwind_paths -allow_should_fail -allow_dead_code track_ref_mut.rs
 verifast -track_ref_mut -ignore_unwind_paths -allow_should_fail -allow_dead_code lend_ref_mut.rs
+verifast -track_raw_ref_mut -ignore_unwind_paths -allow_should_fail -allow_dead_code track_raw_slice.rs
+verifast -track_ref_mut -ignore_unwind_paths -allow_should_fail -allow_dead_code track_raw_slice.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code open_ref_mut_own.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code from_raw_parts_mut.rs
 verifast -allow_should_fail -allow_dead_code const_param_limits.rs
@@ -122,6 +124,8 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/loc
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/lemma.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/pure_func_pred_name.rs
 verifast -ignore_unwind_paths spec_names/fn_ok.rs
+verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code spec_names/fix_as_fn.rs
+verifast -ignore_unwind_paths spec_names/fix_ok.rs
 verifast -allow_should_fail -allow_dead_code spec_names/fn_closure_value.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/struct_opaque_closure.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code spec_names/own_opaque_closure.rs
@@ -226,6 +230,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_output
 verifast enum_const_generic_arg.rs
 verifast -allow_should_fail -allow_dead_code atomic_const_ordering.rs
 verifast -allow_should_fail -allow_dead_code atomic_rmw_cxchg.rs
+verifast -allow_should_fail -allow_dead_code atomic_op_keeps.rs
 !verifast enum_const_generic_arg_bad_struct.rs
 !verifast enum_const_generic_arg_bad_tuple.rs
 !verifast enum_const_generic_arg_bad_discr.rs
@@ -333,6 +338,8 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -skip_specless
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code packed_struct.rs
 verifast -allow_should_fail -allow_dead_code -extern_spec std=extern_spec_uses_std.rsspec extern_spec_uses_std.rs
 !verifast -extern_spec std=extern_spec_std_twice.rsspec extern_spec_std_twice.rs
+verifast -allow_should_fail -extern_spec std=extern_spec_raw_slice.rsspec extern_spec_raw_slice.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code raw_slice_split.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code -extern_spec foo=extern_spec_lookalike.rsspec extern_spec_lookalike.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code -extern_spec foo=extern_spec_lookalike.rsspec extern_spec_lookalike_enum.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code reserved_name.rs
@@ -523,6 +530,14 @@ verifast maybe_uninit_std_bodies.rs
 verifast -allow_should_fail -allow_dead_code range_inclusive_nonzero.rs
 verifast -allow_should_fail -allow_dead_code slice_index_generic.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code raw_slice_get_unchecked.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code raw_slice_get_unchecked_range.rs
+verifast -ignore_unwind_paths -allow_should_fail raw_slice_range_to_refused.rs
+verifast -ignore_unwind_paths -allow_should_fail raw_slice_range_from_refused.rs
+verifast -ignore_unwind_paths -allow_should_fail raw_slice_range_to_inclusive_refused.rs
+verifast -ignore_unwind_paths -allow_should_fail raw_slice_range_generic_refused.rs
+verifast -ignore_unwind_paths -allow_should_fail raw_slice_range_const_refused.rs
+verifast -allow_should_fail usize_checked_mul.rs
+verifast -track_ref_mut -ignore_unwind_paths -allow_should_fail -allow_dead_code track_ref_mut_empty_array.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_get_unchecked_range_to.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_get_unchecked_index.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_assume_init_ref.rs

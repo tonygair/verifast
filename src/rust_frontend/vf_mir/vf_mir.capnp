@@ -751,6 +751,8 @@ struct Rvalue {
         isTwoPhase @10: Bool; # Only for Mut: the borrow of e.g. the receiver of a method call
         # Only for a two-phase borrow: an ordinary `&mut` would do the same here. See two_phase.rs.
         isSameAsOrdinary @11: Bool;
+        # Mut: the place is the empty array of `&mut []`, in rustc's own constant (see is_promoted_empty_array in the exporter).
+        placeIsPromotedEmptyArray @12: Bool;
     }
 
     struct CastData {
@@ -851,6 +853,8 @@ struct TerminatorKind {
         realSubsts @7: List(GenericArg);
         traitArgsUnknown @8: Bool; # A call of a trait fn for which those lifetimes could not be determined (see trait_args.rs)
         boundsUnknown @9: Bool; # The same for the trait bounds of the callee and of the types in its generic args (see callee_bounds.rs)
+        # A call of `<[T; N]>::as_mut_slice` that can be replaced by a coercion of its argument. For the refinement checker. See array_to_slice.rs.
+        isArrayToSliceCoercion @10: Bool;
     }
 
     struct DropData {
