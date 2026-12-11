@@ -9812,6 +9812,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                                  false,
                                  [] )
                              when name = trait_fn_name ->
+                               (* SOUNDNESS (G284). VeriFast does not tell UnsafeCell<T> apart from T, so with an UnsafeCell in the impl's
+                                  self type or trait arguments the impl fn would be checked against the trait fn's contract for another type:
+                                  for `impl Need for My<UnsafeCell<u8>>` the obligation is_Sync(typeid(Self)) would be is_Sync(typeid(My<u8>)),
+                                  which holds. Generic code that calls the trait fn (e.g. through an associated type, with no UnsafeCell in
+                                  any call's generic arguments) would then get a fact that is false in Rust. So such an impl is refused. *)
+                               if List.exists generic_arg_may_have_unsafe_cell gen_args then
+                                 Ast.static_error limpl (Printf.sprintf "Cannot check %s against the contract of %s: an UnsafeCell occurs, or may occur, in the impl's self type or trait arguments, and VeriFast does not tell UnsafeCell<T> apart from T, so the contract would be checked for another type (G284)" impl_fn_name trait_fn_name) None;
                                (* The impl's self type, with its generic arguments (which can mention the impl's generics). *)
                                let self_te =
                                  match gen_args with

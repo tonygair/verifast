@@ -117,7 +117,7 @@ pub unsafe fn disjoint_wrong() -> u8
 { <D<u8> as T>::f() }
 
 // 6. Types that VeriFast identifies but Rust tells apart: `*const X` and `*mut X`; `UnsafeCell<X>` and `X`. Each pair below is
-// two impls for two types. ptr_const() and cell() are 0.
+// two impls for two types. ptr_const() is 0.
 pub struct Q<X> { x: X }
 impl T for Q<*const u8> { unsafe fn f() -> u8 { 0 } }
 impl T for Q<*mut u8> {
@@ -136,17 +136,14 @@ pub unsafe fn ptr_mut() -> u8
 //@ ens result == 1;
 { <Q<*mut u8> as T>::f() }
 
-impl T for Q<std::cell::UnsafeCell<u8>> { unsafe fn f() -> u8 { 0 } }
+// G284: `impl T for Q<UnsafeCell<u8>>` is now refused at the impl (an UnsafeCell in an impl's header; see
+// send_sync_obligations/impl_header_cell_*.rs), so the UnsafeCell member of this pair is no longer here.
 impl T for Q<u8> {
     unsafe fn f() -> u8
     //@ req true;
     //@ ens result == 1;
     { 1 }
 }
-pub unsafe fn cell() -> u8
-//@ req true;
-//@ ens result == 1;
-{ <Q<std::cell::UnsafeCell<u8>> as T>::f() } //~should_fail (G284: a call with an UnsafeCell in its generic arguments is refused)
 
 // The same through a generic impl: its header matches both members of a pair, with X bound to the Rust type.
 pub struct R<X> { x: X }
