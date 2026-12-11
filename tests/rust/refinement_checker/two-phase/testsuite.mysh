@@ -8,7 +8,7 @@ refinement-checker handle_verified_bad.rs handle_verified_bad.rs
 refinement-checker handle-unpin_orig.rs handle-unpin_verified.rs
 refinement-checker param-twin_orig.rs param-twin_verified.rs
 refinement-checker wrapper_orig.rs wrapper_verified.rs
-refinement-checker tuple_orig.rs tuple_verified.rs
+!refinement-checker tuple_orig.rs tuple_verified.rs
 refinement-checker loop_verified_bad.rs loop_orig.rs
 refinement-checker unpin-by-hand-twin_orig.rs unpin-by-hand-twin_verified.rs
 !refinement-checker unpin-by-hand_orig.rs unpin-by-hand_verified_bad.rs
@@ -22,3 +22,4 @@ refinement-checker unpin-by-hand-twin_orig.rs unpin-by-hand-twin_verified.rs
 !refinement-checker handle_orig.rs handle_verified_bad.rs
 !refinement-checker loop_orig.rs loop_verified_bad.rs
 !refinement-checker intrinsic_orig.rs intrinsic_verified_bad.rs
+!refinement-checker twice-reborrowed_orig.rs twice-reborrowed_verified_bad.rs

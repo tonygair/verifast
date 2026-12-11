@@ -2800,20 +2800,6 @@ let check_bor_kinds_match (ref0: rvalue_ref_data) (ref1: rvalue_ref_data) =
   if allows_more_than_ordinary ref1 && not ref0.is_two_phase then
     failwith "Ref: The original program has an ordinary `&mut` borrow where the verified program has a two-phase one, which allows more"
 
-(* If the commands start with `x = &..`: the number of reborrows `y = &*x; z = &*y; ..` that follow it directly *)
-let rec nb_reborrows (cmds: command list) =
-  let rec skip: command list -> command list = function
-    (SourceInfo _ | BeginStorage _ | EndStorage _)::cmds -> skip cmds
-  | cmds -> cmds
-  in
-  match cmds with
-    Ref _::Store {local={name=x}; projection=[]}::cmds ->
-    begin match skip cmds with
-      Ref {place={local={name}; projection=[Deref]}}::_ as cmds when name = x -> 1 + nb_reborrows cmds
-    | _ -> 0
-    end
-  | _ -> 0
-
 (* Checks that the two rvalues evaluate to the same value *)
 let check_rvalue_refines_rvalue genv0 env0 span0 caller0 rhsRvalue0 genv1 env1 span1 caller1 rhsRvalue1 =
   match rhsRvalue0, rhsRvalue1 with
@@ -3873,18 +3859,19 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
           else
             error (Printf.sprintf "In function %s, cannot prove that statement %d of basic block %s in the original version refines the terminator of basic block %s in the verified version" def_path i_s0 i_bb0#to_string i_bb1#to_string)
         end
-      | Ref {bor_kind=bor_kind0; place={projection=[Deref]; local={name=x0}}; is_two_phase=is_two_phase0}::_, _
+      | Ref {bor_kind=bor_kind0; place={projection=[Deref]; local={name=x0}}}::_, _
         when
           (* If the verified program's next command is a reborrow of another kind or of another pointer, it is not the
              counterpart of this one but an inserted one: see the next case. This one still needs a counterpart.
-             The same if this one is two-phase, and the verified program has an ordinary one that is reborrowed more often: then the counterpart
-             is among those. *)
+             SOUNDNESS (G404): an original two-phase borrow is not passed over for a later one, if the verified program has an ordinary one here.
+             Doing so accepted a copy that reborrows once more and uses that reborrow twice (two-phase/twice-reborrowed), which the
+             public version refuses. *)
           begin match ss_i1 with
-            Ref {bor_kind=bor_kind1; place={projection=[Deref]; local={name=x1}}; is_two_phase=is_two_phase1}::_ ->
+            Ref {bor_kind=bor_kind1; place={projection=[Deref]; local={name=x1}}}::_ ->
             bor_kind0 = bor_kind1 &&
             begin match List.assoc_opt {lv_caller=caller0; lv_name=x0} env0, List.assoc_opt {lv_caller=caller1; lv_name=x1} env1 with
               Some (Value v0), Some (Value v1) ->
-              values_equal env0 env1 v0 v1 && not (is_two_phase0 && not is_two_phase1 && nb_reborrows ss_i1 > nb_reborrows ss_i0)
+              values_equal env0 env1 v0 v1
             | _ -> true
             end
           | _ -> true
