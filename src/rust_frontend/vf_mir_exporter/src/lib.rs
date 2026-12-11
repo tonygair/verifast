@@ -4520,6 +4520,8 @@ use rustc_span::RemapPathScopeComponents;
             let variant_idx = rustc_abi::VariantIdx::from_usize(index as usize);
             // SOUNDNESS (G414): only then is a value stored as its discriminant, so that the index is also what it is stored as.
             // E.g. in `enum G { A(bool), B }`, B has index 1 but is stored as 2, and A(true) is stored as 1.
+            // This also refuses honest programs: one variant with a field, even a unit one, is enough. E.g. in `enum G { A(()), B, C }`,
+            // `{ G::B }` and `{ G::A(()) }` as const arguments are refused, though there each value is stored as its index (round 122).
             adt_def.variants().iter().all(|variant| variant.fields.is_empty())
                 && adt_def.discriminant_for_variant(tcx, variant_idx).val == index
         }
