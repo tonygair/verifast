@@ -13,7 +13,7 @@ unsafe fn dangling()
 {
     let layout = Layout::new::<u32>();
     let q = alloc(layout) as *mut UnsafeCell<u32>;
-    if q.is_null() {
+    if (q as *mut u8).is_null() { // Not `q.is_null()`: a call with an UnsafeCell in its generic arguments is refused (G284)
         handle_alloc_error(layout);
     }
     dealloc(q as *mut u8, layout);

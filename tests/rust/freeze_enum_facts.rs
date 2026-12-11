@@ -35,8 +35,8 @@ unsafe fn have_it(a: *const E, b: *const RecPtr, c: *const UnsafeCell<E>, d: *co
 {
     needs(a);
     needs(b);
-    needs(c);
     needs(d);
+    needs(c); //~should_fail (G284: a call with an UnsafeCell in its generic arguments is refused)
 }
 
 unsafe fn assoc_cell(x: *const AssocCell)

@@ -1901,6 +1901,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | Tuple tys -> List.exists ty_may_have_unsafe_cell tys
     | _ -> true
 
+  (* SOUNDNESS (G284). Whether an UnsafeCell occurs in a generic argument of a call, or may occur in it. VeriFast does not tell UnsafeCell<T> apart
+     from T, so with such an argument the callee's contract is about another type: is_Sync(typeid(S)) with S = My<UnsafeCell<u8>> is
+     is_Sync(typeid(My<u8>)), which holds. A type parameter is not looked into: the caller's own callers instantiate it, and are checked here
+     in turn. An associated type is looked into (its arguments), and what it stands for is known only if it has no UnsafeCell (see
+     concrete_projection_eq_stmts). Kinds that are not handled count as ones that may hold an UnsafeCell. *)
+  and generic_arg_may_have_unsafe_cell (arg : D.generic_arg) =
+    match arg.kind with Type ty -> call_ty_may_have_unsafe_cell ty | Lifetime _ | Const _ -> false
+
+  and call_ty_may_have_unsafe_cell ({ kind } : D.ty) =
+    match kind with
+    | Bool | Int _ | UInt _ | Char | Float _ | Param _ | Never | Str -> false
+    | Adt { id; substs } -> translate_adt_def_id id = "std::cell::UnsafeCell" || List.exists generic_arg_may_have_unsafe_cell substs
+    | Alias { args } -> List.exists generic_arg_may_have_unsafe_cell args
+    | FnPtr _ -> false (* Always Send and Sync *)
+    | RawPtr { ty } -> call_ty_may_have_unsafe_cell ty
+    | Ref { ty } -> call_ty_may_have_unsafe_cell ty
+    | Slice ty -> call_ty_may_have_unsafe_cell ty
+    | Array { elem_ty } -> call_ty_may_have_unsafe_cell elem_ty
+    | Tuple tys -> List.exists call_ty_may_have_unsafe_cell tys
+    (* A verified closure captures nothing and is not inside an item with type parameters, and its type has no arguments (see translate_ty). *)
+    | Closure { def_id } when List.mem def_id !verified_closure_paths -> false
+    | Closure { substs } -> List.exists generic_arg_may_have_unsafe_cell substs
+    | FnDef { substs } -> List.exists generic_arg_may_have_unsafe_cell substs
+    | _ -> true
+
   (* The interpretation of a type of which nothing is known but its type predicates *)
   and type_pred_ty_interp (vf_ty : Ast.type_expr) (loc : Ast.loc) : RustBelt.ty_interp =
     let open Ast in
@@ -2780,12 +2805,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 (fun i : D.generic_arg ->
                   { kind = Lifetime { id = "'erased" } })
           in
+          let has_cell_substs =
+            List.exists generic_arg_may_have_unsafe_cell substs_cpn || List.exists generic_arg_may_have_unsafe_cell fn_def_ty_cpn.substs
+          in
           let fn_name, substs_cpn =
             Args.body_tr_defs_ctx.fn_specializer fn_name substs_cpn
           in
+          (* SOUNDNESS (G284): see generic_arg_may_have_unsafe_cell. *)
+          if has_cell_substs || List.exists generic_arg_may_have_unsafe_cell substs_cpn then
+            Ok
+              ( [],
+                FnCallResult
+                  (Ast.CallExpr (fn_loc, "#verifast_call_with_unsafe_cell_genargs", [], [], [], Static)) )
           (* Soundness (G242): the impl that runs is checked against the trait fn's contract only for the lifetimes for which the
              trait is implemented. *)
-          if trait_args_unknown && canonicalize_item_name fn_name = canonicalize_item_name fn_def_ty_cpn.id.name then
+          else if trait_args_unknown && canonicalize_item_name fn_name = canonicalize_item_name fn_def_ty_cpn.id.name then
             Ok
               ( [],
                 FnCallResult
@@ -10586,6 +10620,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                            | SameIfParams -> might_apply_get other_impl_cpn
                            | Same -> true)
                      in
+                     (* SOUNDNESS (G284): `<X as Tr>::Out == UnsafeCell<u32>` would be registered as `<X as Tr>::Out == u32`, and then
+                        is_Sync(typeid(<X as Tr>::Out)) holds. So the equality is not registered if an UnsafeCell may occur in the associated
+                        type, and the projection type stays one of which only its type predicates are known. *)
+                     if call_ty_may_have_unsafe_cell (Vf_mir_decoder.decode_ty (ty_get def_cpn)) then Ok []
+                     else
                      if foreign_impl_might_apply_get def_cpn || List.exists clashes_with (other_impls_get_list def_cpn) then Ok []
                      else
                      Ok

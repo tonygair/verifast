@@ -158,13 +158,13 @@ unsafe fn cell_of_part<'a>(x: *const Cell<Part<'a>>)
     needs_freeze(x); //~should_fail
 }
 
-// LIMIT: this one does have the fact, because UnsafeCell<Part> is the same type as Part for VeriFast.
-// TODO (G266, stage 3): when UnsafeCell has a type of its own, this call has to be refused (should_fail), as for Cell.
+// UnsafeCell<Part> is the same type as Part for VeriFast, which has the fact. Since G284's repair, a call with an UnsafeCell in its
+// generic arguments is refused, so this one is.
 unsafe fn unsafe_cell_of_part<'a>(x: *const UnsafeCell<Part<'a>>)
 //@ req true;
 //@ ens true;
 {
-    needs_freeze(x);
+    needs_freeze(x); //~should_fail
 }
 
 // So it can be shared in this way too. A share of it does not allow a write.

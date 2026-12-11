@@ -74,10 +74,11 @@ unsafe fn neighbour<'a>(r: &'a u8)
 //@ on_unwind_ens false;
 {
     let q = (r as *const u8).add(1) as *mut UnsafeCell<u8>;
-    let mut n: NonNull<UnsafeCell<u8>> = NonNull::new_unchecked(q);
+    // Since G284's repair, a call with an UnsafeCell in its generic arguments is refused, so this is where it fails now.
+    let mut n: NonNull<UnsafeCell<u8>> = NonNull::new_unchecked(q); //~should_fail
     //@ let n0 = precreate_ref(&n);
     //@ std::ptr::init_ref_NonNull(n0, 1/2);
-    let s: &'a UnsafeCell<u8> = NonNull::as_ref(&n); //~should_fail
+    let s: &'a UnsafeCell<u8> = NonNull::as_ref(&n);
     //@ std::ptr::end_ref_NonNull(n0);
     UnsafeCell::get(s).write(8);
     n = NonNull::new_unchecked(q);
