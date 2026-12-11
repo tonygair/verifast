@@ -1107,7 +1107,8 @@ let rec parse_impl_rest l tparams = function%parser
     | SliceTypeExpr (lx, elemTp) -> (lx, Printf.sprintf "<impl [%s]>" (string_of_type_expr elemTp), [])
     (* `impl<T, N> [T; N] { ... }`: likewise *)
     | StaticArrayTypeExpr (lx, _, _) -> (lx, Printf.sprintf "<impl %s>" (string_of_type_expr tp), [])
-    (* `impl<T> *mut [T] { ... }`, for the methods of raw slices: rustc names them `<impl *mut [T]>::f`, in the modules ptr::mut_ptr and ptr::const_ptr *)
+    (* Approved by Tony with rules 2 to 4 (2026-12-07 23:26; confirmed 2026-12-11 04:31).
+       `impl<T> *mut [T] { ... }`, for the methods of raw slices: rustc names them `<impl *mut [T]>::f`, in the modules ptr::mut_ptr and ptr::const_ptr *)
     | PtrTypeExpr (lx, SliceTypeExpr (_, elemTp)) -> (lx, Printf.sprintf "<impl *mut [%s]>" (string_of_type_expr elemTp), [])
     | PtrTypeExpr (lx, ConstTypeExpr (_, SliceTypeExpr (_, elemTp))) -> (lx, Printf.sprintf "<impl *const [%s]>" (string_of_type_expr elemTp), [])
     | _ -> static_error (type_expr_loc tp) "This form of type is not supported here" None
