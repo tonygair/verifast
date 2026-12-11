@@ -337,6 +337,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -skip_specless
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code packed_struct.rs
 verifast -allow_should_fail -allow_dead_code -extern_spec std=extern_spec_uses_std.rsspec extern_spec_uses_std.rs
 !verifast -extern_spec std=extern_spec_std_twice.rsspec extern_spec_std_twice.rs
+verifast -allow_should_fail -extern_spec std=extern_spec_raw_slice.rsspec extern_spec_raw_slice.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code -extern_spec foo=extern_spec_lookalike.rsspec extern_spec_lookalike.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code -extern_spec foo=extern_spec_lookalike.rsspec extern_spec_lookalike_enum.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code reserved_name.rs
