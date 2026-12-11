@@ -52,10 +52,30 @@ mod ops {
     
         fn call_mut<'a>(self: &'a mut Self, args: Args) -> <Self as std::ops::FnOnce<Args>>::Output;
         //@ req thread_token(?t) &*& *self |-> ?self0 &*& <Self>.own(t, self0) &*& <Args>.own(t, args);
-        //@ ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& < <Self as std::ops::FnOnce<Args>>::Output>.own(t, result);
+        /*@
+        ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& < <Self as std::ops::FnOnce<Args>>::Output>.own(t, result) &*&
+            fn_called::<Self, Args, <Self as std::ops::FnOnce<Args>>::Output>(self0, args, result, self1) == true;
+        @*/
         //@ on_unwind_ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1);
-        
+
     }
+
+    /*@
+    // TRUSTED, approved by Tony 2026-12-07 23:33 (Ch8): what a comparator answers.
+
+    // f was called in state f0 with args. It returned res and left the state f1.
+    fix fn_called<F, Args, r>(f0: F, args: Args, res: r, f1: F) -> bool;
+
+    // A call in this run, from state f0, with references to the values a and b, answered c and left the state f1.
+    fix answered<F, T>(f0: F, a: T, b: T, c: bool, f1: F) -> bool;
+
+    lem answered_intro<'a, 'b, F, T>(f0: F, x: &'a T, a: T, qa: real, y: &'b T, b: T, qb: real, c: bool, f1: F);
+        req fn_called::<F, (&'a T, &'b T), bool>(f0, std_tuple_2_::<&'a T, &'b T> { 0: x, 1: y }, c, f1) == true &*&
+            is_Freeze(typeid(T)) == true &*&
+            0 < qa &*& [qa]lifetime_token('a) &*& [_]frac_borrow('a, mk_points_to::<T>(x, a)) &*&
+            0 < qb &*& [qb]lifetime_token('b) &*& [_]frac_borrow('b, mk_points_to::<T>(y, b));
+        ens [qa]lifetime_token('a) &*& [qb]lifetime_token('b) &*& answered::<F, T>(f0, a, b, c, f1) == true;
+    @*/
     
     trait Fn<Args> {
     
