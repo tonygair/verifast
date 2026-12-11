@@ -317,6 +317,18 @@ mod num {
 
     }
 
+    // TRUSTED, approved by Tony 2026-12-11 11:29 (for Ch28's `Big8x3::mul_small`, the u8 instance of the bignum macro): the u64
+    // `carrying_mul` spec above, word for word, with u8. As there: only that it returns, without touching memory. Nothing is
+    // said about the result. std: `carrying_mul` on u8 widens to u16 and cannot overflow or panic.
+    impl u8 {
+
+        fn carrying_mul(self: u8, rhs: u8, carry: u8) -> (u8, u8);
+        //@ req true;
+        //@ ens true;
+        //@ on_unwind_ens false;
+
+    }
+
     /*@
     
     lem init_ref_usize(p: *usize, coef: real);
@@ -1980,6 +1992,33 @@ mod slice {
         //@ req [?f1](self as *u8)[..self.len()] |-> ?bs1 &*& [?f2](other as *u8)[..other.len()] |-> ?bs2;
         //@ ens [f1](self as *u8)[..self.len()] |-> bs1 &*& [f2](other as *u8)[..other.len()] |-> bs2 &*& result == (bs1 == bs2);
         //@ on_unwind_ens false;
+
+    }
+
+    // TRUSTED, approved by Tony 2026-12-11 11:29 (for Ch28's `Big64x20::mul_small`): `&mut a[..end]` on an ARRAY.
+    // std: `impl<T, I, const N: usize> IndexMut<I> for [T; N] where [T]: IndexMut<I>` is the slice's indexing of the whole
+    // array (`as_mut_slice`, G97, then the slice form above, G122). So: panics unless `end <= N`; if it returns, the result
+    // starts where the array starts and has length `end`. SOUNDNESS, as for both of those: the elements are asked for
+    // because `self` must be a valid reference when the call starts, and they are given back unchanged, also if the call
+    // panics. The caller gets no more permission than it had: the result is a pointer and a length, nothing else.
+    // Written for the two array types Ch28's bignum macro uses (as the `[u8; 4]` spec below is concrete): a spec's parameter
+    // type cannot be `[T; N]` with a type parameter N ("This type expression is not supported in function spec").
+    impl std::ops::IndexMut<std::ops::RangeTo<usize>> for [u64; 20] {
+
+        fn index_mut<'a>(self: &'a mut [u64; 20], index: std::ops::RangeTo<usize>) -> &'a mut [u64];
+        //@ req [?f](self as *u64)[..20] |-> ?vs &*& slice_ptr_valid::<u64>(self as *u64, 20) == true;
+        //@ ens [f](self as *u64)[..20] |-> vs &*& index.end <= 20 &*& result as *u64 == self as *u64 &*& result.len() == index.end;
+        //@ on_unwind_ens [f](self as *u64)[..20] |-> vs;
+
+    }
+
+    // The same for `[u8; 3]` (Ch28's test-only `Big8x3`).
+    impl std::ops::IndexMut<std::ops::RangeTo<usize>> for [u8; 3] {
+
+        fn index_mut<'a>(self: &'a mut [u8; 3], index: std::ops::RangeTo<usize>) -> &'a mut [u8];
+        //@ req [?f](self as *u8)[..3] |-> ?vs &*& slice_ptr_valid::<u8>(self as *u8, 3) == true;
+        //@ ens [f](self as *u8)[..3] |-> vs &*& index.end <= 3 &*& result as *u8 == self as *u8 &*& result.len() == index.end;
+        //@ on_unwind_ens [f](self as *u8)[..3] |-> vs;
 
     }
 
