@@ -230,6 +230,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_output
 verifast enum_const_generic_arg.rs
 verifast -allow_should_fail -allow_dead_code atomic_const_ordering.rs
 verifast -allow_should_fail -allow_dead_code atomic_rmw_cxchg.rs
+verifast -allow_should_fail -allow_dead_code atomic_op_keeps.rs
 !verifast enum_const_generic_arg_bad_struct.rs
 !verifast enum_const_generic_arg_bad_tuple.rs
 !verifast enum_const_generic_arg_bad_discr.rs

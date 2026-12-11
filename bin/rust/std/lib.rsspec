@@ -612,14 +612,37 @@ mod intrinsics {
     // TRUSTED (continued): exchange and read-modify-write intrinsics. Each is a write, so each needs
     // the full backing fraction. All five orderings are legal for them.
     // - xchg writes the given value: it must satisfy the slot invariant.
-    // - The read-modify-write intrinsics (xadd, xsub, and, nand, or, xor, max, min, umax, umin) write a
+    // - The read-modify-write intrinsics xadd, xsub, nand, max, min, umax and umin write a
     //   value computed from the old one. These specs make no claim about that value, so they require
     //   a slot whose invariant holds for every value (`atomic_inv_true`), as for integers and raw
     //   pointers, where every bit pattern is valid.
+    // - Approved by Tony 2026-12-07 23:31 (Ch7): and, or, xor also allow another invariant, if the caller proves that the operation keeps it: for every
+    //   old value with inv_(old), inv_ holds for the value written. atomic_and_value(old, src) etc. stand for that value.
+    //   All that is said about them is below, for a u8 that is 0 or 1 (an AtomicBool's byte).
 
     /*@
 
     fix atomic_inv_true<T>(v: T) -> bool { true }
+
+    fix atomic_and_value<T, U>(old: T, src: U) -> T;
+    fix atomic_or_value<T, U>(old: T, src: U) -> T;
+    fix atomic_xor_value<T, U>(old: T, src: U) -> T;
+
+    lem atomic_and_value_bit(old: u8, src: u8);
+        req (old == 0 || old == 1) &*& (src == 0 || src == 1);
+        ens atomic_and_value::<u8, u8>(old, src) == if old == 1 { src } else { 0 };
+
+    lem atomic_or_value_bit(old: u8, src: u8);
+        req (old == 0 || old == 1) &*& (src == 0 || src == 1);
+        ens atomic_or_value::<u8, u8>(old, src) == if old == 1 { 1 } else { src };
+
+    lem atomic_xor_value_bit(old: u8, src: u8);
+        req (old == 0 || old == 1) &*& (src == 0 || src == 1);
+        ens atomic_xor_value::<u8, u8>(old, src) == if old == src { 0 } else { 1 };
+
+    lem_type atomic_op_keeps<T, U>(op: fix(T, U, T), inv_: fix(T, bool), src: U) = lem(old: T);
+        req inv_(old) == true;
+        ens inv_(op(old, src)) == true;
 
     @*/
 
@@ -642,8 +665,11 @@ mod intrinsics {
     //@ on_unwind_ens false;
 
     unsafe fn atomic_and<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
-    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
-    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
+    /*@
+    req [?f]atomic_points_to(dst, 1, ?inv_) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4 &*&
+        if inv_ == atomic_inv_true { true } else { [_]is_atomic_op_keeps::<T, U>(_, atomic_and_value, inv_, src) };
+    @*/
+    //@ ens [f]atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
     //@ on_unwind_ens false;
 
     unsafe fn atomic_nand<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
@@ -652,13 +678,19 @@ mod intrinsics {
     //@ on_unwind_ens false;
 
     unsafe fn atomic_or<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
-    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
-    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
+    /*@
+    req [?f]atomic_points_to(dst, 1, ?inv_) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4 &*&
+        if inv_ == atomic_inv_true { true } else { [_]is_atomic_op_keeps::<T, U>(_, atomic_or_value, inv_, src) };
+    @*/
+    //@ ens [f]atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
     //@ on_unwind_ens false;
 
     unsafe fn atomic_xor<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
-    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
-    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
+    /*@
+    req [?f]atomic_points_to(dst, 1, ?inv_) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4 &*&
+        if inv_ == atomic_inv_true { true } else { [_]is_atomic_op_keeps::<T, U>(_, atomic_xor_value, inv_, src) };
+    @*/
+    //@ ens [f]atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
     //@ on_unwind_ens false;
 
     unsafe fn atomic_max<T, ORD: ?Sized>(dst: *mut T, src: T) -> T;
