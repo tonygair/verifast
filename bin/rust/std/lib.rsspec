@@ -1880,6 +1880,37 @@ mod slice {
 
         }
 
+        // TRUSTED, approved by Tony 2026-12-11 11:55 (Ch4), "Yes, use them". std docs of `[T]::get_unchecked_mut`: "Calling this method
+        // with an out-of-bounds index is undefined behavior even if the resulting reference is not used." SOUNDNESS: the caller must have the
+        // full permission for the whole slice and the range must lie inside it. The result is that part and gives no new access.
+        impl<I> for I = std::ops::Range<usize> {
+
+            unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: std::ops::Range<usize>) -> &'a mut [T];
+            /*@
+            req (self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*&
+                0 <= index.start &*& index.start <= index.end &*& index.end <= self.len();
+            @*/
+            /*@
+            ens (self as *T)[..self.len()] |-> vs &*&
+                result as *T == self as *T + index.start &*& result.len() == index.end - index.start;
+            @*/
+            //@ on_unwind_ens false;
+
+        }
+
+        // TRUSTED, approved by Tony 2026-12-11 11:55 (Ch4). The same for `..b`.
+        impl<I> for I = std::ops::RangeTo<usize> {
+
+            unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: std::ops::RangeTo<usize>) -> &'a mut [T];
+            /*@
+            req (self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*&
+                0 <= index.end &*& index.end <= self.len();
+            @*/
+            //@ ens (self as *T)[..self.len()] |-> vs &*& result as *T == self as *T &*& result.len() == index.end;
+            //@ on_unwind_ens false;
+
+        }
+
         // TRUSTED (Ch22). "Splits the slice into a slice of `N`-element arrays, starting at the beginning of the slice,
         // and a remainder slice with length strictly less than `N`." "Panics if `N` is zero."
         // SOUNDNESS: the caller must show that it can read the whole slice, so `self` cannot be a reference to memory that was freed (G338). It gets that
