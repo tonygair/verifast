@@ -1,0 +1,66 @@
+# UnsafeCell<T> as a type of its own (G266 stage 3): acceptance list. NOT called from tests/rust/testsuite.mysh: on 2fc490fe it fails on
+# the should-fail cases that are still open (s05 s06 s07 s08 s10 s12 s13 s42 s43; see ObVault designs/TESTS_unsafecell_own_type_2026-12-11.md).
+# Run from tests/rust, with the worktree's bin first on PATH:
+#   cd tests/rust && PATH=$PWD/../../bin:$PATH mysh < unsafecell_own_type/testsuite.mysh
+# Stage 3 is done when every line here passes. Once it does, this file can be called from tests/rust/testsuite.mysh.
+begin_parallel
+# Should fail: each file is one case; `!` = VeriFast must not verify it.
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s01_self_inherent_sync_fact.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s02_self_inherent_move_share.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s03_alias_struct.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s04_alias_bare.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s05_param_erased_spelling_unsafe.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s06_param_safe_struct.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s07_param_safe_bare.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s08_param_unsafe_bare.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s09_genarg_inferred_plain_enum.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s10_param_safe_option.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s11_alias_move_share.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s12_param_safe_slice.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s13_param_safe_plain_enum.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s14_field_contradiction.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s15_field_generic_wrapper.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s16_field_option.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s17_field_tuple.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s18_field_array.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s19_field_box.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s20_field_slice_ref.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s21_field_generic_slice_ref.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s22_genarg_bare.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s23_genarg_struct.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s24_genarg_box.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s25_genarg_tuple.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s26_genarg_array.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s27_genarg_option.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s28_genarg_inferred.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s29_genarg_ref_send.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s30_assoc_lemma.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s31_assoc_generic_call.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s32_impl_header_option_assoc.rs
+!verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s33_impl_own_spec_self.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s34_impl_header_bare.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s35_impl_header_struct.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s36_self_nested.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s37_alias_generic.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s38_ghost_full_path.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s39_ghost_short.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s40_ghost_typeid_eq.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s41_ghost_ref_send.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s42_bounds_cell.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s43_bounds_cell_in_ref.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s44_neq_cell.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s45_alias_freeze.rs
+!verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/s46_ghost_plain_enum.rs
+# Honest controls: must verify today and after stage 3.
+verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/k01_cell_crate.rs
+verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/k02_atomic_like.rs
+verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/k03_struct_cell_facts.rs
+verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/k04_new_into_inner.rs
+# Existing honest cell tests (also in tests/rust/testsuite.mysh), repeated here so the list is self-contained.
+verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume safe_abstraction/cell.rs
+verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume safe_abstraction/ref_cell.rs
+verifast -ignore_unwind_paths unsafecell_struct_ref_ok.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code cell_align_padding.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code send_sync_obligations/impl_header_cell_ok.rs
+verifast -ignore_unwind_paths -allow_dead_code send_sync_obligations/self_alias_ok.rs
+end_parallel
