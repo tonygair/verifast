@@ -5936,6 +5936,13 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (* Emitted by the Rust frontend for `e = []` and `e = [x; 0]`. *)
       let (w, t, _) = check e in
       (WFunCall (l, "#rust_write_empty_array", [], [w], Static), t, None)
+    | CallExpr (l, "#reborrow_ref_or_create_ref", [], [], [LitPat e_place_addr; LitPat e_create; LitPat e_reborrow], Static) when is_rust ->
+      (* Emitted by the Rust frontend for a shared reborrow `&*r` (see there): the address r of the place, and a call of create_ref
+         and one of the reborrow rule, both for r. verify_expr.ml picks one of the two calls. *)
+      let (w_place_addr, _, _) = check e_place_addr in
+      let (w_create, _, _) = check e_create in
+      let (w_reborrow, t, _) = check e_reborrow in
+      (WFunCall (l, "#reborrow_ref_or_create_ref", [], [w_place_addr; w_create; w_reborrow], Static), t, None)
     | CallExpr (l, "#rust_neg", [], [], [LitPat e], Static) when is_rust ->
       (* Emitted by the Rust frontend for `-e`. Rust has no integer promotion: -e has e's type. *)
       let (w, t, _) = check e in

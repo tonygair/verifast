@@ -3264,6 +3264,17 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         consume_chunk rules h env [] [] [] l (get_pred_symb "std::alloc::alloc_block", true) [] real_unit real_unit_pat (Some 1) [TermPat arg; TermPat (mk_app (get_pure_func_symb "std::alloc::Layout::new") [typeid_of_core l env t])] $. fun _ h _ _ _ _ _ _ ->
         cont h env result
       end
+    | WFunCall (l, "#reborrow_ref_or_create_ref", [], [w_place_addr; w_create; w_reborrow], Static) ->
+      (* A shared reborrow `&*r` (see the Rust frontend). If the proof has precreated a reference for the place, the reborrow is
+         verified as `&*(r as *const T)` is, with create_ref; otherwise with the reborrow rule. Both contracts are the trusted ones
+         of aliasing.rsspec; this only picks one. r is a pure expression (the argument of both calls), so evaluating it here
+         changes nothing. *)
+      eval_h h env w_place_addr $. fun _ _ x ->
+      let ref_precreated_token_symb = get_pred_symb "ref_precreated_token" in
+      let precreated =
+        h |> List.exists (function Chunk ((g, true), _, _, x'::_, _) -> g == ref_precreated_token_symb && definitely_equal x' x | _ -> false)
+      in
+      eval_h h env (if precreated then w_create else w_reborrow) cont
     | WFunCall (l, "#verifast_call_with_closure_genargs", [], [], Static) ->
       assert_false h env l "Function calls that pass closures are not yet supported" None
     | WFunCall (l, "#rust_write_empty_array", [], [w], Static) ->

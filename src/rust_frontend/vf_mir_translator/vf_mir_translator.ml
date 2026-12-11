@@ -2248,6 +2248,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let raw_ref_mut_ends : (string * string) list ref = ref []
       let handed_on_refs : string list ref = ref []
 
+      (* The parameters of the body that are not `mut`: their value is the argument for the whole body. An argument cannot be
+         the address of a local of this body, so a reborrow `&*x` of such a parameter is never one of a local of this body whose
+         block has ended (G247, G339). *)
+      let immutable_params : string list ref = ref []
       (* In a verified closure body: the parameters of type `&'r T`, with T a bool, char or integer type, as (parameter, 'r
          without its apostrophe, the name of T's full borrow content). A closure has no place for ghost code (often it is in
          the arguments of a macro, such as `debug_assert!`), so a read `*x` of such a parameter in an assignment is wrapped in
@@ -4197,7 +4201,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               | _, Shared, SharedRef, _ -> "reborrow_ref"
               | _, Shared, _, _ -> "create_ref"
             in
-            let expr =
+            let call fn_name =
               Ast.CallExpr
                 ( loc,
                   fn_name,
@@ -4206,11 +4210,39 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   [ LitPat (AddressOf (loc, place_expr)) ],
                   Static )
             in
-            let expr =
+            let with_outcome expr =
               if TranslatorArgs.ignore_unwind_paths then expr
               else
                 Ast.CallExpr
                   (loc, "fn_outcome_result", [], [], [ LitPat expr ], Static)
+            in
+            let expr =
+              match fn_name with
+              | ("reborrow_ref" | "reborrow_ref_implicit")
+                when not (place_is_cell_struct_get ref_data_cpn)
+                     && (match place_expr with
+                         | Ast.Deref (_, Ast.Var (_, x)) -> List.mem x !State.immutable_params
+                         | _ -> false) ->
+                  (* `&*r`, for a shared reference r, is the same operation as `&*(r as *const T)`, for which create_ref is the
+                     rule. So if the proof has precreated a reference for the place (`precreate_ref(r)`), create_ref is used, as
+                     for the raw pointer: it then needs ref_initialized of the new reference, not of r, which a proof cannot make
+                     for a reference it receives (a parameter). Otherwise the reborrow rule is used, as before. Nothing new is
+                     trusted: the verifier picks one of the two existing contracts (verify_expr.ml, #reborrow_ref_or_create_ref).
+                     Not for a struct with an UnsafeCell (G258): through a raw pointer that is create_ref_cell_struct_raw, which
+                     asks for more.
+                     Only for r an immutable parameter (State.immutable_params). For a local r, it would also accept `&*r` where r
+                     is the address of a local whose block has ended, since VeriFast keeps that local's memory (G247): the shape of
+                     G339, which the reborrow rule refuses. *)
+                  Ast.CallExpr
+                    ( loc,
+                      "#reborrow_ref_or_create_ref",
+                      [],
+                      [],
+                      [ Ast.LitPat (Ast.AddressOf (loc, place_expr));
+                        Ast.LitPat (with_outcome (call "create_ref"));
+                        Ast.LitPat (with_outcome (call fn_name)) ],
+                      Static )
+              | _ -> with_outcome (call fn_name)
             in
             Ok (`TrRvalueExpr expr)
       | ThreadLocalRef ->
@@ -6506,6 +6538,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               (ty, id))
             param_decls
         in
+        (* See State.immutable_params. *)
+        State.immutable_params :=
+          param_decls |> List.filter_map (fun (_, mutability, id, _) -> match mutability with Mir.Not -> Some id | Mir.Mut -> None);
         let param_decls = param_decls |> List.map (fun (loc, _, id, ty_info) -> (loc, id, ty_info)) in
         let contract_cpn = contract_get body_cpn in
         let* contract_loc, contract_opt = translate_contract contract_cpn in
