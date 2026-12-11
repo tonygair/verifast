@@ -31,7 +31,7 @@ pred_ctor Mutex_fbc_inner<T>(l: *Mutex<T>)(;) = (*l).inner |-> ?inner &*& sys::l
 fix t0() -> thread_id_t { default_value }
 
 pred_ctor Mutex_frac_borrow_content<T>(kfcc: lifetime_t, l: *Mutex<T>)(;) =
-    sys::locks::SysMutex_share(&(*l).inner, full_borrow_(kfcc, <T>.full_borrow_content(t0, ref_origin(&(*l).data)))) &*& struct_Mutex_padding(l);
+    sys::locks::SysMutex_share(&(*l).inner, full_borrow_(kfcc, <T>.full_borrow_content(t0, ref_origin((&(*l).data as *T))))) &*& struct_Mutex_padding(l);
 
 pred<T> <Mutex<T>>.share(k, t, l) =
     pointer_within_limits(&(*l).inner) == true &*&
@@ -55,10 +55,10 @@ lem Mutex_share_full<T>(k: lifetime_t, t: thread_id_t, l: *Mutex<T>)
     req is_Send(typeid(T)) == true &*& type_interp::<T>() &*& atomic_mask(MaskTop) &*& full_borrow(k, Mutex_full_borrow_content(t, l)) &*& [?q]lifetime_token(k) &*& ref_origin(l) == l;
     ens type_interp::<T>() &*& atomic_mask(MaskTop) &*& [_]Mutex_share(k, t, l) &*& [q]lifetime_token(k);
 {
-    produce_lem_ptr_chunk implies(sep(Mutex_fbc_inner(l), <T>.full_borrow_content(t0, &(*l).data)), Mutex_full_borrow_content(t, l))() {
-        open sep(Mutex_fbc_inner(l), <T>.full_borrow_content(t0, &(*l).data))();
+    produce_lem_ptr_chunk implies(sep(Mutex_fbc_inner(l), <T>.full_borrow_content(t0, (&(*l).data as *T))), Mutex_full_borrow_content(t, l))() {
+        open sep(Mutex_fbc_inner(l), <T>.full_borrow_content(t0, (&(*l).data as *T)))();
         open Mutex_fbc_inner::<T>(l)();
-        open_full_borrow_content::<T>(t0, &(*l).data);
+        open_full_borrow_content::<T>(t0, (&(*l).data as *T));
         close Mutex_data(l, _);
         assert (*l).inner |-> ?inner &*& (*l).data |-> ?data;
         ghost_rec_perm_top_weaken(type_depth(typeid(T)));
@@ -79,7 +79,7 @@ lem Mutex_share_full<T>(k: lifetime_t, t: thread_id_t, l: *Mutex<T>)
         close Mutex_own::<T>()(t, Mutex::<T> { inner, data });
         close Mutex_full_borrow_content::<T>(t, l)();
     }{
-        produce_lem_ptr_chunk implies(Mutex_full_borrow_content(t, l), sep(Mutex_fbc_inner(l), <T>.full_borrow_content(t0, &(*l).data)))() {
+        produce_lem_ptr_chunk implies(Mutex_full_borrow_content(t, l), sep(Mutex_fbc_inner(l), <T>.full_borrow_content(t0, (&(*l).data as *T))))() {
             open Mutex_full_borrow_content::<T>(t, l)();
             assert (*l).inner |-> ?inner &*& (*l).data |-> ?data;
             open Mutex_own::<T>()(t, Mutex::<T> { inner, data });
@@ -100,12 +100,12 @@ lem Mutex_share_full<T>(k: lifetime_t, t: thread_id_t, l: *Mutex<T>)
                 }
             }
             ghost_rec_perm_top_unweaken();
-            close_full_borrow_content::<T>(t0, &(*l).data);
-            close sep(Mutex_fbc_inner(l), <T>.full_borrow_content(t0, &(*l).data))();
+            close_full_borrow_content::<T>(t0, (&(*l).data as *T));
+            close sep(Mutex_fbc_inner(l), <T>.full_borrow_content(t0, (&(*l).data as *T)))();
         }{
-            full_borrow_implies(k, Mutex_full_borrow_content(t, l), sep(Mutex_fbc_inner(l), <T>.full_borrow_content(t0, &(*l).data)));
+            full_borrow_implies(k, Mutex_full_borrow_content(t, l), sep(Mutex_fbc_inner(l), <T>.full_borrow_content(t0, (&(*l).data as *T))));
         }
-        full_borrow_split_m(k, Mutex_fbc_inner(l), <T>.full_borrow_content(t0, &(*l).data));
+        full_borrow_split_m(k, Mutex_fbc_inner(l), <T>.full_borrow_content(t0, (&(*l).data as *T)));
         let kstrong = open_full_borrow_strong_m(k, Mutex_fbc_inner(l), q);
         produce_lem_ptr_chunk full_borrow_convert_strong(True, Mutex_frac_borrow_content(k, l), kstrong, Mutex_fbc_inner(l))() {
             open Mutex_frac_borrow_content::<T>(k, l)();
@@ -117,8 +117,8 @@ lem Mutex_share_full<T>(k: lifetime_t, t: thread_id_t, l: *Mutex<T>)
             open Mutex_fbc_inner::<T>(l)();
             points_to_limits(&(*l).inner);
             assert (*l).inner |-> ?inner;
-            close full_borrow_(k, <T>.full_borrow_content(t0, &(*l).data))();
-            sys::locks::SysMutex_renew(inner, full_borrow_(k, <T>.full_borrow_content(t0, ref_origin(&(*l).data))));
+            close full_borrow_(k, <T>.full_borrow_content(t0, (&(*l).data as *T)))();
+            sys::locks::SysMutex_renew(inner, full_borrow_(k, <T>.full_borrow_content(t0, ref_origin((&(*l).data as *T)))));
             sys::locks::SysMutex_share_full(&(*l).inner);
             close Mutex_frac_borrow_content::<T>(k, l)();
             close_full_borrow_strong_m(kstrong, Mutex_fbc_inner(l), Mutex_frac_borrow_content(k, l));
@@ -169,8 +169,8 @@ pub struct MutexGuard<'a, T: Send> {
 pred<'a, T> <MutexGuard<'a, T>>.own(t, mutexGuard) =
     pointer_within_limits(&(*mutexGuard.lock).inner) == true &*&
     [_]exists_np(?klong) &*& lifetime_inclusion('a, klong) == true &*& [_]frac_borrow('a, Mutex_frac_borrow_content(klong, mutexGuard.lock))
-    &*& sys::locks::SysMutex_locked(&(*mutexGuard.lock).inner, full_borrow_(klong, <T>.full_borrow_content(t0, ref_origin(&(*mutexGuard.lock).data))), t)
-    &*& full_borrow(klong, <T>.full_borrow_content(t0, ref_origin(&(*mutexGuard.lock).data)));
+    &*& sys::locks::SysMutex_locked(&(*mutexGuard.lock).inner, full_borrow_(klong, <T>.full_borrow_content(t0, ref_origin((&(*mutexGuard.lock).data as *T)))), t)
+    &*& full_borrow(klong, <T>.full_borrow_content(t0, ref_origin((&(*mutexGuard.lock).data as *T))));
 
 lem MutexGuard_own_mono<'a0, 'a1, T>()
     req type_interp::<T>() &*& MutexGuard_own::<'a0, T>(?t, ?v) &*& lifetime_inclusion('a1, 'a0) == true;
@@ -186,7 +186,7 @@ lem MutexGuard_own_mono<'a0, 'a1, T>()
 pred_ctor MutexGuard_fbc_rest<'a, T>(klong: lifetime_t, t: thread_id_t, l: *MutexGuard<'a, T>, lock: *Mutex<T>)() =
     (*l).lock |-> lock &*& lifetime_inclusion('a, klong) == true &*& struct_MutexGuard_padding(l)
     &*& [_]frac_borrow('a, Mutex_frac_borrow_content(klong, lock))
-    &*& sys::locks::SysMutex_locked(&(*lock).inner, full_borrow_(klong, <T>.full_borrow_content(t0, ref_origin(&(*lock).data))), t);
+    &*& sys::locks::SysMutex_locked(&(*lock).inner, full_borrow_(klong, <T>.full_borrow_content(t0, ref_origin((&(*lock).data as *T)))), t);
 
 @*/
 
@@ -263,43 +263,43 @@ impl<'b, T: Send> DerefMut for MutexGuard<'b, T> {
         //@ lifetime_inclusion_trans('a, 'b, kmlong);
         //@ lifetime_token_trade('a, qa/2, kmlong);
         //@ assert [?qkml]lifetime_token(kmlong);
-        //@ open_full_borrow(qkml, kmlong, <T>.full_borrow_content(t0, ref_origin(&(*lock).data)));
-        //@ open_full_borrow_content::<T>(t0, ref_origin(&(*lock).data));
-        //@ points_to_limits(ref_origin(&(*lock).data));
-        //@ close_full_borrow_content::<T>(t0, ref_origin(&(*lock).data));
-        //@ close_full_borrow(<T>.full_borrow_content(t0, ref_origin(&(*lock).data)));
+        //@ open_full_borrow(qkml, kmlong, <T>.full_borrow_content(t0, ref_origin((&(*lock).data as *T))));
+        //@ open_full_borrow_content::<T>(t0, ref_origin((&(*lock).data as *T)));
+        //@ points_to_limits(ref_origin((&(*lock).data as *T)));
+        //@ close_full_borrow_content::<T>(t0, ref_origin((&(*lock).data as *T)));
+        //@ close_full_borrow(<T>.full_borrow_content(t0, ref_origin((&(*lock).data as *T))));
         //@ lifetime_token_trade_back(qkml, kmlong);
         let r = unsafe { &mut *(*self.lock).data.get() };
         /*@
         produce_lem_ptr_chunk full_borrow_convert_strong(True,
-            sep(MutexGuard_fbc_rest::<'b, T>(kmlong, t, self, lock), full_borrow_(kmlong, <T>.full_borrow_content(t0, ref_origin(&(*lock).data)))),
+            sep(MutexGuard_fbc_rest::<'b, T>(kmlong, t, self, lock), full_borrow_(kmlong, <T>.full_borrow_content(t0, ref_origin((&(*lock).data as *T))))),
             kstrong,
             MutexGuard_full_borrow_content::<'b, T>(t, self))() {
-                open sep(MutexGuard_fbc_rest::<'b, T>(kmlong, t, self, lock), full_borrow_(kmlong, <T>.full_borrow_content(t0, ref_origin(&(*lock).data))))();
+                open sep(MutexGuard_fbc_rest::<'b, T>(kmlong, t, self, lock), full_borrow_(kmlong, <T>.full_borrow_content(t0, ref_origin((&(*lock).data as *T)))))();
                 open MutexGuard_fbc_rest::<'b, T>(kmlong, t, self, lock)();
-                open full_borrow_(kmlong, <T>.full_borrow_content(t0, ref_origin(&(*lock).data)))();
+                open full_borrow_(kmlong, <T>.full_borrow_content(t0, ref_origin((&(*lock).data as *T))))();
                 close exists_np(kmlong); leak exists_np(kmlong);
                 close MutexGuard_own::<'b, T>(t, mutexGuard);
                 close MutexGuard_full_borrow_content::<'b, T>(t, self)();
             }{
                 close MutexGuard_fbc_rest::<'b, T>(kmlong, t, self, lock)();
-                close full_borrow_(kmlong, <T>.full_borrow_content(t0, ref_origin(&(*lock).data)))();
-                close sep(MutexGuard_fbc_rest::<'b, T>(kmlong, t, self, lock), full_borrow_(kmlong, <T>.full_borrow_content(t0, ref_origin(&(*lock).data))))();
+                close full_borrow_(kmlong, <T>.full_borrow_content(t0, ref_origin((&(*lock).data as *T))))();
+                close sep(MutexGuard_fbc_rest::<'b, T>(kmlong, t, self, lock), full_borrow_(kmlong, <T>.full_borrow_content(t0, ref_origin((&(*lock).data as *T)))))();
                 close_full_borrow_strong(kstrong, MutexGuard_full_borrow_content::<'b, T>(t, self),
-                    sep(MutexGuard_fbc_rest::<'b, T>(kmlong, t, self, lock), full_borrow_(kmlong, <T>.full_borrow_content(t0, ref_origin(&(*lock).data)))));
+                    sep(MutexGuard_fbc_rest::<'b, T>(kmlong, t, self, lock), full_borrow_(kmlong, <T>.full_borrow_content(t0, ref_origin((&(*lock).data as *T))))));
                 full_borrow_split(kstrong, MutexGuard_fbc_rest::<'b, T>(kmlong, t, self, lock),
-                    full_borrow_(kmlong, <T>.full_borrow_content(t0, ref_origin(&(*lock).data))));
-                full_borrow_unnest(kstrong, kmlong, <T>.full_borrow_content(t0, ref_origin(&(*lock).data)));
+                    full_borrow_(kmlong, <T>.full_borrow_content(t0, ref_origin((&(*lock).data as *T)))));
+                full_borrow_unnest(kstrong, kmlong, <T>.full_borrow_content(t0, ref_origin((&(*lock).data as *T))));
                 lifetime_inclusion_glb('a, kstrong, kmlong);
-                full_borrow_mono(lifetime_intersection(kstrong, kmlong), 'a, <T>.full_borrow_content(t0, ref_origin(&(*lock).data)));
+                full_borrow_mono(lifetime_intersection(kstrong, kmlong), 'a, <T>.full_borrow_content(t0, ref_origin((&(*lock).data as *T))));
             }
         @*/
         //@ leak full_borrow(kstrong, _);
         /*@
-        produce_lem_ptr_chunk implies(<T>.full_borrow_content(t0, ref_origin(&(*lock).data)), <T>.full_borrow_content(t, ref_origin(&(*lock).data)))() {
-            open_full_borrow_content(t0, ref_origin(&(*lock).data));
+        produce_lem_ptr_chunk implies(<T>.full_borrow_content(t0, ref_origin((&(*lock).data as *T))), <T>.full_borrow_content(t, ref_origin((&(*lock).data as *T))))() {
+            open_full_borrow_content(t0, ref_origin((&(*lock).data as *T)));
             ghost_rec_perm_top_weaken(type_depth(typeid(T)));
-            assert *ref_origin(&(*lock).data) |-> ?data;
+            assert *ref_origin((&(*lock).data as *T)) |-> ?data;
             {
                 pred pre() = <T>.own(t0, data);
                 pred post() = <T>.own(t, data);
@@ -314,12 +314,12 @@ impl<'b, T: Send> DerefMut for MutexGuard<'b, T> {
                 }
             }
             ghost_rec_perm_top_unweaken();
-            close_full_borrow_content(t, ref_origin(&(*lock).data));
+            close_full_borrow_content(t, ref_origin((&(*lock).data as *T)));
         } {
-            produce_lem_ptr_chunk implies(<T>.full_borrow_content(t, ref_origin(&(*lock).data)), <T>.full_borrow_content(t0, ref_origin(&(*lock).data)))() {
-                open_full_borrow_content(t, ref_origin(&(*lock).data));
+            produce_lem_ptr_chunk implies(<T>.full_borrow_content(t, ref_origin((&(*lock).data as *T))), <T>.full_borrow_content(t0, ref_origin((&(*lock).data as *T))))() {
+                open_full_borrow_content(t, ref_origin((&(*lock).data as *T)));
                 ghost_rec_perm_top_weaken(type_depth(typeid(T)));
-                assert *ref_origin(&(*lock).data) |-> ?data;
+                assert *ref_origin((&(*lock).data as *T)) |-> ?data;
                 {
                     pred pre() = <T>.own(t, data);
                     pred post() = <T>.own(t0, data);
@@ -334,9 +334,9 @@ impl<'b, T: Send> DerefMut for MutexGuard<'b, T> {
                     }
                 }
                 ghost_rec_perm_top_unweaken();
-                close_full_borrow_content(t0, ref_origin(&(*lock).data));
+                close_full_borrow_content(t0, ref_origin((&(*lock).data as *T)));
             } {
-                full_borrow_implies('a, <T>.full_borrow_content(t0, ref_origin(&(*lock).data)), <T>.full_borrow_content(t, ref_origin(&(*lock).data)));
+                full_borrow_implies('a, <T>.full_borrow_content(t0, ref_origin((&(*lock).data as *T))), <T>.full_borrow_content(t, ref_origin((&(*lock).data as *T))));
             }
         }
         @*/
