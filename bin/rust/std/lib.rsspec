@@ -315,6 +315,13 @@ mod num {
         //@ ens true;
         //@ on_unwind_ens false;
 
+        // TRUSTED, approved by Tony 2026-12-11 14:53 (for Ch28's `from_u64`): only that it returns, without touching memory.
+        // Nothing is said about the result. std: `unbounded_shr` gives 0 when `rhs >= 64` and cannot panic.
+        fn unbounded_shr(self: u64, rhs: u32) -> u64;
+        //@ req true;
+        //@ ens true;
+        //@ on_unwind_ens false;
+
     }
 
     // TRUSTED, approved by Tony 2026-12-11 11:29 (for Ch28's `Big8x3::mul_small`, the u8 instance of the bignum macro): the u64
