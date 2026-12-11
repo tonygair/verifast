@@ -1,0 +1,8 @@
+# Honest programs that today's tool refuses (false refusals from G284's call refusal, 60691019). They should verify once stage 3 is in
+# AND the G284 refusals are retired (scope §4, optional session 4). Not part of the stage 3 acceptance list.
+#   cd tests/rust && PATH=$PWD/../../bin:$PATH mysh < unsafecell_own_type/testsuite_after_retire.mysh
+begin_parallel
+verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/x01_size_of_cell.rs
+verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/x02_send_cell.rs
+verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/x03_ptr_write_cell.rs
+end_parallel
