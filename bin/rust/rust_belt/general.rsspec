@@ -189,6 +189,26 @@ pred_ctor slice_own<T>()(t: thread_id_t, v: [T]) = foreach(slice_elems(v), (own)
 
 type_pred_def for<T> <[T]>.own = slice_own::<T>;
 
+// TRUSTED (G266 stage 3, approved by Tony 2026-12-11). UnsafeCell<T> is #[repr(transparent)] and holds exactly a T, so its own and
+// full_borrow_content are T's. Its share is NOT given: it stays abstract, since T's share assumes no mutation under &. std has
+// `impl<T: ?Sized> !Sync for UnsafeCell<T>` and `unsafe impl<T: ?Sized + Send> Send for UnsafeCell<T>`, and UnsafeCell is what makes a
+// type not Freeze. (Its size and alignment are T's: verifast1.ml, sizeof_unsafecell/alignof_unsafecell.)
+lem_auto(<std::cell::UnsafeCell<T>>.own) UnsafeCell_own_def<T: ?Sized>();
+    req true;
+    ens <std::cell::UnsafeCell<T>>.own == <T>.own;
+lem_auto(<std::cell::UnsafeCell<T>>.full_borrow_content) UnsafeCell_full_borrow_content_def<T: ?Sized>();
+    req true;
+    ens <std::cell::UnsafeCell<T>>.full_borrow_content == <T>.full_borrow_content;
+lem_auto(is_Sync(typeid(std::cell::UnsafeCell<T>))) is_Sync_UnsafeCell<T: ?Sized>();
+    req true;
+    ens is_Sync(typeid(std::cell::UnsafeCell<T>)) == false;
+lem_auto(is_Send(typeid(std::cell::UnsafeCell<T>))) is_Send_UnsafeCell<T: ?Sized>();
+    req true;
+    ens is_Send(typeid(std::cell::UnsafeCell<T>)) == is_Send(typeid(T));
+lem_auto(is_Freeze(typeid(std::cell::UnsafeCell<T>))) is_Freeze_UnsafeCell<T: ?Sized>();
+    req true;
+    ens is_Freeze(typeid(std::cell::UnsafeCell<T>)) == false;
+
 type_pred_def <bool>.full_borrow_content = bool_full_borrow_content;
 type_pred_def <char>.full_borrow_content = char_full_borrow_content;
 type_pred_def for <T> <*T>.full_borrow_content = raw_ptr_full_borrow_content::<T>;

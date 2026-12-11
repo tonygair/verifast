@@ -765,6 +765,17 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       in
       assume_same "sizeof_const_pointer" mk_sizeof;
       assume_same "alignof_const_pointer" mk_alignof;
+      (* TRUSTED (G266 stage 3, approved by Tony 2026-12-11). UnsafeCell<T> is #[repr(transparent)]: its size and alignment are T's. *)
+      let assume_same_cell name f =
+        ctxt#begin_formal;
+        let t = ctxt#mk_bound 0 type_info_type_node in
+        let app = f (mk_unsafecell_typeid t) in
+        let eq = ctxt#mk_eq app (f t) in
+        ctxt#end_formal;
+        ctxt#assume_forall name [app] [type_info_type_node] eq
+      in
+      assume_same_cell "sizeof_unsafecell" mk_sizeof;
+      assume_same_cell "alignof_unsafecell" mk_alignof;
       (* TRUSTED. A fn pointer has the size of a usize (Rust reference, Type layout: on all platforms that rustc supports, like a thin pointer). Before, this
          was the size of void_pointer_typeid_term, which was the typeid of all fn pointer types. *)
       ctxt#begin_formal;
