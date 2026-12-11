@@ -172,7 +172,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      In ghost code, the length of an array type can be negative, and then so is the size that [sizeof_core] gives; with two such lengths, as in [[u8; K]; M], that
      size is more than 0 again. So "the size is not 0" is not enough for an array: its length must be more than 0, and its elements must have bytes. *)
   let rec mk_has_bytes l typeid_env t =
-    match unfold_inferred_type t with
+    match strip_cell_marks t with (* A value of type UnsafeCell<T> is a value of type T (G266 stage 3). *)
       t when always_has_bytes t -> ctxt#mk_true
     | StaticArrayType (elemTp, n) -> ctxt#mk_and (mk_has_bytes l typeid_env elemTp) (ctxt#mk_lt int_zero_term (eval_const_type l typeid_env n))
     | t -> ctxt#mk_not (ctxt#mk_eq (sizeof_core l typeid_env t) int_zero_term)
@@ -182,7 +182,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      without bytes. So this gives [fact] if [t] is known to have bytes; otherwise "[t] has no bytes, or [fact]"; nothing if the size cannot be written.
      The values of two chunks with the same address are the same even then: a type of size 0 has at most one value. *)
   let mk_unless_zero_sized l typeid_env t fact =
-    if not is_rust || always_has_bytes (unfold_inferred_type t) then fact else
+    if not is_rust || always_has_bytes (strip_cell_marks t) then fact else
     match mk_has_bytes l typeid_env t with
       has_bytes -> if ctxt#query has_bytes then fact else ctxt#mk_or (ctxt#mk_not has_bytes) fact
     | exception StaticError _ -> ctxt#mk_true
@@ -355,7 +355,8 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       iter [] h
 
   let produce_points_to_chunk l h type_ coef addr value cont =
-    let type_ = unfold_inferred_type type_ in
+    (* A place of type UnsafeCell<T> is a place of type T: one canonical chunk (G266 stage 3). *)
+    let type_ = if is_rust then strip_cell_marks type_ else unfold_inferred_type type_ in
     begin fun cont ->
       if coef != real_unit && coef != real_half then
         assume (ctxt#mk_real_lt real_zero coef) cont
@@ -873,6 +874,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | _ -> None
 
   let rec deref_pointer h env l pointerTerm pointeeType =
+    let pointeeType = if is_rust then strip_cell_marks pointeeType else pointeeType in (* one canonical chunk (G266 stage 3) *)
     match if dialect = Some Rust then try_read_rust_array h env l pointerTerm (unfold_inferred_type pointeeType) else None with
       Some v -> v
     | None ->
@@ -1315,7 +1317,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let dummypat = SrcPat DummyPat
 
   let consume_points_to_chunk__core rules h typeid_env ghostenv env env' l type0 type_ coef coefpat addr kind rhs consumeUninitChunk cont =
-    let type_ = unfold_inferred_type type_ in
+    let type_ = if is_rust then strip_cell_marks type_ else unfold_inferred_type type_ in (* one canonical chunk (G266 stage 3) *)
     let consumeUninitChunk = consumeUninitChunk && (kind = MaybeUninit || rhs = dummypat) in
     let tp0, tp =
       if consumeUninitChunk then
