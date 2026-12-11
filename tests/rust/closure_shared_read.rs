@@ -5,16 +5,29 @@
 // the closure's generated contract, around the assignment that reads, and closes it after. These steps are
 // checked like any ghost code. They give a fraction of the memory for that assignment only, so the closure
 // can read, and nothing else.
+//
+// The fraction of 'r's token that these steps use comes from the closure's generated contract, which nothing
+// that calls a closure provides (closure_dead_lifetime/full_chain.rs). So such a closure is verified, but it
+// cannot be passed or called: only made, as in a `debug_assert!` whose code is not run.
 
 // A pattern `&v` reads at the start of the closure body.
-unsafe fn or_all<'a>(it: std::slice::Iter<'a, u64>) -> u64
+unsafe fn or_all()
+//@ req true;
+//@ ens true;
+{
+    let _f = |acc: u64, &v: &u64| acc | v;
+}
+
+// UNSOUND if accepted: passing that closure. A caller of `fold` need not keep the lifetimes in its type argument
+// `B` alive, and FnMut::call_mut does not ask for them.
+unsafe fn or_all_passed<'a>(it: std::slice::Iter<'a, u64>) -> u64
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u64>>.own(t, it);
 //@ ens thread_token(t) &*& [q]lifetime_token('a);
 //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
 {
     //@ close_closure_own::<{closure 0}>(t);
     //@ close u64_own(t, 0);
-    it.fold/*@::<'a, u64, u64, std_closure_<{closure 0}>>@*/(0, |acc, &v| acc | v)
+    it.fold/*@::<'a, u64, u64, std_closure_<{closure 0}>>@*/(0, |acc, &v| acc | v) //~should_fail
 }
 
 // A closure in the arguments of a macro (as in Ch28's `Big64x20::mul_pow2`, whose
@@ -35,45 +48,36 @@ unsafe fn in_macro_overflow()
 }
 
 // Two reads of the same parameter, in two assignments; and a parameter of type `&i32`.
-unsafe fn max_or<'a>(it: std::slice::Iter<'a, i32>, d: i32) -> i32
-//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, i32>>.own(t, it);
-//@ ens thread_token(t) &*& [q]lifetime_token('a);
-//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+unsafe fn max_or()
+//@ req true;
+//@ ens true;
 {
-    //@ close_closure_own::<{closure 0}>(t);
-    //@ close i32_own(t, d);
-    it.fold/*@::<'a, i32, i32, std_closure_<{closure 0}>>@*/(d, |acc, x: &i32| if *x > acc { *x } else { acc })
+    let _f = |acc: i32, x: &i32| if *x > acc { *x } else { acc };
 }
 
 // UNSOUND if accepted: a write through the shared reference. The ghost steps are only for a read of `*x`, and
 // they give only a fraction of the memory, so the write is refused.
 #[allow(invalid_reference_casting)]
-unsafe fn write_through_shared<'a>(it: std::slice::Iter<'a, u8>) -> u64
-//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
-//@ ens thread_token(t) &*& [q]lifetime_token('a);
-//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+unsafe fn write_through_shared()
+//@ req true;
+//@ ens true;
 {
-    //@ close_closure_own::<{closure 0}>(t);
-    //@ close u64_own(t, 0);
-    it.fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |acc, b: &u8| {
+    let _f = |acc: u64, b: &u8| {
         unsafe { *(b as *const u8 as *mut u8) = 0; } //~should_fail
         acc
-    })
+    };
 }
 
 // UNSOUND if accepted: the same write, of the value just read through the reference.
 #[allow(invalid_reference_casting)]
-unsafe fn read_and_write_shared<'a>(it: std::slice::Iter<'a, u8>) -> u64
-//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
-//@ ens thread_token(t) &*& [q]lifetime_token('a);
-//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+unsafe fn read_and_write_shared()
+//@ req true;
+//@ ens true;
 {
-    //@ close_closure_own::<{closure 0}>(t);
-    //@ close u64_own(t, 0);
-    it.fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |acc, b: &u8| {
+    let _f = |acc: u64, b: &u8| {
         unsafe { *(b as *const u8 as *mut u8) = *b; } //~should_fail
         acc
-    })
+    };
 }
 
 fn main() {}

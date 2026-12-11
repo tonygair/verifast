@@ -1,6 +1,9 @@
 // A closure that captures nothing is verified, and can be passed, also if the item that it is in has lifetime parameters: those of an impl, or
 // early-bound ones of a fn (G200). (With late-bound ones, as in closure_args.rs, rustc's type of the closure does not mention them.)
 // VeriFast's type of the closure leaves these lifetimes out. So nothing that VeriFast knows about that type may depend on them.
+//
+// A closure whose arguments or output mention a lifetime is verified, but it may not be passed: its contract gives its body a
+// token for that lifetime that no caller provides (closure_dead_lifetime/full_chain.rs). Those calls below are refused.
 
 #![allow(dead_code)]
 
@@ -19,7 +22,16 @@ impl<'a> A<'a> {
     {
         //@ close_closure_own::<{closure 0}>(t);
         //@ close u64_own(t, 0);
-        it.fold/*@::<'b, u8, u64, std_closure_<{closure 0}>>@*/(0, |acc, _x| if acc < 1000 { acc + 1 } else { acc })
+        it.fold/*@::<'b, u8, u64, std_closure_<{closure 0}>>@*/(0, |acc, _x| if acc < 1000 { acc + 1 } else { acc }) //~should_fail
+    }
+
+    // A closure without lifetimes in its signature, in an impl with a lifetime parameter, can be passed.
+    unsafe fn no_lifetime_in_sig()
+    //@ req thread_token(?t);
+    //@ ens thread_token(t);
+    {
+        //@ close_closure_own::<{closure 0}>(t);
+        pass(|x: u8| x / 2)
     }
 
     // The impl's lifetime occurs in the closure's parameter.
@@ -28,7 +40,7 @@ impl<'a> A<'a> {
     //@ ens thread_token(t);
     {
         //@ close_closure_own::<{closure 0}>(t);
-        pass(|_x: &'a u8| 1u8)
+        pass(|_x: &'a u8| 1u8) //~should_fail
     }
 
     // The closure's body is verified.
@@ -54,7 +66,8 @@ impl<'a> A<'a> {
     //@ ens thread_token(t);
     {
         //@ close_closure_own::<{closure 0}>(t);
-        pass(|x: &'a u8| -> &'static u8 { unsafe { &*(x as *const u8) } }) //~should_fail
+        pass( //~should_fail
+            |x: &'a u8| -> &'static u8 { unsafe { &*(x as *const u8) } }) //~should_fail
     }
 
     unsafe fn capture(n: u8)
@@ -85,7 +98,15 @@ unsafe fn early<'a: 'b, 'b>()
 //@ ens thread_token(t);
 {
     //@ close_closure_own::<{closure 0}>(t);
-    pass(|_x: &'a u8, _y: &'b u8| 1u8)
+    pass(|_x: &'a u8, _y: &'b u8| 1u8) //~should_fail
+}
+
+unsafe fn early_no_lifetime_in_sig<'a: 'b, 'b>()
+//@ req thread_token(?t);
+//@ ens thread_token(t);
+{
+    //@ close_closure_own::<{closure 0}>(t);
+    pass(|x: u8| x / 2)
 }
 
 // A trait impl, and a closure inside a closure
@@ -133,7 +154,8 @@ impl<'_closure1: '_closure2, '_closure2: '_closure1> B<'_closure1, '_closure2> {
     //@ ens thread_token(t);
     {
         //@ close_closure_own::<{closure 0}>(t);
-        pass(|x: &'_closure1 u8| -> &'_closure2 u8 { x }) //~should_fail
+        pass( //~should_fail
+            |x: &'_closure1 u8| -> &'_closure2 u8 { x }) //~should_fail
     }
 }
 
