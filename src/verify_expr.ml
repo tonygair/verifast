@@ -1754,8 +1754,9 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | _ -> [] (* Its value is held as a points_to chunk. *)
 
   (* Rust: a struct is at least as large as each of its fields, whatever its layout. *)
+  (* In these layout functions, a place of type UnsafeCell<T> is a place of type T (G266 stage 3; see forget_place_marks). *)
   let rec type_has_nonzero_size l env tp =
-    match unfold_inferred_type tp with
+    match strip_cell_marks tp with
       RustChar -> true
     | StaticArrayType (elemTp, n) -> type_has_nonzero_size l env elemTp && ctxt#query (ctxt#mk_lt int_zero_term (eval_const_type l env n))
     | StructType (sn, targs) as tp ->
@@ -1777,7 +1778,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   (* Whether the chunks for a value of type [tp] do not imply that its address is aligned *)
   let rec alignment_is_open l env tp =
-    match unfold_inferred_type tp with
+    match strip_cell_marks tp with
       StaticArrayType ((Bool | Int (_, FixedWidthRank 0)), _) -> false (* Alignment 1 *)
     | StaticArrayType (_, n) -> not (ctxt#query (ctxt#mk_lt int_zero_term (eval_const_type l env n)))
     | StructType (sn, targs) ->
@@ -1785,14 +1786,14 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | _ -> false
 
   let mk_is_aligned l env addr tp =
-    let tp = match unfold_inferred_type tp with StaticArrayType (elemTp, _) -> elemTp | tp -> tp in
+    let tp = match strip_cell_marks tp with StaticArrayType (elemTp, _) -> strip_cell_marks elemTp | tp -> tp in
     ctxt#mk_eq (ctxt#mk_mod (mk_ptr_address addr) (alignof_core l env tp)) int_zero_term
 
   (* In the same way, a points_to chunk implies that the address is not null and within its limits (points_to_limits), even if the value
      has no bytes. But for a struct without fields there are no other chunks at all, and there can be an empty array chunk at address 0.
      [address_is_open l env tp] says whether that can be so for a value of type [tp] (G253). *)
   let rec address_is_open l env tp =
-    match unfold_inferred_type tp with
+    match strip_cell_marks tp with
       StaticArrayType (_, n) -> not (ctxt#query (ctxt#mk_lt int_zero_term (eval_const_type l env n)))
     | StructType (sn, targs) when not (struct_has_explicit_align sn) ->
       begin match try_assoc sn structmap with
@@ -1822,7 +1823,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       assert_term (mk_is_valid_address addr) h env l "The address of a value that may have no bytes must be within its limits, and not null" None;
     if dialect = Some Rust && alignment_is_open l env tp && not (has_points_to_chunk ()) then
       let is_aligned = mk_is_aligned l env addr tp in
-      match unfold_inferred_type tp with
+      match strip_cell_marks tp with
         StructType (sn, targs) when not (struct_has_explicit_align sn) ->
         if not (ctxt#query is_aligned) then
           struct_real_fields sn targs |> List.iter (fun (f, t) -> check_alignment l h env (field_address l env addr sn targs f) t)
@@ -1837,7 +1838,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      type they chose themselves call this first. (The types of real variables and places were checked by rustc.) *)
   let rec check_array_lengths l h env tp =
     if dialect = Some Rust then
-      match unfold_inferred_type tp with
+      match strip_cell_marks tp with
         StaticArrayType (_, n) ->
         assert_term (ctxt#mk_le int_zero_term (eval_const_type l env n)) h env l "The length of an array must not be negative" None
       | StructType (sn, targs) -> struct_real_fields sn targs |> List.iter (fun (_, t) -> check_array_lengths l h env t)
@@ -1848,6 +1849,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     * (A padding chunk is always produced for nested structs.)
     *)
   let rec produce_c_object l coef addr tp eval_h init allowGhostFields producePaddingChunk h env cont =
+    (* The object of a place of type UnsafeCell<T> is that of T: one canonical chunk (G266 stage 3). *)
+    let tp = if dialect = Some Rust then strip_cell_marks tp else tp in
     begin fun cont ->
       if dialect = Some Rust && alignment_is_open l env tp then
         assume (mk_is_aligned l env addr tp) cont
@@ -2099,6 +2102,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       produce_points_to ()
   
   let rec consume_c_object_core_core l coefpat addr tp h typeid_env consumePaddingChunk consumeUninitChunk cont =
+    (* The object of a place of type UnsafeCell<T> is that of T (G266 stage 3). *)
+    let tp = if dialect = Some Rust then strip_cell_marks tp else tp in
     let consume_char_array_chunk () =
       let pats = [TermPat addr; TermPat (sizeof_core l typeid_env tp); dummypat] in
       consume_chunk rules h typeid_env [] [] [] l ((if consumeUninitChunk then chars__pred_symb() else chars_pred_symb()), true) [] real_unit coefpat (Some 2) pats $. fun chunk h _ [_; _; cs] _ _ _ _ ->
@@ -2407,7 +2412,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           GhostTypeParam y | RealTypeParam y | BoundedGhostTypeParam (y, _) -> x = y
         | StructType (_, ts) | InductiveType (_, ts) -> List.exists (occurs x) ts
         | RustRefType (lft, _, t) -> occurs x lft || occurs x t
-        | PtrType t | ConstPointee t | Slice t -> occurs x t
+        | PtrType t | ConstPointee t | CellType t | Slice t -> occurs x t
         | StaticArrayType (t, n) -> occurs x t || occurs x n
         | Bool | Int _ | RustChar | Float | Double | LongDouble | Str | Void | StaticLifetime | LiteralConstType _ | InferredType _ -> false
         | _ -> true
@@ -3058,7 +3063,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | LValues.ArrayElement (l, arr, elem_tp, i) when language = CLang ->
         cont h env (read_c_array h env l arr i elem_tp)
       | LValues.Deref (l, target, pointeeType) ->
-        begin match unfold_inferred_type pointeeType with
+        begin match strip_cell_marks pointeeType with
           StaticArrayType (_, _) as tp when dialect = Some Rust ->
           read_rust_array l h env target tp $. fun value ->
           cont h env value
@@ -3703,7 +3708,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       eval_h h env e $. fun h env t ->
       let tpenv = List.combine tparams targs in
       let frange = instantiate_type tpenv frange in
-      begin match if is_rust then unfold_inferred_type frange else frange with
+      begin match if is_rust then strip_cell_marks frange else frange with
         StaticArrayType (_, _) as tp when is_rust ->
         (* The typechecker makes this a WDeref, unless it did not know the type arguments yet. *)
         read_lvalue h env (LValues.Deref (l, field_address l env t fparent targs fname, tp)) cont
