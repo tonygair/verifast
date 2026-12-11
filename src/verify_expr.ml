@@ -2473,7 +2473,8 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end;
       !extra_env
     in
-    (* SOUNDNESS (G412): the body of a Rust function may assume that the lifetimes in its type arguments outlive the call. For the caller's
+    (* Kept by Tony 2026-12-11 07:13, though no test reaches it: it only ever refuses.
+       SOUNDNESS (G412): the body of a Rust function may assume that the lifetimes in its type arguments outlive the call. For the caller's
        parameters this holds because the caller may assume it too, and for a `let_lft` lifetime because its block holds back a part of the token. The
        caller has the whole token of its function lifetime, so hold back half of what it has during the call: then the callee cannot end it. That is
        not needed if the type arguments are fully known and do not mention the lifetime. An inferred type can still become one that does. If
