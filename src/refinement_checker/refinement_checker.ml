@@ -3934,7 +3934,7 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
              counterpart of this one but an inserted one: see the next case. This one still needs a counterpart.
              The same if this one is two-phase, and the verified program has an ordinary one that is reborrowed more often: then the counterpart
              is among those.
-             OPEN QUESTION (G404): this accepts a pair that 48221f74 refuses: a copy that borrows once more and uses that borrow twice
+             ACCEPTED by Tony 2026-12-11 04:30 (G404), because Ch28 needs it. This accepts a pair that 48221f74 refuses: a copy that borrows once more and uses that borrow twice
              (`p.set(); p.set();` against `let a = &mut *p; a.set(); a.set();`; both clean in Miri). It stays because Ch28's proof needs it:
              without it, num::imp::flt2dec::to_exact_exp_str is refused (statement 15 of basic block 47 of the verified version). *)
           begin match ss_i1 with
