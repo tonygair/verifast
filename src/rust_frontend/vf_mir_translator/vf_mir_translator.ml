@@ -2237,6 +2237,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let raw_ref_mut_ends : (string * string) list ref = ref []
       let handed_on_refs : string list ref = ref []
 
+      (* In a verified closure body: the parameters of type `&'r T`, with T a bool, char or integer type, as (parameter, 'r
+         without its apostrophe, the name of T's full borrow content). A closure has no place for ghost code (often it is in
+         the arguments of a macro, such as `debug_assert!`), so a read `*x` of such a parameter in an assignment is wrapped in
+         the ghost steps that a function would need: open the fractured borrow `[_]frac_borrow('r, T_fbc(_t, x))`, which is
+         the parameter's ownership in the generated contract, with the fraction `_q_r` of 'r's token of that contract, and
+         close it after the assignment. These steps are lemma calls and open/close, verified as any ghost code is, so they
+         cannot make a proof unsound: if the chunks are not there, the closure is refused. See `wrap_closure_shared_reads`. *)
+      let closure_shared_scalar_params : (string * string * string) list ref = ref []
+
       let fetch_ghost_stmts_before (l : Ast.loc0) =
         let* gs_before, gs_rem =
           ListAux.try_partition
@@ -4644,6 +4653,71 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           Ok []
       | Undefined _ -> Error (`TrStatementKind "Unknown StatementKind")
 
+    (* See `State.closure_shared_scalar_params`. For each such parameter x that the assignment's translation reads as `*x`:
+         { let f = open_frac_borrow('r, T_fbc(_t, x), _q_r); open [f]T_fbc(_t, x)();
+           <assignment>
+           close [f]T_fbc(_t, x)(); close_frac_borrow(f, T_fbc(_t, x)); }
+       Nothing here is assumed: the steps are checked like ghost code that the user wrote. *)
+    let wrap_closure_shared_reads (loc : Ast.loc) (stmts : Ast.stmt list) =
+      let reads x =
+        let found = ref false in
+        let check_expr e =
+          try Ast.expr_iter (function Ast.Deref (_, Ast.Var (_, y)) when y = x -> found := true | _ -> ()) e
+          with _ -> ()
+        in
+        let rec check_stmt (s : Ast.stmt) =
+          match s with
+          | ExprStmt e -> check_expr e
+          | DeclStmt (_, ds) -> List.iter (fun (_, _, _, init, _) -> Option.iter check_expr init) ds
+          | BlockStmt (_, _, ss, _, _) -> List.iter check_stmt ss
+          | _ -> ()
+        in
+        List.iter check_stmt stmts;
+        !found
+      in
+      List.fold_left
+        (fun stmts (x, lft, fbc) ->
+          if not (reads x) then stmts
+          else
+            let open Ast in
+            let f = "closure_shared_read_frac#" ^ x in
+            let fbc_args = [ LitPat (Var (loc, "_t")); LitPat (Var (loc, x)) ] in
+            let fbc_call = CallExpr (loc, fbc, [], [], fbc_args, Static) in
+            let call g args = ExprStmt (CallExpr (loc, g, [], [], List.map (fun e -> LitPat e) args, Static)) in
+            let open_frac =
+              DeclStmt
+                ( loc,
+                  [
+                    ( loc,
+                      None,
+                      f,
+                      Some
+                        (CallExpr
+                           ( loc,
+                             "open_frac_borrow",
+                             [],
+                             [],
+                             [
+                               LitPat (Rust_parser.expr_of_lft_param loc ("'" ^ lft));
+                               LitPat fbc_call;
+                               LitPat (Var (loc, "_q_" ^ lft));
+                             ],
+                             Static )),
+                      (ref false, ref None) );
+                  ] )
+            in
+            let pre =
+              [ PureStmt (loc, open_frac); PureStmt (loc, Open (loc, None, fbc, [], fbc_args, [], Some (LitPat (Var (loc, f))))) ]
+            in
+            let post =
+              [
+                PureStmt (loc, Close (loc, None, fbc, [], fbc_args, [], Some (LitPat (Var (loc, f)))));
+                PureStmt (loc, call "close_frac_borrow" [ Var (loc, f); fbc_call ]);
+              ]
+            in
+            [ BlockStmt (loc, [], pre @ stmts @ post, loc, ref []) ])
+        stmts !State.closure_shared_scalar_params
+
     let translate_statement (statement_cpn : StatementRd.t) =
       let open StatementRd in
       let src_info_cpn = source_info_get statement_cpn in
@@ -4658,7 +4732,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         else loc
       in
       let kind_cpn = kind_get statement_cpn in
-      translate_statement_kind kind_cpn loc
+      let* stmts = translate_statement_kind kind_cpn loc in
+      match StatementKindRd.get kind_cpn with
+      | Assign _ -> Ok (wrap_closure_shared_reads loc stmts)
+      | _ -> Ok stmts
 
     let translate_basic_block (ret_place_id : string)
         (bblock_cpn : BasicBlockRd.t) =
@@ -6556,6 +6633,36 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             in
             let bblocks_cpn = basic_blocks_get_list body_cpn in
             if TranslatorArgs.track_raw_ref_mut then State.raw_ref_mut_ends := find_ref_mut_ends local_decls_cpn bblocks_cpn;
+            (* See `State.closure_shared_scalar_params`. The first input of a closure body is its environment. *)
+            if is_closure then begin
+              match List.combine inputs param_decls with
+              | _ :: args ->
+                  State.closure_shared_scalar_params :=
+                    args
+                    |> List.filter_map (fun ((ty : D.ty), (ploc, id, _)) ->
+                           match ty.kind with
+                           | Ref { region; mutability = Not; ty = { kind = Bool | Char | Int _ | UInt _ } as pointee } -> (
+                               match translate_decoded_ty pointee ploc with
+                               | Ok { Mir.interp = { shr } } -> (
+                                   let lft = TrName.lft_name_without_apostrophe region.id in
+                                   match shr (Ast.True ploc) (Ast.True ploc) (Ast.True ploc) with
+                                   | Ok
+                                       (Ast.CoefAsn
+                                         ( _,
+                                           DummyPat,
+                                           CallExpr
+                                             ( _,
+                                               "frac_borrow",
+                                               [],
+                                               [],
+                                               [ _; LitPat (CallExpr (_, fbc, [], [], [ _; _ ], Static)) ],
+                                               Static ) )) ->
+                                       Some (id, lft, fbc)
+                                   | _ -> None)
+                               | _ -> None)
+                           | _ -> None)
+              | [] -> ()
+            end;
             let* bblocks =
               Rocq_writer.rocq_print_big_record_field Args.rocq_writer "basic_blocks" @@ fun () ->
                 Rocq_writer.rocq_print_big_list Args.rocq_writer @@ fun () ->
