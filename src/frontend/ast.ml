@@ -195,6 +195,12 @@ type type_ = (* ?type_ *)
     (* Not a type of its own: it occurs only directly below PtrType. `PtrType (ConstPointee t)` is Rust's `*const t`; `PtrType t` is `*mut t`, which ghost
        code can also write as `*t`. The two are different types, for which a trait can have different impls, so they have different typeids (G266).
        An InferredType is never resolved to a ConstPointee. *)
+  | CellType of type_
+    (* Rust's `std::cell::UnsafeCell<t>`. A type of its own, with its own typeid, so that no fact about t, or about a type made from t, holds for
+       UnsafeCell<t>, or for the same type made from UnsafeCell<t> (G266 stage 3, G284). Unlike ConstPointee, it can occur anywhere, and a type
+       parameter or an InferredType can stand for it. As values, an UnsafeCell<t> and a t are the same: Rust promises that they have the same
+       in-memory representation. So the mark is dropped for the type of a value (type_of_value in verifast1.ml), and for the type argument of a
+       points_to chunk (unify_place_types), but kept in typeids, type arguments and the pointee type of pointers. *)
 and inferred_type_state =
     Unconstrained
   | ContainsAnyConstraint of bool (* allow the type to contain 'any' in positive positions *)
@@ -228,6 +234,22 @@ let rec forget_raw_ptr_constness t =
     PtrType t -> PtrType (forget_raw_ptr_constness (strip_const_pointee t))
   | t -> t
 
+(** Drops the UnsafeCell marks at the head of the type: what is left is the type of its values (see CellType). *)
+let rec strip_cell_marks t =
+  match unfold_inferred_type t with
+    CellType t -> strip_cell_marks t
+  | t -> t
+
+(** For the type argument of a points_to, points_to_, array or array_ chunk: drops the UnsafeCell marks at the head of the type, and the `*const`
+    marks and UnsafeCell marks directly below raw pointers. A place of type UnsafeCell<T> is a place of type T (one canonical chunk), and the
+    values of `*UnsafeCell<T>`, `*const T` and `*mut T` are the same. Not inside structs, enums, references, arrays or slices: Rust does not
+    promise that e.g. `S<UnsafeCell<T>>` and `S<T>` have the same layout. *)
+let rec forget_place_marks t =
+  match unfold_inferred_type t with
+    CellType t -> forget_place_marks t
+  | PtrType t -> PtrType (forget_place_marks (strip_const_pointee t))
+  | t -> t
+
 (** Checks whether `t2` is an instance of `t1`, treating the type parameters of `t2` as opaque.
     Returns `Some subs` where `subs` associates each type parameter of `t1` with the type that, when substituted for that parameter, yields `t2`.
     Returns `None` if no such substitution is found. *)
@@ -237,6 +259,7 @@ let is_instance (l: loc) (t1: type_) (t2: type_) =
     match t1, t2 with
       ConstPointee t1, ConstPointee t2 -> iter substs t1 t2
     | ConstPointee _, _ | _, ConstPointee _ -> None (* A type parameter does not stand for a ConstPointee. *)
+    | CellType t1, CellType t2 -> iter substs t1 t2 (* A type parameter of t1 can stand for a CellType: see the cases below. *)
     | Bool, Bool -> Some substs
     | Void, Void -> Some substs
     | Int _, Int _ -> if t1 = t2 then Some substs else None
@@ -318,8 +341,9 @@ let types_have_common_instance (t1: type_) (t2: type_) =
     | InlineFuncType _, (InlineFuncType _ | PtrType _) | PtrType _, InlineFuncType _ -> true (* Fn pointer types with different signatures have different typeids, but that is not worked out here. *)
     | StaticArrayType (t1, n1), StaticArrayType (t2, n2) -> unify_all [t1; n1] [t2; n2]
     | Slice t1, Slice t2 -> unify_all [t1] [t2]
-    | (Bool | Void | Int _ | RustChar | Float | Double | LongDouble | RealType | Str | UnionType _ | FuncType _ | StructType _ | InductiveType _ | PtrType _ | RustRefType _ | InlineFuncType _ | StaticArrayType _ | Slice _ | LiteralConstType _ | AbstractType _ | StaticLifetime),
-      (Bool | Void | Int _ | RustChar | Float | Double | LongDouble | RealType | Str | UnionType _ | FuncType _ | StructType _ | InductiveType _ | PtrType _ | RustRefType _ | InlineFuncType _ | StaticArrayType _ | Slice _ | LiteralConstType _ | AbstractType _ | StaticLifetime) ->
+    | CellType t1, CellType t2 -> unify_all [t1] [t2]
+    | (Bool | Void | Int _ | RustChar | Float | Double | LongDouble | RealType | Str | UnionType _ | FuncType _ | StructType _ | InductiveType _ | PtrType _ | RustRefType _ | InlineFuncType _ | StaticArrayType _ | Slice _ | CellType _ | LiteralConstType _ | AbstractType _ | StaticLifetime),
+      (Bool | Void | Int _ | RustChar | Float | Double | LongDouble | RealType | Str | UnionType _ | FuncType _ | StructType _ | InductiveType _ | PtrType _ | RustRefType _ | InlineFuncType _ | StaticArrayType _ | Slice _ | CellType _ | LiteralConstType _ | AbstractType _ | StaticLifetime) ->
       t1 = t2
     | _ -> true
   in
@@ -347,6 +371,7 @@ let type_fold_open state f = function
 | ProjectionType (tp, _, targs, _) -> List.fold_left f (f state tp) targs
 | Slice tp -> f state tp
 | ConstPointee tp -> f state tp
+| CellType tp -> f state tp
 
 let is_ptr_type tp =
   match tp with
