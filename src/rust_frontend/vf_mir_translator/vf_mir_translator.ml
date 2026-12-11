@@ -857,6 +857,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
   let translate_adt_def_id (adt_def_id_cpn : D.adt_def_id) =
     canonicalize_item_name @@ adt_def_id_cpn.name
 
+  (* `UnsafeCell<te>`, which VeriFast checks as `CellType` (G266 stage 3) *)
+  let unsafe_cell_ty_expr loc te = Ast.ConstructedTypeExpr (loc, "std::cell::UnsafeCell", [ te ])
+
   let rec translate_adt_ty (adt_ty_cpn : D.ty_kind_adt_ty) (loc : Ast.loc) =
     let open AdtTyRd in
     let open Ast in
@@ -867,7 +870,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     match kind with
     | StructKind | UnionKind -> (
         match def_path, substs_cpn with
-        | ("std::cell::UnsafeCell" | "std::mem::ManuallyDrop"), [ arg_cpn ] ->
+        | "std::cell::UnsafeCell", [ arg_cpn ] ->
+            (* SOUNDNESS (G266 stage 3, G284): a type of its own, with its own typeid, so that no fact about T, or about W<T>, holds for
+               UnsafeCell<T>, or for W<UnsafeCell<T>>. Its values and its points_to chunks are those of T (see CellType in ast.ml). Its own,
+               share and full_borrow_content are its type predicates; general.rsspec defines own and full_borrow_content as T's, and leaves
+               the share abstract. *)
+            let* (Mir.GenArgType arg_ty) = translate_generic_arg arg_cpn loc in
+            let vf_ty = unsafe_cell_ty_expr loc arg_ty.vf_ty in
+            Ok { Mir.vf_ty; interp = type_pred_ty_interp vf_ty loc }
+        | "std::mem::ManuallyDrop", [ arg_cpn ] ->
+            (* ManuallyDrop<T> is Send, Sync and Freeze exactly when T is, so it stays erased. *)
             let* (Mir.GenArgType arg_ty) = translate_generic_arg arg_cpn loc in
             Ok arg_ty
         | _ ->
@@ -3143,13 +3155,23 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 let [ arg ] = args in
                 Ok (tmp_rvalue_binders, FnCallResult arg)
             | "std::cell::UnsafeCell::<T>::get" ->
+                (* `ref_origin(arg) as *mut T`: the cast drops the UnsafeCell mark of the pointee (G266 stage 3). The place is the same, and
+                   its chunk is T's. *)
                 let [ arg_cpn ] = args_cpn in
                 let [ arg ] = args in
+                let gen_arg_ty_info =
+                  match List.filter_map (function Mir.GenArgType ty_info -> Some ty_info | _ -> None) substs with
+                  | [ ty_info ] -> ty_info
+                  | _ -> Ast.static_error fn_loc "UnsafeCell::get: expected one type argument" None
+                in
                 Ok
                   ( tmp_rvalue_binders,
                     FnCallResult
-                      (CallExpr
-                         (fn_loc, "ref_origin", [], [], [ LitPat arg ], Static))
+                      (CastExpr
+                         ( fn_loc,
+                           PtrTypeExpr (fn_loc, gen_arg_ty_info.vf_ty),
+                           CallExpr
+                             (fn_loc, "ref_origin", [], [], [ LitPat arg ], Static) ))
                   )
             | "std::cell::UnsafeCell::<T>::into_inner" ->
                 let [ arg ] = args in Ok (tmp_rvalue_binders, FnCallResult arg)
@@ -9572,9 +9594,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         match_type_lists env' rest1 rest2
     | _ -> None
 
-  (* Whether two translated types, with the type parameters of two impls, can have an instance in common (G190). VeriFast does
-     not tell some Rust types apart (e.g. `UnsafeCell<T>` and `T`), so this is about the types as VeriFast sees them. `*const T` and
-     `*mut T` still count as one type here, though they have different typeids (G266). `SameIfParams`: only if a type parameter is instantiated accordingly. Lifetimes are ignored, and
+  (* Whether two translated types, with the type parameters of two impls, can have an instance in common (G190). VeriFast did
+     not tell some Rust types apart (e.g. `UnsafeCell<T>` and `T`), so this is about the types as VeriFast saw them. `*const T` and
+     `*mut T`, and `UnsafeCell<T>` and `T`, still count as one type here, though they have different typeids (G266). `SameIfParams`: only if a type parameter is instantiated accordingly. Lifetimes are ignored, and
      type expressions that are not handled count as `Same`. *)
   type vf_types_comparison = Different | SameIfParams | Same
 
@@ -9590,9 +9612,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | ManifestTypeExpr (_, StaticLifetime) | InferredTypeExpr _ -> true
       | _ -> false
     in
-    (* `()`, and closures *)
-    let norm = function
+    (* `()`, and closures. `UnsafeCell<T>` still counts as T here, though it has a typeid of its own (G266 stage 3): retiring that is a
+       separate step, as for `*const T`. *)
+    let rec norm = function
       | ManifestTypeExpr (l, StructType (sn, [])) -> StructTypeExpr (l, Some sn, None, [], [])
+      | ConstructedTypeExpr (_, "std::cell::UnsafeCell", [ te ]) -> norm te
       | te -> te
     in
     let is_simple = function
