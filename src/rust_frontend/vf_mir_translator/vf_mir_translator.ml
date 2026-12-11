@@ -877,7 +877,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                the share abstract. *)
             let* (Mir.GenArgType arg_ty) = translate_generic_arg arg_cpn loc in
             let vf_ty = unsafe_cell_ty_expr loc arg_ty.vf_ty in
-            Ok { Mir.vf_ty; interp = type_pred_ty_interp vf_ty loc }
+            (* TRUSTED (G266 stage 3, approved by Tony 2026-12-11): the own of UnsafeCell<T> is T's (general.rsspec,
+               UnsafeCell_own_def). Taking T's own here makes chunks under T's literal own predicate match. *)
+            Ok { Mir.vf_ty; interp = { (type_pred_ty_interp vf_ty loc) with own = arg_ty.interp.own } }
         | "std::mem::ManuallyDrop", [ arg_cpn ] ->
             (* ManuallyDrop<T> is Send, Sync and Freeze exactly when T is, so it stays erased. *)
             let* (Mir.GenArgType arg_ty) = translate_generic_arg arg_cpn loc in
