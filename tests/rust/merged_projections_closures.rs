@@ -38,13 +38,20 @@ unsafe fn out_u8<F: FnOnce() -> u8>(f: *const F)
 {
 }
 
-// The output type does not mention a lifetime.
+// The output type does not mention a lifetime. But the argument does, so the closure may not be passed at all
+// (closure_dead_lifetime/full_chain.rs): its contract gives its body a token for that lifetime that no caller provides.
 unsafe fn no_lifetime_in_output<'a>(x: &'a u8)
 //@ req true;
 //@ ens true;
 {
     let c = |_y: &u8| true;
-    call(&raw const c);
+    call(&raw const c); //~should_fail
+}
+
+unsafe fn no_lifetime<'a>(x: &'a u8)
+//@ req true;
+//@ ens true;
+{
     let d = || 1u8;
     out_u8(&raw const d);
 }

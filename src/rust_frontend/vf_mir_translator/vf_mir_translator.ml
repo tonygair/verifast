@@ -21,6 +21,16 @@ let explicit_drop_fn_paths : string list ref = ref []
 (* Def paths of the closures whose bodies are verified in this run (see `closure_bodies_to_verify`) *)
 let verified_closure_paths : string list ref = ref []
 
+(* Def paths of the verified closures whose arguments or output mention a lifetime (other than that of the environment
+   reference). SOUNDNESS: the contract generated for such a closure gives its body [q]lifetime_token('r) for each such
+   lifetime 'r, but nothing that can call a closure asks its caller for these tokens: `Fn::call`, `FnMut::call_mut` and
+   `FnOnce::call_once` ask only for `<Args>.own(t, args)`, and neither do the std functions whose specs take an `F`
+   (fold, map, ...) for lifetimes that are in a type argument. A caller could then pass a reference whose lifetime has
+   ended (use after free, tests/rust/closure_dead_lifetime/). So such a closure is verified, but it may not be passed
+   or called at all: a call whose generic arguments mention it is rejected, as for a closure whose body is not
+   verified (see `ty_has_unverified_fn`). *)
+let closures_with_lifetimes_paths : string list ref = ref []
+
 let string_contains (s : string) (sub : string) =
   let n = String.length s and m = String.length sub in
   let rec go i = i + m <= n && (String.sub s i m = sub || go (i + 1)) in
@@ -1865,10 +1875,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              (extract_implicit_outlives_clauses_from_generic_arg regions)
     | _ -> []
 
-  (* Whether a closure whose body is not verified, or a function item, occurs in a type *)
+  (* Whether a closure whose body is not verified, a closure that may not be called (`closures_with_lifetimes_paths`),
+     or a function item, occurs in a type *)
   and ty_has_unverified_fn ({ kind } : D.ty) =
     match kind with
-    | Closure { def_id } -> not (List.mem def_id !verified_closure_paths)
+    | Closure { def_id } -> not (List.mem def_id !verified_closure_paths) || List.mem def_id !closures_with_lifetimes_paths
     | FnDef _ -> true
     | Adt { substs } -> List.exists generic_arg_has_unverified_fn substs
     | Alias { args } -> List.exists generic_arg_has_unverified_fn args
@@ -6722,7 +6733,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
 
      A closure body is verified, like a safe function, against the contract generated for its signature
      (environment reference plus untupled arguments; see the exporter). This makes the closure a semantically
-     well-typed value of its type, so passing it to a function is sound. Only closures for which the
+     well-typed value of its type, so passing it to a function is sound, except if its arguments or output
+     mention a lifetime (see `closures_with_lifetimes_paths`: such a closure may not be passed). Only closures for which the
      translation of the closure type (an empty struct, see `translate_ty`) is exact are verified:
      - the closure captures nothing (its tupled upvar type is `()`), so it is zero-sized and its ownership
        is trivial;
@@ -10726,6 +10738,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let closure_bodies_cpn = closure_bodies_to_verify bodies_cpn closure_bodies_cpn in
       let bodies_cpn = bodies_cpn @ closure_bodies_cpn in
       verified_closure_paths := List.map BodyRd.def_path_get closure_bodies_cpn;
+      closures_with_lifetimes_paths :=
+        closure_bodies_cpn
+        |> List.filter (fun body_cpn ->
+               let inputs = BodyRd.inputs_get_list body_cpn |> List.map D.decode_ty in
+               let output = D.decode_ty (BodyRd.output_get body_cpn) in
+               let _, _, lft_params = name_closure_regions inputs output in
+               List.exists (fun r -> r <> "'_closure_env") lft_params)
+        |> List.map BodyRd.def_path_get;
       let body_tr_defs_ctx =
         {
           adt_defs;
