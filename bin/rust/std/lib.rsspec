@@ -1880,6 +1880,45 @@ mod slice {
 
         }
 
+        // Approved by Tony, 2026-12-11 14:17. `a..b`: the part moves to a new pointer until the proof ends it (see slice::from_raw_parts_mut).
+        impl<I> for I = std::ops::Range<usize> {
+
+            unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: std::ops::Range<usize>) -> &'a mut [T];
+            /*@
+            req (self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*&
+                0 <= index.start &*& index.start <= index.end &*& index.end <= self.len();
+            @*/
+            /*@
+            ens (self as *T)[..index.start] |-> take(index.start, vs) &*&
+                (result as *T)[..index.end - index.start] |-> take(index.end - index.start, drop(index.start, vs)) &*&
+                (self as *T + index.end)[..self.len() - index.end] |-> drop(index.end, vs) &*&
+                slice_mut_ends::<T>(result as *T, self as *T + index.start, index.end - index.start) &*&
+                result.len() == index.end - index.start &*&
+                (result as *T as pointer).address == ((self as *T + index.start) as pointer).address;
+            @*/
+            //@ on_unwind_ens false;
+
+        }
+
+        // Approved by Tony, 2026-12-11 14:17. The same for `..b`.
+        impl<I> for I = std::ops::RangeTo<usize> {
+
+            unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: std::ops::RangeTo<usize>) -> &'a mut [T];
+            /*@
+            req (self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*&
+                0 <= index.end &*& index.end <= self.len();
+            @*/
+            /*@
+            ens (result as *T)[..index.end] |-> take(index.end, vs) &*&
+                (self as *T + index.end)[..self.len() - index.end] |-> drop(index.end, vs) &*&
+                slice_mut_ends::<T>(result as *T, self as *T, index.end) &*&
+                result.len() == index.end &*&
+                (result as *T as pointer).address == (self as *T as pointer).address;
+            @*/
+            //@ on_unwind_ens false;
+
+        }
+
         // TRUSTED (Ch22). "Splits the slice into a slice of `N`-element arrays, starting at the beginning of the slice,
         // and a remainder slice with length strictly less than `N`." "Panics if `N` is zero."
         // SOUNDNESS: the caller must show that it can read the whole slice, so `self` cannot be a reference to memory that was freed (G338). It gets that
