@@ -1,6 +1,6 @@
 // verifast_options{extern_spec:std=extern_spec_raw_slice.rsspec}
 
-// Specs for the methods of raw slices: `impl<T> *mut [T]` and `impl<T> *const [T]` in an .rsspec file.
+// Specs for the methods of raw slices: `impl<T> *const [T]` in this test's .rsspec file, and `impl<T> *mut [T]` in std/lib.rsspec.
 
 fn empty_mut<T>(s: *mut [T]) -> bool
 //@ req true;

@@ -1375,9 +1375,41 @@ mod ptr {
         //@ req true;
         //@ ens result == Unique::from_non_null(value) &*& result.as_non_null_ptr() == value;
         //@ on_unwind_ens false;
-    
+
     }
-    
+
+    mod mut_ptr {
+
+        // TRUSTED, approved by Tony 2026-12-07 23:26 (Ch18). Proved for copies of core's bodies (library/core/src/ptr/mut_ptr.rs). The results are raw pointers: no access
+        // comes with them. As with `add`, nothing here asks that the memory is still allocated (G377).
+        impl<T> *mut [T] {
+
+            fn is_empty(self: *mut [T]) -> bool;
+            //@ req true;
+            //@ ens result == (self.len() == 0);
+            //@ on_unwind_ens false;
+
+            unsafe fn split_at_mut_unchecked(self: *mut [T], mid: usize) -> (*mut [T], *mut [T]);
+            //@ req mid <= self.len() &*& mid * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(self as *T + mid) == true;
+            /*@
+            ens result.0 as *T == self as *T &*& result.0.len() == mid &*&
+                result.1 as *T == self as *T + mid &*& result.1.len() == self.len() - mid;
+            @*/
+            //@ on_unwind_ens false;
+
+            // Panics if mid is past the end.
+            unsafe fn split_at_mut(self: *mut [T], mid: usize) -> (*mut [T], *mut [T]);
+            //@ req mid * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(self as *T + mid) == true;
+            /*@
+            ens mid <= self.len() &*& result.0 as *T == self as *T &*& result.0.len() == mid &*&
+                result.1 as *T == self as *T + mid &*& result.1.len() == self.len() - mid;
+            @*/
+            //@ on_unwind_ens true;
+
+        }
+
+    }
+
 }
 
 mod array {

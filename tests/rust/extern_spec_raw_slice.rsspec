@@ -1,18 +1,5 @@
 mod ptr {
 
-    mod mut_ptr {
-
-        impl<T> *mut [T] {
-
-            fn is_empty(self: *mut [T]) -> bool;
-            //@ req true;
-            //@ ens result == (self.len() == 0);
-            //@ on_unwind_ens false;
-
-        }
-
-    }
-
     mod const_ptr {
 
         impl<T> *const [T] {
