@@ -326,15 +326,30 @@ impl rustc_span::source_map::FileLoader for RecordingFileLoader {
 }
 
 /// See `ReadFile.tokenBounds`.
-fn token_bounds(contents: &str) -> String {
-    use rustc_lexer::TokenKind;
+/// SOUNDNESS (G422, G423): rustc_lexer does not know the edition, and in older editions rustc reads some of its tokens otherwise. A string
+/// that ends elsewhere for the two can make a `/*` hide code from the refinement checker's comparison of the text. So such tokens are
+/// refused: c and cr strings and raw lifetimes before edition 2021, and `#"` and `##` before edition 2024. Frontmatter is refused in every
+/// edition: rustc_lexer reads it only if asked to, and then a `/*` in it hides nothing.
+fn token_bounds(contents: &str, edition: rustc_span::edition::Edition) -> Result<String, String> {
+    use rustc_lexer::{LiteralKind, TokenKind};
     use std::fmt::Write;
     // rustc leaves out a byte order mark.
     let mut pos = if contents.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
     pos += rustc_lexer::strip_shebang(&contents[pos..]).unwrap_or(0);
     let mut result = String::from(" "); // Not empty, also if there are no tokens
-    for token in rustc_lexer::tokenize(&contents[pos..], rustc_lexer::FrontmatterAllowed::No) {
+    for token in rustc_lexer::tokenize(&contents[pos..], rustc_lexer::FrontmatterAllowed::Yes) {
         let end = pos + token.len as usize;
+        let refused = match token.kind {
+            TokenKind::Frontmatter { .. } => Some("frontmatter"),
+            TokenKind::Literal { kind: LiteralKind::CStr { .. } | LiteralKind::RawCStr { .. }, .. } if !edition.at_least_rust_2021() =>
+                Some("a c or cr string before edition 2021"),
+            TokenKind::RawLifetime if !edition.at_least_rust_2021() => Some("a raw lifetime before edition 2021"),
+            TokenKind::GuardedStrPrefix if !edition.at_least_rust_2024() => Some("`#\"` or `##` before edition 2024"),
+            _ => None,
+        };
+        if let Some(what) = refused {
+            return Err(format!("VeriFast does not support {what} (at byte {pos}): its comparison of the text might not read it as rustc does"));
+        }
         let is_trivia = matches!(
             token.kind,
             TokenKind::Whitespace
@@ -346,7 +361,7 @@ fn token_bounds(contents: &str) -> String {
         }
         pos = end;
     }
-    result
+    Ok(result)
 }
 
 struct FileLoader {
@@ -1147,7 +1162,10 @@ use rustc_span::RemapPathScopeComponents;
                 read_file_cpn.set_read_path(&*path.to_string_lossy());
                 if *is_text {
                     let contents = std::fs::read_to_string(path).expect("a file that has been read before");
-                    read_file_cpn.set_token_bounds(&super::token_bounds(&contents));
+                    match super::token_bounds(&contents, tcx.sess.edition()) {
+                        Ok(bounds) => read_file_cpn.set_token_bounds(&bounds),
+                        Err(msg) => tcx.dcx().fatal(format!("{}: {msg}", path.display())),
+                    }
                 }
             });
             drop(read_files);
