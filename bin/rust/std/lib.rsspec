@@ -252,6 +252,22 @@ mod cmp {
 
     @*/
 
+    // TRUSTED, approved by Tony 2026-12-11 15:19 (S3 and S4, for Ch28's `order_eq` and `order_lt`): comparing two `Ordering`s
+    // reads both, leaves them as they were, and returns. Nothing about the answer.
+    impl std::cmp::PartialEq<std::cmp::Ordering> for std::cmp::Ordering {
+        fn eq<'a, 'b>(self: &'a std::cmp::Ordering, other: &'b std::cmp::Ordering) -> bool;
+        //@ req [?f](*self |-> ?a) &*& [?g](*other |-> ?b);
+        //@ ens [f](*self |-> a) &*& [g](*other |-> b);
+        //@ on_unwind_ens false;
+    }
+
+    impl std::cmp::PartialOrd<std::cmp::Ordering> for std::cmp::Ordering {
+        fn lt<'a, 'b>(self: &'a std::cmp::Ordering, other: &'b std::cmp::Ordering) -> bool;
+        //@ req [?f](*self |-> ?a) &*& [?g](*other |-> ?b);
+        //@ ens [f](*self |-> a) &*& [g](*other |-> b);
+        //@ on_unwind_ens false;
+    }
+
     impl<T> for T = usize {
     
         fn max<T>(self: usize, other: usize) -> usize;
