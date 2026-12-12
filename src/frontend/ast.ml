@@ -246,6 +246,12 @@ let rec strip_cell_marks t =
     CellType t | ManuallyDropType t -> strip_cell_marks t
   | t -> t
 
+(** Drops only the ManuallyDrop marks at the head of the type. *)
+let rec strip_manuallydrop_marks t =
+  match unfold_inferred_type t with
+    ManuallyDropType t -> strip_manuallydrop_marks t
+  | t -> t
+
 (** For the type argument of a points_to, points_to_, array or array_ chunk: drops the UnsafeCell marks at the head of the type, and the `*const`
     marks and UnsafeCell marks directly below raw pointers. A place of type UnsafeCell<T> is a place of type T (one canonical chunk), and the
     values of `*UnsafeCell<T>`, `*const T` and `*mut T` are the same. Not inside structs, enums, references, arrays or slices: Rust does not

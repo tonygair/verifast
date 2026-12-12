@@ -1971,16 +1971,17 @@ impl<T, A: Allocator> Vec<T, A> {
     @*/
     {
         let mut me = ManuallyDrop::new(self);
+        //@ let mep = &me as *Vec<T, A>; // me is a ManuallyDrop<Vec<T, A>> (G266 stage 5)
         
         //@ let k = begin_lifetime();
-        //@ close_points_to(&me.buf);
-        //@ share_Vec(k, &me);
+        //@ close_points_to(&(*mep).buf);
+        //@ share_Vec(k, mep);
         let len;
         let capacity;
         {
             //@ let_lft 'a = k;
             
-            //@ let me_ref1 = precreate_ref(&me);
+            //@ let me_ref1 = precreate_ref(mep);
             //@ init_ref_Vec_(me_ref1);
             //@ open_frac_borrow(k, ref_initialized_(me_ref1), 1/4);
             //@ open [?f1]ref_initialized_::<Vec<T, A>>(me_ref1)();
@@ -1995,7 +1996,7 @@ impl<T, A: Allocator> Vec<T, A> {
             //@ close [f1]ref_initialized_::<Vec<T, A>>(me_ref1)();
             //@ close_frac_borrow(f1, ref_initialized_(me_ref1));
             
-            //@ let me_ref2 = precreate_ref(&me);
+            //@ let me_ref2 = precreate_ref(mep);
             //@ init_ref_Vec_(me_ref2);
             //@ open_frac_borrow(k, ref_initialized_(me_ref2), 1/4);
             //@ open [?f2]ref_initialized_::<Vec<T, A>>(me_ref2)();
@@ -2004,18 +2005,18 @@ impl<T, A: Allocator> Vec<T, A> {
             //@ close_frac_borrow(f2, ref_initialized_(me_ref2));
         }
         //@ end_lifetime(k);
-        //@ end_share_Vec(&me);
+        //@ end_share_Vec(mep);
         
         let ptr = me.as_mut_ptr();
         
         //@ assert me |-> ?me_;
-        //@ close mk_points_to::<Vec<T, A>>(&me, me_)();
+        //@ close mk_points_to::<Vec<T, A>>(mep, me_)();
         //@ let k2 = begin_lifetime();
-        //@ borrow(k2, mk_points_to(&me, me_));
-        //@ full_borrow_into_frac(k2, mk_points_to(&me, me_));
-        //@ close points_to_shared(k2, &me, me_);
-        //@ leak points_to_shared(k2, &me, me_);
-        //@ let me_ref3 = precreate_ref(&me);
+        //@ borrow(k2, mk_points_to(mep, me_));
+        //@ full_borrow_into_frac(k2, mk_points_to(mep, me_));
+        //@ close points_to_shared(k2, mep, me_);
+        //@ leak points_to_shared(k2, mep, me_);
+        //@ let me_ref3 = precreate_ref(mep);
         //@ init_ref_readonly_points_to_shared(me_ref3);
         use core::ops::Deref;
         //@ open_frac_borrow(k2, ref_initialized_(me_ref3), 1/2);
@@ -2041,11 +2042,11 @@ impl<T, A: Allocator> Vec<T, A> {
         //@ close [f5]mk_points_to::<A>(alloc_ref, me_.alloc())();
         //@ close_frac_borrow(f5, mk_points_to(alloc_ref, me_.alloc()));
         //@ end_lifetime(k2);
-        //@ borrow_end(k2, mk_points_to(&me, me_));
-        //@ open mk_points_to::<Vec<T, A>>(&me, me_)();
-        //@ open_points_to(&me);
+        //@ borrow_end(k2, mk_points_to(mep, me_));
+        //@ open mk_points_to::<Vec<T, A>>(mep, me_)();
+        //@ open_points_to(mep);
         //@ open Vec(currentThread, me, alloc_id, ptr_, capacity_, length);
-        //@ raw_vec::RawVec_into_raw_parts(me.buf);
+        //@ raw_vec::RawVec_into_raw_parts((*mep).buf);
         
         (ptr, len, capacity, alloc)
     }
@@ -2512,11 +2513,12 @@ impl<T, A: Allocator> Vec<T, A> {
         //@ assert Vec(_, ?self1, _, ?ptr1, ?capacity1, _);
         //@ open_points_to(&self);
         let /*@~mut@*/ me = ManuallyDrop::new(self);
+        //@ let mep = &me as *Vec<T, A>; // me is a ManuallyDrop<Vec<T, A>> (G266 stage 5)
         //@ close_points_to(&self);
         // ignore-tidy-undocumented-unsafe
         unsafe {
-            //@ let me_ref = precreate_ref(&me);
-            //@ close_points_to(&me.buf);
+            //@ let me_ref = precreate_ref(mep);
+            //@ close_points_to(&(*mep).buf);
             //@ init_ref_readonly(me_ref, 1/2);
             //@ open_points_to(me_ref);
             //@ close_points_to(&(*me_ref).buf, 1/2);
@@ -2531,12 +2533,12 @@ impl<T, A: Allocator> Vec<T, A> {
             //@ Vec_inv2();
             //@ open Vec(t, self1, alloc_id, ptr1, capacity1, length);
             //@ close Vec(t, self1, alloc_id, ptr1, capacity1, length);
-            //@ let me_ref2 = precreate_ref(&me);
+            //@ let me_ref2 = precreate_ref(mep);
             //@ init_ref_readonly(me_ref2, 1/2);
             //@ std::mem::MAX_SLICE_LEN_def::<T>();
             let len = (&me).len();
             //@ end_ref_readonly(me_ref2);
-            //@ open_points_to(&me);
+            //@ open_points_to(mep);
             
             /*@
             if std::mem::size_of::<T>() == 0 {
