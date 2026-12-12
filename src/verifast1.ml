@@ -778,6 +778,17 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       in
       assume_same_cell "sizeof_unsafecell" mk_sizeof;
       assume_same_cell "alignof_unsafecell" mk_alignof;
+      (* TRUSTED (approved by Tony 2026-12-12). ManuallyDrop<T> is #[repr(transparent)]: its size and alignment are T's. *)
+      let assume_same_manuallydrop name f =
+        ctxt#begin_formal;
+        let t = ctxt#mk_bound 0 type_info_type_node in
+        let app = f (mk_manuallydrop_typeid t) in
+        let eq = ctxt#mk_eq app (f t) in
+        ctxt#end_formal;
+        ctxt#assume_forall name [app] [type_info_type_node] eq
+      in
+      assume_same_manuallydrop "sizeof_manuallydrop" mk_sizeof;
+      assume_same_manuallydrop "alignof_manuallydrop" mk_alignof;
       (* TRUSTED. A fn pointer has the size of a usize (Rust reference, Type layout: on all platforms that rustc supports, like a thin pointer). Before, this
          was the size of void_pointer_typeid_term, which was the typeid of all fn pointer types. *)
       ctxt#begin_formal;
@@ -7946,12 +7957,20 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | t1, t2 -> unify t1 t2
 
   (* Whether the type arguments of two chunks of the predicate with symbol [g] match *)
+  let ref_md_symbs = List.map (fun p -> (p, lazy_predfamsymb p)) ["ref_precreated_token"; "ref_init_perm"; "ref_initialized"]
+  let ref_md_symb p = (List.assoc p ref_md_symbs) ()
   let unify_chunk_targs g targs1 targs2 =
     let has_marks t = match unfold_inferred_type t with PtrType _ | CellType _ | ManuallyDropType _ -> true | _ -> false in
     match targs1, targs2 with
       [t1], [t2] when is_rust && (has_marks t1 || has_marks t2)
         && (g == generic_points_to_symb () || g == generic_points_to__symb () || g == array_symb () || g == array__symb ()) ->
       unify_place_types t1 t2
+    (* TRUSTED (approved by Tony 2026-12-12). A shared reference to a ManuallyDrop<T> is a shared reference to its T: the same
+       place (Deref gives `&self.value`), and the share of ManuallyDrop<T> is T's. So the reference-creation chunks do not tell them apart. *)
+    | [t1], [t2] when is_rust
+        && (match unfold_inferred_type t1, unfold_inferred_type t2 with (ManuallyDropType _, _ | _, ManuallyDropType _) -> true | _ -> false)
+        && (g == ref_md_symb "ref_precreated_token" || g == ref_md_symb "ref_init_perm" || g == ref_md_symb "ref_initialized") ->
+      unify (strip_manuallydrop_marks t1) (strip_manuallydrop_marks t2)
     | _ -> List.for_all2 unify targs1 targs2
 
   let alloc_block_symb = lazy_predfamsymb "std::alloc::alloc_block"
