@@ -1,0 +1,24 @@
+# ManuallyDrop<T> as a type of its own (G266 stage 5): acceptance list. Run from tests/rust, with the worktree's bin first on PATH:
+#   cd tests/rust && PATH=$PWD/../../bin:$PATH mysh < manuallydrop_own_type/testsuite.mysh
+begin_parallel
+# Should fail: each file is one case; `!` = VeriFast must not verify it.
+!verifast -ignore_unwind_paths -allow_dead_code manuallydrop_own_type/m01_bounds_md_clash.rs
+!verifast -ignore_unwind_paths -allow_dead_code manuallydrop_own_type/m02_bounds_md_cell_clash.rs
+!verifast -ignore_unwind_paths -allow_dead_code manuallydrop_own_type/m03_bounds_md_false.rs
+!verifast -ignore_unwind_paths -allow_dead_code manuallydrop_own_type/m04_bounds_md_generic.rs
+!verifast -ignore_unwind_paths -allow_dead_code manuallydrop_own_type/m05_projection_md_impls.rs
+!verifast -ignore_unwind_paths -allow_dead_code manuallydrop_own_type/m06_ghost_typeid_eq.rs
+!verifast -ignore_unwind_paths -allow_dead_code manuallydrop_own_type/m07_self_md_typeid.rs
+!verifast -ignore_unwind_paths -allow_dead_code manuallydrop_own_type/m08_sync_md_cell.rs
+!verifast -ignore_unwind_paths -allow_dead_code manuallydrop_own_type/m09_freeze_md_cell.rs
+!verifast -ignore_unwind_paths -allow_dead_code manuallydrop_own_type/m10_bounds_cell_vs_md.rs
+!verifast -ignore_unwind_paths -allow_dead_code manuallydrop_own_type/m11_bounds_md_in_ref.rs
+# Honest controls: must verify (k02 and k03 need the trusted facts of ManuallyDrop<T>).
+verifast -ignore_unwind_paths -allow_dead_code manuallydrop_own_type/k01_new_into_inner_deref.rs
+verifast -ignore_unwind_paths -allow_dead_code manuallydrop_own_type/k02_send_sync_freeze.rs
+verifast -ignore_unwind_paths -allow_dead_code manuallydrop_own_type/k03_size_align.rs
+verifast -ignore_unwind_paths -allow_dead_code manuallydrop_own_type/k04_field_rw.rs
+verifast -ignore_unwind_paths -allow_dead_code manuallydrop_own_type/k05_bounds_distinct_ok.rs
+# Existing tests that use ManuallyDrop, repeated here so the list is self-contained.
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_enum_facts.rs
+end_parallel
