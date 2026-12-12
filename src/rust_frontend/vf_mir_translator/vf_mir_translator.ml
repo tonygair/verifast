@@ -6040,24 +6040,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       in
       Ok [ decl; gen_decl; check_decl; caller_check_decl ])
 
-  (* SOUNDNESS (G284). VeriFast does not tell UnsafeCell<T> apart from T. So in a fn of `impl W<UnsafeCell<u8>>`, `Self` in the specs and ghost
-     code would be W<u8>: `ens is_Sync(typeid(Self)) == true` held, and `Sync::sync::<Self>` moved the share of a real &W<UnsafeCell<u8>> to
-     another thread. So `Self` is refused there if an UnsafeCell occurs, or may occur, in the impl's self type (as for a call's generic
-     arguments; type parameters are not looked into, a generic impl being checked for an abstract parameter). Some message if so. *)
-  let impl_self_type_refusal body_cpn =
-    match OptionRd.get (BodyRd.impl_self_ty_get body_cpn) with
-    | Nothing -> None
-    | Something ty_cpn ->
-        if call_ty_may_have_unsafe_cell (D.decode_ty (VfMirRd.of_pointer ty_cpn)) then
-          Some "`Self` cannot be used in the specs and ghost code of this fn: an UnsafeCell occurs, or may occur, in the impl's self type, and VeriFast does not tell UnsafeCell<T> apart from T, so `Self` would denote another type (G284)"
-        else None
-
-  (* SOUNDNESS (G284). For the same reason, a type alias whose expansion has, or may have, an UnsafeCell (`type A = W<UnsafeCell<u8>>;`) is not
-     made known to the specs and ghost code: there A would be W<u8>, and is_Sync(typeid(A)) would hold. Using it there is then an error
-     (no such type). Rust code is not affected: rustc has already replaced the alias. *)
+  (* G284's refusals of `Self` of an impl whose self type has an UnsafeCell, and of a type alias that names one, are retired (G266 stage 4):
+     UnsafeCell<T> has a typeid of its own, so `Self` and the alias denote the real type. *)
   let translate_ty_alias_decl (ty_alias_cpn : VfMirStub.Reader.TyAlias.t) =
     let open VfMirStub.Reader.TyAlias in
-    if call_ty_may_have_unsafe_cell (D.decode_ty (ty_get ty_alias_cpn)) then Ok [] else
     let def_id = def_id_get ty_alias_cpn in
     let* loc = translate_span_data (span_get ty_alias_cpn) in
     let generics = List.map translate_generic_param_def (generics_get_list ty_alias_cpn) in
@@ -10757,14 +10743,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               Ok (List.filter (String.starts_with ~prefix:"'__") (List.map fst gens))
           in
           Rust_parser.impl_self_type_expr := impl_self_te;
-          Rust_parser.impl_self_type_refusal := (if BodyRd.is_trait_fn_get body_cpn then None else impl_self_type_refusal body_cpn);
           Rust_parser.elided_lifetime := (match elided_lifetimes with [ x ] -> Some x | _ -> None);
           Rust_parser.enclosing_fn_path := Some (BodyRd.def_path_get body_cpn);
           Fun.protect
             ~finally:(fun () ->
               Rust_parser.enclosing_fn_path := None;
               Rust_parser.impl_self_type_expr := None;
-              Rust_parser.impl_self_type_refusal := None;
               Rust_parser.elided_lifetime := None)
             (fun () -> translate_body body_tr_defs_ctx body_cpn)
       in
@@ -10791,10 +10775,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 Ok (Some ty_info.Mir.vf_ty)
           in
           Rust_parser.impl_self_type_expr := impl_self_te;
-          Rust_parser.impl_self_type_refusal := impl_self_type_refusal body_cpn;
           let* _, decl, _ =
             Fun.protect
-              ~finally:(fun () -> Rust_parser.impl_self_type_expr := None; Rust_parser.impl_self_type_refusal := None)
+              ~finally:(fun () -> Rust_parser.impl_self_type_expr := None)
               (fun () -> translate_body ~sig_only:true body_tr_defs_ctx body_cpn)
           in
           Ok decl
