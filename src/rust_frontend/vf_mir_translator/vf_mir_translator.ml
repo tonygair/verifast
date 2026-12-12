@@ -10958,11 +10958,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                            | SameIfParams -> might_apply_get other_impl_cpn
                            | Same -> true)
                      in
-                     (* SOUNDNESS (G284): `<X as Tr>::Out == UnsafeCell<u32>` would be registered as `<X as Tr>::Out == u32`, and then
-                        is_Sync(typeid(<X as Tr>::Out)) holds. So the equality is not registered if an UnsafeCell may occur in the associated
-                        type, and the projection type stays one of which only its type predicates are known. *)
-                     if call_ty_may_have_unsafe_cell (Vf_mir_decoder.decode_ty (ty_get def_cpn)) then Ok []
-                     else
+                     (* G284's refusal to register `<X as Tr>::Out == UnsafeCell<u32>` is retired (G266 stage 4): it is registered with
+                        UnsafeCell's own typeid, so is_Sync(typeid(<X as Tr>::Out)) is UnsafeCell's. *)
                      if foreign_impl_might_apply_get def_cpn || List.exists clashes_with (other_impls_get_list def_cpn) then Ok []
                      else
                      Ok
