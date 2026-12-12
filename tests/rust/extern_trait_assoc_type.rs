@@ -67,7 +67,8 @@ lem raw_ptr1() req true; ens typeid(<P<*u8> as std::iter::Iterator>::Item) == ty
 {}
 lem raw_ptr2() req true; ens typeid(<P<*u8> as std::iter::Iterator>::Item) == typeid(u16); //~should_fail
 {}
-lem cell1() req true; ens typeid(<P<u8> as std::iter::Iterator>::Item) == typeid(u8); //~should_fail
+// UnsafeCell<u8> is a type of its own (G266 stages 3 and 4), so the impls for P<u8> and P<UnsafeCell<u8>> no longer clash.
+lem cell1() req true; ens typeid(<P<u8> as std::iter::Iterator>::Item) == typeid(u8);
 {}
 lem cell2() req true; ens typeid(<P<u8> as std::iter::Iterator>::Item) == typeid(u16); //~should_fail
 {}
