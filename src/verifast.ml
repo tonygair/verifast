@@ -1431,7 +1431,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               end
             | _ -> true
           in
-          match t with
+          (* A local of type ManuallyDrop<S> is laid out as one of type S (produce_c_object drops the mark), as before G266 stage 5. *)
+          match if is_rust then strip_manuallydrop_marks t else t with
             StaticArrayType (elemTp, elemCount) ->
             (* Rust: the variable stands for a place in memory, so that using it as a value reads the array's contents. (A ghost variable or a parameter
                of type StaticArrayType holds an array value.) In C, it decays to its address. *)

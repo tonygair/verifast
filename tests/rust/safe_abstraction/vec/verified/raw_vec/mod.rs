@@ -1302,9 +1302,9 @@ impl<T, A: Allocator> RawVec<T, A> {
         //@ close_points_to(&self);
         unsafe {
             //@ let k0 = begin_lifetime();
-            //@ close_points_to(&me);
-            //@ share_RawVec(k0, &me);
-            //@ let me_ref0 = precreate_ref(&me);
+            //@ close_points_to(&me as *RawVec<T, A>);
+            //@ share_RawVec(k0, &me as *RawVec<T, A>);
+            //@ let me_ref0 = precreate_ref(&me as *RawVec<T, A>);
             //@ init_ref_RawVec_(me_ref0);
             //@ open_frac_borrow(k0, ref_initialized_(me_ref0), 1/2);
             //@ open [?f0]ref_initialized_::<RawVec<T, A>>(me_ref0)();
@@ -1314,9 +1314,9 @@ impl<T, A: Allocator> RawVec<T, A> {
             //@ close [f0]ref_initialized_::<RawVec<T, A>>(me_ref0)();
             //@ close_frac_borrow(f0, ref_initialized_(me_ref0));
             //@ end_lifetime(k0);
-            //@ end_share_RawVec(&me);
+            //@ end_share_RawVec(&me as *RawVec<T, A>);
             
-            //@ let me_ref1 = precreate_ref(&me);
+            //@ let me_ref1 = precreate_ref(&me as *RawVec<T, A>);
             //@ init_ref_readonly(me_ref1, 1/2);
             //@ open_points_to(me_ref1);
             //@ let alloc_ref = precreate_ref(&(*me_ref1).inner.alloc);
@@ -1325,7 +1325,7 @@ impl<T, A: Allocator> RawVec<T, A> {
             //@ end_ref_readonly(alloc_ref);
             //@ close_points_to(me_ref1, 1/2);
             //@ end_ref_readonly(me_ref1);
-            //@ open_points_to(&me);
+            //@ open_points_to(&me as *RawVec<T, A>);
             //@ std::mem::array_at_lft__to_array_at_lft_MaybeUninit(slice as *T);
             //@ open RawVec(_, _, _, _, _);
             //@ open RawVecInner(_, _, _, _, _, _);

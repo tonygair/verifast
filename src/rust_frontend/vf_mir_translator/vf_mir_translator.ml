@@ -3134,14 +3134,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                    std is `&self.value` (`&mut self.value`), and ManuallyDrop<T> is #[repr(transparent)]. *)
                 let [ arg ] = args in
                 let target_ty =
-                  match substs with
-                  | [ Mir.GenArgType { vf_ty = Ast.ConstructedTypeExpr (_, "std::mem::ManuallyDrop", [ t ]) } ] -> t
+                  match List.filter_map (function Mir.GenArgType ty_info -> Some ty_info.vf_ty | _ -> None) substs with
+                  | [ Ast.ConstructedTypeExpr (_, "std::mem::ManuallyDrop", [ t ]) ] -> t
                   | _ -> Ast.static_error fn_loc "ManuallyDrop::deref: expected Self to be ManuallyDrop<T>" None
                 in
                 let kind = if fn_name = "std::mem::ManuallyDrop::deref" then Ast.Shared else Ast.Mutable in
                 Ok
                   ( tmp_rvalue_binders,
-                    FnCallResult (Ast.CastExpr (fn_loc, Ast.RustRefTypeExpr (fn_loc, Ast.InferredTypeExpr fn_loc, kind, target_ty), arg)) )
+                    FnCallResult (Ast.CastExpr (fn_loc, Ast.RustRefTypeExpr (fn_loc, Ast.ManifestTypeExpr (fn_loc, StaticLifetime), kind, target_ty), arg)) )
             | "std::cell::UnsafeCell::<T>::get" ->
                 (* `ref_origin(arg) as *mut T`: the cast drops the UnsafeCell mark of the pointee (G266 stage 3). The place is the same, and
                    its chunk is T's. *)

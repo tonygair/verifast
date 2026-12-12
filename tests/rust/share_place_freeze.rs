@@ -112,10 +112,10 @@ unsafe fn boom(l: *mut F<D>)
     //@ open F_full_borrow_content::<D>(t, l)();
     //@ assert [?r0]points_to::<F<D>>(l, _);
     //@ assert r0 == q;
-    //@ assert points_to::<D>(&(*l).v, _);
-    //@ open_points_to(&(*l).v);
+    //@ assert points_to::<D>(&(*l).v as *D, _);
+    //@ open_points_to(&(*l).v as *D);
     //@ open_points_to(l);
-    //@ open [q]points_to::<D>(&(*l).v, _);
+    //@ open_points_to(&(*l).v); // F's field v is a ManuallyDrop<D> (G266 stage 5): this opens the field chunk of v.
     //@ points_to_limits(&(*(&(*l).v as *D)).b);
     //@ assert false;
 }
@@ -132,9 +132,8 @@ pub fn g<T: Freeze + IsF>(x: T) {
             //@ std::alloc::alloc_aligned(m);
             //@ from_u8s_::<F<D>>(f);
             //@ open_points_to_(f);
-            //@ open_points_to_(&(*f).v);
+            // (F's field v is a ManuallyDrop<D>, G266 stage 5: its field chunk is written as it is, without opening it into D's fields.)
             f.write(F { v: ManuallyDrop::new(D { b: 1 }), m: PhantomData });
-            //@ close_points_to(&(*f).v);
             //@ close_points_to(f);
             boom(f);
             let n = std::ptr::null::<u8>();

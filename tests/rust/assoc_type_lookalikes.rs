@@ -57,9 +57,10 @@ lem cell2() req true; ens typeid(<W<u8> as Cell>::A) == typeid(u16); //~should_f
 lem cell3() req true; ens typeid(<W<u32> as Cell>::A) == typeid(u32);
 {}
 
+// ManuallyDrop<u8> is a type of its own too (G266 stage 5): A of W<u8> is u16, as in Rust.
 lem drp1() req true; ens typeid(<W<u8> as Drp>::A) == typeid(u8); //~should_fail
 {}
-lem drp2() req true; ens typeid(<W<u8> as Drp>::A) == typeid(u16); //~should_fail
+lem drp2() req true; ens typeid(<W<u8> as Drp>::A) == typeid(u16);
 {}
 
 lem raw1() req true; ens typeid(<*u8 as Raw>::A) == typeid(u8); //~should_fail
