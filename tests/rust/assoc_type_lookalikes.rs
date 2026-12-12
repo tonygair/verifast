@@ -26,7 +26,8 @@ impl<T> Gen for W<*const T> { type A = u8; }
 impl<T> Gen for W<*mut T> { type A = u16; }
 impl<T> Gen for W<&'static T> { type A = u32; }
 
-// The other impl applies to a type that VeriFast does not tell apart from W<u8>.
+// The other impl applies to W<UnsafeCell<u8>>, which VeriFast did not tell apart from W<u8> before G266 stage 3. Its header is generic,
+// so it still counts as one that may apply to W<u8>.
 pub trait Mark {}
 impl Mark for W<UnsafeCell<u8>> {}
 pub trait Blanket { type A; }
@@ -48,7 +49,8 @@ impl<F: FnMut(char) -> bool> Clo for F { type A = u16; }
 
 /*@
 
-lem cell1() req true; ens typeid(<W<u8> as Cell>::A) == typeid(u8); //~should_fail
+// UnsafeCell<u8> is a type of its own (G266 stages 3 and 4), so the impls for W<u8> and W<UnsafeCell<u8>> no longer clash: A of W<u8> is u8.
+lem cell1() req true; ens typeid(<W<u8> as Cell>::A) == typeid(u8);
 {}
 lem cell2() req true; ens typeid(<W<u8> as Cell>::A) == typeid(u16); //~should_fail
 {}

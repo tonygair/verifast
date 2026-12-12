@@ -9575,9 +9575,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         match_type_lists env' rest1 rest2
     | _ -> None
 
-  (* Whether two translated types, with the type parameters of two impls, can have an instance in common (G190). VeriFast did
-     not tell some Rust types apart (e.g. `UnsafeCell<T>` and `T`), so this is about the types as VeriFast saw them. `*const T` and
-     `*mut T`, and `UnsafeCell<T>` and `T`, still count as one type here, though they have different typeids (G266). `SameIfParams`: only if a type parameter is instantiated accordingly. Lifetimes are ignored, and
+  (* Whether two translated types, with the type parameters of two impls, can have an instance in common (G190). This is about the
+     types as VeriFast sees them. `*const T` and `*mut T` still count as one type here, though they have different typeids (G266).
+     `UnsafeCell<T>` and `T` are different types (G266 stages 3 and 4). `SameIfParams`: only if a type parameter is instantiated accordingly. Lifetimes are ignored, and
      type expressions that are not handled count as `Same`. *)
   type vf_types_comparison = Different | SameIfParams | Same
 
@@ -9593,11 +9593,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | ManifestTypeExpr (_, StaticLifetime) | InferredTypeExpr _ -> true
       | _ -> false
     in
-    (* `()`, and closures. `UnsafeCell<T>` still counts as T here, though it has a typeid of its own (G266 stage 3): retiring that is a
-       separate step, as for `*const T`. *)
-    let rec norm = function
+    (* `()`, and closures. `UnsafeCell<T>` is a type of its own, with its own typeid (G266 stages 3 and 4): it does not count as T here. *)
+    let norm = function
       | ManifestTypeExpr (l, StructType (sn, [])) -> StructTypeExpr (l, Some sn, None, [], [])
-      | ConstructedTypeExpr (_, "std::cell::UnsafeCell", [ te ]) -> norm te
       | te -> te
     in
     let is_simple = function
