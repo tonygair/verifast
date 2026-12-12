@@ -12,10 +12,6 @@ let expr_of_lft_param loc x = expr_of_lft_param_expr loc (match x with "'static"
    type: `Self` then denotes it, as in Rust. In a trait, `Self` stays a type parameter. *)
 let impl_self_type_expr : type_expr option ref = ref None
 
-(* SOUNDNESS (G284). If set, `Self` may not be used in the specs and ghost code being parsed, and this is why: the impl's self type has, or may
-   have, an UnsafeCell, which VeriFast does not tell apart from its content, so `Self` would denote another type. *)
-let impl_self_type_refusal : string option ref = ref None
-
 (* While the translator parses the specs and ghost code of a fn with exactly one elided lifetime (`fn f(x: &T) -> S<'_>`),
    VeriFast's name for it: `'_` then denotes it, as in the fn's signature. *)
 let elided_lifetime : string option ref = ref None
@@ -159,7 +155,6 @@ let rec parse_type = function%parser
 | [ (l, Kwd "any") ] -> ManifestTypeExpr (l, AnyType)
 | [ (l, Kwd "!") ] -> ManifestTypeExpr (l, UnionType "std_empty_")
 | [ (l, Kwd "Self") ] ->
-  begin match !impl_self_type_refusal with Some msg -> raise (ParseException (l, msg)) | None -> () end;
   begin match !impl_self_type_expr with
     Some te -> te
   | None -> IdentTypeExpr (l, None, "Self")
