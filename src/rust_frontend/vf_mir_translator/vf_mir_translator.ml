@@ -2868,21 +2868,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 (fun i : D.generic_arg ->
                   { kind = Lifetime { id = "'erased" } })
           in
-          let has_cell_substs =
-            List.exists generic_arg_may_have_unsafe_cell substs_cpn || List.exists generic_arg_may_have_unsafe_cell fn_def_ty_cpn.substs
-          in
           let fn_name, substs_cpn =
             Args.body_tr_defs_ctx.fn_specializer fn_name substs_cpn
           in
-          (* SOUNDNESS (G284): see generic_arg_may_have_unsafe_cell. *)
-          if has_cell_substs || List.exists generic_arg_may_have_unsafe_cell substs_cpn then
-            Ok
-              ( [],
-                FnCallResult
-                  (Ast.CallExpr (fn_loc, "#verifast_call_with_unsafe_cell_genargs", [], [], [], Static)) )
+          (* G284's refusal of calls with an UnsafeCell in their generic arguments is retired (G266 stage 4): UnsafeCell<T> has a typeid
+             of its own, so the callee's contract is about the real type. *)
           (* Soundness (G242): the impl that runs is checked against the trait fn's contract only for the lifetimes for which the
              trait is implemented. *)
-          else if trait_args_unknown && canonicalize_item_name fn_name = canonicalize_item_name fn_def_ty_cpn.id.name then
+          if trait_args_unknown && canonicalize_item_name fn_name = canonicalize_item_name fn_def_ty_cpn.id.name then
             Ok
               ( [],
                 FnCallResult
