@@ -3286,8 +3286,6 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       assert_false h env l (Printf.sprintf "The unsizing coercion from %s is not supported: VeriFast does not know the length or vtable of the result" types) None
     | WFunCall (l, "#verifast_call_with_unknown_trait_args", [], [], Static) ->
       assert_false h env l "This call of a trait fn is not supported: VeriFast cannot determine the lifetimes in the generic arguments of the trait, and the contract of the trait fn is known to hold only for the real ones" None
-    | WFunCall (l, "#verifast_call_with_unsafe_cell_genargs", [], [], Static) ->
-      assert_false h env l "This call is not supported: an UnsafeCell occurs, or may occur, in its generic arguments, and VeriFast does not tell UnsafeCell<T> apart from T, so the callee's contract would be applied to another type (G284)" None
     | WFunCall (l, "#verifast_call_with_unknown_bounds", [], [], Static) ->
       assert_false h env l "This call or drop is not supported: VeriFast cannot determine the lifetimes for which the trait bounds of the callee, or of the types in its generic arguments, hold, and the callee is verified only for those" None
     | WFunCall (l, "#inductive_discriminant_at", [InductiveType (i, targs) as t], w_addr::w::discrExprs, Static) ->
