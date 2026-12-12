@@ -2466,10 +2466,11 @@ use rustc_span::RemapPathScopeComponents;
             }
         }
 
-        /// Whether `ty` mentions an alias, such as an associated type, that stands for a type in which an UnsafeCell
-        /// occurs, or may occur. SOUNDNESS (G284): an alias that rustc can't resolve here may stand for anything, and
-        /// a kind of type that is not listed counts as "may". As in the translator's `ty_may_have_unsafe_cell`, the
-        /// type arguments of a struct are looked at, but not its fields: they count where the struct is defined.
+        /// Whether `ty` mentions an alias, such as an associated type, that stands for a type in which a kind of type
+        /// that is not listed occurs, or may occur. An alias that rustc can't resolve here may stand for anything. As in
+        /// the translator's `ty_has_unlisted_kind`, the type arguments of a struct are looked at, but not its fields: they
+        /// count where the struct is defined. (The name is from G284, which also counted UnsafeCell. Since G266 stage 4,
+        /// UnsafeCell<T> has a typeid of its own in VeriFast, and counts as any struct.)
         fn alias_may_have_unsafe_cell(tcx: TyCtxt<'tcx>, typing_env: ty::TypingEnv<'tcx>, ty: ty::Ty<'tcx>) -> bool {
             use ty::TypeVisitableExt;
             ty.walk().filter_map(|arg| arg.as_type()).any(|alias| {
@@ -2483,8 +2484,8 @@ use rustc_span::RemapPathScopeComponents;
                     return true;
                 };
                 resolved.walk().filter_map(|arg| arg.as_type()).any(|part| match part.kind() {
-                    ty::TyKind::Adt(def, _) => def.is_unsafe_cell(),
-                    ty::TyKind::Bool
+                    ty::TyKind::Adt(..)
+                    | ty::TyKind::Bool
                     | ty::TyKind::Char
                     | ty::TyKind::Int(_)
                     | ty::TyKind::Uint(_)
