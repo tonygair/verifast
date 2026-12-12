@@ -158,8 +158,8 @@ unsafe fn cell_of_part<'a>(x: *const Cell<Part<'a>>)
     needs_freeze(x); //~should_fail
 }
 
-// UnsafeCell<Part> is the same type as Part for VeriFast, which has the fact. Since G284's repair, a call with an UnsafeCell in its
-// generic arguments is refused, so this one is.
+// UnsafeCell<Part> has a typeid of its own (G266 stages 3 and 4), and nothing gives it the fact that Part has. (Before stage 3 it was the
+// same type as Part for VeriFast; G284 then refused the call.)
 unsafe fn unsafe_cell_of_part<'a>(x: *const UnsafeCell<Part<'a>>)
 //@ req true;
 //@ ens true;

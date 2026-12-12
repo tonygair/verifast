@@ -1,5 +1,5 @@
-// SOUNDNESS (G284), must fail. Honest code that is refused: an impl of a trait with contracts, for a self type that spells an UnsafeCell,
-// is refused whatever the contract says, here `ens result == 0`. (The check does not look at what the contract says about the type.)
+// Honest code: an impl of a trait with contracts, for a self type that spells an UnsafeCell, here with `ens result == 0`. G284 refused it
+// whatever the contract said; since G266 stage 4 (UnsafeCell<T> has a typeid of its own, and that refusal is retired) it verifies.
 #![allow(dead_code)]
 use std::cell::UnsafeCell;
 
