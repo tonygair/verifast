@@ -60,8 +60,7 @@ unsafe fn only_wrapper()
 //@ req true;
 //@ ens true;
 {
-    learn8::<UnsafeCell<i16>>(); //~should_fail (G284: a call with an UnsafeCell in its generic arguments is refused)
-}
+    learn8::<UnsafeCell<i16>>();}
 
 // VeriFast does not tell some of these apart, but they use the same impl.
 impl<T> Tr for W<T> { type A = u8; }
@@ -77,8 +76,7 @@ unsafe fn same_impl<T>()
     learn8::<W<u32>>();
     learn8::<W<fn(u8) -> u8>>();
     learn8::<W<()>>();
-    learn8::<W<UnsafeCell<u32>>>(); //~should_fail (G284: a call with an UnsafeCell in its generic arguments is refused)
-}
+    learn8::<W<UnsafeCell<u32>>>();}
 
 // The bound follows from the fn's own.
 unsafe fn pass<F: Tr<A = u8>>()
@@ -140,8 +138,7 @@ unsafe fn iterators<'a, T: 'a, I: Iterator<Item = T>>()
     into_iterate::<std::slice::Iter<'a, *const T>>();
     into_iterate::<Vec<*mut T>>();
     into_iterate::<Result<(), u8>>();
-    into_iterate::<Option<UnsafeCell<u8>>>(); //~should_fail (G284: a call with an UnsafeCell in its generic arguments is refused)
-}
+    into_iterate::<Option<UnsafeCell<u8>>>();}
 
 unsafe fn compare<T, F: FnMut(&T, &T) -> bool>()
 //@ req true;
@@ -180,8 +177,7 @@ unsafe fn smart_pointers<T>()
 {
     deref::<Box<T>>();
     deref::<Vec<*const T>>();
-    deref::<Box<UnsafeCell<T>>>(); //~should_fail (G284: a call with an UnsafeCell in its generic arguments is refused)
-}
+    deref::<Box<UnsafeCell<T>>>();}
 
 // A trait with a lifetime parameter, and a generic associated type
 pub trait Find<'a> { type A; }

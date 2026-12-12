@@ -36,7 +36,7 @@ unsafe fn have_it(a: *const E, b: *const RecPtr, c: *const UnsafeCell<E>, d: *co
     needs(a);
     needs(b);
     needs(d);
-    needs(c); //~should_fail (G284: a call with an UnsafeCell in its generic arguments is refused)
+    needs(c); //~should_fail (UnsafeCell<E> has a typeid of its own and is not a plain enum: G266 stages 3 and 4)
 }
 
 unsafe fn assoc_cell(x: *const AssocCell)

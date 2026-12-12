@@ -57,12 +57,12 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code send_sync_obli
 !verifast -ignore_unwind_paths -allow_dead_code send_sync_obligations/impl_header_cell_trait_arg.rs
 !verifast -ignore_unwind_paths -allow_dead_code send_sync_obligations/impl_header_cell_generic.rs
 !verifast -ignore_unwind_paths -allow_dead_code send_sync_obligations/impl_header_cell_nested.rs
-!verifast -ignore_unwind_paths -allow_dead_code send_sync_obligations/impl_header_cell_honest.rs
+verifast -ignore_unwind_paths -allow_dead_code send_sync_obligations/impl_header_cell_honest.rs
 !verifast -ignore_unwind_paths -allow_dead_code send_sync_obligations/self_cell_inherent.rs
 !verifast -ignore_unwind_paths -allow_dead_code send_sync_obligations/self_cell_inherent_fact.rs
 !verifast -ignore_unwind_paths -allow_dead_code send_sync_obligations/self_cell_ghost_stmt.rs
 !verifast -skip_specless_fns -ignore_unwind_paths -allow_dead_code send_sync_obligations/self_cell_trait_impl_own_spec.rs
-!verifast -ignore_unwind_paths -allow_dead_code send_sync_obligations/self_cell_honest.rs
+verifast -ignore_unwind_paths -allow_dead_code send_sync_obligations/self_cell_honest.rs
 !verifast -ignore_unwind_paths -allow_dead_code send_sync_obligations/alias_cell.rs
 !verifast -ignore_unwind_paths -allow_dead_code send_sync_obligations/alias_cell_bare.rs
 !verifast -ignore_unwind_paths -allow_dead_code send_sync_obligations/alias_cell_generic.rs
