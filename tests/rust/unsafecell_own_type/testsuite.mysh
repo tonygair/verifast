@@ -63,4 +63,8 @@ verifast -ignore_unwind_paths unsafecell_struct_ref_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code cell_align_padding.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code send_sync_obligations/impl_header_cell_ok.rs
 verifast -ignore_unwind_paths -allow_dead_code send_sync_obligations/self_alias_ok.rs
+# Honest programs that G284's call refusal refused (false refusals); they verify since that refusal was retired (G266 stage 4).
+verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/x01_size_of_cell.rs
+verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/x02_send_cell.rs
+verifast -ignore_unwind_paths -allow_dead_code unsafecell_own_type/x03_ptr_write_cell.rs
 end_parallel
