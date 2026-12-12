@@ -887,7 +887,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                and full_borrow_content are its own type predicates; facts relating them to T's are trusted text, not in this file. *)
             let* (Mir.GenArgType arg_ty) = translate_generic_arg arg_cpn loc in
             let vf_ty = Ast.ConstructedTypeExpr (loc, "std::mem::ManuallyDrop", [ arg_ty.vf_ty ]) in
-            Ok { Mir.vf_ty; interp = type_pred_ty_interp vf_ty loc }
+            (* TRUSTED (approved by Tony 2026-12-12): the own of ManuallyDrop<T> is T's (general.rsspec,
+               ManuallyDrop_own_def). Taking T's own here makes chunks under T's literal own predicate match. *)
+            Ok { Mir.vf_ty; interp = { (type_pred_ty_interp vf_ty loc) with own = arg_ty.interp.own } }
         | _ ->
             let* gen_args =
               ListAux.try_map

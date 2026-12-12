@@ -209,6 +209,27 @@ lem_auto(is_Freeze(typeid(std::cell::UnsafeCell<T>))) is_Freeze_UnsafeCell<T: ?S
     req true;
     ens is_Freeze(typeid(std::cell::UnsafeCell<T>)) == false;
 
+// TRUSTED (approved by Tony 2026-12-12). ManuallyDrop<T> is `#[repr(transparent)] struct ManuallyDrop<T: ?Sized> { value: T }`
+// in std, with no UnsafeCell of its own and no Drop impl; Deref and DerefMut give `&self.value` and `&mut self.value`, the same place.
+// So its own and full_borrow_content are T's (a one-field struct at offset 0, as in RustBelt), and Send, Sync and Freeze are
+// T's (rustc derives the auto traits from the one field). (Its size and alignment are T's: verifast1.ml, sizeof_manuallydrop and
+// alignof_manuallydrop. Its share: verifast1.ml, unify_chunk_targs.)
+lem_auto(<std::mem::ManuallyDrop<T>>.own) ManuallyDrop_own_def<T: ?Sized>();
+    req true;
+    ens <std::mem::ManuallyDrop<T>>.own == <T>.own;
+lem_auto(<std::mem::ManuallyDrop<T>>.full_borrow_content) ManuallyDrop_full_borrow_content_def<T: ?Sized>();
+    req true;
+    ens <std::mem::ManuallyDrop<T>>.full_borrow_content == <T>.full_borrow_content;
+lem_auto(is_Send(typeid(std::mem::ManuallyDrop<T>))) is_Send_ManuallyDrop<T: ?Sized>();
+    req true;
+    ens is_Send(typeid(std::mem::ManuallyDrop<T>)) == is_Send(typeid(T));
+lem_auto(is_Sync(typeid(std::mem::ManuallyDrop<T>))) is_Sync_ManuallyDrop<T: ?Sized>();
+    req true;
+    ens is_Sync(typeid(std::mem::ManuallyDrop<T>)) == is_Sync(typeid(T));
+lem_auto(is_Freeze(typeid(std::mem::ManuallyDrop<T>))) is_Freeze_ManuallyDrop<T: ?Sized>();
+    req true;
+    ens is_Freeze(typeid(std::mem::ManuallyDrop<T>)) == is_Freeze(typeid(T));
+
 type_pred_def <bool>.full_borrow_content = bool_full_borrow_content;
 type_pred_def <char>.full_borrow_content = char_full_borrow_content;
 type_pred_def for <T> <*T>.full_borrow_content = raw_ptr_full_borrow_content::<T>;
@@ -476,6 +497,12 @@ lem share_Freeze_end<T>(k: lifetime_t, t: thread_id_t, l: *T);
 // UnsafeCell gets a type of its own (G266, stage 3), `UnsafeCell<E>` must not have the fact: turn round unsafe_cell_of_part in
 // tests/rust/freeze_enum.rs.
 fix is_plain_enum(type_id: *_) -> bool;
+
+// TRUSTED (approved by Tony 2026-12-12). ManuallyDrop<E> of a plain enum E: its own is E's (ManuallyDrop_own_def), its share is E's
+// (verifast1.ml, unify_chunk_targs) and its bytes are E's (#[repr(transparent)]), so share_full_borrow_Freeze for it is the lemma for E.
+lem_auto(is_plain_enum(typeid(std::mem::ManuallyDrop<T>))) is_plain_enum_ManuallyDrop<T: ?Sized>();
+    req true;
+    ens is_plain_enum(typeid(std::mem::ManuallyDrop<T>)) == is_plain_enum(typeid(T));
 
 // TRUSTED (Ch28). share_full_borrow for a part f of the permission, only for T with is_plain_enum(typeid(T)).
 // Why this holds: the share of an enum is abstract. VeriFast has no definition of it, and a crate cannot write one (G262). What it
