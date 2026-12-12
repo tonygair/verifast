@@ -201,6 +201,11 @@ type type_ = (* ?type_ *)
        parameter or an InferredType can stand for it. As values, an UnsafeCell<t> and a t are the same: Rust promises that they have the same
        in-memory representation. So the mark is dropped for the type of a value (type_of_value in verifast1.ml), and for the type argument of a
        points_to chunk (unify_place_types), but kept in typeids, type arguments and the pointee type of pointers. *)
+  | ManuallyDropType of type_
+    (* Rust's `std::mem::ManuallyDrop<t>`. A type of its own, with its own typeid, for the same reason as CellType (G266 stage 5): a trait can
+       have different impls for ManuallyDrop<t> and t. It is #[repr(transparent)], so as values, bytes, chunks and sizes it is t, exactly like
+       CellType: wherever the UnsafeCell mark is dropped, this mark is dropped too (strip_cell_marks, forget_place_marks), and wherever the
+       UnsafeCell mark is kept, so is this one. *)
 and inferred_type_state =
     Unconstrained
   | ContainsAnyConstraint of bool (* allow the type to contain 'any' in positive positions *)
@@ -234,10 +239,11 @@ let rec forget_raw_ptr_constness t =
     PtrType t -> PtrType (forget_raw_ptr_constness (strip_const_pointee t))
   | t -> t
 
-(** Drops the UnsafeCell marks at the head of the type: what is left is the type of its values (see CellType). *)
+(** Drops the UnsafeCell and ManuallyDrop marks at the head of the type: what is left is the type of its values (see CellType and
+    ManuallyDropType). *)
 let rec strip_cell_marks t =
   match unfold_inferred_type t with
-    CellType t -> strip_cell_marks t
+    CellType t | ManuallyDropType t -> strip_cell_marks t
   | t -> t
 
 (** For the type argument of a points_to, points_to_, array or array_ chunk: drops the UnsafeCell marks at the head of the type, and the `*const`
@@ -246,7 +252,7 @@ let rec strip_cell_marks t =
     promise that e.g. `S<UnsafeCell<T>>` and `S<T>` have the same layout. *)
 let rec forget_place_marks t =
   match unfold_inferred_type t with
-    CellType t -> forget_place_marks t
+    CellType t | ManuallyDropType t -> forget_place_marks t (* ManuallyDrop too: #[repr(transparent)] (G266 stage 5) *)
   | PtrType t -> PtrType (forget_place_marks (strip_const_pointee t))
   | t -> t
 
@@ -260,6 +266,7 @@ let is_instance (l: loc) (t1: type_) (t2: type_) =
       ConstPointee t1, ConstPointee t2 -> iter substs t1 t2
     | ConstPointee _, _ | _, ConstPointee _ -> None (* A type parameter does not stand for a ConstPointee. *)
     | CellType t1, CellType t2 -> iter substs t1 t2 (* A type parameter of t1 can stand for a CellType: see the cases below. *)
+    | ManuallyDropType t1, ManuallyDropType t2 -> iter substs t1 t2 (* The same for ManuallyDropType. *)
     | Bool, Bool -> Some substs
     | Void, Void -> Some substs
     | Int _, Int _ -> if t1 = t2 then Some substs else None
@@ -342,8 +349,9 @@ let types_have_common_instance (t1: type_) (t2: type_) =
     | StaticArrayType (t1, n1), StaticArrayType (t2, n2) -> unify_all [t1; n1] [t2; n2]
     | Slice t1, Slice t2 -> unify_all [t1] [t2]
     | CellType t1, CellType t2 -> unify_all [t1] [t2]
-    | (Bool | Void | Int _ | RustChar | Float | Double | LongDouble | RealType | Str | UnionType _ | FuncType _ | StructType _ | InductiveType _ | PtrType _ | RustRefType _ | InlineFuncType _ | StaticArrayType _ | Slice _ | CellType _ | LiteralConstType _ | AbstractType _ | StaticLifetime),
-      (Bool | Void | Int _ | RustChar | Float | Double | LongDouble | RealType | Str | UnionType _ | FuncType _ | StructType _ | InductiveType _ | PtrType _ | RustRefType _ | InlineFuncType _ | StaticArrayType _ | Slice _ | CellType _ | LiteralConstType _ | AbstractType _ | StaticLifetime) ->
+    | ManuallyDropType t1, ManuallyDropType t2 -> unify_all [t1] [t2]
+    | (Bool | Void | Int _ | RustChar | Float | Double | LongDouble | RealType | Str | UnionType _ | FuncType _ | StructType _ | InductiveType _ | PtrType _ | RustRefType _ | InlineFuncType _ | StaticArrayType _ | Slice _ | CellType _ | ManuallyDropType _ | LiteralConstType _ | AbstractType _ | StaticLifetime),
+      (Bool | Void | Int _ | RustChar | Float | Double | LongDouble | RealType | Str | UnionType _ | FuncType _ | StructType _ | InductiveType _ | PtrType _ | RustRefType _ | InlineFuncType _ | StaticArrayType _ | Slice _ | CellType _ | ManuallyDropType _ | LiteralConstType _ | AbstractType _ | StaticLifetime) ->
       t1 = t2
     | _ -> true
   in
@@ -372,6 +380,7 @@ let type_fold_open state f = function
 | Slice tp -> f state tp
 | ConstPointee tp -> f state tp
 | CellType tp -> f state tp
+| ManuallyDropType tp -> f state tp
 
 let is_ptr_type tp =
   match tp with
