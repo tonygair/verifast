@@ -573,7 +573,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | StaticLifetime -> ProverInductive
     | Str -> ProverInductive
     | Slice t -> ProverInductive
-    | CellType t -> provertype_of_type t (* As values, an UnsafeCell<T> and a T are the same. *)
+    | CellType t | ManuallyDropType t -> provertype_of_type t (* As values, an UnsafeCell<T> (or a ManuallyDrop<T>) and a T are the same. *)
   | t -> failwith ("provertype_of_type: " ^ string_of_type t)
   
   let typenode_of_type t = typenode_of_provertype (provertype_of_type t)
@@ -663,6 +663,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      its projections) would hold for UnsafeCell<T>, and every fact about W<T> for W<UnsafeCell<T>>. *)
   let unsafecell_typeid_func_symb = mk_symbol "unsafecell_typeid" [type_info_type_node] type_info_type_node Uninterp
   let mk_unsafecell_typeid typeid = ctxt#mk_app unsafecell_typeid_func_symb [typeid]
+  let manuallydrop_typeid_func_symb = mk_symbol "manuallydrop_typeid" [type_info_type_node] type_info_type_node Uninterp
+  let mk_manuallydrop_typeid typeid = ctxt#mk_app manuallydrop_typeid_func_symb [typeid]
   (* SOUNDNESS (G266, G313, G357). The typeid of a Rust fn pointer type is made from its whole signature, for the same reason. *)
   let fn_signature_nil_term = mk_typeid_term "fn_signature_nil"
   let fn_signature_cons_symb = mk_symbol "fn_signature_cons" [type_info_type_node; type_info_type_node] type_info_type_node Uninterp
@@ -2165,6 +2167,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             ConstPointee t0, ConstPointee t -> iter bindings t0 t
           | ConstPointee _, _ | _, ConstPointee _ -> None
           | CellType t0, CellType t -> iter bindings t0 t
+          | ManuallyDropType t0, ManuallyDropType t -> iter bindings t0 t
           | (GhostTypeParam p | BoundedGhostTypeParam (p, _) | RealTypeParam p), t when List.mem p params ->
             begin match List.assoc_opt p bindings with
               None -> Some ((p, t)::bindings)
@@ -2240,7 +2243,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             RustRefType (InferredType _, kk, tk), RustRefType (_, ka, ta) -> kk = ka && key_matches tk ta
           | RustRefType (lk, kk, tk), RustRefType (la, ka, ta) -> lk = la && kk = ka && key_matches tk ta
           | PtrType tk, PtrType ta -> key_matches tk ta
-          | Slice tk, Slice ta | ConstPointee tk, ConstPointee ta | CellType tk, CellType ta -> key_matches tk ta
+          | Slice tk, Slice ta | ConstPointee tk, ConstPointee ta | CellType tk, CellType ta | ManuallyDropType tk, ManuallyDropType ta -> key_matches tk ta
           | StructType (sk, tks), StructType (sa, tas) -> sk = sa && key_matches_list tks tas
           | InductiveType (ik, tks), InductiveType (ia, tas) -> ik = ia && key_matches_list tks tas
           | (GhostTypeParam xk | BoundedGhostTypeParam (xk, _)), (GhostTypeParam xa | BoundedGhostTypeParam (xa, _)) -> xk = xa
@@ -2258,6 +2261,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | Slice t -> Slice (instantiate_type tpenv t)
     | ConstPointee t -> ConstPointee (instantiate_type tpenv t)
     | CellType t -> CellType (instantiate_type tpenv t)
+    | ManuallyDropType t -> ManuallyDropType (instantiate_type tpenv t)
     | _ -> t
 
   let () = instantiate_type_fwd := instantiate_type
@@ -2608,6 +2612,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let t = check targ in
         if not (has_kind false t) then static_error l "A type expected as the argument of UnsafeCell" None;
         CellType t
+      (* Rust's ManuallyDrop<T>: a type of its own too (G266 stage 5), written in the same ways. *)
+      | ("std::mem::ManuallyDrop" | "core::mem::ManuallyDrop" | "ManuallyDrop"), [targ] when is_rust ->
+        let t = check targ in
+        if not (has_kind false t) then static_error l "A type expected as the argument of ManuallyDrop" None;
+        ManuallyDropType t
       | _ ->
       static_error l (Printf.sprintf "No such inductive type, class, or interface: '%s'" id) None
       end
@@ -2736,7 +2745,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         end else
           match t1, t2 with
             StructType (s1, ts1), StructType (s2, ts2) | InductiveType (s1, ts1), InductiveType (s2, ts2) -> s1 = s2 && same_lists ts1 ts2
-          | PtrType t1, PtrType t2 | ConstPointee t1, ConstPointee t2 | CellType t1, CellType t2 | Slice t1, Slice t2 -> same t1 t2
+          | PtrType t1, PtrType t2 | ConstPointee t1, ConstPointee t2 | CellType t1, CellType t2 | ManuallyDropType t1, ManuallyDropType t2 | Slice t1, Slice t2 -> same t1 t2
           | InlineFuncType (t1, sig1), InlineFuncType (t2, sig2) -> same t1 t2 && same_lists sig1 sig2
           | RustRefType (lft1, kind1, t1), RustRefType (lft2, kind2, t2) -> same lft1 lft2 && kind1 = kind2 && same t1 t2
           | StaticArrayType (t1, n1), StaticArrayType (t2, n2) -> same t1 t2 && same n1 n2
@@ -3004,7 +3013,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | InductiveType _
       | StaticArrayType _
       | AbstractType _ -> Left true
-      | CellType t -> sizedness_of_type t (* `UnsafeCell<T: ?Sized>` is Sized exactly when T is. *)
+      | CellType t | ManuallyDropType t -> sizedness_of_type t (* `UnsafeCell<T: ?Sized>` is Sized exactly when T is. *)
       | Str | Slice _ -> Left false
       | StructType (sn, targs) ->
         begin match get_struct_sizedness sn with
@@ -3531,7 +3540,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let rec is_plain leaf t =
       match unfold_inferred_type t with
         Bool | Void | Int (_, _) | RustChar | RealType | Float | Double | LongDouble | Str | UnionType _ | AbstractType _ | FuncType _ | StaticLifetime | LiteralConstType _ -> true
-      | PtrType t | RustRefType (_, _, t) | ConstPointee t | CellType t | Slice t | StaticArrayType (t, _) -> is_plain leaf t
+      | PtrType t | RustRefType (_, _, t) | ConstPointee t | CellType t | ManuallyDropType t | Slice t | StaticArrayType (t, _) -> is_plain leaf t
       | InlineFuncType (rt, signature) -> List.for_all (is_plain leaf) (rt::signature)
       | StructType (_, targs) -> List.for_all (is_plain leaf) targs
       | ProjectionType (t, _, traitArgs, _) -> List.for_all (is_plain leaf) (t::traitArgs)
@@ -3674,7 +3683,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               check_type true t1; check_type negative t2
             | StructType (_, targs) when dialect = Some Rust -> List.iter (check_plain_targ negative) targs
             | ProjectionType (t, _, traitArgs, _) -> List.iter (check_plain_targ negative) (t::traitArgs)
-            | CellType t when dialect = Some Rust -> check_type negative t (* Its values are t's (G266 stage 3). *)
+            | (CellType t | ManuallyDropType t) when dialect = Some Rust -> check_type negative t (* Its values are t's (G266 stage 3). *)
             | t -> static_error l (Printf.sprintf "Type '%s' is not supported as an inductive constructor parameter type." (string_of_type t)) None
           in
           let (_, parameter_types) = List.split parameter_names_and_types in
@@ -3707,7 +3716,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               | GhostTypeParam _ -> true  (* Should be checked at instantiation site. *)
               | PredType (tps, pts, _, _) -> true
               | PureFuncType (t1, t2) -> type_is_inhabited t2
-              | CellType t -> type_is_inhabited t (* its values are t's *)
+              | CellType t | ManuallyDropType t -> type_is_inhabited t (* its values are t's *)
               | InductiveType (i0, tps) ->
                 List.for_all type_is_inhabited tps &&
                 begin match try_assoc i0 inhabited_map with
@@ -3753,7 +3762,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             | Int (_, _) | RustChar | RealType | PtrType _ | RustRefType _ | PredType (_, _, _, _) | ObjType _ | ArrayType _ | BoxIdType | HandleIdType | AnyType | AbstractType _ | Str | Slice _ -> None
             | PureFuncType (_, _) -> None (* CAVEAT: This assumes we do *not* have extensionality *)
             | ProjectionType _ when dialect = Some Rust -> None (* Not known (G284) *)
-            | CellType t -> type_is_infinite t (* its values are t's *)
+            | CellType t | ManuallyDropType t -> type_is_infinite t (* its values are t's *)
             | StructType _ -> Some []
             | InductiveType (i0, targs) ->
               begin match try_assoc i0 infinite_map with
@@ -3865,7 +3874,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | StructType (_, targs) -> allowContainsAnyPositive && List.for_all (type_arg_is_plain assumeTypeParamsContainAnyPositiveOnly) targs
     | ProjectionType (t, _, traitArgs, _) -> allowContainsAnyPositive && List.for_all (type_arg_is_plain assumeTypeParamsContainAnyPositiveOnly) (t::traitArgs)
     | UnionType _ -> allowContainsAnyPositive
-    | StaticArrayType (t, _) | Slice t | CellType t -> type_satisfies_contains_any_constraint assumeTypeParamsContainAnyPositiveOnly allowContainsAnyPositive t
+    | StaticArrayType (t, _) | Slice t | CellType t | ManuallyDropType t -> type_satisfies_contains_any_constraint assumeTypeParamsContainAnyPositiveOnly allowContainsAnyPositive t
     | PureFuncType (t1, t2) -> type_satisfies_contains_any_constraint assumeTypeParamsContainAnyPositiveOnly false t1 && type_satisfies_contains_any_constraint assumeTypeParamsContainAnyPositiveOnly allowContainsAnyPositive t2
     | InductiveType (i, targs) ->
       let (_, _, _, _, _, _, containsAny, _, _) = List.assoc i inductivemap in
@@ -4007,6 +4016,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | (Slice t1, Slice t2) -> unify_relaxed t1 t2
     (* UnsafeCell<T> and T are different types (G266 stage 3). Where a value of one is used as one of the other, expect_type_core drops the mark. *)
     | (CellType t1, CellType t2) -> unify_targs t1 t2
+    | (ManuallyDropType t1, ManuallyDropType t2) -> unify_targs t1 t2 (* the same for ManuallyDrop<T> (G266 stage 5) *)
     | (ProjectionType (t1, tr1, targs1, a1), ProjectionType (t2, tr2, targs2, a2)) ->
       tr1 = tr2 && a1 = a2 && unify_targs t1 t2 && List.length targs1 = List.length targs2 && List.for_all2 unify_targs targs1 targs2
     | (t1, t2) -> t1 = t2
@@ -4019,6 +4029,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (ConstPointee t1, ConstPointee t2) -> unify_targs t1 t2
     | (ConstPointee _, _) | (_, ConstPointee _) -> false
     | (CellType t1, CellType t2) -> unify_targs t1 t2
+    | (ManuallyDropType t1, ManuallyDropType t2) -> unify_targs t1 t2
     | (PtrType t1, PtrType t2) -> unify_targs t1 t2
     | (RustRefType (lft1, mut1, t1), RustRefType (lft2, mut2, t2)) ->
       mut1 = mut2 && begin
@@ -4046,6 +4057,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (ConstPointee t1, ConstPointee t2) -> unify_strict t1 t2
     | (ConstPointee _, _) | (_, ConstPointee _) -> false (* `*const T` and `*mut T` have different typeids. *)
     | (CellType t1, CellType t2) -> unify_strict t1 t2 (* UnsafeCell<T> and T have different typeids: the last case. *)
+    | (ManuallyDropType t1, ManuallyDropType t2) -> unify_strict t1 t2 (* So have ManuallyDrop<T> and T. *)
     | (InferredType (obj1, state1), InferredType (obj2, state2)) ->
       if state1 == state2 then true else have_same_kind t1 t2 && begin
         if inferred_type_constraint_le !state1 !state2 then
@@ -4134,6 +4146,8 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          argument of a struct, as these determine typeids. *)
       (CellType t, t0) when is_rust -> expect_type_core l msg inAnnotation t t0
     | (t, CellType t0) when is_rust -> expect_type_core l msg inAnnotation t t0
+    | (ManuallyDropType t, t0) when is_rust -> expect_type_core l msg inAnnotation t t0 (* The same for ManuallyDrop<T> (G266 stage 5). *)
+    | (t, ManuallyDropType t0) when is_rust -> expect_type_core l msg inAnnotation t t0
     | (ObjType ("null", _), ObjType _) -> ()
     | (ObjType ("null", _), RealTypeParam _) -> ()
     | (ObjType(_, _), RealTypeParam t) -> ()
@@ -4205,7 +4219,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | RustChar | Float | Double | LongDouble -> true (* FIXME: Aren't these finite types? *)
     | Int (_, _) | RealType | PtrType _ | RustRefType _ | PredType (_, _, _, _) | ObjType _ | ArrayType _ | Slice _ | BoxIdType | HandleIdType | AnyType | Str -> true
     | PureFuncType (t1, t2) -> is_universal_type t1 && is_universal_type t2
-    | CellType t -> is_universal_type t (* the type of its values *)
+    | CellType t | ManuallyDropType t -> is_universal_type t (* the type of its values *)
     | InductiveType (i0, targs) ->
       let (_, _, _, _, _, cond, _, _, _) = List.assoc i0 inductivemap in
       cond <> Some [] && List.for_all is_universal_type targs
@@ -5268,7 +5282,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let rec sizedness_of_type t =
     match unfold_inferred_type t with
       ConstPointee t -> sizedness_of_type t
-    | CellType t -> sizedness_of_type t (* `UnsafeCell<T: ?Sized>` is Sized exactly when T is. *)
+    | CellType t | ManuallyDropType t -> sizedness_of_type t (* `UnsafeCell<T: ?Sized>` is Sized exactly when T is. *)
     | Bool | Void | Int _ | RustChar | Float | Double | LongDouble
     | UnionType _ | PtrType _ | RustRefType _ | FuncType _ | InlineFuncType _
     | InductiveType _
@@ -5301,7 +5315,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           Either.Right i -> tail (List.nth targs i)
         | Either.Left _ -> t
         end
-      | CellType t -> tail t (* UnsafeCell<T: ?Sized> is repr(transparent): its pointers have T's metadata. *)
+      | CellType t | ManuallyDropType t -> tail t (* UnsafeCell<T: ?Sized> is repr(transparent): its pointers have T's metadata. *)
       | t -> t
     in
     match tail (strip_const_pointee t1), tail (strip_const_pointee t2) with
@@ -5330,7 +5344,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let rec type_of_value t =
     match unfold_inferred_type t with
       PtrType (ConstPointee t) -> PtrType t
-    | CellType t -> type_of_value t (* As values, an UnsafeCell<T> and a T are the same (G266 stage 3). Not below pointers. *)
+    | CellType t | ManuallyDropType t -> type_of_value t (* As values, an UnsafeCell<T> and a T are the same (G266 stage 3). Not below pointers. *)
     | InductiveType (i, targs) when targs <> [] && not (Hashtbl.mem rust_enum_names i || targs_must_be_the_same i) -> InductiveType (i, List.map type_of_value targs)
     | PredType ([], ts, inputParamCount, inductiveness) -> PredType ([], List.map type_of_value ts, inputParamCount, inductiveness)
     | PureFuncType (t1, t2) -> PureFuncType (type_of_value t1, type_of_value t2)
@@ -7463,6 +7477,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   | InlineFuncType (_, signature) -> mk_fn_pointer_typeid (List.map (typeid_of_core_core l msg env) signature)
   | PtrType (ConstPointee t0) -> mk_const_pointer_typeid (typeid_of_core_core l msg env t0)
   | CellType t0 -> mk_unsafecell_typeid (typeid_of_core_core l msg env t0)
+  | ManuallyDropType t0 -> mk_manuallydrop_typeid (typeid_of_core_core l msg env t0) (* its own typeid (G266 stage 5) *)
   | PtrType t0 -> mk_pointer_typeid (typeid_of_core_core l msg env t0)
   | RustRefType (lft, kind, t0) ->
     let lft_typeid = typeid_of_core_core l msg env lft in
@@ -7546,7 +7561,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | PtrType _ when not is_rust (* fat pointers *) -> width_size_term ptr_width
     | PtrType _ | RustRefType _ -> mk_sizeof (typeid_of_core l env t)
     (* No fact relates it to the size of T yet: that is trusted text, still to be approved (G266 stage 3). *)
-    | CellType _ -> mk_sizeof (typeid_of_core l env t)
+    | CellType _ | ManuallyDropType _ -> mk_sizeof (typeid_of_core l env t)
     | StructType (sn, targs) -> mk_sizeof (typeid_of_core l env t)
     | InductiveType (i, _) when Hashtbl.mem rust_enum_names i -> mk_sizeof (typeid_of_core l env t)
     | UnionType un -> union_size_partial unionmap l un
@@ -7866,7 +7881,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let mk_ptr_metadata p = if is_rust then ctxt#mk_app (ptr_metadata ()) [p] else real_unit
 
   let assume_bounds term (tp: type_) =
-    let tp = match tp with CellType _ -> strip_cell_marks tp | _ -> tp in (* the type of its values *)
+    let tp = match tp with CellType _ | ManuallyDropType _ -> strip_cell_marks tp | _ -> tp in (* the type of its values *)
     match tp with
       Int (_, _) ->
       let min, max = limits_of_type tp in
@@ -7886,7 +7901,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let get_unique_var_symb_ x t ghost = 
     let result = get_unique_var_symb x t in
     if not ghost then assume_bounds result t;
-    begin match language, (match t with CellType _ -> strip_cell_marks t | _ -> t) with
+    begin match language, (match t with CellType _ | ManuallyDropType _ -> strip_cell_marks t | _ -> t) with
       CLang, (PtrType pointeeType|RustRefType (_, _, pointeeType)) -> assert_mk_pointer result pointeeType ghost
     | _ -> ()
     end;
@@ -7923,12 +7938,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let unify_place_types t1 t2 =
     match unfold_inferred_type t1, unfold_inferred_type t2 with
       (InferredType _, _ | _, InferredType _) -> unify t1 t2
-    | ((PtrType _ | CellType _) as t1), t2 | t1, ((PtrType _ | CellType _) as t2) when is_rust -> unify (forget_place_marks t1) (forget_place_marks t2)
+    | ((PtrType _ | CellType _ | ManuallyDropType _) as t1), t2 | t1, ((PtrType _ | CellType _ | ManuallyDropType _) as t2) when is_rust -> unify (forget_place_marks t1) (forget_place_marks t2)
     | t1, t2 -> unify t1 t2
 
   (* Whether the type arguments of two chunks of the predicate with symbol [g] match *)
   let unify_chunk_targs g targs1 targs2 =
-    let has_marks t = match unfold_inferred_type t with PtrType _ | CellType _ -> true | _ -> false in
+    let has_marks t = match unfold_inferred_type t with PtrType _ | CellType _ | ManuallyDropType _ -> true | _ -> false in
     match targs1, targs2 with
       [t1], [t2] when is_rust && (has_marks t1 || has_marks t2)
         && (g == generic_points_to_symb () || g == generic_points_to__symb () || g == array_symb () || g == array__symb ()) ->

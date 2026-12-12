@@ -237,6 +237,7 @@ let rec rust_string_of_type t =
   | PtrType t -> "*" ^ rust_string_of_type t
   | ConstPointee t -> "const " ^ rust_string_of_type t (* below a PtrType *)
   | CellType t -> "std::cell::UnsafeCell<" ^ rust_string_of_type t ^ ">"
+  | ManuallyDropType t -> "std::mem::ManuallyDrop<" ^ rust_string_of_type t ^ ">"
   | RustRefType (lft, kind, t) -> "&" ^ rust_string_of_type lft ^ (match kind with Mutable -> " mut " | Shared -> " ") ^ rust_string_of_type t
   | FuncType ft -> ft
   | InlineFuncType (_, LiteralConstType header::output::inputs) ->

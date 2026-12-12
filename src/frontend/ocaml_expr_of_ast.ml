@@ -80,6 +80,7 @@ let rec of_type = function
 | Slice t -> C ("Slice", [of_type t])
 | ConstPointee t -> C ("ConstPointee", [of_type t])
 | CellType t -> C ("CellType", [of_type t])
+| ManuallyDropType t -> C ("ManuallyDropType", [of_type t])
 and of_inferred_type_state = function
   Unconstrained -> c "Unconstrained"
 | ContainsAnyConstraint b -> C ("ContainsAnyConstraint", [B b])

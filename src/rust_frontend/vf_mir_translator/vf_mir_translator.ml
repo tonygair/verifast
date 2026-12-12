@@ -881,9 +881,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                UnsafeCell_own_def). Taking T's own here makes chunks under T's literal own predicate match. *)
             Ok { Mir.vf_ty; interp = { (type_pred_ty_interp vf_ty loc) with own = arg_ty.interp.own } }
         | "std::mem::ManuallyDrop", [ arg_cpn ] ->
-            (* ManuallyDrop<T> is Send, Sync and Freeze exactly when T is, so it stays erased. *)
+            (* SOUNDNESS (G266 stage 5): a type of its own, with its own typeid, as UnsafeCell<T> above: a trait can have different impls
+               for ManuallyDrop<T> and T, so no fact about T, or about W<T>, may hold for ManuallyDrop<T> or W<ManuallyDrop<T>> just
+               because they were the same type. Its values and points_to chunks are T's (see ManuallyDropType in ast.ml). Its own, share
+               and full_borrow_content are its own type predicates; facts relating them to T's are trusted text, not in this file. *)
             let* (Mir.GenArgType arg_ty) = translate_generic_arg arg_cpn loc in
-            Ok arg_ty
+            let vf_ty = Ast.ConstructedTypeExpr (loc, "std::mem::ManuallyDrop", [ arg_ty.vf_ty ]) in
+            Ok { Mir.vf_ty; interp = type_pred_ty_interp vf_ty loc }
         | _ ->
             let* gen_args =
               ListAux.try_map
@@ -3120,12 +3124,24 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       ],
                     FnCallResult (mk_unit_expr fn_loc) )
             | "std::cell::UnsafeCell::<T>::new"
-            | "std::mem::ManuallyDrop::<T>::new"
-            | "std::mem::ManuallyDrop::deref"
-            | "std::mem::ManuallyDrop::deref_mut" ->
+            | "std::mem::ManuallyDrop::<T>::new" ->
                 let [ arg_cpn ] = args_cpn in
                 let [ arg ] = args in
                 Ok (tmp_rvalue_binders, FnCallResult arg)
+            | "std::mem::ManuallyDrop::deref"
+            | "std::mem::ManuallyDrop::deref_mut" ->
+                (* `arg as &T` (or `&mut T`): the same place, with the ManuallyDrop mark of the pointee dropped (G266 stage 5). The body in
+                   std is `&self.value` (`&mut self.value`), and ManuallyDrop<T> is #[repr(transparent)]. *)
+                let [ arg ] = args in
+                let target_ty =
+                  match substs with
+                  | [ Mir.GenArgType { vf_ty = Ast.ConstructedTypeExpr (_, "std::mem::ManuallyDrop", [ t ]) } ] -> t
+                  | _ -> Ast.static_error fn_loc "ManuallyDrop::deref: expected Self to be ManuallyDrop<T>" None
+                in
+                let kind = if fn_name = "std::mem::ManuallyDrop::deref" then Ast.Shared else Ast.Mutable in
+                Ok
+                  ( tmp_rvalue_binders,
+                    FnCallResult (Ast.CastExpr (fn_loc, Ast.RustRefTypeExpr (fn_loc, Ast.InferredTypeExpr fn_loc, kind, target_ty), arg)) )
             | "std::cell::UnsafeCell::<T>::get" ->
                 (* `ref_origin(arg) as *mut T`: the cast drops the UnsafeCell mark of the pointee (G266 stage 3). The place is the same, and
                    its chunk is T's. *)
@@ -9568,7 +9584,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | ManifestTypeExpr (_, StaticLifetime) | InferredTypeExpr _ -> true
       | _ -> false
     in
-    (* `()`, and closures. `UnsafeCell<T>` is a type of its own, with its own typeid (G266 stages 3 and 4): it does not count as T here. *)
+    (* `()`, and closures. `UnsafeCell<T>` and `ManuallyDrop<T>` are types of their own, with their own typeids (G266 stages 3 to 5): they
+       do not count as T here. *)
     let norm = function
       | ManifestTypeExpr (l, StructType (sn, [])) -> StructTypeExpr (l, Some sn, None, [], [])
       | te -> te

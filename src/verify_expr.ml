@@ -2412,7 +2412,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           GhostTypeParam y | RealTypeParam y | BoundedGhostTypeParam (y, _) -> x = y
         | StructType (_, ts) | InductiveType (_, ts) -> List.exists (occurs x) ts
         | RustRefType (lft, _, t) -> occurs x lft || occurs x t
-        | PtrType t | ConstPointee t | CellType t | Slice t -> occurs x t
+        | PtrType t | ConstPointee t | CellType t | ManuallyDropType t | Slice t -> occurs x t
         | StaticArrayType (t, n) -> occurs x t || occurs x n
         | Bool | Int _ | RustChar | Float | Double | LongDouble | Str | Void | StaticLifetime | LiteralConstType _ | InferredType _ -> false
         | _ -> true
