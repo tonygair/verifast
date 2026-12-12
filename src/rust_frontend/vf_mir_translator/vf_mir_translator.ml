@@ -1897,48 +1897,25 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
   and generic_arg_has_unverified_fn (arg : D.generic_arg) =
     match arg.kind with Type ty -> ty_has_unverified_fn ty | Lifetime _ | Const _ -> false
 
-  (* Whether an UnsafeCell occurs in the type of a field as it is written, or may occur in it. What an associated type stands for is not looked at here:
-     the exporter does that (alias_may_have_unsafe_cell). *)
-  and ty_may_have_unsafe_cell ({ kind } : D.ty) =
+  (* Whether a kind of type that is not listed here occurs in the type of a field as it is written. (G284 asked this of UnsafeCell too; since
+     G266 stage 4 an UnsafeCell counts as any struct.) What an associated type stands for is not looked at here: the exporter does that
+     (alias_may_have_unsafe_cell). *)
+  and ty_has_unlisted_kind ({ kind } : D.ty) =
     let in_args =
-      List.exists (fun (arg : D.generic_arg) -> match arg.kind with Type ty -> ty_may_have_unsafe_cell ty | Lifetime _ | Const _ -> false)
+      List.exists (fun (arg : D.generic_arg) -> match arg.kind with Type ty -> ty_has_unlisted_kind ty | Lifetime _ | Const _ -> false)
     in
     match kind with
     | Bool | Int _ | UInt _ | Char | Float _ | Param _ | Never | Str -> false
-    | Adt { id; substs } -> translate_adt_def_id id = "std::cell::UnsafeCell" || in_args substs
+    | Adt { substs } -> in_args substs
     | Alias _ -> false
     | FnPtr _ -> false (* Always Send and Sync *)
-    | RawPtr { ty } -> ty_may_have_unsafe_cell ty
-    | Ref { ty } -> ty_may_have_unsafe_cell ty
-    | Slice ty -> ty_may_have_unsafe_cell ty
-    | Array { elem_ty } -> ty_may_have_unsafe_cell elem_ty
-    | Tuple tys -> List.exists ty_may_have_unsafe_cell tys
+    | RawPtr { ty } -> ty_has_unlisted_kind ty
+    | Ref { ty } -> ty_has_unlisted_kind ty
+    | Slice ty -> ty_has_unlisted_kind ty
+    | Array { elem_ty } -> ty_has_unlisted_kind elem_ty
+    | Tuple tys -> List.exists ty_has_unlisted_kind tys
     | _ -> true
 
-  (* SOUNDNESS (G284). Whether an UnsafeCell occurs in a generic argument of a call, or may occur in it. VeriFast does not tell UnsafeCell<T> apart
-     from T, so with such an argument the callee's contract is about another type: is_Sync(typeid(S)) with S = My<UnsafeCell<u8>> is
-     is_Sync(typeid(My<u8>)), which holds. A type parameter is not looked into: the caller's own callers instantiate it, and are checked here
-     in turn. An associated type is looked into (its arguments), and what it stands for is known only if it has no UnsafeCell (see
-     concrete_projection_eq_stmts). Kinds that are not handled count as ones that may hold an UnsafeCell. *)
-  and generic_arg_may_have_unsafe_cell (arg : D.generic_arg) =
-    match arg.kind with Type ty -> call_ty_may_have_unsafe_cell ty | Lifetime _ | Const _ -> false
-
-  and call_ty_may_have_unsafe_cell ({ kind } : D.ty) =
-    match kind with
-    | Bool | Int _ | UInt _ | Char | Float _ | Param _ | Never | Str -> false
-    | Adt { id; substs } -> translate_adt_def_id id = "std::cell::UnsafeCell" || List.exists generic_arg_may_have_unsafe_cell substs
-    | Alias { args } -> List.exists generic_arg_may_have_unsafe_cell args
-    | FnPtr _ -> false (* Always Send and Sync *)
-    | RawPtr { ty } -> call_ty_may_have_unsafe_cell ty
-    | Ref { ty } -> call_ty_may_have_unsafe_cell ty
-    | Slice ty -> call_ty_may_have_unsafe_cell ty
-    | Array { elem_ty } -> call_ty_may_have_unsafe_cell elem_ty
-    | Tuple tys -> List.exists call_ty_may_have_unsafe_cell tys
-    (* A verified closure captures nothing and is not inside an item with type parameters, and its type has no arguments (see translate_ty). *)
-    | Closure { def_id } when List.mem def_id !verified_closure_paths -> false
-    | Closure { substs } -> List.exists generic_arg_may_have_unsafe_cell substs
-    | FnDef { substs } -> List.exists generic_arg_may_have_unsafe_cell substs
-    | _ -> true
 
   (* The interpretation of a type of which nothing is known but its type predicates *)
   and type_pred_ty_interp (vf_ty : Ast.type_expr) (loc : Ast.loc) : RustBelt.ty_interp =
@@ -8971,25 +8948,23 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               if rhs_conjuncts = [] then [] else
               [mk_sync_lemma (List.fold_left (fun e e1 -> Ast.Operation (def_loc, And, [e; e1])) (mk_sync_expr def_loc structTypeExpr) rhs_conjuncts)]
           in
-          (* SOUNDNESS (G284). In VeriFast, UnsafeCell<T> is the same type as T. So is_Sync(typeid(F<UnsafeCell<T>>)) is about F<T>, which can be Sync when
-             F<UnsafeCell<T>> is not. The same goes for is_Send, for example if F<T> is &T. So if an UnsafeCell may occur in the type of a field, there is
-             no lemma that defines is_Send or is_Sync for the struct, unless the field is itself an UnsafeCell: UnsafeCell<T> is never Sync, and it is
-             Send if T is. *)
+          (* The lemmas below say that the struct is Send (Sync) iff its fields are, as the auto traits do. G284 left them out if an UnsafeCell might
+             occur in a field's type, because VeriFast read UnsafeCell<T> as T; that is retired (G266 stage 4): UnsafeCell<T> has a typeid of its
+             own, with its own is_Send and is_Sync (general.rsspec). They are still left out if a field's type has, or an associated type in it may
+             stand for, a kind of type that is not listed in ty_has_unlisted_kind (or one that rustc cannot resolve). *)
           let fields = decoded_variants |> Util.flatmap @@ fun ({fields}: D.variant_def) -> fields in
           let field_tys = fields |> List.map @@ fun ({ty}: D.variant_def_field_def) -> ty in
-          (* A field type with an associated type that stands for a type with an UnsafeCell, or that is not known *)
-          let alias_may_have_cell = fields |> List.exists @@ fun (fd : D.variant_def_field_def) -> fd.alias_may_have_unsafe_cell in
+          (* A field type with an associated type that stands for a type of an unlisted kind, or that is not known (the exporter's
+             `alias_may_have_unsafe_cell`, a name from G284) *)
+          let alias_may_be_unlisted = fields |> List.exists @@ fun (fd : D.variant_def_field_def) -> fd.alias_may_have_unsafe_cell in
           let cell_content (ty : D.ty) =
             match ty.kind with
             | Adt { id; substs = [ { kind = Type ty } ] } when translate_adt_def_id id = "std::cell::UnsafeCell" -> Some ty
             | _ -> None
           in
-          let can_define_send =
-            not alias_may_have_cell &&
-            field_tys |> List.for_all (fun ty -> not (ty_may_have_unsafe_cell (Option.value (cell_content ty) ~default:ty)))
-          in
+          let can_define_send = not (alias_may_be_unlisted || List.exists ty_has_unlisted_kind field_tys) in
           let has_cell_field = List.exists (fun ty -> cell_content ty <> None) field_tys in
-          let can_define_sync = has_cell_field || not (alias_may_have_cell || List.exists ty_may_have_unsafe_cell field_tys) in
+          let can_define_sync = has_cell_field || can_define_send in
           let send_def_lemmas =
             if send_impls <> [] || not can_define_send then [] else
             [
