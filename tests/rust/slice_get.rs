@@ -78,11 +78,14 @@ unsafe fn get_unchecked_first(s: &[u8]) -> u8
     r
 }
 
-fn iter_len(s: &[u8]) -> usize
-//@ req true;
-//@ ens result == s.len();
+fn iter_len<'a>(s: &'a [u8]) -> usize
+//@ req [?q]lifetime_token('a) &*& [_](<[u8]>.share)('a, ?t, s);
+//@ ens [q]lifetime_token('a) &*& result == s.len();
+//@ on_unwind_ens [q]lifetime_token('a);
 {
+    //@ close std::slice::slice_alive::<u8>(s, std::slice::SliceShared('a, t, q));
     let _it = s.iter();
+    //@ open std::slice::slice_alive::<u8>(s, _);
     s.len()
 }
 

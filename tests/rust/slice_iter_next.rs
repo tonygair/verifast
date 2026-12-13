@@ -19,6 +19,23 @@ lem return_elems_or_empty<T>(p: *T, n: i32)
     open std::slice::elems_or_empty::<T>(p, n, vs);
     if n == 0 { close [f]array::<T>(p, 0, nil); }
 }
+
+// The same, as the evidence that the slice is alive (std::slice::slice_alive).
+lem lend_slice_alive<T>(l: *[T])
+    req [?f](l as *T)[..l.len()] |-> ?vs;
+    ens [f/2](l as *T)[..l.len()] |-> vs &*& std::slice::slice_alive::<T>(l, std::slice::SliceRead(f/2, vs));
+{
+    lend_elems_or_empty(l as *T, l.len());
+    close std::slice::slice_alive::<T>(l, std::slice::SliceRead(f/2, vs));
+}
+
+lem return_slice_alive<T>(l: *[T])
+    req std::slice::slice_alive::<T>(l, std::slice::SliceRead(?f, ?vs)) &*& [?g](l as *T)[..l.len()] |-> vs;
+    ens [f + g](l as *T)[..l.len()] |-> vs;
+{
+    open std::slice::slice_alive::<T>(l, std::slice::SliceRead(f, vs));
+    return_elems_or_empty(l as *T, l.len());
+}
 @*/
 
 // The caller can read the elements.
@@ -26,9 +43,9 @@ unsafe fn second<'a>(xs: &'a [u8]) -> u8
 //@ req [?f](xs as *u8)[..xs.len()] |-> ?vs &*& 2 <= xs.len();
 //@ ens [f](xs as *u8)[..xs.len()] |-> vs &*& result == nth(1, vs);
 {
-    //@ lend_elems_or_empty(xs as *u8, xs.len());
+    //@ lend_slice_alive(xs);
     let mut it = xs.iter();
-    //@ return_elems_or_empty(xs as *u8, xs.len());
+    //@ return_slice_alive(xs);
     //@ close std::slice::elems_alive::<u8>(xs as *u8, xs.len(), std::slice::ReadAccess(f, vs));
     it.next();
     //@ open std::slice::elems_alive::<u8>(xs as *u8, xs.len(), _);
@@ -53,9 +70,9 @@ unsafe fn none_if_empty<'a>(xs: &'a [u8]) -> bool
 //@ req [?f](xs as *u8)[..xs.len()] |-> ?vs &*& xs.len() == 0;
 //@ ens [f](xs as *u8)[..xs.len()] |-> vs &*& result == true;
 {
-    //@ lend_elems_or_empty(xs as *u8, xs.len());
+    //@ lend_slice_alive(xs);
     let mut it = xs.iter();
-    //@ return_elems_or_empty(xs as *u8, xs.len());
+    //@ return_slice_alive(xs);
     //@ close std::slice::elems_alive::<u8>(xs as *u8, xs.len(), std::slice::ReadAccess(f, vs));
     let r = it.next();
     //@ open std::slice::elems_alive::<u8>(xs as *u8, xs.len(), _);
@@ -69,9 +86,9 @@ unsafe fn maybe_empty<'a>(xs: &'a [u8]) -> bool
 //@ req [?f](xs as *u8)[..xs.len()] |-> ?vs;
 //@ ens [f](xs as *u8)[..xs.len()] |-> vs &*& result == true; //~should_fail
 {
-    //@ lend_elems_or_empty(xs as *u8, xs.len());
+    //@ lend_slice_alive(xs);
     let mut it = xs.iter();
-    //@ return_elems_or_empty(xs as *u8, xs.len());
+    //@ return_slice_alive(xs);
     //@ close std::slice::elems_alive::<u8>(xs as *u8, xs.len(), std::slice::ReadAccess(f, vs));
     let r = it.next();
     //@ open std::slice::elems_alive::<u8>(xs as *u8, xs.len(), _);
@@ -85,9 +102,9 @@ unsafe fn consistent<'a>(xs: &'a [u8])
 //@ req [?f](xs as *u8)[..xs.len()] |-> ?vs;
 //@ ens false; //~should_fail
 {
-    //@ lend_elems_or_empty(xs as *u8, xs.len());
+    //@ lend_slice_alive(xs);
     let mut it = xs.iter();
-    //@ return_elems_or_empty(xs as *u8, xs.len());
+    //@ return_slice_alive(xs);
     //@ close std::slice::elems_alive::<u8>(xs as *u8, xs.len(), std::slice::ReadAccess(f, vs));
     let _r = it.next();
     //@ open std::slice::elems_alive::<u8>(xs as *u8, xs.len(), _);
@@ -123,9 +140,9 @@ unsafe fn no_share<'a, T>(xs: &'a [T])
 //@ req [?f](xs as *T)[..xs.len()] |-> ?vs &*& 1 <= xs.len();
 //@ ens [f](xs as *T)[..xs.len()] |-> vs &*& [_](<T>.share)('a, ?t, xs as *T); //~should_fail
 {
-    //@ lend_elems_or_empty(xs as *T, xs.len());
+    //@ lend_slice_alive(xs);
     let mut it = xs.iter();
-    //@ return_elems_or_empty(xs as *T, xs.len());
+    //@ return_slice_alive(xs);
     //@ close std::slice::elems_alive::<T>(xs as *T, xs.len(), std::slice::ReadAccess(f, vs));
     let _r = it.next();
     //@ open std::slice::elems_alive::<T>(xs as *T, xs.len(), _);
@@ -136,16 +153,18 @@ unsafe fn no_access<'a, T>(xs: &'a [T])
 //@ req true;
 //@ ens true;
 {
-    let mut it = xs.iter();
-    it.next(); //~should_fail
+    let mut it = xs.iter(); //~should_fail
+    it.next();
 }
 
 // That they are shared is not enough: T decides what that means.
 unsafe fn only_shared<'a, T>(xs: &'a [T])
-//@ req [?q]lifetime_token('a) &*& [_](<T>.share)('a, ?t, xs as *T) &*& xs.len() == 1;
+//@ req [?q]lifetime_token('a) &*& [_](<[T]>.share)('a, ?t, xs) &*& xs.len() == 1;
 //@ ens [q]lifetime_token('a);
 {
+    //@ close std::slice::slice_alive::<T>(xs, std::slice::SliceShared('a, t, q));
     let mut it = xs.iter();
+    //@ open std::slice::slice_alive::<T>(xs, _);
     //@ close std::slice::elems_alive::<T>(xs as *T, 1, std::slice::OwnerAccess('a, t, q)); //~should_fail
     it.next();
 }
@@ -155,9 +174,9 @@ unsafe fn too_few<'a>(xs: &'a [u8])
 //@ req [?f](xs as *u8)[..1] |-> ?vs &*& xs.len() == 2;
 //@ ens [f](xs as *u8)[..1] |-> vs;
 {
-    let mut it = xs.iter();
+    let mut it = xs.iter(); //~should_fail
     //@ close std::slice::elems_alive::<u8>(xs as *u8, 1, std::slice::ReadAccess(f, vs));
-    it.next(); //~should_fail
+    it.next();
     //@ open std::slice::elems_alive::<u8>(xs as *u8, 1, _);
 }
 
@@ -182,9 +201,9 @@ unsafe fn after_free()
     //@ points_to_limits(r);
     //@ close [1/2]array::<u8>(r + 1, 0, nil);
     //@ close [1/2]array::<u8>(r, 1, _);
-    //@ lend_elems_or_empty(r, 1);
+    //@ lend_slice_alive(xs);
     let mut it = xs.iter();
-    //@ return_elems_or_empty(r, 1);
+    //@ return_slice_alive(xs);
     //@ open array::<u8>(r, 1, _);
     //@ open array::<u8>(r + 1, 0, _);
     //@ open slice_ref_initialized::<u8>(r, 1);

@@ -88,10 +88,13 @@ unsafe fn middle_after_free()
 }
 
 unsafe fn empty<'a>(s: &'a [u8]) -> bool
-//@ req true;
-//@ ens result == (s.len() == 0);
+//@ req [?q]lifetime_token('a) &*& [_](<[u8]>.share)('a, ?t, s);
+//@ ens [q]lifetime_token('a) &*& result == (s.len() == 0);
 {
-    s.is_empty()
+    //@ close std::slice::slice_alive::<u8>(s, std::slice::SliceShared('a, t, q));
+    let r = s.is_empty();
+    //@ open std::slice::slice_alive::<u8>(s, _);
+    r
 }
 
 unsafe fn last<'a>(s: &'a mut [u8]) -> bool

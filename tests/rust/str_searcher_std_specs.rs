@@ -9,11 +9,18 @@ struct S<'a> {
     it: std::str::CharIndices<'a>,
 }
 
-fn empty(s: &str) -> bool
-//@ req true;
-//@ ens result == (s.len() == 0);
+fn empty<'a>(s: &'a str) -> bool
+//@ req [?q]lifetime_token('a) &*& [_](<str>.share)('a, ?t, s);
+//@ ens [q]lifetime_token('a) &*& result == (s.len() == 0);
 {
-    s.is_empty()
+    //@ open str_share('a, t, s);
+    //@ open exists(?bs);
+    //@ let qb = open_frac_borrow('a, mk_array(s as *u8, s.len(), bs), q);
+    //@ open [qb]mk_array::<u8>(s as *u8, s.len(), bs)();
+    let r = s.is_empty();
+    //@ close [qb]mk_array::<u8>(s as *u8, s.len(), bs)();
+    //@ close_frac_borrow(qb, mk_array(s as *u8, s.len(), bs));
+    r
 }
 
 unsafe fn bytes(s: &str) -> *const u8
