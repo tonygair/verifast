@@ -109,10 +109,12 @@ impl<'a, S: Searcher<'a>> AskElsewhere<'a, S> {
         //@ open AskElsewhere_own::<'a, S>(_t, self);
         let m = self.m;
         unsafe {
+            //@ std::str::pattern::share_Searcher::<'a, S>(m);
             //@ let r = precreate_ref(m);
             //@ std::str::pattern::init_ref_Searcher::<'a, S>(r);
             let _h = Searcher::haystack/*@::<S, 'a, 'a>@*/(&*m); //~should_fail
             //@ std::str::pattern::end_ref_Searcher::<'a, S>(r);
+            //@ std::str::pattern::unshare_Searcher::<'a, S>(m);
             //@ leak *m |-> _ &*& std::str::pattern::Searcher_state::<'a, S>(_, _, _, _, _, _);
         }
     }
@@ -123,10 +125,12 @@ unsafe fn ask_here<'a, S: Searcher<'a>>(m: *mut S) -> &'a str
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *m |-> ?s &*& std::str::pattern::Searcher_state::<'a, S>(t, s, ?h, ?hb, ?front, ?back);
 //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *m |-> ?s1 &*& std::str::pattern::Searcher_state::<'a, S>(t, s1, h, hb, front, back) &*& result == h;
 {
+    //@ std::str::pattern::share_Searcher::<'a, S>(m);
     //@ let r = precreate_ref(m);
     //@ std::str::pattern::init_ref_Searcher::<'a, S>(r);
     let string = Searcher::haystack/*@::<S, 'a, 'a>@*/(&*m);
     //@ std::str::pattern::end_ref_Searcher::<'a, S>(r);
+    //@ std::str::pattern::unshare_Searcher::<'a, S>(m);
     string
 }
 
@@ -135,10 +139,12 @@ unsafe fn ask_late<'a, S: Searcher<'a>>(m: *mut S)
 //@ req thread_token(?t) &*& *m |-> ?s &*& std::str::pattern::Searcher_state::<'a, S>(t, s, ?h, ?hb, ?front, ?back);
 //@ ens thread_token(t) &*& *m |-> ?s1 &*& std::str::pattern::Searcher_state::<'a, S>(t, s1, h, hb, front, back);
 {
+    //@ std::str::pattern::share_Searcher::<'a, S>(m);
     //@ let r = precreate_ref(m);
     //@ std::str::pattern::init_ref_Searcher::<'a, S>(r);
     let _h = Searcher::haystack/*@::<S, 'a, 'a>@*/(&*m); //~should_fail
     //@ std::str::pattern::end_ref_Searcher::<'a, S>(r);
+    //@ std::str::pattern::unshare_Searcher::<'a, S>(m);
 }
 
 // SOUNDNESS: haystack takes `&self`, but it can change the searcher's value: the searcher can count its calls in a Cell of its own. Here peek's result depends
@@ -157,10 +163,12 @@ unsafe fn same_value<'a, S: Searcher<'a> + Peek>(m: *mut S)
 //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *m |-> ?s1 &*& std::str::pattern::Searcher_state::<'a, S>(t, s1, h, hb, front, back);
 {
     let before = <S as Peek>::peek(m);
+    //@ std::str::pattern::share_Searcher::<'a, S>(m);
     //@ let r = precreate_ref(m);
     //@ std::str::pattern::init_ref_Searcher::<'a, S>(r);
     let _h = Searcher::haystack/*@::<S, 'a, 'a>@*/(&*m);
     //@ std::str::pattern::end_ref_Searcher::<'a, S>(r);
+    //@ std::str::pattern::unshare_Searcher::<'a, S>(m);
     let after = <S as Peek>::peek(m);
     if before != after {
         //@ assert false; //~should_fail
@@ -172,10 +180,12 @@ unsafe fn read_in_between<'a, S: Searcher<'a> + Peek>(m: *mut S)
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& *m |-> ?s &*& std::str::pattern::Searcher_state::<'a, S>(t, s, ?h, ?hb, ?front, ?back);
 //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *m |-> ?s1 &*& std::str::pattern::Searcher_state::<'a, S>(t, s1, h, hb, front, back);
 {
+    //@ std::str::pattern::share_Searcher::<'a, S>(m);
     //@ let r = precreate_ref(m);
     //@ std::str::pattern::init_ref_Searcher::<'a, S>(r);
     let x = <S as Peek>::peek(m); //~should_fail
     //@ std::str::pattern::end_ref_Searcher::<'a, S>(r);
+    //@ std::str::pattern::unshare_Searcher::<'a, S>(m);
 }
 
 fn main() {}

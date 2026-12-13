@@ -2062,22 +2062,44 @@ mod str {
         // backward match ends at or before `back`. Abstract, so a searcher may keep its state anywhere.
         pred Searcher_state<'a, S>(t: thread_id_t, s: S, haystack: *str, hb: list<u8>, front: usize, back: usize);
 
-        // `p` is a shared reference to a searcher in that state. Abstract, because the searcher may have an UnsafeCell, so that `haystack`
-        // can change its value: then nobody else may read or write it as long as `p` is in use, and only `haystack` may use `p`.
-        pred Searcher_ref<'a, S>(t: thread_id_t, p: *S, haystack: *str, hb: list<u8>, front: usize, back: usize);
-        pred Searcher_ref_end_token<'a, S>(p: *S, x: *S);
+        // TRUSTED, approved by Tony 2026-12-12 (Ch22 remainder; items 1-9 of 10: the 4 preds and 5 lemmas below, down to Searcher_ref_sync).
+        // A searcher at `x` is shared: each `&` to it takes a part. `id` is new each time; parts with the same t, x, id agree.
+        // Abstract, because the searcher may have an UnsafeCell: `haystack` may change its value. Every part stays with thread `t`
+        // unless the searcher is Sync (Searcher_ref_sync), and ending needs the whole, on `t`.
+        pred Searcher_shared<'a, S>(t: thread_id_t, x: *S, id: i32; haystack: *str, hb: list<u8>, front: usize, back: usize);
+        pred Searcher_shared_end_token<'a, S>(t: thread_id_t, x: *S, id: i32);
+        pred Searcher_ref<'a, S>(t: thread_id_t, p: *S, id: i32; haystack: *str, hb: list<u8>, front: usize, back: usize);
+        pred Searcher_ref_end_token<'a, S>(t: thread_id_t, p: *S, x: *S, id: i32, f: real);
 
-        // As init_ref_readonly, whose `*p |-> _` also says that `p` is within limits.
-        lem init_ref_Searcher<'a, S>(p: *S);
+        lem share_Searcher<'a, S>(x: *S);
             nonghost_callers_only
-            req ref_init_perm(p, ?x) &*& *x |-> ?s &*& Searcher_state::<'a, S>(?t, s, ?haystack, ?hb, ?front, ?back);
-            ens ref_initialized(p) &*& pointer_within_limits(p) == true &*& Searcher_ref::<'a, S>(t, p, haystack, hb, front, back) &*& Searcher_ref_end_token::<'a, S>(p, x);
+            req *x |-> ?s &*& Searcher_state::<'a, S>(?t, s, ?haystack, ?hb, ?front, ?back);
+            ens Searcher_shared::<'a, S>(t, x, ?id, haystack, hb, front, back) &*& Searcher_shared_end_token::<'a, S>(t, x, id);
 
         // The searcher's value need not be what it was.
+        lem unshare_Searcher<'a, S>(x: *S);
+            nonghost_callers_only
+            req Searcher_shared_end_token::<'a, S>(?t, x, ?id) &*& Searcher_shared::<'a, S>(t, x, id, ?haystack, ?hb, ?front, ?back);
+            ens *x |-> ?s &*& Searcher_state::<'a, S>(t, s, haystack, hb, front, back);
+
+        // As init_ref_readonly, whose `*p |-> _` also says that `p` is within limits. Any part.
+        lem init_ref_Searcher<'a, S>(p: *S);
+            nonghost_callers_only
+            req ref_init_perm(p, ?x) &*& [?f]Searcher_shared::<'a, S>(?t, x, ?id, ?haystack, ?hb, ?front, ?back);
+            ens ref_initialized(p) &*& pointer_within_limits(p) == true &*& [f]Searcher_ref::<'a, S>(t, p, id, haystack, hb, front, back) &*&
+                Searcher_ref_end_token::<'a, S>(t, p, x, id, f);
+
+        // The same part, back on `t`.
         lem end_ref_Searcher<'a, S>(p: *S);
             nonghost_callers_only
-            req ref_initialized(p) &*& Searcher_ref::<'a, S>(?t, p, ?haystack, ?hb, ?front, ?back) &*& Searcher_ref_end_token::<'a, S>(p, ?x);
-            ens *x |-> ?s &*& Searcher_state::<'a, S>(t, s, haystack, hb, front, back);
+            req ref_initialized(p) &*& Searcher_ref_end_token::<'a, S>(?t, p, ?x, ?id, ?f) &*& [f]Searcher_ref::<'a, S>(t, p, id, ?haystack, ?hb, ?front, ?back);
+            ens [f]Searcher_shared::<'a, S>(t, x, id, haystack, hb, front, back);
+
+        // If the searcher is Sync, a part may be used on another thread. Ending stays with `t` (the end tokens name it), so every
+        // part must be moved back first.
+        lem Searcher_ref_sync<'a, S>(t0: thread_id_t, t1: thread_id_t, p: *S);
+            req is_Sync(typeid(S)) == true &*& [?f]Searcher_ref::<'a, S>(t0, p, ?id, ?haystack, ?hb, ?front, ?back);
+            ens [f]Searcher_ref::<'a, S>(t1, p, id, haystack, hb, front, back);
 
         // True only if `S: DoubleEndedSearcher` and keeps that trait's conditions: then `next()` and `next_back()` "can not walk past
         // each other". The docs say this of `next` and `next_back`; that it also holds for `next_match` and `next_match_back` is our reading.
@@ -2105,12 +2127,12 @@ mod str {
 
         trait Searcher<'a> {
 
-            // "Getter for the underlying string to be searched in. Will always return the same &str." Only on the thread that owns
-            // the searcher, and as long as the string is there: an impl may count its calls in an Rc<Cell<u32>> or in a Cell of its own,
-            // and it may read the string.
+            // TRUSTED, approved by Tony 2026-12-12 (Ch22 remainder; item 10 of 10: this contract of `haystack`).
+            // "Getter for the underlying string to be searched in. Will always return the same &str." With any part of the
+            // reference, on the thread that holds it: safe Rust calls it while other `&` exist, and from another thread if `Self: Sync`.
             fn haystack<'b>(self: &'b Self) -> &'a str;
-            //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& Searcher_ref::<'a, Self>(t, self, ?haystack, ?hb, ?front, ?back);
-            //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& Searcher_ref::<'a, Self>(t, self, haystack, hb, front, back) &*& result == haystack;
+            //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?f]Searcher_ref::<'a, Self>(t, self, ?id, ?haystack, ?hb, ?front, ?back);
+            //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [f]Searcher_ref::<'a, Self>(t, self, id, haystack, hb, front, back) &*& result == haystack;
 
             // "Every returned Some((a, b)) must satisfy a <= b <= self.haystack().len(), and both endpoints must lie on
             // UTF-8 character boundaries. Matched ranges must be returned in forward order, without revisiting
