@@ -18,6 +18,11 @@ let is_ghost_tail_fn_name (name : string) =
    translated as direct calls of `drop`; other drops keep std::ptr::drop_in_place. *)
 let explicit_drop_fn_paths : string list ref = ref []
 
+(* SOUNDNESS (G338, scratch candidate): set when a shared slice is borrowed through create_slice_ref_for_len, which asked for the
+   elements and a valid pointer. The exporter (is_only_for_slice_len) guarantees that the next call, which ends the same basic block, is
+   `<[T]>::len` or `<[T]>::is_empty` with that temporary as its only argument. That call clears it. *)
+let slice_len_temp_pending : bool ref = ref false
+
 (* Def paths of the closures whose bodies are verified in this run (see `closure_bodies_to_verify`) *)
 let verified_closure_paths : string list ref = ref []
 
@@ -3184,7 +3189,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 Ok
                   ( tmp_rvalue_binders,
                     FnCallResult (Ast.CastExpr (fn_loc, PtrTypeExpr (fn_loc, gen_arg_ty_info.vf_ty), arg)) )
+            (* SOUNDNESS (G338, scratch candidate): only on the temporary of create_slice_ref_for_len, which already asked for
+               the elements. Any other `is_empty` goes through its spec. *)
+            | "std::slice::<impl [T]>::is_empty" when !slice_len_temp_pending ->
+                slice_len_temp_pending := false;
+                let [ arg ] = args in
+                Ok
+                  ( tmp_rvalue_binders,
+                    FnCallResult
+                      (Operation
+                         ( fn_loc,
+                           Eq,
+                           [ CallExpr (fn_loc, "ptr_len", [], [], [LitPat arg], Static);
+                             IntLit (fn_loc, Big_int.zero_big_int, true, false, NoLSuffix) ] )) )
             | "std::str::<impl str>::len" | "std::slice::<impl [T]>::len" | "std::ptr::const_ptr::<impl *const [T]>::len" | "std::ptr::mut_ptr::<impl *mut [T]>::len" ->
+                slice_len_temp_pending := false;
                 let [ arg ] = args in
                 Ok
                   ( tmp_rvalue_binders,
@@ -4205,7 +4224,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               | `Str, Shared, _, _ -> "create_str_ref"
               | `Slice _, Shared, SharedRef, _ -> "reborrow_slice_ref"
               | `Slice _, Shared, _, _ when only_for_slice_len_get ref_data_cpn ->
-                  "create_slice_ref_for_len"
+                  (slice_len_temp_pending := true; "create_slice_ref_for_len")
               | `Slice _, Shared, _, _ -> "create_slice_ref"
               | `Adt ("std::cell::UnsafeCell", _, _), Shared, _, _
                 when place_through_raw_ptr_get ref_data_cpn ->
@@ -4723,6 +4742,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         Rocq_writer.rocq_print_tuple_element TranslatorArgs.rocq_writer @@ fun () ->
         Rocq_writer.rocq_print_big_record TranslatorArgs.rocq_writer @@ fun () ->
         let statements_cpn = statements_get_list bblock_cpn in
+        slice_len_temp_pending := false;
         let* statements =
           Rocq_writer.rocq_print_big_record_field TranslatorArgs.rocq_writer "statements" @@ fun () ->
             Rocq_writer.rocq_print_big_list TranslatorArgs.rocq_writer @@ fun () ->
@@ -4736,6 +4756,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           Rocq_writer.rocq_print_big_record_field TranslatorArgs.rocq_writer "terminator" @@ fun () ->
             translate_terminator ret_place_id terminator_cpn
         in
+        slice_len_temp_pending := false;
         let bblock : Mir.basic_block =
           {
             id;
