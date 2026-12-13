@@ -3711,7 +3711,9 @@ mod collections {
 mod vec {
 
     struct Vec<T, A>;
-    
+    // Ch10 (String): opaque declarations only, no contract. Listed for Tony 2026-12-13.
+    struct IntoIter<T, A>;
+
     //@ pred Vec<T, A>(self: Vec<T, A>, capacity: usize, elems: list<T>); // This predicate does *not* assert ownership of the elements.
     //@ pred Vec_minus_buffer<T, A>(self: Vec<T, A>, capacity: usize, len: usize, buffer: *T);
     

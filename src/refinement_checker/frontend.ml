@@ -123,9 +123,18 @@ let run_vf_mir_exporter (rustc_args : string list) (rs_file_path : string) =
             install it."
            tchain_name tchain_name)
     else
+      (* Opt-in, as in rust_fe.ml: a --sysroot in the user's rustc args replaces the toolchain's. *)
+      let user_sysroot =
+        List.exists
+          (fun arg ->
+            arg = "--sysroot" || String.starts_with ~prefix:"--sysroot=" arg)
+          rustc_args
+      in
+      let sysroot_args =
+        if user_sysroot then [] else [ "--sysroot=" ^ tchain_root ]
+      in
       let args =
-        Array.of_list
-          ([ bin_path; rs_file_path; "--sysroot=" ^ tchain_root ] @ rustc_args)
+        Array.of_list ([ bin_path; rs_file_path ] @ sysroot_args @ rustc_args)
       in
       let current_env = Unix.environment () in
       let env =

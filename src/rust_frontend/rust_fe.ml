@@ -119,7 +119,12 @@ module Make (Args : RUST_FE_ARGS) = struct
       if not (Array.exists (String.starts_with ~prefix:rustc_driver_prefix) (Sys.readdir tchain_lib)) then
         Error (`RustcDriverMissing tchain_name)
       else
-      let args = Array.of_list ([bin_path; rs_file_path; "--sysroot=" ^ tchain_root] @ rustc_args) in
+      (* Opt-in: when the user passes --sysroot in -rustc_args (e.g. a library proof that needs its own core and alloc),
+         use that sysroot instead of the toolchain's. Its crates then count as the standard library (see std_lookalikes,
+         G283), so the user takes responsibility for what that sysroot contains. *)
+      let user_sysroot = List.exists (fun arg -> arg = "--sysroot" || String.starts_with ~prefix:"--sysroot=" arg) rustc_args in
+      let sysroot_args = if user_sysroot then [] else ["--sysroot=" ^ tchain_root] in
+      let args = Array.of_list ([bin_path; rs_file_path] @ sysroot_args @ rustc_args) in
       let current_env = Unix.environment () in
       let* env = add_path_to_env_var current_env (match Vfconfig.platform with MacOS -> "DYLD_LIBRARY_PATH" | Windows -> "PATH" | _ -> "LD_LIBRARY_PATH") tchain_lib in
       (* Printf.eprintf "Running %s with arguments %s\n" bin_path (String.concat " " (List.map (Printf.sprintf "'%s'") (Array.to_list args)));
