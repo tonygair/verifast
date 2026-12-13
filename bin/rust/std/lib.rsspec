@@ -1990,7 +1990,8 @@ mod slice {
         ens [f](self as *T)[..self.len()] |-> vs &*&
             result.0 as *[T; N] as *T == self as *T &*& 0 <= result.0.len() &*&
             result.0.len() * int_of_const(typeid(N)) + result.1.len() == self.len() &*&
-            result.1 as *T == self as *T + result.0.len() * int_of_const(typeid(N)) &*& 0 <= result.1.len() &*& result.1.len() < int_of_const(typeid(N));
+            result.1 as *T == self as *T + result.0.len() * int_of_const(typeid(N)) &*& 0 <= result.1.len() &*& result.1.len() < int_of_const(typeid(N)) &*&
+            result.0.len() == self.len() / int_of_const(typeid(N)); // TRUSTED (Tony 2026-12-13): "the slice divided into N-element arrays", so len / N of them
         @*/
         //@ on_unwind_ens false;
 
