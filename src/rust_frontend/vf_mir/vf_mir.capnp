@@ -1204,6 +1204,9 @@ struct VfMir {
     traits @5: IndList(Trait);
     traitImpls @3: List(TraitImpl);
     concreteAssocTypes @10: List(ConcreteAssocType);
+    # rustc's normalisation of the projections without params or lifetimes in the signatures of the calls routed by
+    # resolvedLocalImplItem (Ch10), e.g. `<RangeFrom<usize> as SliceIndex<str>>::Output == str`. params, otherImpls: empty.
+    routedProjections @28: List(ConcreteAssocType);
     bodies @1: List(Body);
     ghostDeclBatches @2: List(Annotation);
     modules @6: List(Module);

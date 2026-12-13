@@ -11496,7 +11496,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                        | _ -> None)))
       in
       let concrete_projection_eq_stmts =
-        VfMirRd.VfMir.concrete_assoc_types_get_list vf_mir_cpn
+        (* routedProjections (Ch10): rustc's normalisation of the fully concrete projections in the signatures of the calls
+           routed by resolvedLocalImplItem, e.g. `<RangeFrom<usize> as SliceIndex<str>>::Output == str` (core's impl).
+           SOUNDNESS: each is rustc's own normalisation in the empty environment at types without params or lifetimes,
+           so it holds wherever the projection occurs; the exporter drops it if a trait reference VeriFast might not tell
+           apart from it (G190) might implement the trait. It has no params and no other impls, and
+           foreignImplMightApply is false, so below it is registered as a plain concrete equality, under the same
+           conditions as an impl's (the trait is local or its associated type is declared in a header). *)
+        (VfMirRd.VfMir.concrete_assoc_types_get_list vf_mir_cpn
+         @ VfMirRd.VfMir.routed_projections_get_list vf_mir_cpn)
         |> List.concat_map (fun def_cpn ->
              (* If a type cannot be translated, the equality is not registered. *)
              match

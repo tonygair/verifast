@@ -1178,6 +1178,7 @@ use rustc_span::RemapPathScopeComponents;
             });
             self.encode_trait_impls(&mut vf_mir_cpn);
             self.encode_concrete_assoc_types(&mut vf_mir_cpn);
+            self.encode_routed_projections(&mut vf_mir_cpn);
             self.encode_nested_items(&mut vf_mir_cpn);
             let verifast_names = crate::verifast_names::verifast_names(self.tcx);
             vf_mir_cpn.fill_verifast_names(verifast_names.iter().map(|s| s.as_str()));
@@ -1810,17 +1811,33 @@ use rustc_span::RemapPathScopeComponents;
             def_id: rustc_hir::def_id::DefId,
             args: ty::GenericArgsRef<'tcx>,
         ) -> Option<rustc_hir::def_id::DefId> {
+            Self::resolved_local_impl_instance(tcx, typing_env, def_id, args).map(|instance| instance.def_id())
+        }
+
+        /// As resolved_local_impl_item, with the impl item's own generic args.
+        fn resolved_local_impl_instance(
+            tcx: TyCtxt<'tcx>,
+            typing_env: ty::TypingEnv<'tcx>,
+            def_id: rustc_hir::def_id::DefId,
+            args: ty::GenericArgsRef<'tcx>,
+        ) -> Option<ty::Instance<'tcx>> {
             use ty::TypeVisitableExt;
             tcx.trait_of_assoc(def_id)?;
             if args.has_non_region_param() || args.has_infer() || args.has_escaping_bound_vars() {
                 return None;
             }
             let args = tcx.try_normalize_erasing_regions(typing_env, ty::Unnormalized::new(args)).ok()?;
-            let callee = match ty::Instance::try_resolve(tcx, typing_env, def_id, args) {
-                Ok(Some(ty::Instance { def: ty::InstanceKind::Item(callee), .. })) => callee,
+            let instance = match ty::Instance::try_resolve(tcx, typing_env, def_id, args) {
+                Ok(Some(instance @ ty::Instance { def: ty::InstanceKind::Item(_), .. })) => instance,
                 _ => return None,
             };
-            if !callee.is_local() || tcx.defaultness(callee).is_default() {
+            let callee = instance.def_id();
+            // A closure called through `Fn::call` resolves to the closure itself, which is no impl item (and
+            // `defaultness` on it is an ICE).
+            if !callee.is_local() || tcx.def_kind(callee) != rustc_hir::def::DefKind::AssocFn {
+                return None;
+            }
+            if tcx.defaultness(callee).is_default() {
                 return None;
             }
             let impl_did = tcx.impl_of_assoc(callee)?;
@@ -1830,7 +1847,173 @@ use rustc_span::RemapPathScopeComponents;
             if Self::impl_is_only_candidate(tcx, impl_did) {
                 return None;
             }
-            Some(callee)
+            Some(instance)
+        }
+
+        /// The projections in the instantiated signatures of the calls that resolved_local_impl_item routes, with rustc's
+        /// normalisation of each (Ch10: `&<RangeFrom<usize> as SliceIndex<str>>::Output` in `String::index`'s result is
+        /// `&str`, by core's impl). Exported as `routedProjections` and registered as concrete projection equalities.
+        ///
+        /// SOUNDNESS: a projection is kept only if it is fully concrete (no type, const or lifetime params, no infer or
+        /// bound vars, no lifetimes at all, no const args, no nested aliases) and its normal form is too. Then the
+        /// equality is rustc's own normalisation in the empty (fully monomorphized) environment, so it holds wherever
+        /// the projection occurs, whatever the caller's where-clauses. VeriFast's projection types can also stand for
+        /// trait references it does not tell apart from this one (G190, e.g. `*const T` / `*mut T`, `UnsafeCell<T>` /
+        /// `T`); so the projection is dropped if any such lookalike trait reference other than itself might implement
+        /// the trait (rustc, coherence mode: "might" counts as yes). A lookalike that does not implement the trait has
+        /// no such projection in a well-typed program.
+        fn routed_projections(&self) -> Vec<(ty::AliasTy<'tcx>, ty::Ty<'tcx>, Span)> {
+            use rustc_infer::infer::TyCtxtInferExt;
+            use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt;
+            use rustc_trait_selection::traits::{Obligation, ObligationCause};
+            use ty::TypeVisitableExt;
+            let tcx = self.tcx;
+            let mut result: Vec<(ty::AliasTy<'tcx>, ty::Ty<'tcx>, Span)> = Vec::new();
+            for (body, _) in &self.bodies {
+                let typing_env = body.typing_env(tcx);
+                for bb in body.basic_blocks.iter() {
+                    let mir::TerminatorKind::Call { func, fn_span, .. } = &bb.terminator().kind else { continue };
+                    let Some((def_id, substs)) = func.const_fn_def() else { continue };
+                    let Some(instance) = Self::resolved_local_impl_instance(tcx, typing_env, def_id, substs) else { continue };
+                    let sig = tcx.fn_sig(instance.def_id()).instantiate(tcx, instance.args).skip_normalization().skip_binder();
+                    for ty in sig.inputs_and_output.iter() {
+                        for arg in ty.walk() {
+                            let Some(t) = arg.as_type() else { continue };
+                            let ty::TyKind::Alias(_, alias) = *t.kind() else { continue };
+                            let ty::AliasTyKind::Projection { def_id: assoc_did } = alias.kind else { continue };
+                            if alias.args.has_param()
+                                || alias.args.has_infer()
+                                || alias.args.has_escaping_bound_vars()
+                                || alias.args.has_aliases()
+                                || alias.args.iter().any(|a| a.as_region().is_some() || a.as_const().is_some())
+                                || t.walk().any(|a| a.as_region().is_some())
+                            {
+                                continue;
+                            }
+                            let trait_did = tcx.parent(assoc_did);
+                            if alias.args.len() != tcx.generics_of(trait_did).count() {
+                                continue; // a generic associated type's own args
+                            }
+                            if result.iter().any(|(a, _, _)| *a == alias) {
+                                continue;
+                            }
+                            let Ok(norm) = tcx.try_normalize_erasing_regions(
+                                ty::TypingEnv::fully_monomorphized(),
+                                ty::Unnormalized::new(t),
+                            ) else {
+                                continue;
+                            };
+                            if norm == t || norm.has_aliases() || norm.has_param() || norm.walk().any(|a| a.as_region().is_some()) {
+                                continue;
+                            }
+                            // G190: no lookalike trait reference other than this one may implement the trait. Judged
+                            // against the impls of this crate and its dependencies as they are (not in coherence mode,
+                            // which also counts impls a future version of an upstream crate might add: those are not
+                            // the crates being verified). A crate that depends on this one cannot add an impl for a
+                            // lookalike either (orphan rule): the lookalikes have no params, and their only unknowns
+                            // are the contents of the UnsafeCell / ManuallyDrop wrappers, which are not #[fundamental],
+                            // so no unknown can make a type of that crate local. The guard below refuses the
+                            // projection if that ever changes (an unknown directly under a fundamental type or bare).
+                            let infcx = tcx.infer_ctxt().build(ty::TypingMode::non_body_analysis());
+                            let mut refs: Vec<Vec<ty::GenericArg<'tcx>>> = vec![Vec::new()];
+                            let mut too_many = false;
+                            for a in alias.args.iter() {
+                                let alternatives: Vec<ty::GenericArg<'tcx>> = match a.as_type() {
+                                    Some(ty) => match Self::vf_lookalikes(tcx, &infcx, ty, true) {
+                                        Some(tys) => tys.into_iter().map(|ty| ty.into()).collect(),
+                                        None => {
+                                            too_many = true;
+                                            break;
+                                        }
+                                    },
+                                    None => vec![a],
+                                };
+                                refs = refs
+                                    .iter()
+                                    .flat_map(|prefix| {
+                                        alternatives.iter().map(|alt| {
+                                            let mut args = prefix.clone();
+                                            args.push(*alt);
+                                            args
+                                        })
+                                    })
+                                    .collect();
+                                if refs.len() > 2000 {
+                                    too_many = true;
+                                    break;
+                                }
+                            }
+                            if too_many {
+                                continue;
+                            }
+                            let unknown_could_be_downstream = refs.iter().flatten().any(|arg| {
+                                arg.walk().any(|a| match a.as_type().map(|t| *t.kind()) {
+                                    Some(ty::TyKind::Infer(_)) => {
+                                        // Only as the content of an UnsafeCell or ManuallyDrop wrapper.
+                                        !arg.walk().any(|outer| {
+                                            outer.as_type().is_some_and(|o| match *o.kind() {
+                                                ty::TyKind::Adt(def, args) => {
+                                                    (def.is_unsafe_cell() || def.is_manually_drop())
+                                                        && args.type_at(0) == a.expect_ty()
+                                                }
+                                                _ => false,
+                                            })
+                                        })
+                                    }
+                                    Some(ty::TyKind::Ref(_, inner, _)) => inner.is_ty_var(),
+                                    Some(ty::TyKind::Adt(def, args)) => {
+                                        def.is_fundamental() && args.types().any(|t| t.is_ty_var())
+                                    }
+                                    _ => false,
+                                })
+                            });
+                            if unknown_could_be_downstream {
+                                continue;
+                            }
+                            let lookalike_might_apply = refs.iter().any(|args| {
+                                let args = tcx.mk_args(args);
+                                args != alias.args
+                                    && infcx.probe(|_| {
+                                        let trait_ref = ty::TraitRef::new_from_args(tcx, trait_did, args);
+                                        infcx.predicate_may_hold(&Obligation::new(
+                                            tcx,
+                                            ObligationCause::dummy(),
+                                            ty::ParamEnv::empty(),
+                                            trait_ref,
+                                        ))
+                                    })
+                            });
+                            if lookalike_might_apply {
+                                continue;
+                            }
+                            result.push((alias, norm, *fn_span));
+                        }
+                    }
+                }
+            }
+            result
+        }
+
+        fn encode_routed_projections(&mut self, vf_mir_cpn: &mut vf_mir_cpn::Builder<'_>) {
+            let mut enc_ctx = EncCtx::new(self.tcx, EncKind::Other, LinkedList::new(), Vec::new());
+            let projections = self.routed_projections();
+            let tcx = self.tcx;
+            vf_mir_cpn.fill_routed_projections(&projections, |mut def_cpn, (alias, norm, span)| {
+                Self::encode_span_data(tcx, &span.data(), def_cpn.reborrow().init_span());
+                let assoc_did = match alias.kind {
+                    ty::AliasTyKind::Projection { def_id } => def_id,
+                    _ => unreachable!(),
+                };
+                def_cpn.set_of_trait(&tcx.def_path_str(tcx.parent(assoc_did)));
+                def_cpn.fill_gen_args(alias.args.iter(), |gen_arg_cpn, gen_arg| {
+                    Self::encode_gen_arg(tcx, &mut enc_ctx, gen_arg, gen_arg_cpn);
+                });
+                def_cpn.fill_params(std::iter::empty::<&str>());
+                def_cpn.set_name(tcx.item_name(assoc_did).as_str());
+                def_cpn.set_foreign_impl_might_apply(false);
+                def_cpn.fill_other_impls(&[] as &[()], |_, _| {});
+                Self::encode_ty(tcx, &mut enc_ctx, *norm, def_cpn.init_ty());
+            });
         }
 
         fn impl_is_only_candidate(tcx: TyCtxt<'tcx>, impl_def_id: rustc_hir::def_id::DefId) -> bool {
