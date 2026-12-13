@@ -1662,6 +1662,15 @@ mod array {
 
 mod slice {
 
+    // S13 (Ch10 String::drain), TRUSTED, approved by Tony 2026-12-13 12:22 ("Approve S13 and S14"; draft sha256 98c68f2a07c59440).
+    // core::slice::range (reached as std::slice::range). The library computes the bounds from the RangeBounds value and panics
+    // unless start <= end <= bounds.end. TRUSTED: that it returns only such a range. It may call the caller's
+    // RangeBounds impl (safe code); `range` is consumed, as in Rust.
+    fn range<R>(range: R, bounds: std::ops::RangeTo<usize>) -> std::ops::Range<usize>;
+    //@ req thread_token(?t) &*& <R>.own(t, range);
+    //@ ens thread_token(t) &*& result.start <= result.end &*& result.end <= bounds.end;
+    //@ on_unwind_ens thread_token(t);
+
     struct Iter<'a, T>;
     
     struct IterMut<'a, T>;
@@ -3770,6 +3779,8 @@ mod vec {
     struct Vec<T, A>;
     // Ch10 (String): opaque declarations only, no contract. Listed for Tony 2026-12-13.
     struct IntoIter<T, A>;
+    // S14 (Ch10 String::drain), approved by Tony 2026-12-13 12:22: opaque declaration, no contract.
+    struct Drain<'a, T, A>;
 
     //@ pred Vec<T, A>(self: Vec<T, A>, capacity: usize, elems: list<T>); // This predicate does *not* assert ownership of the elements.
     // S8 (Ch10, TRUSTED, approved by Tony 2026-12-13 09:21): declared precise; amended by S8a (approved 09:29):
@@ -3858,6 +3869,26 @@ mod vec {
         fn set_len<'a>(self: &'a Vec<T, A>, new_len: usize);
         //@ req *self |-> ?self0 &*& Vec_minus_buffer::<T, A>(self0, ?capacity, ?len, ?buffer) &*& new_len <= capacity;
         //@ ens *self |-> ?self1 &*& Vec_minus_buffer::<T, A>(self1, capacity, new_len, buffer);
+        //@ on_unwind_ens false;
+
+        // S14 (Ch10 String::drain), TRUSTED, approved by Tony 2026-12-13 12:22 ("Approve S13 and S14"; draft sha256 98c68f2a07c59440).
+        // Vec::drain, for a Vec<u8> and a Range<usize> only. TRUSTED: the new contents are given AT THE CALL:
+        // the elements before `start` and from `end` on, with the same capacity. That is what happens once the
+        // returned Drain is dropped. In this proof it is dropped at once (String's Drain::drop discards it), and VeriFast drops a
+        // temporary through ptr::drop_in_place, which needs its `.own` and gives nothing back.
+        // LIMIT: wrong for a caller that leaks the Drain (mem::forget). The docs say the Vec "may have lost and leaked
+        // elements arbitrarily" then. So this rule is sound only for callers that drop the Drain, as String::drain's
+        // Drop does. Restricted to u8, so no element ownership is involved (the Vec predicate does not own elements).
+        fn drain<R, 'a>(self: &'a Vec<T, A>, range: R) -> std::vec::Drain<'a, T, A>;
+        /*@
+        req thread_token(?t) &*& typeid(T) == typeid(u8) &*& typeid(R) == typeid(std::ops::Range<usize>) &*&
+            *self |-> ?self0 &*& Vec::<T, A>(self0, ?capacity, ?elems) &*&
+            std::str::str_slice_index_range::<R>(range) == pair(?start, ?end) &*& start <= end &*& end <= length(elems);
+        @*/
+        /*@
+        ens thread_token(t) &*& *self |-> ?self1 &*& Vec::<T, A>(self1, capacity, append(take(start, elems), drop(end, elems))) &*&
+            <std::vec::Drain<'a, T, A>>.own(t, result);
+        @*/
         //@ on_unwind_ens false;
 
         // S3 (Ch10, TRUSTED, approved by Tony 2026-12-13 09:00).
