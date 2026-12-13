@@ -1976,6 +1976,15 @@ mod slice {
         req true;
         ens slice_index_ptr::<T, std::ops::RangeTo<usize>>(p, index) == ptr_unsize_array::<T>(p as pointer, index.end) as pointer;
 
+    // S11a (Ch10 String::remove), approved by Tony 2026-12-13 11:13 ("Approve S11"; draft sha256 fb20fd673fa0c39e).
+    // The start of a `RangeFrom<usize>` index, for specs that are generic in the index type (String's
+    // `impl<I: SliceIndex<str>> Index<I>`). Unspecified for other index types.
+    fix range_from_start<I>(index: I) -> usize;
+
+    lem_auto(range_from_start::<std::ops::RangeFrom<usize>>(index)) range_from_start_RangeFrom(index: std::ops::RangeFrom<usize>);
+        req true;
+        ens range_from_start::<std::ops::RangeFrom<usize>>(index) == index.start;
+
     // Read access to the elements of a slice. An empty slice has no memory, so there it asks for nothing: a `&[T]` of length 0 may
     // have an address outside every allocation, for which there is no array chunk. (A length is never negative. `<=` is there because
     // ghost code can't always show that.)
