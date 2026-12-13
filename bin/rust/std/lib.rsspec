@@ -290,6 +290,32 @@ mod iter {
 
     }
 
+    // S10b (Ch10, TRUSTED, approved by Tony 2026-12-13 10:18, draft sha256 dd91e21af30bf302). `Rev::next` is `Chars::next_back`:
+    // the contract of the (Ch22, 06a41c2b) Chars::next_back spec word for word, with `*self` read as `(*self).iter`.
+    impl<'a> std::iter::Iterator for std::iter::Rev<std::str::Chars<'a>> {
+
+        // `Rev::next` is `Chars::next_back`: the last char, if any.
+        fn next<'b>(self: &'b mut std::iter::Rev<std::str::Chars<'a>>) -> std::option::Option<char>;
+        //@ req (*self).iter |-> ?chars0 &*& [?f](chars0.as_str() as *u8)[..chars0.as_str().len()] |-> ?bs &*& is_valid_utf8(bs) == true;
+        /*@
+        ens [f](chars0.as_str() as *u8)[..chars0.as_str().len()] |-> bs &*& (*self).iter |-> ?chars1 &*&
+            match result {
+                Option::None => bs == [],
+                Option::Some(c) =>
+                    bs != [] &*&
+                    chars1.as_str() as *u8 == chars0.as_str() as *u8 &*&
+                    chars1.as_str().len() == chars0.as_str().len() - char_len_utf8(c) &*&
+                    char_len_utf8(c) <= chars0.as_str().len() &*&
+                    is_unicode_scalar_value(c) == true &*&
+                    drop(chars1.as_str().len(), bs) == char_utf8(c) &*&
+                    utf8_seq_len(nth(chars1.as_str().len(), bs)) == char_len_utf8(c) &*&
+                    is_valid_utf8(take(chars1.as_str().len(), bs)) == true
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
     impl std::iter::Iterator for std::iter::Rev<std::ops::Range<usize>> {
 
         // `Rev::next` is `Range::next_back`: the last element, if any.
@@ -2699,6 +2725,12 @@ mod str {
     }
 
     impl<'a> std::iter::Iterator for std::str::Chars<'a> {
+
+        // S10a (Ch10, TRUSTED, approved by Tony 2026-12-13 10:18, draft sha256 dd91e21af30bf302). As Range<usize>::rev.
+        fn rev(self: std::str::Chars<'a>) -> std::iter::Rev<std::str::Chars<'a>>;
+        //@ req true;
+        //@ ens result == std::iter::Rev::<std::str::Chars<'a>> { iter: self };
+        //@ on_unwind_ens false;
 
         // Decodes the first UTF-8 sequence of the remaining bytes, which must be valid UTF-8
         // (`core::str::next_code_point`, safety: "`bytes` must produce a valid UTF-8-like string").
