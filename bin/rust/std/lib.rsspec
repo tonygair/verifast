@@ -2703,11 +2703,14 @@ mod str {
         fn index<'a>(self: &'a str, index: std::ops::RangeFrom<usize>) -> &'a str;
         //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f &*& is_valid_utf8(bs) == true;
         /*@
-        ens index.start <= self.len() &*& result as *u8 == self as *u8 + index.start &*& result.len() == self.len() - index.start &*&
+        ens index.start <= self.len() &*& is_char_boundary(bs, index.start) == true &*&
+            result as *u8 == self as *u8 + index.start &*& result.len() == self.len() - index.start &*&
             [f](self as *u8)[..index.start] |-> take(index.start, bs) &*&
             [f](result as *u8)[..result.len()] |-> drop(index.start, bs);
         @*/
         //@ on_unwind_ens [f](self as *u8)[..self.len()] |-> bs &*& !is_char_boundary(bs, index.start);
+        // S12 (Ch10 String::remove), approved by Tony 2026-12-13 11:01 ("Approve S12"; draft sha256 f40f945817a64bcf):
+        // `is_char_boundary(bs, index.start) == true` added to the ens. core's impl panics unless the start is a boundary.
 
     }
 
