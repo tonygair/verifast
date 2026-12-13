@@ -194,6 +194,10 @@ verifast -allow_should_fail -allow_dead_code own_mono_generic_slice_field.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code trait_impl_routing.rs
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code trait_impl_routing_generic_trait.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_assume -allow_should_fail -allow_dead_code generic_impl_call.rs
+verifast -ignore_unwind_paths drop_field_no_glue.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code drop_field_glue_fail.rs
+verifast -ignore_unwind_paths staged_api_feature_bound.rs
+verifast -ignore_unwind_paths drop_impl_elided_lifetime.rs
 verifast -allow_should_fail -allow_dead_code slice_iter_specs.rs
 verifast -allow_should_fail -allow_dead_code slice_iter_next.rs
 verifast -allow_should_fail -allow_dead_code slice_iter_own.rs

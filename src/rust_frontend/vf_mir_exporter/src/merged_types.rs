@@ -475,13 +475,28 @@ impl<'tcx> Checker<'tcx> {
                 bound()
             ));
         }
-        let Ok(source) = tcx.codegen_select_candidate(self.typing_env.as_query_input(trait_ref)) else {
-            return Err(format!("VeriFast cannot check the trait bound {}: cannot find the impl that is used", bound()));
+        // DRAFT for Tony (Ch10, not yet approved): rustc cannot pick an impl when a `#[marker]` trait has two that apply and
+        // one is gated on an unstable feature in a `staged_api` crate (e.g. `AllocatorNightly` for `Global`, needed by
+        // `Vec::drain`: `impl<A: Allocator> AllocatorNightly for A` and `impl AllocatorNightly for Global`). A marker trait
+        // has no items, so which impl applies makes no difference to the program. Accept the bound if the trait is a
+        // marker trait and an impl exists for exactly this trait ref, with no generics and no where-clauses.
+        let source = match tcx.codegen_select_candidate(self.typing_env.as_query_input(trait_ref)) {
+            Ok(source) => Some(source),
+            Err(_) if assoc_tys.is_empty()
+                && tcx.trait_def(trait_did).is_marker
+                && tcx.all_impls(trait_did).any(|impl_id| {
+                    tcx.generics_of(impl_id).count() == 0
+                        && tcx.impl_trait_header(impl_id).trait_ref.skip_binder() == trait_ref
+                        && tcx.clauses_of(impl_id).clauses.is_empty()
+                }) => None,
+            Err(_) => {
+                return Err(format!("VeriFast cannot check the trait bound {}: cannot find the impl that is used", bound()));
+            }
         };
         if !assoc_tys.is_empty() && (self.env_has_lookalike(trait_ref) || !self.env_agrees_on_assoc_tys(trait_ref)) {
             return not_told_apart();
         }
-        match source {
+        if let Some(source) = source { match source {
             // It follows from the where-clauses.
             ImplSource::Param(_) => return Ok(()),
             ImplSource::Builtin(..) => {
@@ -531,7 +546,7 @@ impl<'tcx> Checker<'tcx> {
                     self.check_ty(value_ty, depth + 1)?;
                 }
             }
-        }
+        } }
         // What the bound implies
         for clause in tcx.explicit_super_clauses_of(trait_did).iter_instantiated_copied(tcx, trait_ref.args) {
             let (clause, _) = clause.skip_norm_wip();

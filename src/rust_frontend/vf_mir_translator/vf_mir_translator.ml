@@ -6306,7 +6306,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
   (* opened: the precondition is `*self |-> ?_v &*& Ty_own(_t, _v)` instead of `Ty_full_borrow_content(_t, self)`.
      Used as the template for a drop impl with an explicit spec (G43), so that the spec can name self's value;
      it is what every drop site (incl. std::ptr::drop_in_place's callers) holds. *)
-  let gen_drop_contract ?(opened = false) adt_defs self_ty self_ty_targs self_lft_args limpl =
+  (* [for_user_contract]: the template only checks a Drop::drop contract the user wrote (it is not the contract the
+     body is verified against). Ch10, approved by Tony 2026-12-13 13:18 (option (a)): then a field without drop glue
+     (rustc's needs_drop = false) is asked for only its points-to, not its ownership. After Drop::drop the compiler
+     runs only the fields' drop glue, so such a field is never used again and its ownership may be forgotten, as
+     String's Drain does with its `iter: Chars<'a>`, whose bytes drop has just removed. A drop without a contract of
+     its own keeps the full template, so bodies that hand that ownership back still verify unchanged. *)
+  let gen_drop_contract ?(opened = false) ?(for_user_contract = false) adt_defs self_ty self_ty_targs self_lft_args limpl =
     let outlives_clauses = [] in
     let open Ast in
     let ({ loc = ls; tparams; lft_params; fds_no_zst } : Mir.adt_def_tr) =
@@ -6425,10 +6431,23 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                     [],
                     Static ) )))
     in
-    List.iter2
-      (fun targ tparam ->
+    (* Ch10, approved by Tony 2026-12-13 13:30: the impl may name the struct's lifetime parameters differently, e.g.
+       `impl Drop for Drain<'_>`, whose elided lifetime is called '_0. The contract below is written in the impl's own
+       names (self_ty_targs, self_lft_args), so a renaming is fine as long as each lifetime argument is a distinct
+       lifetime parameter of the impl, in the struct's order. Type arguments must still be the type parameters. *)
+    let n_lfts = List.length lft_params in
+    let lft_targs = List.filteri (fun i _ -> i < n_lfts) self_ty_targs in
+    let lft_targ_names = List.map (function Ast.IdentTypeExpr (_, None, x) -> Some x | _ -> None) lft_targs in
+    let lfts_renamed =
+      List.length self_lft_args = n_lfts
+      && lft_targ_names = List.map (fun x -> Some ("'" ^ x)) self_lft_args
+      && List.length (List.sort_uniq compare self_lft_args) = n_lfts
+    in
+    List.iteri
+      (fun i (targ, tparam) ->
         match targ with
         | Ast.IdentTypeExpr (_, None, x) when x = tparam -> ()
+        | _ when i < n_lfts && lfts_renamed -> ()
         | _ ->
             raise
               (Ast.StaticError
@@ -6436,8 +6455,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                    "A drop function for a struct type whose type arguments are \
                     not identical to its type parameters is not yet supported",
                    None )))
-      self_ty_targs (lft_params @ tparams);
+      (List.combine self_ty_targs (lft_params @ tparams));
     if
+      not lfts_renamed &&
       self_lft_args
       <> List.map (fun x -> TrName.lft_name_without_apostrophe x) lft_params
     then
@@ -6456,7 +6476,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               ( ls,
                 post_na_token,
                 List.fold_right
-                  (fun ({ name; ty; loc } : Mir.field_def_tr) asn ->
+                  (fun ({ name; ty; loc; needs_drop } : Mir.field_def_tr) asn ->
                     match
                       let ty_interp = ty.interp in
                       let* points_to_asn =
@@ -6464,6 +6484,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                           (Read (loc, Var (loc, "self"), name))
                           (Some name)
                       in
+                      if for_user_contract && not needs_drop then Ok (Ast.Sep (loc, points_to_asn, asn)) else
                       let* own_asn = ty_interp.own tid (Var (loc, name)) in
                       Ok
                         (Ast.Sep
@@ -7303,6 +7324,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                     self_gen_args
                 in
                 gen_drop_contract
+                  ~for_user_contract:(contract_opt <> None)
                   ~opened:(drop_contract_is_opened
                              (List.map AnnotationRd.raw_get (ContractRd.annotations_get_list contract_cpn)))
                   body_tr_defs_ctx.adt_defs self_ty
