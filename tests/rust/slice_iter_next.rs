@@ -2,12 +2,33 @@
 // The std spec of `next` of `slice::Iter`. The caller shows that the elements that remain are still there, as for the other methods (slice_iter_specs.rs).
 use std::alloc::{alloc, dealloc, handle_alloc_error, Layout};
 
+/*@
+// G338: `[T]::iter` and `[T]::is_empty` ask for the elements. Half of a read permission, lent in the form they ask for, and back.
+lem lend_elems_or_empty<T>(p: *T, n: i32)
+    req [?f]p[..n] |-> ?vs;
+    ens [f/2]p[..n] |-> vs &*& [f/2]std::slice::elems_or_empty::<T>(p, n, vs);
+{
+    match vs { nil => {} cons(v0, vs0) => {} }
+    close [f/2]std::slice::elems_or_empty::<T>(p, n, vs);
+}
+
+lem return_elems_or_empty<T>(p: *T, n: i32)
+    req [?f]std::slice::elems_or_empty::<T>(p, n, ?vs) &*& [?g]p[..n] |-> vs;
+    ens [f + g]p[..n] |-> vs;
+{
+    open std::slice::elems_or_empty::<T>(p, n, vs);
+    if n == 0 { close [f]array::<T>(p, 0, nil); }
+}
+@*/
+
 // The caller can read the elements.
 unsafe fn second<'a>(xs: &'a [u8]) -> u8
 //@ req [?f](xs as *u8)[..xs.len()] |-> ?vs &*& 2 <= xs.len();
 //@ ens [f](xs as *u8)[..xs.len()] |-> vs &*& result == nth(1, vs);
 {
+    //@ lend_elems_or_empty(xs as *u8, xs.len());
     let mut it = xs.iter();
+    //@ return_elems_or_empty(xs as *u8, xs.len());
     //@ close std::slice::elems_alive::<u8>(xs as *u8, xs.len(), std::slice::ReadAccess(f, vs));
     it.next();
     //@ open std::slice::elems_alive::<u8>(xs as *u8, xs.len(), _);
@@ -32,7 +53,9 @@ unsafe fn none_if_empty<'a>(xs: &'a [u8]) -> bool
 //@ req [?f](xs as *u8)[..xs.len()] |-> ?vs &*& xs.len() == 0;
 //@ ens [f](xs as *u8)[..xs.len()] |-> vs &*& result == true;
 {
+    //@ lend_elems_or_empty(xs as *u8, xs.len());
     let mut it = xs.iter();
+    //@ return_elems_or_empty(xs as *u8, xs.len());
     //@ close std::slice::elems_alive::<u8>(xs as *u8, xs.len(), std::slice::ReadAccess(f, vs));
     let r = it.next();
     //@ open std::slice::elems_alive::<u8>(xs as *u8, xs.len(), _);
@@ -46,7 +69,9 @@ unsafe fn maybe_empty<'a>(xs: &'a [u8]) -> bool
 //@ req [?f](xs as *u8)[..xs.len()] |-> ?vs;
 //@ ens [f](xs as *u8)[..xs.len()] |-> vs &*& result == true; //~should_fail
 {
+    //@ lend_elems_or_empty(xs as *u8, xs.len());
     let mut it = xs.iter();
+    //@ return_elems_or_empty(xs as *u8, xs.len());
     //@ close std::slice::elems_alive::<u8>(xs as *u8, xs.len(), std::slice::ReadAccess(f, vs));
     let r = it.next();
     //@ open std::slice::elems_alive::<u8>(xs as *u8, xs.len(), _);
@@ -60,7 +85,9 @@ unsafe fn consistent<'a>(xs: &'a [u8])
 //@ req [?f](xs as *u8)[..xs.len()] |-> ?vs;
 //@ ens false; //~should_fail
 {
+    //@ lend_elems_or_empty(xs as *u8, xs.len());
     let mut it = xs.iter();
+    //@ return_elems_or_empty(xs as *u8, xs.len());
     //@ close std::slice::elems_alive::<u8>(xs as *u8, xs.len(), std::slice::ReadAccess(f, vs));
     let _r = it.next();
     //@ open std::slice::elems_alive::<u8>(xs as *u8, xs.len(), _);
@@ -96,7 +123,9 @@ unsafe fn no_share<'a, T>(xs: &'a [T])
 //@ req [?f](xs as *T)[..xs.len()] |-> ?vs &*& 1 <= xs.len();
 //@ ens [f](xs as *T)[..xs.len()] |-> vs &*& [_](<T>.share)('a, ?t, xs as *T); //~should_fail
 {
+    //@ lend_elems_or_empty(xs as *T, xs.len());
     let mut it = xs.iter();
+    //@ return_elems_or_empty(xs as *T, xs.len());
     //@ close std::slice::elems_alive::<T>(xs as *T, xs.len(), std::slice::ReadAccess(f, vs));
     let _r = it.next();
     //@ open std::slice::elems_alive::<T>(xs as *T, xs.len(), _);
@@ -150,7 +179,14 @@ unsafe fn after_free()
     //@ close slice_ref_initialized::<u8>(r + 1, 0);
     //@ close slice_ref_initialized::<u8>(r, 1);
     let xs: &[u8] = &*x;
+    //@ points_to_limits(r);
+    //@ close [1/2]array::<u8>(r + 1, 0, nil);
+    //@ close [1/2]array::<u8>(r, 1, _);
+    //@ lend_elems_or_empty(r, 1);
     let mut it = xs.iter();
+    //@ return_elems_or_empty(r, 1);
+    //@ open array::<u8>(r, 1, _);
+    //@ open array::<u8>(r + 1, 0, _);
     //@ open slice_ref_initialized::<u8>(r, 1);
     //@ open slice_ref_initialized::<u8>(r + 1, 0);
     //@ end_ref_readonly::<u8>(r);
