@@ -2590,6 +2590,14 @@ mod str {
     fix CharIndices::as_str<'a>(ci: CharIndices<'a>) -> *str;
     fix CharIndices::offset<'a>(ci: CharIndices<'a>) -> usize;
 
+    // S15 (Ch10 String::drain), TRUSTED, approved by Tony 2026-12-13 12:42 ("Approve both"; draft sha256 a699f3fce64257a0).
+    // Subtyping (a shorter 'a) does not change the remaining string, and neither does the lifetime index of the
+    // ghost function (VeriFast types a local Chars as Chars<'static>; a Drain<'a> field reads it as Chars<'a>).
+    lem Chars_upcast<'a0, 'a1>(chars: Chars<'a0>);
+        req true;
+        ens upcast::<Chars<'a0>, Chars<'a1>>(chars).as_str() == chars.as_str() &*&
+            Chars::as_str::<'a1>(chars) == Chars::as_str::<'a0>(chars);
+
     // Subtyping (a shorter 'a) does not change the remaining string or the offset.
     lem CharIndices_upcast<'a0, 'a1>(ci: CharIndices<'a0>);
         req true;
