@@ -1837,6 +1837,17 @@ mod slice {
     // ghost code can't always show that.)
     pred elems_or_empty<T>(p: *T, n: usize; vs: list<T>) = if n <= 0 { vs == nil } else { p[..n] |-> vs };
 
+    // TRUSTED (G338). What `[T]::is_empty` and `[T]::iter` ask for: evidence that `self` is not a reference to freed memory. Either
+    // the caller can read the elements (SliceRead), or it holds the slice's share at a lifetime `k` and a part of `k`'s token
+    // (SliceShared), as every safe function that is given a `&'k [T]` does. The caller gets the same back. Neither gives access.
+    inductive slice_alive_evidence<T> = SliceRead(real, list<T>) | SliceShared(lifetime_t, thread_id_t, real);
+
+    pred slice_alive<T>(l: *[T], e: slice_alive_evidence<T>) =
+        match e {
+            SliceRead(f, vs) => [f]elems_or_empty::<T>(l as *T, l.len(), vs) &*& 0 < f,
+            SliceShared(k, t, q) => [_](<[T]>.share)(k, t, l) &*& [q]lifetime_token(k) &*& 0 < q
+        };
+
     @*/
 
     impl<T> [T] {
@@ -1995,18 +2006,14 @@ mod slice {
         @*/
         //@ on_unwind_ens false;
 
-        // TRUSTED. As for get above, the caller must show that it can read the whole slice, so `self` cannot be a reference to
-        // memory that was freed (G338). It gets that permission back.
         fn is_empty<'a>(self: &'a [T]) -> bool;
-        //@ req [?f]elems_or_empty::<T>(self as *T, self.len(), ?vs) &*& 0 < f;
-        //@ ens [f]elems_or_empty::<T>(self as *T, self.len(), vs) &*& result == (self.len() == 0);
+        //@ req slice_alive::<T>(self, ?e);
+        //@ ens slice_alive::<T>(self, e) &*& result == (self.len() == 0);
         //@ on_unwind_ens false;
 
-        // "Returns an iterator over the slice. The iterator yields all items from start to end."
-        // TRUSTED. As for get above (G338). The iterator gives no access by itself: reading through it needs its own permission.
         fn iter<'a>(self: &'a [T]) -> Iter<'a, T>;
-        //@ req [?f]elems_or_empty::<T>(self as *T, self.len(), ?vs) &*& 0 < f;
-        //@ ens [f]elems_or_empty::<T>(self as *T, self.len(), vs) &*& result.as_slice() == self;
+        //@ req slice_alive::<T>(self, ?e);
+        //@ ens slice_alive::<T>(self, e) &*& result.as_slice() == self;
         //@ on_unwind_ens false;
 
     }
