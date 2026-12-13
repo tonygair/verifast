@@ -1994,15 +1994,18 @@ mod slice {
         @*/
         //@ on_unwind_ens false;
 
+        // TRUSTED. As for get above, the caller must show that it can read the whole slice, so `self` cannot be a reference to
+        // memory that was freed (G338). It gets that permission back.
         fn is_empty<'a>(self: &'a [T]) -> bool;
-        //@ req true;
-        //@ ens result == (self.len() == 0);
+        //@ req [?f]elems_or_empty::<T>(self as *T, self.len(), ?vs) &*& 0 < f;
+        //@ ens [f]elems_or_empty::<T>(self as *T, self.len(), vs) &*& result == (self.len() == 0);
         //@ on_unwind_ens false;
 
         // "Returns an iterator over the slice. The iterator yields all items from start to end."
+        // TRUSTED. As for get above (G338). The iterator gives no access by itself: reading through it needs its own permission.
         fn iter<'a>(self: &'a [T]) -> Iter<'a, T>;
-        //@ req true;
-        //@ ens result.as_slice() == self;
+        //@ req [?f]elems_or_empty::<T>(self as *T, self.len(), ?vs) &*& 0 < f;
+        //@ ens [f]elems_or_empty::<T>(self as *T, self.len(), vs) &*& result.as_slice() == self;
         //@ on_unwind_ens false;
 
     }
@@ -2452,14 +2455,16 @@ mod str {
         @*/
         //@ on_unwind_ens false;
 
+        // TRUSTED. As for chars above, the caller must show that it can read the whole string (G338). It gets that permission back.
         fn is_empty<'a>(self: &'a str) -> bool;
-        //@ req true;
-        //@ ens result == (self.len() == 0);
+        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f;
+        //@ ens [f](self as *u8)[..self.len()] |-> bs &*& result == (self.len() == 0);
         //@ on_unwind_ens false;
 
+        // TRUSTED. As for chars above (G338). The result is the same bytes; it gives no new access.
         fn as_bytes<'a>(self: &'a str) -> &'a [u8];
-        //@ req true;
-        //@ ens result as *u8 == self as *u8 &*& result.len() == self.len();
+        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f;
+        //@ ens [f](self as *u8)[..self.len()] |-> bs &*& result as *u8 == self as *u8 &*& result.len() == self.len();
         //@ on_unwind_ens false;
 
         // "Finds the closest `x` not below `index` where `is_char_boundary(x)` is `true`. If `index` is
