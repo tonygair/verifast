@@ -2576,6 +2576,12 @@ mod str {
 
     impl str {
 
+        // S1 (Ch10, TRUSTED, approved by Tony 2026-12-13 09:00).
+        fn is_char_boundary<'a>(self: &'a str, index: usize) -> bool;
+        //@ req [?f](self as *u8)[..self.len()] |-> ?bs;
+        //@ ens [f](self as *u8)[..self.len()] |-> bs &*& result == is_char_boundary(bs, index);
+        //@ on_unwind_ens false;
+
         // Safety (std docs): "The starting index must not exceed the ending index; Indexes must be within
         // bounds of the original slice; Indexes must lie on UTF-8 sequence boundaries." The last one is
         // expressed with `is_char_boundary`, as checked by `str::get` before it calls `get_unchecked`.
@@ -2827,6 +2833,13 @@ mod str {
 }
 
 mod char {
+
+    // S2 (Ch10, TRUSTED, approved by Tony 2026-12-13 09:00). Moved up from mod methods to the re-exported path,
+    // text unchanged, approved by Tony 2026-12-13 09:45 ("approve both leans").
+    unsafe fn encode_utf8_raw_unchecked(code: u32, dst: *mut u8);
+    //@ req (dst)[..char_len_utf8(code as char)] |-> _;
+    //@ ens (dst)[..char_len_utf8(code as char)] |-> char_utf8(code as char);
+    //@ on_unwind_ens false;
 
     mod methods {
 
@@ -3715,7 +3728,9 @@ mod vec {
     struct IntoIter<T, A>;
 
     //@ pred Vec<T, A>(self: Vec<T, A>, capacity: usize, elems: list<T>); // This predicate does *not* assert ownership of the elements.
-    //@ pred Vec_minus_buffer<T, A>(self: Vec<T, A>, capacity: usize, len: usize, buffer: *T);
+    // S8 (Ch10, TRUSTED, approved by Tony 2026-12-13 09:21): declared precise; amended by S8a (approved 09:29):
+    // capacity, len and buffer are outputs, determined by the Vec value self.
+    //@ pred Vec_minus_buffer<T, A>(self: Vec<T, A>; capacity: usize, len: usize, buffer: *T);
     
     /*@
     
@@ -3739,7 +3754,12 @@ mod vec {
     lem own_to_Vec<T, A>(self: Vec<T, A>);
         req thread_token(?t) &*& <Vec<T, A>>.own(t, self);
         ens thread_token(t) &*& Vec::<T, A>(self, ?capacity, ?elems) &*& foreach(elems, own::<T>(t));
-    
+
+    // TRUSTED S6 — approved by Tony 2026-12-13 09:14 ("approve S6, Global only"). Ch10 String_drop.
+    lem Vec_u8_to_own(t: thread_id_t, self: Vec<u8, std::alloc::Global>);
+        req Vec::<u8, std::alloc::Global>(self, ?capacity, ?elems);
+        ens <Vec<u8, std::alloc::Global>>.own(t, self);
+
     lem init_ref_Vec<T, A>(p: *Vec<T, A>);
         req ref_init_perm(p, ?x) &*& [?f](*x |-> ?v);
         ens ref_end_token(p, x, f/2) &*& [f/2](*x |-> v) &*& [f/2](*p |-> v) &*& ref_initialized(p);
@@ -3795,7 +3815,25 @@ mod vec {
         //@ req *self |-> ?self0 &*& Vec_minus_buffer::<T, A>(self0, ?capacity, ?len, ?buffer) &*& new_len <= capacity;
         //@ ens *self |-> ?self1 &*& Vec_minus_buffer::<T, A>(self1, capacity, new_len, buffer);
         //@ on_unwind_ens false;
-        
+
+        // S3 (Ch10, TRUSTED, approved by Tony 2026-12-13 09:00).
+        fn split_off<'a>(self: &'a Vec<T, A>, at: usize) -> Vec<T, A>;
+        //@ req *self |-> ?self0 &*& Vec::<T, A>(self0, _, ?elems);
+        //@ ens *self |-> ?self1 &*& Vec::<T, A>(self1, _, take(at, elems)) &*& Vec::<T, A>(result, _, drop(at, elems)) &*& at <= length(elems);
+        //@ on_unwind_ens *self |-> ?self1 &*& Vec::<T, A>(self1, _, elems);
+
+        // S4 (Ch10, TRUSTED, approved by Tony 2026-12-13 09:00), amended by S4a (approved 09:08).
+        fn leak<'a>(self: Vec<T, A>) -> &'a mut [T];
+        //@ req Vec::<T, A>(self, ?capacity, ?elems);
+        //@ ens (result as *T)[..length(elems)] |-> elems &*& result.len() == length(elems) &*& slice_ptr_valid::<T>(result as *T, length(elems)) == true;
+        //@ on_unwind_ens false;
+
+        // S5 (Ch10, TRUSTED, approved by Tony 2026-12-13 09:08).
+        fn as_slice<'a>(self: &'a Vec<T, A>) -> &'a [T];
+        //@ req [?f](*self |-> ?self_) &*& [f]Vec_minus_buffer::<T, A>(self_, ?capacity, ?len, ?buffer);
+        //@ ens [f](*self |-> self_) &*& [f]Vec_minus_buffer::<T, A>(self_, capacity, len, buffer) &*& result as *T == buffer &*& result.len() == len;
+        //@ on_unwind_ens false;
+
     }
     
 }

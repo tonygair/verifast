@@ -573,6 +573,11 @@ fix char_len_utf8(c: char) -> i32 {
 // std/lib.rsspec state what is known about it.
 fix char_utf8(c: char) -> list<u8>;
 
+// TRUSTED S7 — approved by Tony 2026-12-13 09:19 ("approve S7"). Ch10 String::insert. The same fact as in the ens of char::encode_utf8.
+lem char_utf8_valid(c: char);
+    req is_unicode_scalar_value(c) == true;
+    ens is_valid_utf8(char_utf8(c)) == true;
+
 pred str_share(k: lifetime_t, t: thread_id_t, l: *str) = exists(?bs) &*& [_]frac_borrow(k, mk_array(l as *u8, l.len(), bs)) &*& is_valid_utf8(bs) == true;
 type_pred_def <str>.share = str_share;
 
