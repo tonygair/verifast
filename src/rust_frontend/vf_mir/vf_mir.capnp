@@ -883,6 +883,9 @@ struct TerminatorKind {
         # steps on the path where the call unwinds, run before the unwind action. See preprocessor.rs, GhostRangeKind::OnUnwind.
         onUnwindGhost @11: Option(Annotation);
         isAsRefOfCells @12: Bool; # A call of NonNull::<T>::as_ref, where T is or has an UnsafeCell, or is a slice of such elements
+        # The local trait impl item that rustc resolves this call to (`Instance::try_resolve` at the call's own types), if the call's
+        # generic args are fully known and that item is in an impl not marked isOnlyCandidate; else empty. See resolved_impl.rs.
+        resolvedLocalImplItem @13: Text;
     }
 
     struct DropData {

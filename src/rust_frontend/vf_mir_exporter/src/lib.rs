@@ -1799,6 +1799,40 @@ use rustc_span::RemapPathScopeComponents;
         ///   or const params and the self type is an ADT that is not `#[fundamental]` (as `Box` is), because then neither
         ///   the trait nor the self type can be local to that crate. Otherwise, coherence ensures it only if the impl has no
         ///   where-clauses other than `Sized` and no `default` items (which could be specialized).
+        /// The local trait impl item that rustc runs for a call of trait fn `def_id` at `args` (Ch10, `String[idx..]` through
+        /// `impl<I: SliceIndex<str>> Index<I> for String`). Only when the args are fully known (no type or const params),
+        /// rustc resolves the call to a non-`default` item of a local trait impl, and that impl is not marked
+        /// is_only_candidate (those calls are routed already). Sound: it is the fn that runs for these types, so no other
+        /// impl, here or in another crate, can apply to this call.
+        fn resolved_local_impl_item(
+            tcx: TyCtxt<'tcx>,
+            typing_env: ty::TypingEnv<'tcx>,
+            def_id: rustc_hir::def_id::DefId,
+            args: ty::GenericArgsRef<'tcx>,
+        ) -> Option<rustc_hir::def_id::DefId> {
+            use ty::TypeVisitableExt;
+            tcx.trait_of_assoc(def_id)?;
+            if args.has_non_region_param() || args.has_infer() || args.has_escaping_bound_vars() {
+                return None;
+            }
+            let args = tcx.try_normalize_erasing_regions(typing_env, ty::Unnormalized::new(args)).ok()?;
+            let callee = match ty::Instance::try_resolve(tcx, typing_env, def_id, args) {
+                Ok(Some(ty::Instance { def: ty::InstanceKind::Item(callee), .. })) => callee,
+                _ => return None,
+            };
+            if !callee.is_local() || tcx.defaultness(callee).is_default() {
+                return None;
+            }
+            let impl_did = tcx.impl_of_assoc(callee)?;
+            if !matches!(tcx.def_kind(impl_did), rustc_hir::def::DefKind::Impl { of_trait: true }) {
+                return None;
+            }
+            if Self::impl_is_only_candidate(tcx, impl_did) {
+                return None;
+            }
+            Some(callee)
+        }
+
         fn impl_is_only_candidate(tcx: TyCtxt<'tcx>, impl_def_id: rustc_hir::def_id::DefId) -> bool {
             let trait_ref = tcx.impl_trait_ref(impl_def_id).skip_binder();
             let orphan_rule_applies = trait_ref.args.iter().skip(1).all(|arg| arg.as_region().is_some())
@@ -4640,6 +4674,9 @@ use rustc_span::RemapPathScopeComponents;
 
             if let Some((def_id, substs)) = func.const_fn_def() {
                 let typing_env = enc_ctx.body().typing_env(tcx);
+                if let Some(callee) = Self::resolved_local_impl_item(tcx, typing_env, def_id, substs) {
+                    fn_call_data_cpn.set_resolved_local_impl_item(&crate::unique_path(tcx, callee));
+                }
                 let trait_substs = crate::trait_args::real_args(tcx, typing_env, def_id, substs);
                 if trait_substs.is_none() {
                     fn_call_data_cpn.set_trait_args_unknown(true);

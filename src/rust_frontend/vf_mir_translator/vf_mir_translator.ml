@@ -2320,6 +2320,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     adt_defs : Mir.adt_def_tr list;
     directives : Mir.annot list;
     fn_specializer : string -> D.generic_arg list -> string * D.generic_arg list;
+    (* For a call that rustc resolves to an item of a local impl not marked only-candidate (resolvedLocalImplItem):
+       that item and its substs, if the impl's header matches the call's substs. *)
+    resolved_impl_specializer : string -> D.generic_arg list -> (string * D.generic_arg list) option;
     concrete_projection_eq_stmts : Ast.stmt list;
     trait_fns_with_contract : string list; (* The required fns of this crate's traits that have a contract in this run *)
     freeze_trait_fns : string list; (* The required fns of this crate's traits that demand `Self: Freeze` (Trait.selfIsFreeze) *)
@@ -3080,7 +3083,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
 
     let translate_fn_call_rexpr (callee_cpn : OperandRd.t)
         (args_cpn : OperandRd.t list) (call_loc : Ast.loc) (fn_loc : Ast.loc)
-        (ghost_generic_arg_list_opt_cpn : OptionRd.t) (real_substs : D.generic_arg list) (trait_args_unknown : bool) (bounds_unknown : bool) =
+        (ghost_generic_arg_list_opt_cpn : OptionRd.t) (real_substs : D.generic_arg list) (trait_args_unknown : bool) (bounds_unknown : bool)
+        ?(resolved_local_impl_item = "") () =
       let has_closure_substs =
         match D.decode_operand callee_cpn with
           Constant {const = Val {ty = {kind = FnDef { id = { name }; substs }}}} ->
@@ -3239,7 +3243,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   { kind = Lifetime { id = "'erased" } })
           in
           let fn_name, substs_cpn =
-            Args.body_tr_defs_ctx.fn_specializer fn_name substs_cpn
+            match
+              if resolved_local_impl_item = "" then None
+              else Args.body_tr_defs_ctx.resolved_impl_specializer resolved_local_impl_item substs_cpn
+            with
+            | Some routed -> routed
+            | None -> Args.body_tr_defs_ctx.fn_specializer fn_name substs_cpn
           in
           (* G284's refusal of calls with an UnsafeCell in their generic arguments is retired (G266 stage 4): UnsafeCell<T> has a typeid
              of its own, so the callee's contract is about the real type. *)
@@ -3754,6 +3763,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         translate_fn_call_rexpr func_cpn args_cpn loc fn_loc
           ghost_generic_arg_list_opt_cpn (List.map D.decode_generic_arg (real_substs_get_list fn_call_data_cpn)) (trait_args_unknown_get fn_call_data_cpn)
           (bounds_unknown_get fn_call_data_cpn)
+          ~resolved_local_impl_item:(resolved_local_impl_item_get fn_call_data_cpn) ()
       in
       (* T5, Approved 2026-12-15: the S of an `on_unwind` block for this call, on its unwinding branch (see `on_unwind_branch`). *)
       let on_unwind_stmts =
@@ -10528,13 +10538,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     if List.length tes1 <> List.length tes2 then Same
     else combine_vf_types_comparisons (List.map2 compare_vf_types tes1 tes2)
 
-  let compute_trait_impl_fn_specialisations trait_impls =
+  (* With ~by_item, the specialisations of the impls NOT marked only-candidate, keyed by the impl item's def path: a call uses
+     one only if the exporter says rustc resolves that call to that item (resolvedLocalImplItem, Ch10). *)
+  let compute_trait_impl_fn_specialisations ?(by_item = false) trait_impls =
     trait_impls
     |> Util.flatmap
          (fun { trait_impl_cpn; of_trait; gen_args; self_ty; generics; clauses; items } ->
            (* Matching the impl's header is not enough: another impl may apply to the same type, and this one may not,
               because of its where-clauses (G141). Then the call is not routed, and the trait fn's own spec is used. *)
-           if not (TraitImplRd.is_only_candidate_get trait_impl_cpn) then []
+           if TraitImplRd.is_only_candidate_get trait_impl_cpn = by_item then []
            else
            items
            |> List.map
@@ -10587,7 +10599,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                         (* The impl's where-clauses hold: this is the only impl that can make the call well-typed. *)
                         Some (item_def_id, substs' @ fn_substs)
                   in
-                  (canonicalize_item_name trait_fn_name, specializer)))
+                  ((if by_item then item_def_id else canonicalize_item_name trait_fn_name), specializer)))
 
   (* Substitution of type parameters (`Self`, and the trait's and the fn's lifetime parameters) by types, in type expressions and in the expressions,
      patterns and assertions of a contract. Used to instantiate a trait fn's contract at an impl's self type
@@ -11293,6 +11305,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         in
         iter (Hashtbl.find_all fn_specialisations_table trait_fn)
       in
+      let item_specialisations_table = Hashtbl.create 10 in
+      Hashtbl.add_seq item_specialisations_table
+        (List.to_seq (compute_trait_impl_fn_specialisations ~by_item:true struct_trait_impls));
+      let resolved_impl_specializer item substs =
+        match Hashtbl.find_opt item_specialisations_table item with
+        | None -> None
+        | Some f -> f substs
+      in
       let adt_defs_cpn = VfMirRd.VfMir.adt_defs_get vf_mir_cpn in
       let* adt_defs_cpn = CapnpAux.ind_list_get_list adt_defs_cpn in
       let* adt_defs =
@@ -11393,6 +11413,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         match List.assoc_opt g impl_fn_modules with
         | Some module_path -> (module_path ^ "::" ^ g, substs)
         | None -> (g, substs)
+      in
+      let resolved_impl_specializer item substs =
+        resolved_impl_specializer item substs |> Option.map (fun (g, substs) ->
+          match List.assoc_opt g impl_fn_modules with
+          | Some module_path -> (module_path ^ "::" ^ g, substs)
+          | None -> (g, substs))
       in
       let skipped_specless_bodies =
         if not Args.skip_specless_fns then [] else
@@ -11601,6 +11627,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           adt_defs;
           directives = vf_mir_translator_directives;
           fn_specializer;
+          resolved_impl_specializer;
           concrete_projection_eq_stmts;
           trait_fns_with_contract =
             traits_decls |> List.filter_map (function
