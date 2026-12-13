@@ -2590,6 +2590,14 @@ mod str {
     // 9fa516fde33893bb): an opaque `Bytes` iterator; `str::bytes` (below) gives one over exactly the string's bytes.
     struct Bytes<'a>;
 
+    // S22 (Ch10 String::into_boxed_str), TRUSTED, approved by Tony 2026-12-13 15:06 ("Approve S21 and S22"; draft sha256
+    // 95d87a2478bee1e1). Rust's safety condition, "The provided bytes must contain a valid UTF-8 sequence", is the
+    // precondition; ownership of the box is converted without copying.
+    unsafe fn from_boxed_utf8_unchecked(v: std::boxed::Box<[u8], std::alloc::Global>) -> std::boxed::Box<str, std::alloc::Global>;
+    //@ req thread_token(?t) &*& <std::boxed::Box<[u8], std::alloc::Global>>.own(t, v) &*& std::boxed::boxed_u8s::<u8, std::alloc::Global>(v, ?bs) &*& is_valid_utf8(bs) == true;
+    //@ ens thread_token(t) &*& <std::boxed::Box<str, std::alloc::Global>>.own(t, result);
+    //@ on_unwind_ens false;
+
     struct Utf8Error;
 
     /*@
@@ -3411,6 +3419,9 @@ mod boxed {
     /*@
     
     pred Box<T>(self: Box<T, std::alloc::Global>, value: T);
+    // S21 (Ch10, TRUSTED, Tony 2026-12-13 15:06): the bytes a Box<[u8]> made by Vec::into_boxed_slice holds. A token,
+    // not duplicable; consumed by S22 (str::from_boxed_utf8_unchecked).
+    pred boxed_u8s<T, A>(self: Box<[T], A>, bs: list<T>);
     
     lem Box_to_own<T>(self: Box<T, std::alloc::Global>);
         req thread_token(?t) &*& Box::<T>(self, ?value) &*& <T>.own(t, value);
@@ -3880,6 +3891,14 @@ mod vec {
         //@ ens thread_token(t) &*& *self |-> ?self1 &*& Vec::<T, A>(self1, _, append(elems0, [elem])) &*& drop_perm::<T>(charged, R, t, elem);
         //@ on_unwind_ens thread_token(t) &*& *self |-> ?self1 &*& Vec::<T, A>(self1, _, elems0);
         
+        // S21 (Ch10 String::into_boxed_str), TRUSTED, approved by Tony 2026-12-13 15:06 ("Approve S21 and S22"; draft
+        // sha256 95d87a2478bee1e1). For Vec<u8, Global> only: the box holds exactly the Vec's elements, in order; the
+        // token std::boxed::boxed_u8s records them (a predicate, so it cannot outlive the box being given away).
+        fn into_boxed_slice(self: Vec<T, A>) -> std::boxed::Box<[T], A>;
+        //@ req thread_token(?t) &*& typeid(T) == typeid(u8) &*& typeid(A) == typeid(std::alloc::Global) &*& Vec::<T, A>(self, ?capacity, ?bs);
+        //@ ens thread_token(t) &*& <std::boxed::Box<[T], A>>.own(t, result) &*& std::boxed::boxed_u8s::<T, A>(result, bs);
+        //@ on_unwind_ens thread_token(t);
+
         fn reserve<'a>(self: &'a Vec<T, A>, additional: usize);
         //@ req *self |-> ?self0 &*& Vec::<T, A>(self0, _, ?elems);
         //@ ens *self |-> ?self1 &*& Vec::<T, A>(self1, ?capacity, elems) &*& length(elems) + additional <= capacity;
