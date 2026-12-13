@@ -4,13 +4,34 @@
 
 use std::alloc::{alloc, dealloc, handle_alloc_error, Layout};
 
+/*@
+// G338: `[T]::iter` and `[T]::is_empty` ask for the elements. Half of a read permission, lent in the form they ask for, and back.
+lem lend_elems_or_empty<T>(p: *T, n: i32)
+    req [?f]p[..n] |-> ?vs;
+    ens [f/2]p[..n] |-> vs &*& [f/2]std::slice::elems_or_empty::<T>(p, n, vs);
+{
+    match vs { nil => {} cons(v0, vs0) => {} }
+    close [f/2]std::slice::elems_or_empty::<T>(p, n, vs);
+}
+
+lem return_elems_or_empty<T>(p: *T, n: i32)
+    req [?f]std::slice::elems_or_empty::<T>(p, n, ?vs) &*& [?g]p[..n] |-> vs;
+    ens [f + g]p[..n] |-> vs;
+{
+    open std::slice::elems_or_empty::<T>(p, n, vs);
+    if n == 0 { close [f]array::<T>(p, 0, nil); }
+}
+@*/
+
 // Std specs for `slice::Iter` (`as_slice`, `len`, `advance_by`), modelled by the slice that remains.
 
 unsafe fn skip_two<'a>(xs: &'a [u8]) -> usize
 //@ req [?f](xs as *u8)[..xs.len()] |-> ?vs &*& 2 <= xs.len();
 //@ ens [f](xs as *u8)[..xs.len()] |-> vs &*& result == xs.len() - 2;
 {
+    //@ lend_elems_or_empty(xs as *u8, xs.len());
     let mut it = xs.iter();
+    //@ return_elems_or_empty(xs as *u8, xs.len());
     //@ close std::slice::elems_alive::<u8>(xs as *u8, xs.len(), std::slice::ReadAccess(f, vs));
     let r = it.advance_by(2);
     //@ open std::slice::elems_alive::<u8>(xs as *u8, xs.len(), _);
@@ -66,7 +87,9 @@ unsafe fn skip_too_many<'a>(xs: &'a [u8]) -> bool
 //@ req [?f](xs as *u8)[..xs.len()] |-> ?vs &*& xs.len() == 1;
 //@ ens [f](xs as *u8)[..xs.len()] |-> vs &*& result == false;
 {
+    //@ lend_elems_or_empty(xs as *u8, xs.len());
     let mut it = xs.iter();
+    //@ return_elems_or_empty(xs as *u8, xs.len());
     //@ close std::slice::elems_alive::<u8>(xs as *u8, xs.len(), std::slice::ReadAccess(f, vs));
     let r = it.advance_by(2);
     //@ open std::slice::elems_alive::<u8>(xs as *u8, xs.len(), _);
@@ -81,7 +104,9 @@ unsafe fn skip_two_unchecked_short<'a>(xs: &'a [u8])
 //@ req [?f](xs as *u8)[..xs.len()] |-> ?vs &*& 1 <= xs.len();
 //@ ens [f](xs as *u8)[..xs.len()] |-> vs;
 {
+    //@ lend_elems_or_empty(xs as *u8, xs.len());
     let mut it = xs.iter();
+    //@ return_elems_or_empty(xs as *u8, xs.len());
     //@ close std::slice::elems_alive::<u8>(xs as *u8, xs.len(), std::slice::ReadAccess(f, vs));
     it.advance_by(2).unwrap_unchecked(); //~should_fail
     //@ open std::slice::elems_alive::<u8>(xs as *u8, xs.len(), _);
@@ -143,7 +168,14 @@ unsafe fn advance_after_free()
     //@ close slice_ref_initialized::<u8>(r + 1, 0);
     //@ close slice_ref_initialized::<u8>(r, 1);
     let xs: &[u8] = &*x;
+    //@ points_to_limits(r);
+    //@ close [1/2]array::<u8>(r + 1, 0, nil);
+    //@ close [1/2]array::<u8>(r, 1, _);
+    //@ lend_elems_or_empty(r, 1);
     let mut it = xs.iter();
+    //@ return_elems_or_empty(r, 1);
+    //@ open array::<u8>(r, 1, _);
+    //@ open array::<u8>(r + 1, 0, _);
     //@ open slice_ref_initialized::<u8>(r, 1);
     //@ open slice_ref_initialized::<u8>(r + 1, 0);
     //@ end_ref_readonly::<u8>(r);
