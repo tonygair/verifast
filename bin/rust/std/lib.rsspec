@@ -116,7 +116,16 @@ mod ops {
         //@ on_unwind_ens false;
     
     }
-    
+
+    // S18 (Ch10 String::replace_range), TRUSTED, approved by Tony 2026-12-13 14:34 ("Approve S18"; draft sha256
+    // a92431412f229aa0): the number of items left in start..end is end - start, and 0 when start > end.
+    impl std::iter::ExactSizeIterator for std::ops::Range<usize> {
+        fn len<'a>(self: &'a std::ops::Range<usize>) -> usize;
+        //@ req [?f](*self) |-> ?r;
+        //@ ens [f](*self) |-> r &*& result == if r.start <= r.end { r.end - r.start } else { 0 };
+        //@ on_unwind_ens false;
+    }
+
     impl std::iter::Iterator for std::ops::Range<usize> {
     
         fn next<'a>(self: &'a mut Range<usize>) -> std::option::Option<usize>;
@@ -2574,8 +2583,12 @@ mod str {
     }
 
     struct Chars<'a>;
-    
+
     struct CharIndices<'a>;
+
+    // S16 (Ch10 String::replace_range), TRUSTED, approved by Tony 2026-12-13 14:31 ("Approve S16 and S17"; draft sha256
+    // 9fa516fde33893bb): an opaque `Bytes` iterator; `str::bytes` (below) gives one over exactly the string's bytes.
+    struct Bytes<'a>;
 
     struct Utf8Error;
 
@@ -2583,6 +2596,10 @@ mod str {
 
     // The string slice that remains to be iterated over (`Chars::as_str`).
     fix Chars::as_str<'a>(chars: Chars<'a>) -> *str;
+
+    // S16: the bytes a `Bytes` iterator yields, as a place (start and length).
+    fix bytes_iter_ptr<I>(it: I) -> *u8;
+    fix bytes_iter_len<I>(it: I) -> usize;
 
     // The string slice that remains to be iterated over (`CharIndices::as_str`) and the byte position of
     // its start in the original string (`CharIndices::offset`). These are ghost models. The Rust function
@@ -2663,6 +2680,13 @@ mod str {
         fn chars<'a>(self: &'a str) -> Chars<'a>;
         //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f &*& is_valid_utf8(bs) == true;
         //@ ens [f](self as *u8)[..self.len()] |-> bs &*& result.as_str() as *u8 == self as *u8 &*& result.as_str().len() == self.len();
+        //@ on_unwind_ens false;
+
+        // S16 (TRUSTED, Tony 2026-12-13 14:31): as for `chars`, the caller shows it can read the whole string (G338);
+        // the result is an iterator over exactly those bytes, in order, and gives no new access.
+        fn bytes<'a>(self: &'a str) -> Bytes<'a>;
+        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f;
+        //@ ens [f](self as *u8)[..self.len()] |-> bs &*& bytes_iter_ptr(result) == self as *u8 &*& bytes_iter_len(result) == self.len();
         //@ on_unwind_ens false;
 
         fn char_indices<'a>(self: &'a str) -> CharIndices<'a>;
@@ -3789,6 +3813,8 @@ mod vec {
     struct IntoIter<T, A>;
     // S14 (Ch10 String::drain), approved by Tony 2026-12-13 12:22: opaque declaration, no contract.
     struct Drain<'a, T, A>;
+    // S17 (Ch10 String::replace_range), approved by Tony 2026-12-13 14:31: opaque declaration, no contract.
+    struct Splice<'a, I, A>;
 
     //@ pred Vec<T, A>(self: Vec<T, A>, capacity: usize, elems: list<T>); // This predicate does *not* assert ownership of the elements.
     // S8 (Ch10, TRUSTED, approved by Tony 2026-12-13 09:21): declared precise; amended by S8a (approved 09:29):
@@ -3896,6 +3922,27 @@ mod vec {
         /*@
         ens thread_token(t) &*& *self |-> ?self1 &*& Vec::<T, A>(self1, capacity, append(take(start, elems), drop(end, elems))) &*&
             <std::vec::Drain<'a, T, A>>.own(t, result);
+        @*/
+        //@ on_unwind_ens false;
+
+        // S17 (Ch10 String::replace_range), TRUSTED, approved by Tony 2026-12-13 14:31 ("Approve S16 and S17"; draft
+        // sha256 9fa516fde33893bb). Vec::splice, for a Vec<u8>, a Range<usize> and a str::Bytes only. TRUSTED: the new
+        // contents are given AT THE CALL (prefix, the replacement bytes, suffix); that is what happens once the returned
+        // Splice is dropped, which replace_range does at once. The replacement bytes are only read.
+        // LIMIT: wrong for a caller that keeps the Splice and iterates it, or leaks it. Same restriction as S14.
+        fn splice<R, I, 'a>(self: &'a Vec<T, A>, range: R, replace_with: I) -> std::vec::Splice<'a, I, A>;
+        /*@
+        req thread_token(?t) &*& typeid(T) == typeid(u8) &*& typeid(R) == typeid(std::ops::Range<usize>) &*&
+            typeid(I) == typeid(std::str::Bytes<'static>) &*&
+            *self |-> ?self0 &*& Vec::<T, A>(self0, ?capacity, ?elems) &*&
+            std::str::str_slice_index_range::<R>(range) == pair(?start, ?end) &*& start <= end &*& end <= length(elems) &*&
+            [?f](std::str::bytes_iter_ptr(replace_with) as *T)[..std::str::bytes_iter_len(replace_with)] |-> ?new;
+        @*/
+        /*@
+        ens thread_token(t) &*& *self |-> ?self1 &*&
+            Vec::<T, A>(self1, ?capacity1, append(take(start, elems), append(new, drop(end, elems)))) &*&
+            [f](std::str::bytes_iter_ptr(replace_with) as *T)[..std::str::bytes_iter_len(replace_with)] |-> new &*&
+            <std::vec::Splice<'a, I, A>>.own(t, result);
         @*/
         //@ on_unwind_ens false;
 
