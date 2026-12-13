@@ -191,7 +191,7 @@ fn create_slice_ref_cells_raw<T>(x: &'static [T]) -> &'static [T];
 // So it needs no setup, and the proof gets no pointer to read through. The elements have to be there.
 fn create_slice_ref_for_len<T>(x: &'static [T]) -> &'static [T];
 //@ req [?f](x as *T)[..x.len()] |-> ?vs &*& slice_ptr_valid::<T>(x as *T, x.len()) == true;
-//@ ens [f](x as *T)[..x.len()] |-> vs &*& result.len() == x.len();
+//@ ens [f](x as *T)[..x.len()] |-> vs &*& result.len() == x.len() &*& result as *T == x as *T;
 //@ on_unwind_ens false;
 
 /*@
