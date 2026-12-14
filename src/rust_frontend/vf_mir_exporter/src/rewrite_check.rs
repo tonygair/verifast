@@ -2,9 +2,6 @@
 //! what rustc made of that result, that each change has the meaning that VeriFast gives it:
 //! - `crate::VeriFast_ghost_command();`, the tag of a ghost command, is a statement. (It is not, for example, in
 //!   `return /*@ .. @*/ f();`, where it would take the place of `f()`.)
-//! - `e.VeriFast_ghost_tail_n()`, the tag of a ghost command after the expression `e`, has the value of `e`, where the program
-//!   uses the value of `e`. (In `&mut x /*@ .. @*/;`, it would make a reference to a copy of x.) And the temporary values in `e` live as
-//!   long as in the program. (In `let x = (&mut f(), 0);`, the result of `f` lives as long as x. With a tag, it would be dropped after the `let`.)
 //! - `VeriFast_alloc::<T, _, _>(alloc, Layout::new::<T>)`, for `alloc(Layout::new::<T>()) as *mut T`, and
 //!   `VF_free(dealloc, p as *mut u8, Layout::new::<T>)`, for `dealloc(p as *mut u8, Layout::new::<T>())`: the fns are those of the
 //!   standard library.
@@ -18,10 +15,6 @@ use rustc_span::Span;
 
 const NOT_A_STATEMENT: &str =
     "A ghost command is not supported here: without VeriFast, the code before it and after it is one statement";
-const PLACE_USED: &str =
-    "A ghost command is not supported after this expression: the code uses the place, not its value. Put it after the statement";
-const TEMPORARY_BORROWED: &str =
-    "A ghost command is not supported after this expression: it borrows a temporary value, which can live longer than VeriFast would take it to. Put it after the statement";
 const NOT_STD_ALLOC: &str = "VeriFast takes this for a call of std::alloc::alloc with std::alloc::Layout::new, but it is not";
 const NOT_STD_DEALLOC: &str = "VeriFast takes this for a call of std::alloc::dealloc with std::alloc::Layout::new, but it is not";
 const ALLOC_OPERAND: &str = "An allocation of this form is not supported as the operand of a unary operator";
@@ -78,44 +71,6 @@ fn is_std_layout_new<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
         })
 }
 
-/// SOUNDNESS (G417): whether `expr` borrows a temporary value that lives longer if `expr` is the initializer of a `let`, or is in certain places in
-/// it. A method call, such as a tag, is not such a place. This goes by the form of the expression, like `record_rvalue_scope_if_borrow_expr` in
-/// rustc_hir_analysis/src/check/region.rs. To be on the safe side, it does not look at where `expr` is, nor at the type of the temporary value.
-fn borrows_extended_temporary(expr: &hir::Expr<'_>) -> bool {
-    use hir::ExprKind;
-    match expr.kind {
-        ExprKind::AddrOf(_, _, operand) => borrows_extended_temporary(operand) || is_based_on_temporary(operand),
-        ExprKind::Struct(_, fields, _) => fields.iter().any(|field| borrows_extended_temporary(field.expr)),
-        ExprKind::Array(exprs) | ExprKind::Tup(exprs) => exprs.iter().any(borrows_extended_temporary),
-        // `Some(&f())`
-        ExprKind::Call(func, args) => {
-            let is_constructor = matches!(func.kind, ExprKind::Path(hir::QPath::Resolved(_, path))
-                if matches!(path.res, hir::def::Res::SelfCtor(_) | hir::def::Res::Def(hir::def::DefKind::Ctor(..), _)));
-            is_constructor && args.iter().any(borrows_extended_temporary)
-        }
-        ExprKind::Cast(operand, _) | ExprKind::Type(operand, _) | ExprKind::DropTemps(operand) => borrows_extended_temporary(operand),
-        ExprKind::Block(block, _) => {
-            block.expr.is_some_and(borrows_extended_temporary)
-                || block.stmts.iter().any(|stmt| matches!(stmt.kind, hir::StmtKind::Let(local) if local.super_.is_some()))
-        }
-        ExprKind::If(_, then, otherwise) => borrows_extended_temporary(then) || otherwise.is_some_and(borrows_extended_temporary),
-        ExprKind::Match(_, arms, _) => arms.iter().any(|arm| borrows_extended_temporary(arm.body)),
-        _ => false,
-    }
-}
-
-/// Whether the operand of a `&` is a temporary value or a part of one, rather than (a part of) a variable.
-fn is_based_on_temporary(expr: &hir::Expr<'_>) -> bool {
-    use hir::ExprKind;
-    match expr.kind {
-        ExprKind::Unary(hir::UnOp::Deref, base) | ExprKind::Field(base, _) | ExprKind::Index(base, _, _) => is_based_on_temporary(base),
-        ExprKind::Path(hir::QPath::Resolved(_, path)) => {
-            !matches!(path.res, hir::def::Res::Local(_) | hir::def::Res::Def(hir::def::DefKind::Static { .. }, _))
-        }
-        _ => true,
-    }
-}
-
 /// Finds the changes whose meaning is not the one that VeriFast gives them.
 pub struct RewriteVisitor<'tcx, 'b> {
     pub tcx: TyCtxt<'tcx>,
@@ -126,40 +81,6 @@ pub struct RewriteVisitor<'tcx, 'b> {
 impl<'tcx, 'b> RewriteVisitor<'tcx, 'b> {
     fn typeck(&self, expr: &hir::Expr<'tcx>) -> &'tcx ty::TypeckResults<'tcx> {
         self.tcx.typeck(self.tcx.hir_enclosing_body_owner(expr.hir_id))
-    }
-
-    /// Whether the code uses the value of `expr`, rather than the place that it may stand for.
-    fn is_value_use(&self, expr: &'tcx hir::Expr<'tcx>) -> bool {
-        use hir::ExprKind;
-        let is = |e: &hir::Expr<'_>| e.hir_id == expr.hir_id;
-        match self.tcx.parent_hir_node(expr.hir_id) {
-            hir::Node::LetStmt(stmt) => {
-                matches!(stmt.pat.kind, hir::PatKind::Binding(hir::BindingMode(hir::ByRef::No, _), _, _, None))
-            }
-            hir::Node::Stmt(_) | hir::Node::Block(_) | hir::Node::Arm(_) => true,
-            hir::Node::ExprField(_) => true,
-            hir::Node::Expr(parent) => {
-                let is_overloaded = self.typeck(parent).is_method_call(parent);
-                match parent.kind {
-                    ExprKind::Ret(_) | ExprKind::Break(..) | ExprKind::Call(..) | ExprKind::Tup(_) | ExprKind::Array(_) => true,
-                    ExprKind::Repeat(..) | ExprKind::Cast(..) => true,
-                    ExprKind::MethodCall(_, receiver, _, _) => !is(receiver),
-                    ExprKind::Assign(_, value, _) => is(value),
-                    ExprKind::AssignOp(_, _, value) => is(value) && !is_overloaded,
-                    // SOUNDNESS (G417): `*b` does not move b, also if b is a Box.
-                    ExprKind::Unary(hir::UnOp::Deref, _) => {
-                        let owner = self.tcx.hir_enclosing_body_owner(expr.hir_id);
-                        let typing_env = ty::TypingEnv::post_analysis(self.tcx, owner);
-                        !is_overloaded && self.tcx.type_is_copy_modulo_regions(typing_env, self.typeck(expr).expr_ty(expr))
-                    }
-                    ExprKind::Binary(..) | ExprKind::Unary(..) => !is_overloaded,
-                    _ => false,
-                }
-            }
-            // The body of a closure or a constant
-            hir::Node::AnonConst(_) | hir::Node::ConstBlock(_) => true,
-            _ => matches!(self.tcx.parent_hir_node(expr.hir_id), hir::Node::Item(_)),
-        }
     }
 
     fn check_expr(&mut self, expr: &'tcx hir::Expr<'tcx>) {
@@ -201,18 +122,6 @@ impl<'tcx, 'b> RewriteVisitor<'tcx, 'b> {
                     && matches!(parent, hir::Node::Expr(e) if matches!(e.kind, hir::ExprKind::Unary(..) | hir::ExprKind::AddrOf(..)))
                 {
                     self.errors.push((expr.span, ALLOC_OPERAND));
-                }
-            }
-            hir::ExprKind::MethodCall(_, receiver, _, _) => {
-                let Some(def_id) = self.typeck(expr).type_dependent_def_id(expr.hir_id) else { return };
-                if !def_id.is_local() || !self.helpers.is_item(self.tcx.def_span(def_id)) {
-                    return;
-                }
-                if receiver.is_place_expr(|_| false) && !self.is_value_use(expr) {
-                    self.errors.push((receiver.span, PLACE_USED));
-                }
-                if borrows_extended_temporary(receiver) {
-                    self.errors.push((receiver.span, TEMPORARY_BORROWED));
                 }
             }
             _ => {}

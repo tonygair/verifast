@@ -68,7 +68,7 @@ pub enum GhostRangeKind {
     Mut,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct GhostRange {
     in_fn_body: bool,
     pub kind: GhostRangeKind,
@@ -109,14 +109,6 @@ impl GhostRange {
             None,
         )
     }
-    /// The position of the end of the token that precedes this ghost range, in the source map
-    /// (`end_of_preceding_token` is relative to the start of the source file). None for a dummy range.
-    pub fn end_of_preceding_token_pos(&self) -> Option<rustc_span::BytePos> {
-        use rustc_span::BytePos;
-        let start_span = self.span?;
-        let source_file_start_pos = start_span.lo() - BytePos(self.start.byte_pos);
-        Some(source_file_start_pos + BytePos(self.end_of_preceding_token.byte_pos))
-    }
     pub fn span(&self) -> Option<rustc_span::Span> {
         self.span
     }
@@ -156,121 +148,6 @@ const VF_SYNTHETIC_FIRST_TOKENS: &str = "#[allow(warnings)]";
 const VF_SYNTHETIC_FIRST_TOKENS_LEN: u32 = VF_SYNTHETIC_FIRST_TOKENS.len() as u32;
 const VF_GHOST_CMD_TAG: &str = "crate::VeriFast_ghost_command();";
 const VF_GHOST_CMD_TAG_LEN: u32 = VF_GHOST_CMD_TAG.len() as u32;
-
-/// A ghost command that follows the tail expression of a block (the next token is the block's
-/// closing brace, or the comma after a match arm) cannot be tagged with the statement
-/// `crate::VeriFast_ghost_command();`: the block would lose its value. Likewise a ghost command
-/// between an expression and the `;` that ends its statement (e.g. `return e /*@ ... @*/;`, where
-/// the ghost command must run after `e` is evaluated and before the function returns). Instead, the
-/// expression is tagged with a call of the identity method `.VeriFast_ghost_tail_<n>()` of a
-/// trait that the preprocessor defines at the end of the file (`<n>` is unique per file, so that
-/// the traits of different files never make a method call ambiguous). The translator turns the
-/// call into the assignment of its argument to its destination followed by the ghost command.
-pub const VF_GHOST_TAIL_PREFIX: &str = "VeriFast_ghost_tail_";
-static VF_GHOST_TAIL_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// Whether the next token after the ghost range that starts at the beginning of `rest` (just after
-/// its opening `//@` or `/*@`) closes a block, ends a match arm, or ends a statement (`;`).
-fn ghost_range_is_followed_by_block_end(rest: &str, is_block_comment: bool) -> bool {
-    let bytes = rest.as_bytes();
-    let mut i = 0;
-    // Skip a block comment that starts before `i` (nesting allowed); returns the index after it.
-    fn skip_block_comment(bytes: &[u8], mut i: usize) -> usize {
-        let mut depth = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-                i += 2;
-                if depth == 0 {
-                    return i;
-                }
-                depth -= 1;
-            } else if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-                i += 2;
-                depth += 1;
-            } else {
-                i += 1;
-            }
-        }
-        i
-    }
-    if is_block_comment {
-        i = skip_block_comment(bytes, i);
-    } else {
-        while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
-            i += 1;
-        }
-    }
-    loop {
-        while i < bytes.len() && (bytes[i] as char).is_ascii_whitespace() {
-            i += 1;
-        }
-        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
-            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
-                i += 1;
-            }
-        } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            i = skip_block_comment(bytes, i + 2);
-        } else {
-            return i < bytes.len() && (bytes[i] == b'}' || bytes[i] == b',' || bytes[i] == b';');
-        }
-    }
-}
-
-/// Whether a ghost range after a token ending in this character may follow an expression.
-fn token_ends_expression(last_token_char: Option<char>) -> bool {
-    match last_token_char {
-        None | Some(';' | '{' | ',') => false,
-        Some(_) => true,
-    }
-}
-
-/// Whether a ghost range at the end of `output` (whose last token ends in `last_token_char`) follows an
-/// expression: as `token_ends_expression`, except after the keywords `return`, `break` and `continue`
-/// (e.g. `return /*@ ... @*/;`), which the ghost-tail method cannot be called on.
-fn ghost_follows_expression(output: &str, last_token_char: Option<char>) -> bool {
-    if !token_ends_expression(last_token_char) {
-        return false;
-    }
-    let trimmed = output.trim_end();
-    let word_start = trimmed.rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
-    !matches!(&trimmed[word_start..], "return" | "break" | "continue")
-}
-
-/// Whether the function header that ends `output` (just after its `fn` keyword) declares a `const fn`.
-fn fn_header_is_const(output: &str) -> bool {
-    let head = &output[..output.len() - 2];
-    let start = head.rfind(|c| c == ';' || c == '{' || c == '}' || c == ']').map_or(0, |i| i + 1);
-    head[start..]
-        .lines()
-        .map(|line| line.split("//").next().unwrap_or(""))
-        .any(|line| line.split_whitespace().any(|w| w == "const"))
-}
-
-/// Whether the item header that ends `output` (just before its `{`) is that of a `const impl`,
-/// `impl const` or `const trait` (whose fns are const fns).
-fn header_is_const_impl(output: &str) -> bool {
-    let start = output.rfind(|c| c == ';' || c == '{' || c == '}').map_or(0, |i| i + 1);
-    let words: Vec<&str> = output[start..]
-        .lines()
-        .map(|line| line.split("//").next().unwrap_or(""))
-        .flat_map(|line| line.split_whitespace())
-        .collect();
-    words.contains(&"const") && (words.contains(&"impl") || words.contains(&"trait")
-        || words.iter().any(|w| w.starts_with("impl<")))
-}
-
-/// The text that tags a ghost command in a function body: the statement `crate::VeriFast_ghost_command();`,
-/// or, after a tail expression, a call of this file's ghost-tail method (see `VF_GHOST_TAIL_PREFIX`).
-fn ghost_tag(rest: &str, is_block_comment: bool, after_expression: bool, ghost_tail_name: &mut Option<String>) -> String {
-    if after_expression && ghost_range_is_followed_by_block_end(rest, is_block_comment) {
-        let name = ghost_tail_name.get_or_insert_with(|| {
-            format!("{}{}", VF_GHOST_TAIL_PREFIX, VF_GHOST_TAIL_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
-        });
-        format!(".{}()", name)
-    } else {
-        VF_GHOST_CMD_TAG.to_string()
-    }
-}
 
 /// The prefixes of the names of the helper items that the preprocessor adds. No other item may have such a name.
 pub const HELPER_NAME_PREFIXES: [&str; 2] = ["VeriFast_", "VF_"];
@@ -434,16 +311,8 @@ pub fn preprocess(
     let mut brace_depth = 0;
     let mut bracket_depth = 0;
     let mut last_token_was_fn = false;
-    // Whether we are between a named `fn` and its body. Also inside a fn body: a ghost range there is (part of) the
-    // contract of a nested fn, not a ghost command of the enclosing fn.
     let mut next_block_is_fn_body = false;
     let mut fn_body_brace_depth = -1;
-    // Whether the last `fn` keyword outside a fn body, and the fn body we are in, belong to a `const fn`:
-    // a const fn cannot call the ghost-tail method, so its ghost commands always get the statement tag.
-    let mut last_fn_is_const = false;
-    let mut fn_body_is_const = false;
-    // The brace depth of the body of the enclosing `const impl` or `const trait`, if any (its fns are const).
-    let mut const_impl_depth: i32 = -1;
     let mut inside_whitespace = true;
     let mut start_of_whitespace = cs.pos; // Only meaningful when inside whitespace. Note: comments
                                           // count as whitespace.
@@ -454,14 +323,7 @@ pub fn preprocess(
         brace_depth: i32,               // The number of *enclosing* blocks.
     }
     let mut open_blocks: Vec<OpenBlock> = Vec::new();
-    // The last character of the last token output (not of whitespace, comments or tags).
-    let mut last_token_char: Option<char> = None;
-    // The name of this file's ghost-tail trait and method, once a ghost command needs it.
-    let mut ghost_tail_name: Option<String> = None;
     loop {
-        if !inside_whitespace {
-            last_token_char = output.chars().next_back();
-        }
         let was_inside_word = inside_word;
         inside_word = false;
         let was_inside_whitespace = inside_whitespace;
@@ -479,9 +341,6 @@ pub fn preprocess(
                     );
                 }
                 let helpers_start = output.len();
-                if let Some(name) = &ghost_tail_name {
-                    output.push_str(&format!("\n\n#[allow(non_camel_case_types, non_snake_case)]\ntrait {name} {{ fn {name}(self) -> Self where Self: Sized; }}\nimpl<VfT> {name} for VfT {{ #[inline(always)] fn {name}(self) -> Self {{ self }} }}\n"));
-                }
                 if !read_only {
                     // The uses of VeriFast_alloc and VF_free have the original `alloc`, `dealloc` and `Layout::new::<T>` as
                     // arguments, so that rustc resolves these names. See `rewrite_check`.
@@ -504,15 +363,9 @@ pub fn preprocess(
                         start_of_block = cs.pos;
                         cs.next();
                         output.push('{');
-                        if !next_block_is_fn_body && fn_body_brace_depth == -1 && const_impl_depth == -1
-                            && header_is_const_impl(&output[..output.len() - 1])
-                        {
-                            const_impl_depth = brace_depth;
-                        }
                         if next_block_is_fn_body {
                             if fn_body_brace_depth == -1 {
                                 fn_body_brace_depth = brace_depth;
-                                fn_body_is_const = last_fn_is_const;
                             }
                             next_block_is_fn_body = false;
                         }
@@ -535,9 +388,6 @@ pub fn preprocess(
                         brace_depth -= 1;
                         if fn_body_brace_depth == brace_depth {
                             fn_body_brace_depth = -1;
-                        }
-                        if const_impl_depth == brace_depth {
-                            const_impl_depth = -1;
                         }
                         output.push('}');
                     }
@@ -570,13 +420,12 @@ pub fn preprocess(
                                         cs.pos.byte_pos -= 3;
                                         cs.pos.column -= 3;
                                         let start = cs.pos;
-                                        let in_fn_body = fn_body_brace_depth != -1 && !next_block_is_fn_body;
+                                        let in_fn_body = fn_body_brace_depth != -1;
                                         if !read_only {
                                             if in_fn_body {
-                                                let tag = ghost_tag(&input[cs.src_pos as usize..], false, ghost_follows_expression(&output, last_token_char) && !fn_body_is_const, &mut ghost_tail_name);
-                                                helper_text.add_use(&output, cs.pos.byte_pos, tag.len());
-                                                output.push_str(&tag);
-                                                cs.pos.byte_pos += tag.len() as u32;
+                                                helper_text.add_use(&output, cs.pos.byte_pos, VF_GHOST_CMD_TAG.len());
+                                                output.push_str(VF_GHOST_CMD_TAG);
+                                                cs.pos.byte_pos += VF_GHOST_CMD_TAG_LEN;
                                             } else if start_of_whitespace.byte_pos == 0 {
                                                 output.push_str(VF_SYNTHETIC_FIRST_TOKENS);
                                                 cs.pos.byte_pos += VF_SYNTHETIC_FIRST_TOKENS_LEN;
@@ -646,7 +495,7 @@ pub fn preprocess(
                                         cs.pos.byte_pos -= 3;
                                         cs.pos.column -= 3;
                                         let start = cs.pos;
-                                        let in_fn_body = fn_body_brace_depth != -1 && !next_block_is_fn_body;
+                                        let in_fn_body = fn_body_brace_depth != -1;
                                         let mut contents = String::new();
                                         output.push_str("//~");
                                         cs.pos.byte_pos += 3;
@@ -750,7 +599,7 @@ pub fn preprocess(
                                         cs.pos.column -= 3;
                                         cs.pos.byte_pos -= 3;
                                         is_ghost_range = true;
-                                        ghost_range.in_fn_body = fn_body_brace_depth != -1 && !next_block_is_fn_body;
+                                        ghost_range.in_fn_body = fn_body_brace_depth != -1;
                                         ghost_range.start = cs.pos;
                                         if ghost_range.in_fn_body {
                                             is_ghost_cmd = match cs.peek() {
@@ -759,10 +608,9 @@ pub fn preprocess(
                                             };
                                             if is_ghost_cmd {
                                                 if !read_only {
-                                                    let tag = ghost_tag(&input[cs.src_pos as usize..], true, ghost_follows_expression(&output, last_token_char) && !fn_body_is_const, &mut ghost_tail_name);
-                                                    helper_text.add_use(&output, cs.pos.byte_pos, tag.len());
-                                                    output.push_str(&tag);
-                                                    cs.pos.byte_pos += tag.len() as u32;
+                                                    helper_text.add_use(&output, cs.pos.byte_pos, VF_GHOST_CMD_TAG.len());
+                                                    output.push_str(VF_GHOST_CMD_TAG);
+                                                    cs.pos.byte_pos += VF_GHOST_CMD_TAG_LEN;
                                                 }
                                             } else {
                                                 is_generic_args = match cs.peek() {
@@ -1005,9 +853,6 @@ pub fn preprocess(
                                     Some('A'..='Z' | 'a'..='z' | '_' | '0'..='9') => {}
                                     _ => {
                                         last_token_was_fn = true;
-                                        if fn_body_brace_depth == -1 {
-                                            last_fn_is_const = const_impl_depth != -1 || fn_header_is_const(&output);
-                                        }
                                     }
                                 }
                             }

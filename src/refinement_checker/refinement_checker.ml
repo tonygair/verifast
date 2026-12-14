@@ -212,7 +212,6 @@ let string_of_genv genv =
 
 let decode_lifetime genv: Vf_mir_decoder.region -> region = function
   {id="'<erased>"} -> Region "'<erased>"
-| {id="'static"} -> Region "'static" (* E.g. in the type of a constant; equal only to itself *)
 | {id} ->
   try List.assoc id genv.lifetimes
   with Not_found -> failwith (Printf.sprintf "No such lifetime: %s (known lifetimes: %s)" id (String.concat ", " (List.map fst genv.lifetimes)))
@@ -346,10 +345,8 @@ type term =
 | StaticPtr of string
 | ConstPtr of ty * allocation (* The type of the constant pointer and the memory it points to, with that which the pointers in it point to *)
 | SliceConstant of ty * string
-| IndirectConstant of ty * string (* A value of the type, as bytes (no pointers) *)
 | AddressOfNonMutLocal of < > * local_variable_path (* The object serves to ensure two AddressOfNonMutLocal values do not compare equal even if their variable names happen to match. *)
 | FieldTerm of term * int
-| DowncastTerm of term * int (* The variant with the given index of the given enum value *)
 | UnevaluatedConstTerm of string * gen_arg list
 | PromotedEmptyArrayRef of string * gen_arg list * ty (* `&[]` in a generic fn: the fn's path with the constant's number, the fn's generic args, the type *)
 | RepeatTerm of term * const_expr
@@ -365,11 +362,9 @@ let rec string_of_term = function
 | ConstPtr (ty, {bytes; pointers}) -> Printf.sprintf "ConstPtr (%s) %s with %d pointers inside" (string_of_ty ty) bytes (List.length pointers)
 | StaticPtr def_id -> Printf.sprintf "StaticPtr %s" def_id
 | SliceConstant (ty, bytes) -> Printf.sprintf "SliceConstant %s %s" (string_of_ty ty) bytes
-| IndirectConstant (ty, bytes) -> Printf.sprintf "IndirectConstant %s %s" (string_of_ty ty) (String.escaped bytes)
 | Closure (id, args, ts) -> Printf.sprintf "Closure %s [%s] %s" id (String.concat "; " (List.map string_of_gen_arg args)) (string_of_terms ts)
 | AddressOfNonMutLocal (_, lv_path) -> Printf.sprintf "AddressOfNonMutLocal %s" (string_of_lv_path lv_path)
 | FieldTerm (term, i) -> Printf.sprintf "FieldTerm %s %d" (string_of_term term) i
-| DowncastTerm (term, i) -> Printf.sprintf "DowncastTerm %s %d" (string_of_term term) i
 | UnevaluatedConstTerm (def, args) -> Printf.sprintf "UnevaluatedConstTerm %s::<%s>" def (String.concat ", " (List.map string_of_gen_arg args))
 | PromotedEmptyArrayRef (def, args, ty) -> Printf.sprintf "PromotedEmptyArrayRef %s::<%s> (%s)" def (String.concat ", " (List.map string_of_gen_arg args)) (string_of_ty ty)
 | RepeatTerm (term, count) -> Printf.sprintf "RepeatTerm %s %s" (string_of_term term) (string_of_const_expr count)
@@ -430,13 +425,8 @@ let eval_mir_const genv mir_const_cpn =
         Int scalar_int_cpn -> ScalarInt (decode_scalar_int ty scalar_int_cpn)
       | Ptr {provenance; offset} ->
         assert (offset = Stdint.Uint64.zero);
-        (* rustc does not set these flags for a byte string literal, but by its type `&[u8; N]` (no interior mutability)
-           nobody can write through it, or through any other pointer to the constant. *)
-        let is_byte_string_literal =
-          match ty, provenance.alloc with Ref (_, Array (UInt (FixedWidth 0), _), Not), Memory _ -> true | _ -> false
-        in
-        assert (provenance.immutable || is_byte_string_literal);
-        assert (provenance.shared_ref || is_byte_string_literal);
+        assert (provenance.immutable);
+        assert (provenance.shared_ref);
         match provenance.alloc with
           Function -> failwith "TODO: GlobalAlloc::Function"
         | VTable -> failwith "TODO: GlobalAlloc::VTable"
@@ -459,8 +449,6 @@ let eval_mir_const genv mir_const_cpn =
       | _ -> failwith (Printf.sprintf "Zero-sized constants of type %s are not yet supported" (string_of_ty ty))
       end
     | Slice bytes -> SliceConstant (ty, bytes)
-    | IndirectBytes bytes -> IndirectConstant (ty, bytes)
-    | Indirect -> failwith "Indirect constants with pointers or uninitialized bytes are not yet supported"
     end
   | Unevaluated {def; args; ty} when (try ignore (Str.search_forward (Str.regexp_string "::{promoted#") def 0); true with Not_found -> false) ->
     (* Soundness: a promoted const is an expression in the fn's own body, such as `X::A` in `&X::A`, with a body of its own that is
@@ -526,7 +514,7 @@ let nonnull_ref_fn name mutability: string * body =
       target=Something {index=Stdint.Uint32.of_int target};
       unwind_action=Continue;
       call_span=span;
-      ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false; is_as_ref_of_cells=false
+      ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_as_ref_of_cells=false
     }
   in
   let load_self = assign "nn" (Use (Copy (place ~projection:[Deref] "self"))) in
@@ -574,7 +562,7 @@ let nonnull_ref_fn name mutability: string * body =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Unsafe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[]; mapped_fn_problem="";
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; merged_types_problem=Nothing; int_const_params=[];
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -584,40 +572,10 @@ let nonnull_ref_fn name mutability: string * body =
     };
     generics=[{name="T"; kind=Type}; {name="'a"; kind=Lifetime}];
     clauses=[];
-    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
+    implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false; is_derived=false;
     visibility=Public;
   }
-
-(* `<[T; N]>::as_mut_slice`: `self as &mut [T]`. SOUNDNESS: only used for a call with is_array_to_slice_coercion, in the original program. Then the exporter
-   has seen that this is all that the fn does, in the MIR of the core library, that the call is given a new reference, and that its result goes straight to
-   get_unchecked_mut (see vf_mir_exporter/src/array_to_slice.rs). So a verified version can write the coercion, and have ghost code between the borrow of the array and the use of the slice. *)
-let array_as_mut_slice: body =
-  let _, (body: body) = nonnull_ref_fn "as_mut" Mut in
-  let def_path = "std::array::<impl [T; N]>::as_mut_slice" in
-  let span =
-    let loc = {file={name=Real (LocalPath "<core>/array/mod.rs:as_mut_slice")}; line=Stdint.Uint64.of_int 1; col={pos=Stdint.Uint64.of_int 1}} in
-    Regular {lo=loc; hi=loc}
-  in
-  let place x = {local={name=x}; projection=[]; local_is_mutable=false; kind=Other} in
-  let reference ty: Vf_mir_decoder.ty = {kind=Ref {region={id="'<erased>"}; mutability=Mut; ty}} in
-  let array = reference {kind=Array {elem_ty={kind=Param "T"}; size={kind=Param {index=Stdint.Uint32.of_int 1; name="N"}}}} in
-  let slice = reference {kind=Slice {kind=Param "T"}} in
-  let local_decl (x, ty): local_decl = {id={name=x}; ty; mutability=Not; source_info={span}} in
-  let coercion = Cast {kind=Unsize ""; operand=Move (place "self"); ty=slice; operand_ty=array; transmute_validity=Valid} in
-  {body with
-    fn_sig_span=span; def_path; module_def_path="std::array"; contract={annotations=[]; span}; span; imp_span=span;
-    output=slice;
-    inputs=[array];
-    local_decls=List.map local_decl ["result", slice; "self", array];
-    basic_blocks=[{
-      id={index=Stdint.Uint32.of_int 0};
-      statements=[{kind=Assign {lhs_place=place "result"; rhs_rvalue=coercion}; source_info={span}}];
-      terminator={kind=Return; source_info={span}};
-      is_cleanup=false
-    }];
-    unsafety=Safe;
-    generics=[{name="T"; kind=Type}; {name="N"; kind=Const}]}
 
 let fns_to_be_inlined: (string * body) list =
   nonnull_ref_fn "as_ref" Not ::
@@ -746,7 +704,7 @@ let fns_to_be_inlined: (string * body) list =
               target=Something {index=Stdint.Uint32.of_int 1};
               unwind_action=Cleanup {index=Stdint.Uint32.of_int 3};
               call_span=span;
-              ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false; is_as_ref_of_cells=false
+              ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_as_ref_of_cells=false
             };
             source_info={span}
           };
@@ -765,8 +723,7 @@ let fns_to_be_inlined: (string * body) list =
               };
               target={index=Stdint.Uint32.of_int 2};
               unwind_action=Cleanup {index=Stdint.Uint32.of_int 4};
-              has_local_drop_fn=false;
-              local_drop_fn={kind=Param "A"}; real_ty=Nothing; bounds_unknown=false;
+              real_ty=Nothing; bounds_unknown=false;
             };
             source_info={span}
           };
@@ -791,8 +748,7 @@ let fns_to_be_inlined: (string * body) list =
               };
               target={index=Stdint.Uint32.of_int 4};
               unwind_action=Terminate;
-              has_local_drop_fn=false;
-              local_drop_fn={kind=Param "A"}; real_ty=Nothing; bounds_unknown=false;
+              real_ty=Nothing; bounds_unknown=false;
             };
             source_info={span}
           };
@@ -826,7 +782,7 @@ let fns_to_be_inlined: (string * body) list =
       ghost_decl_blocks=[];
       loop_spec_blocks=[];
       unsafety=Safe;
-      impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[]; mapped_fn_problem="";
+      impl_block_hir_generics=Nothing; impl_self_ty=Nothing; merged_types_problem=Nothing; int_const_params=[];
       impl_block_generics=[];
       impl_block_clauses=[];
       hir_generics={
@@ -842,7 +798,7 @@ let fns_to_be_inlined: (string * body) list =
         {name="A"; kind=Type};
       ];
       clauses=[];
-      freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
+      implemented_trait_fn=""; is_trait_fn=false;
       is_drop_fn=false; is_derived=false;
       visibility=Public;
     }
@@ -925,7 +881,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[]; mapped_fn_problem="";
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; merged_types_problem=Nothing; int_const_params=[];
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -941,7 +897,7 @@ let fns_to_be_inlined: (string * body) list =
       {name="A"; kind=Type};
     ];
     clauses=[];
-    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
+    implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false; is_derived=false;
     visibility=Public;
   }
@@ -1094,7 +1050,7 @@ let fns_to_be_inlined: (string * body) list =
             target=Something {index=Stdint.Uint32.of_int 4};
             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
             call_span=span;
-            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false; is_as_ref_of_cells=false
+            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_as_ref_of_cells=false
           };
           source_info={span}
         };
@@ -1161,7 +1117,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[]; mapped_fn_problem="";
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; merged_types_problem=Nothing; int_const_params=[];
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1181,7 +1137,7 @@ let fns_to_be_inlined: (string * body) list =
       {name="F"; kind=Type};
     ];
     clauses=[];
-    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
+    implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false; is_derived=false;
     visibility=Public;
   });
@@ -1333,7 +1289,7 @@ let fns_to_be_inlined: (string * body) list =
             target=Something {index=Stdint.Uint32.of_int 4};
             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
             call_span=span;
-            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false; is_as_ref_of_cells=false
+            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_as_ref_of_cells=false
           };
           source_info={span}
         };
@@ -1400,7 +1356,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[]; mapped_fn_problem="";
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; merged_types_problem=Nothing; int_const_params=[];
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1420,7 +1376,7 @@ let fns_to_be_inlined: (string * body) list =
       {name="O"; kind=Type};
     ];
     clauses=[];
-    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
+    implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false; is_derived=false;
     visibility=Public;
   });
@@ -1552,7 +1508,7 @@ let fns_to_be_inlined: (string * body) list =
             target=Something {index=Stdint.Uint32.of_int 4};
             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
             call_span=span;
-            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false; is_as_ref_of_cells=false
+            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_as_ref_of_cells=false
           };
           source_info={span}
         };
@@ -1619,7 +1575,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[]; mapped_fn_problem="";
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; merged_types_problem=Nothing; int_const_params=[];
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1637,7 +1593,7 @@ let fns_to_be_inlined: (string * body) list =
       {name="F"; kind=Type};
     ];
     clauses=[];
-    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
+    implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false; is_derived=false;
     visibility=Public;
   });
@@ -1716,7 +1672,7 @@ let fns_to_be_inlined: (string * body) list =
             target=Something {index=Stdint.Uint32.of_int 6};
             unwind_action=Cleanup {index=Stdint.Uint32.of_int 5};
             call_span=span;
-            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_array_to_slice_coercion=false; is_as_ref_of_cells=false
+            ghost_generic_arg_list=Nothing; real_substs=[]; trait_args_unknown=false; bounds_unknown=false; is_as_ref_of_cells=false
           };
           source_info={span}
         };
@@ -1802,7 +1758,7 @@ let fns_to_be_inlined: (string * body) list =
     ghost_decl_blocks=[];
     loop_spec_blocks=[];
     unsafety=Safe;
-    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; may_dangle_type_params=[]; may_dangle_problem=""; merged_types_problem=Nothing; int_const_params=[]; inlining_problem=""; named_fn_problem=""; only_called_type_params=[]; mapped_fn_problem="";
+    impl_block_hir_generics=Nothing; impl_self_ty=Nothing; merged_types_problem=Nothing; int_const_params=[];
     impl_block_generics=[];
     impl_block_clauses=[];
     hir_generics={
@@ -1818,7 +1774,7 @@ let fns_to_be_inlined: (string * body) list =
       {name="F"; kind=Type};
     ];
     clauses=[];
-    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
+    implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false; is_derived=false;
     visibility=Public;
   }
@@ -1878,135 +1834,6 @@ let option_map_or_err: body =
     ];
     generics=[{name="T"; kind=Type}; {name="A"; kind=Type}];
   }
-
-(* In `Some(x) if x > 0 => ..`, rustc gives the guard a shared reference `r = &(L as Some).0` to the matched variant's field,
-   and reads the field through it. `read_guard_refs` replaces such a reference by a copy of the field: `r = copy (L as Some).0`,
-   and `copy *r` by `copy r`. So a verified version that tests a copy of the field can be checked against it.
-
-   It does so only if, in the whole body:
-   - r is assigned once, is not the return place or a parameter, and is otherwise only read through (`copy *r` or a field of it): it is not
-     itself copied, passed, reborrowed or compared. So replacing it changes no other value.
-   - the address of L, or of a part of L, is taken nowhere else (other than by references that are replaced too), and L is not
-     dropped. So no pointer to L exists through which the field could be written.
-   Then the field can be written only by name, and the borrow checker rejects a write by name between the creation of r and a
-   use of r. So each read through r gives the value that the field had when r was created.
-   A body with a construct that is not handled here is left as it is. *)
-module Guard_refs = struct
-
-  open Vf_mir_decoder
-
-  exception Unsupported
-
-  (* A place that is (part of) the storage of its local *)
-  let is_in_local ({projection}: place) = not (List.mem Deref projection)
-
-  let iter_operand ~read (o: operand) =
-    match o with
-      Copy p -> read `Copy p
-    | Move p -> read `Move p
-    | Constant _ | RuntimeChecks _ -> ()
-
-  let iter_rvalue ~read ~addr (rv: rvalue) =
-    let operand = iter_operand ~read in
-    match rv with
-      Use o -> operand o
-    | Ref {place} -> addr place
-    | RawPtr {place} -> addr place
-    | Cast {operand=o} -> operand o
-    | BinaryOp {operandl; operandr} -> operand operandl; operand operandr
-    | Aggregate {operands} -> List.iter operand operands
-    | UnaryOp {operand=o} -> operand o
-    | Discriminant {place} -> read `Copy place
-    | Repeat {operand=o} -> operand o
-    | ThreadLocalRef -> raise Unsupported
-
-  let iter_bodies ~read ~write ~addr (bbs: basic_block list) =
-    let operand = iter_operand ~read in
-    bbs |> List.iter @@ fun ({statements; terminator={kind}}: basic_block) ->
-      statements |> List.iter begin fun ({kind}: statement) ->
-        match kind with
-          Assign {lhs_place; rhs_rvalue} -> iter_rvalue ~read ~addr rhs_rvalue; write lhs_place
-        | Nop | StorageLive _ | StorageDead _ -> ()
-        | Assume o -> operand o
-        | SetDiscriminant | PlaceMention _ | CopyNonOverlapping -> raise Unsupported
-      end;
-      match kind with
-        Goto _ | UnwindResume | Return | Unreachable | UnwindTerminate -> ()
-      | SwitchInt {discr} -> operand discr
-      | Call {func; args; destination} -> operand func; List.iter operand args; write destination
-      | Drop {place} -> addr place
-      | Assert {cond} -> operand cond
-      | TailCall | Yield | CoroutineDrop | FalseEdge | InlineAsm -> raise Unsupported
-
-  let as_guard_ref ({kind}: statement) =
-    match kind with
-      Assign {lhs_place={local={name=r}; projection=[]}; rhs_rvalue=Ref {bor_kind=Shared; place={local={name=l}; projection=[Downcast _; Field _]}}} when r <> l -> Some (r, l)
-    | _ -> None
-
-  let read_guard_refs ({inputs; local_decls; basic_blocks=bbs}: body): basic_block list =
-    (* The return place (local 0) is read by the caller, and the parameters (the next locals) have a value at entry. *)
-    let interface_locals = local_decls |> List.filteri (fun i _ -> i <= List.length inputs) |> List.map (fun ({id={name}}: local_decl) -> name) in
-    let candidates = bbs |> List.concat_map (fun ({statements}: basic_block) -> List.filter_map as_guard_ref statements) in
-    let candidates = List.filter (fun (r, _) -> not (List.mem r interface_locals)) candidates in
-    if candidates = [] then bbs else
-    try
-      let is_candidate r = List.mem_assoc r candidates in
-      let bad_refs = ref [] in
-      let writes = ref [] in
-      let addrs = ref [] in (* The locals of which the address (of a part) is taken, with multiplicity *)
-      iter_bodies bbs
-        ~read:(fun mode ({local={name}; projection}: place) ->
-          if is_candidate name then
-            match mode, projection with
-              `Copy, Deref::_ -> ()
-            | _ -> bad_refs := name::!bad_refs)
-        ~write:(fun ({local={name}; projection}: place) ->
-          if is_candidate name then
-            if projection = [] then writes := name::!writes else bad_refs := name::!bad_refs)
-        ~addr:(fun ({local={name}} as p: place) ->
-          if is_candidate name then bad_refs := name::!bad_refs;
-          if is_in_local p then addrs := name::!addrs);
-      let count x xs = List.length (List.filter ((=) x) xs) in
-      let candidates = candidates |> List.filter (fun (r, _) -> not (List.mem r !bad_refs) && count r !writes = 1) in
-      (* Every taking of L's address must be by a reference that is replaced. *)
-      let candidates = candidates |> List.filter (fun (_, l) -> count l !addrs = List.length (List.filter (fun (_, l') -> l' = l) candidates)) in
-      let is_replaced r = List.mem_assoc r candidates in
-      let place ({local={name}; projection} as p: place) =
-        match projection with
-          Deref::projection when is_replaced name -> {p with projection}
-        | _ -> p
-      in
-      let operand (o: operand): operand = match o with Copy p -> Copy (place p) | Move p -> Move (place p) | _ -> o in
-      let rvalue (rv: rvalue): rvalue =
-        match rv with
-          Use o -> Use (operand o)
-        | Cast d -> Cast {d with operand=operand d.operand}
-        | BinaryOp d -> BinaryOp {d with operandl=operand d.operandl; operandr=operand d.operandr}
-        | Aggregate d -> Aggregate {d with operands=List.map operand d.operands}
-        | UnaryOp d -> UnaryOp {d with operand=operand d.operand}
-        | Discriminant d -> Discriminant {d with place=place d.place}
-        | Repeat d -> Repeat {d with operand=operand d.operand}
-        | Ref _ | RawPtr _ | ThreadLocalRef -> rv
-      in
-      bbs |> List.map @@ fun (bb: basic_block) ->
-        let statements = bb.statements |> List.map @@ fun (s: statement) ->
-          match as_guard_ref s, s.kind with
-            Some (r, _), Assign ({rhs_rvalue=Ref {place}} as d) when is_replaced r -> {s with kind=Assign {d with rhs_rvalue=Use (Copy place)}}
-          | _, Assign d -> {s with kind=Assign {d with rhs_rvalue=rvalue d.rhs_rvalue}}
-          | _, Assume o -> {s with kind=Assume (operand o)}
-          | _ -> s
-        in
-        let kind: terminator_kind =
-          match bb.terminator.kind with
-            SwitchInt d -> SwitchInt {d with discr=operand d.discr}
-          | Call d -> Call {d with func=operand d.func; args=List.map operand d.args}
-          | Assert d -> Assert {d with cond=operand d.cond}
-          | k -> k
-        in
-        {bb with statements; terminator={bb.terminator with kind}}
-    with Unsupported -> bbs
-
-end
 
 (* We translate the MIR basic block to an RCIR basic block, which uses more elementary instructions that interact with an operand stack. *)
 type command =
@@ -2245,90 +2072,6 @@ let check_local_tys_match (local_tys0: local_tys) x0 (local_tys1: local_tys) x1 
   if ty0 <> ty1 then
     failwith (Printf.sprintf "The types of the locals %s and %s do not match: %s versus %s" (string_of_lv_path x0) (string_of_lv_path x1) (string_of_ty ty0) (string_of_ty ty1))
 
-(* The body of a closure or fn of the crate that `bodies` is from, for inlining.
-   SOUNDNESS (G287): by its own path, which is unique in the crate. Not by its key in `bodies`, nor by its canonical path: these leave out the
-   lifetimes' names, so they do not tell the closures in two impls apart if the impls differ only in their lifetimes. *)
-let find_body_to_inline bodies path: body =
-  match List.filter (fun (_, (body: body)) -> body.def_path = path) bodies with
-    [_, body] -> body
-  | [] -> failwith (Printf.sprintf "Cannot inline %s: it has no body in this crate" path)
-  | _ -> failwith (Printf.sprintf "Cannot inline %s: several bodies have this path" path)
-
-let reported_closures: (string, unit) Hashtbl.t = Hashtbl.create 10
-
-(* SOUNDNESS (G330): a call of the original program requires that the references it is given are valid, and that nothing conflicts with them until it
-   returns. Inlining loses that. So a call of, say, Option::map is not inlined if the MIR exporter found that this matters for the closure it is given
-   (see vf_mir_exporter/src/inlined.rs). Such a call only refines the same call with the same closure, and the bodies of the two closures are checked
-   against each other like those of fns. For the verified program this is not needed for soundness, but then the same calls are inlined in both. *)
-let is_closure_not_to_inline bodies: gen_arg -> bool = function
-  Type (Closure (path, _)) ->
-    let {inlining_problem}: body = find_body_to_inline bodies path in
-    if inlining_problem <> "" && not (Hashtbl.mem reported_closures path) then begin
-      Hashtbl.add reported_closures path ();
-      Printf.printf "Note: calls that are given the closure %s are not inlined: %s\n" path inlining_problem
-    end;
-    inlining_problem <> ""
-| _ -> false
-
-(* The generic params that the body of the closure `path` mentions:those of the fn it is in, in the order of the closure's generic args.
-   SOUNDNESS (G288): with the names they have in the closure's own crate. So not read off from the decoded generic args of the closure's type: these
-   have the names from the original crate, so if the verified crate names its params otherwise (say, swaps `T` and `U`), the closure's `T` would get the
-   wrong arg. They are read off from the expression that creates the closure, where the generic args are the params of the fn themselves. *)
-let closure_generic_params bodies path: generic_param_def list =
-  let gen_args_of_statement (statement: statement) =
-    match statement.kind with
-      Assign {rhs_rvalue=Aggregate {aggregate_kind=Closure {closure_id; gen_args}}} when closure_id = path -> Some gen_args
-    | _ -> None
-  in
-  let gen_args_of_body (_, (body: body)) =
-    List.concat_map (fun (bb: basic_block) -> List.filter_map gen_args_of_statement bb.statements) body.basic_blocks
-  in
-  let param_of_gen_arg (arg: generic_arg): generic_param_def =
-    match arg.kind with
-      Lifetime {id} -> {name=id; kind=Lifetime}
-    | Type {kind=Param name} -> {name; kind=Type}
-    | Const {kind=Param {name}} -> {name; kind=Const}
-    | _ -> failwith (Printf.sprintf "Cannot inline %s: a generic argument is not a generic parameter" path)
-  in
-  (* The last three args are the closure's kind, its signature and the types of its captures. *)
-  let params_of_gen_args gen_args = List.map param_of_gen_arg (List.filteri (fun i _ -> i < List.length gen_args - 3) gen_args) in
-  match List.sort_uniq compare (List.map params_of_gen_args (List.concat_map gen_args_of_body bodies)) with
-    [params] ->
-    (* Two params can have the same name: `impl Tr` as the type of two arguments *)
-    let names = List.filter_map (fun ({name; kind}: generic_param_def) -> if kind = Lifetime then None else Some name) params in
-    if List.length (List.sort_uniq compare names) <> List.length names then
-      failwith (Printf.sprintf "Cannot inline %s: two generic parameters have the same name" path);
-    params
-  | [] -> failwith (Printf.sprintf "Cannot inline %s: the expression that creates it was not found" path)
-  | _ -> failwith (Printf.sprintf "Cannot inline %s: it is created with different generic arguments" path)
-
-(* Soundness (G321): generic parameters are looked up by name, but each `impl Tr` in a fn's parameters is one named `impl Tr`. *)
-let check_generic_names_distinct def_path names =
-  let rec iter = function
-    [] -> ()
-  | name::names ->
-    if List.mem name names then failwith (Printf.sprintf "%s has two generic parameters named %s; that is not supported" def_path name);
-    iter names
-  in
-  iter names
-
-(* Whether dropping a value of this type certainly does nothing. (For generic code, rustc generates a drop of each value that may need
-   one; for a specialized copy of it, it leaves it out if the type does not need it.) The ranges of std are structs without a Drop impl.
-
-   Such drops are skipped in every body, not only in those of copies, and in both versions. That is sound. Drop elaboration is done in
-   this MIR, so `Drop` runs the drop glue of the place's type and goes to `target`. For these types the glue is empty: it reads and
-   writes nothing, runs no code of the crate, and cannot panic, so the unwind edge is never taken. So the program does the same with a
-   `Goto` to `target`, which is also skipped if it does not jump back. Not skipping the drop of a local does not keep its storage
-   alive either: StorageDead is a statement of its own. The type is that of the local after substitution of the generic arguments
-   of inlined calls, and a type parameter, an opaque type and any other Adt give false. A crate cannot add a Drop impl to one of
-   these types, and a crate with items that look like those of std is refused (see std_lookalikes). *)
-let rec drop_is_no_op = function
-  Bool | Int _ | UInt _ | Char | Float _ | RawPtr _ | Ref _ | FnDef _ | FnPtr _ | Never -> true
-| Tuple tys -> List.for_all drop_is_no_op tys
-| Array (ty, _) -> drop_is_no_op ty
-| Adt (name, Struct, [Type ty]) -> List.mem (canonicalize_item_name name) ["std::ops::Range"; "std::ops::RangeInclusive"] && drop_is_no_op ty
-| _ -> false
-
 (* Values of these types contain no references and no boxes, and dropping them does nothing. Type parameters are not among them. *)
 let rec is_plain_data = function
   Bool | Int _ | UInt _ | Char -> true
@@ -2386,25 +2129,26 @@ let is_given_unshared_local (bb: basic_block_info) =
     end
   | _ -> false
 
-let ends_with_array_to_slice_coercion (bb: basic_block_info) =
-  match bb#terminator.kind with
-    Call {is_array_to_slice_coercion} -> is_array_to_slice_coercion
-  | _ -> false
-
-(* If the block ends with a call that is not to be inlined in the original program: the fn that is called.
-   For as_mut_slice, see check_codepos_refines_codepos. *)
+(* If the block ends with a call that is not to be inlined in the original program: the fn that is called. *)
 let call_not_to_inline_in_original (bb: basic_block_info) =
   match bb#terminator.kind with
     Call {func=Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name}}}}}} ->
     let fn = canonicalize_item_name name in
-    if fn = array_as_mut_slice.def_path then Some fn else
     if List.mem fn fns_not_to_inline_in_original && not (fn = "std::ptr::NonNull::<T>::as_mut" && is_given_unshared_local bb) then Some fn else None
   | _ -> None
 
-(* Calls for which `is_call_not_to_inline` holds are not inlined. It is given the block that ends with the call.
-   `has_mapped_fn`: whether the verified crate has a named fn in place of the closure with this path, for Option::map (see closure_fn_marker). Then
-   Option::map is inlined, but the call of the closure in it is not. *)
-let rec process_commands is_call_not_to_inline has_mapped_fn bodies (local_tys: local_tys) (env: env) opnds (i_bb: basic_block_info) i_s (ss_i: command list) =
+(* Soundness (G321): generic parameters are looked up by name, but each `impl Tr` in a fn's parameters is one named `impl Tr`. *)
+let check_generic_names_distinct def_path names =
+  let rec iter = function
+    [] -> ()
+  | name::names ->
+    if List.mem name names then failwith (Printf.sprintf "%s has two generic parameters named %s; that is not supported" def_path name);
+    iter names
+  in
+  iter names
+
+(* Calls for which `is_call_not_to_inline` holds are not inlined. It is given the block that ends with the call. *)
+let rec process_commands is_call_not_to_inline bodies (local_tys: local_tys) (env: env) opnds (i_bb: basic_block_info) i_s (ss_i: command list) =
   let load_from_lv_path: 'r. local_variable_path -> (string -> 'r) -> (term -> 'r) -> 'r = fun localPath fallback cont ->
     begin match List.assoc localPath env with
       Value v -> cont v
@@ -2452,10 +2196,7 @@ let rec process_commands is_call_not_to_inline has_mapped_fn bodies (local_tys: 
   in
   let inline_call0 funcName generic_params substs call (body: body) =
     let {args; destination; target; unwind_action} = call in
-    let args = args |> List.map @@ fun (arg: operand) ->
-      match arg with
-        Constant constant -> eval_const_operand i_bb#genv constant
-      | _ ->
+    let args = args |> List.map @@ fun arg ->
       eval_operand arg (fun msg -> failwith (msg ^ " are not yet supported as arguments of inlined calls")) (fun v -> v)
     in
     let caller = Some i_bb#id in
@@ -2503,7 +2244,7 @@ let rec process_commands is_call_not_to_inline has_mapped_fn bodies (local_tys: 
       method caller = caller_info
     end in
     let bb0 = bb_info_of [] 0 in
-    process_commands is_call_not_to_inline has_mapped_fn bodies local_tys env [] bb0 0 bb0#commands (* TODO: deal with unwind_action *)
+    process_commands is_call_not_to_inline bodies local_tys env [] bb0 0 bb0#commands (* TODO: deal with unwind_action *)
   in
   let inline_call funcName substs call (body: body) =
     inline_call0 funcName body.generics substs call body
@@ -2516,37 +2257,30 @@ let rec process_commands is_call_not_to_inline has_mapped_fn bodies (local_tys: 
     assert (opnds = []);
     begin match i_bb#terminator.kind with
       Call ({func=Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name=funcName}; substs}}}}} as call) ->
-      let funcPath = funcName in
       let funcName = canonicalize_item_name funcName in
       let substs = List.map (decode_gen_arg i_bb#genv) substs in
       if funcName = "std::ops::FnOnce::call_once--VeriFast" then
-        (* SOUNDNESS: this pattern match fails if, say, Option::map is given a fn instead of a closure. Before that can be supported, the checks of G330
-           (see vf_mir_exporter/src/inlined.rs) must be done for fns, too. They are only done for closures. *)
         let [Type (Closure (closureName, closureGenArgs)); Type (Tuple paramTypes)] = substs in
-        if has_mapped_fn closureName then done_ () else
-        let body = find_body_to_inline bodies closureName in
+        let body = List.assoc (canonicalize_def_path closureName) bodies in
         if !verbosity >= verbosity_call then Printf.printf "======== Inlined function ========\n%s" (Stringifier.string_of_body body);
         let closureGenArgs = Array.of_list closureGenArgs in
         let closureGenArgs = Array.to_list @@ Array.sub closureGenArgs 0 (Array.length closureGenArgs - 3) in
-        inline_call0 closureName (closure_generic_params bodies closureName) closureGenArgs call body
+        let genericParams = closureGenArgs |> List.map @@ fun arg ->
+          match arg with
+            Lifetime (Region name) -> {name; kind=Lifetime}
+          | Type (Param name) -> {name; kind=Type}
+          | Const (ParamConstExpr name) -> {name; kind=Const}
+        in
+        inline_call0 closureName genericParams closureGenArgs call body
       else if String.ends_with ~suffix:"__VeriFast_wrapper" funcName then
-        inline_call funcName substs call (find_body_to_inline bodies funcPath)
-      else if call.is_array_to_slice_coercion then
-        if is_call_not_to_inline i_bb then done_ () else
-        inline_call funcName (List.filter (function (Lifetime _: gen_arg) -> false | _ -> true) substs) call array_as_mut_slice
+        inline_call funcName substs call (List.assoc funcName bodies)
       else if funcName = "std::option::Option::<T>::map_or" then
         begin match args_of_map_or_err substs, call.args with
           Some substs, [option; default; _] -> inline_call funcName substs {call with args=[option; default]} option_map_or_err
         | _ -> done_ ()
         end
-      else begin match List.assoc_opt funcName fns_to_be_inlined, substs with
-        Some _, _ when is_call_not_to_inline i_bb -> done_ ()
-      | Some body, [t; u; Type (Closure (path, _))]
-        when funcName = "std::option::Option::<T>::map" && has_mapped_fn path && not (List.exists (is_closure_not_to_inline bodies) [t; u]) ->
-        inline_call funcName substs call body
-      | Some _, _ when List.exists (function Type (Closure (path, _)) -> has_mapped_fn path | _ -> false) substs -> done_ ()
-      | inlined_fn, _ -> match inlined_fn with
-        Some _ when List.exists (is_closure_not_to_inline bodies) substs -> done_ ()
+      else begin match List.assoc_opt funcName fns_to_be_inlined with
+        Some _ when is_call_not_to_inline i_bb -> done_ ()
       | Some body -> inline_call funcName substs call body
       | None -> done_ ()
       end
@@ -2561,26 +2295,19 @@ let rec process_commands is_call_not_to_inline has_mapped_fn bodies (local_tys: 
             Some (Address _) -> failwith "Locals whose address is taken are not yet supported as return value destinations of inlined calls"
           | _ ->
             let env = end_storage_of_callee i_bb#id.bb_caller (update_env destinationLocalPath (Value v) env) in
-            process_commands is_call_not_to_inline has_mapped_fn bodies local_tys env [] destinationBb 0 (List.concat_map commands_of_statement destinationBb#statements)
+            process_commands is_call_not_to_inline bodies local_tys env [] destinationBb 0 (List.concat_map commands_of_statement destinationBb#statements)
           end
       | Address _ -> failwith "The scenario where the result variable's address is taken is not yet supported for inlined calls"
       end
     | Goto {index} when not (List.mem (Stdint.Uint32.to_int index) i_bb#predecessors) -> (* Non-looping jump *)
       assert (opnds = []);
       let i_bb = i_bb#sibling (Stdint.Uint32.to_int index) in
-      process_commands is_call_not_to_inline has_mapped_fn bodies local_tys env [] i_bb 0 i_bb#commands
-    | Drop {place={local; projection=[]}; target={index}}
-      when not (List.mem (Stdint.Uint32.to_int index) i_bb#predecessors) &&
-           (match Lazy.force (Hashtbl.find local_tys {lv_caller=i_bb#id.bb_caller; lv_name=local.name}) with
-              ty -> drop_is_no_op ty
-            | exception Failure _ -> false (* A type that is not supported *)) ->
-      let i_bb = i_bb#sibling (Stdint.Uint32.to_int index) in
-      process_commands is_call_not_to_inline has_mapped_fn bodies local_tys env [] i_bb 0 i_bb#commands
+      process_commands is_call_not_to_inline bodies local_tys env [] i_bb 0 i_bb#commands
     | _ -> done_ ()
     end
   | s::ss_i_plus_1 ->
     let cont env opnds =
-      process_commands is_call_not_to_inline has_mapped_fn bodies local_tys env opnds i_bb (i_s + 1) ss_i_plus_1
+      process_commands is_call_not_to_inline bodies local_tys env opnds i_bb (i_s + 1) ss_i_plus_1
     in
     match s with
       Store lhsPlace ->
@@ -2622,10 +2349,6 @@ let rec process_commands is_call_not_to_inline has_mapped_fn bodies (local_tys: 
       | Closure (_, _, vs) -> cont env (List.nth vs index::opnds)
       | _ -> cont env (FieldTerm (v, index)::opnds)
       end
-    | Downcast variant_idx ->
-      (* A function of the enum value: two reads of one variant of equal values give equal results. *)
-      let v::opnds = opnds in
-      cont env (DowncastTerm (v, variant_idx)::opnds)
     | Aggregate (Adt {adt_kind=StructKind; adt_id={name}; gen_args}, n) ->
       let vs, opnds = popn n opnds in
       cont env (StructValue (Adt (canonicalize_item_name name, Struct, List.map (decode_gen_arg i_bb#genv) gen_args), vs)::opnds)
@@ -2771,13 +2494,6 @@ let check_operand_refines_operand i genv0 env0 span0 caller0 operand0 genv1 env1
     let term0 = eval_const_operand genv0 const_operand_cpn0 in
     let term1 = eval_const_operand genv1 const_operand_cpn1 in
     if term0 <> term1 then failwith (Printf.sprintf "The constants %s at %s and %s at %s are not equal" (string_of_term term0) (string_of_span span0) (string_of_term term1) (string_of_span span1))
-  | Constant const_operand_cpn0, (Move {local={name=x1}; projection=[]}|Copy {local={name=x1}; projection=[]}) ->
-    (* E.g. a parameter of an inlined function whose argument is a constant: the local must hold that constant. *)
-    let term0 = eval_const_operand genv0 const_operand_cpn0 in
-    begin match List.assoc_opt {lv_caller=caller1; lv_name=x1} env1 with
-      Some (Value term1) when term0 = term1 -> ()
-    | _ -> failwith (Printf.sprintf "The constant %s at %s and the operand at %s are not equal" (string_of_term term0) (string_of_span span0) (string_of_span span1))
-    end
   | RuntimeChecks checks0, RuntimeChecks checks1 ->
     begin match checks0, checks1 with
     | UbChecks, UbChecks -> ()
@@ -2825,13 +2541,6 @@ let check_aggregate_refines_aggregate genv0 env0 span0 caller0 aggregate0 genv1 
   let aggregate_kind1 = aggregate1.aggregate_kind in
   check_aggregate_kind_refines_aggregate_kind genv0 aggregate_kind0 genv1 aggregate_kind1
 
-(* The text in Unsize is for error messages only, and has the names that the generic params have in the function itself.
-   So the caller must also compare the two operand types and the two target types, decoded with the generic_env of each function. *)
-let is_same_cast_kind (kind0: cast_kind) (kind1: cast_kind) =
-  match kind0, kind1 with
-    Unsize _, Unsize _ -> true
-  | _ -> kind0 = kind1
-
 (* Whether this borrow can allow more than an ordinary one of the same kind would. In Stacked Borrows, an ordinary `&mut` is a write, but a two-phase
    one is not: older pointers to the place stay usable, and the new reference stays usable after other accesses (G404). So it only has the original
    program's two-phase borrow as its counterpart. The reverse is fine: an ordinary borrow in the verified program only causes more UB. *)
@@ -2876,7 +2585,7 @@ let check_rvalue_refines_rvalue genv0 env0 span0 caller0 rhsRvalue0 genv1 env1 s
 | RawPtr raw_ptr_data_cpn0, RawPtr raw_ptr_data_cpn1 -> failwith "Rvalue::RawPtr not supported"
 | Cast cast_data_cpn0, Cast cast_data_cpn1 ->
   check_operand_refines_operand 0 genv0 env0 span0 caller0 cast_data_cpn0.operand genv1 env1 span1 caller1 cast_data_cpn1.operand;
-  if not (is_same_cast_kind cast_data_cpn0.kind cast_data_cpn1.kind) then failwith "Rvalue::Cast: cast kinds do not match";
+  if cast_data_cpn0.kind <> cast_data_cpn1.kind then failwith "Rvalue::Cast: cast kinds do not match";
   if decode_ty genv0 cast_data_cpn0.operand_ty <> decode_ty genv1 cast_data_cpn1.operand_ty then failwith "Rvalue::Cast: operand types do not match";
   if decode_ty genv0 cast_data_cpn0.ty <> decode_ty genv1 cast_data_cpn1.ty then failwith "Rvalue::Cast: types do not match"
 | BinaryOp binary_op_data_cpn0, BinaryOp binary_op_data_cpn1 ->
@@ -3065,273 +2774,7 @@ let check_clause_refines_clause genv0 clause0 genv1 clause1 =
       if decode_ty genv0 cahty0.ty <> decode_ty genv1 cahty1.ty then failwith "The two const-arg-has-type clauses have different types"
   | _ -> failwith "The two clauses have different kinds"
 
-(* A parameter declared `mut` that the function never mutates means the same without `mut`. VeriFast gives a function only half of the
-   permission for a parameter that is not `mut`, so a verified version may have to add it. So treat shared references to such a
-   parameter like those to a parameter that is not `mut`.
-   Not mutated means: no assignment to it or to a place inside it, no call that stores its result there, and no reference to it other
-   than shared ones, and no raw pointer. (Also counted are places behind it, if it is a pointer; that only means the parameter stays
-   `mut`.) Moving out of a parameter and dropping it do not need `mut`. *)
-let ignore_unneeded_mut_of_params (body: body): body =
-  let mutated_locals =
-    body.basic_blocks |> List.concat_map @@ fun (bb: basic_block) ->
-      let by_statements =
-        bb.statements |> List.concat_map @@ fun (s: statement) ->
-          match s.kind with
-            Assign {lhs_place; rhs_rvalue} ->
-            lhs_place.local.name::
-            begin match rhs_rvalue with
-              Ref {bor_kind; place} when bor_kind <> Shared -> [place.local.name]
-            | RawPtr {place} -> [place.local.name]
-            | _ -> []
-            end
-          | _ -> []
-      in
-      match bb.terminator.kind with
-        Call {destination} -> destination.local.name::by_statements
-      | _ -> by_statements
-  in
-  let nb_params = List.length body.inputs in
-  let unmutated_params =
-    body.local_decls
-    |> List.filteri (fun i _ -> 1 <= i && i <= nb_params)
-    |> List.filter_map (fun ({id={name}}: local_decl) -> if List.mem name mutated_locals then None else Some name)
-  in
-  let map_statement (s: statement): statement =
-    match s.kind with
-      Assign {lhs_place; rhs_rvalue=Ref ({bor_kind=Shared; place={projection=[]} as place} as ref_data)} when List.mem place.local.name unmutated_params ->
-      {s with kind=Assign {lhs_place; rhs_rvalue=Ref {ref_data with place={place with local_is_mutable=false}}}}
-    | _ -> s
-  in
-  {body with basic_blocks=body.basic_blocks |> List.map (fun (bb: basic_block) -> {bb with statements=List.map map_statement bb.statements})}
-
-(* Specialized copies of generic fns (G214)
-   A contract cannot say much about a value of a type parameter, such as which values an `R: Iterator` yields. So the verified crate may
-   have a copy of a generic fn `f` for particular type arguments, and call the copy where the original calls `f`. The copy has the name
-   of `f` followed by `__VeriFast_specialized` and anything, is private, and has the same generic parameters (with the same names), except
-   for some type parameters of `f`. What each of those stands for follows from the first parameter of `f` whose type it is: it is the type
-   of that parameter of the copy. If there is no such parameter, but `f` returns a reference to that type, it is the type that the copy
-   returns a reference to. E.g. `Output` in `fn f<I: SliceIndex<[T], Output = Output>, Output: ?Sized>(&mut self, index: I) -> &mut Output`.
-   Each copy's body must refine the body of `f` with those types filled in. A call of `f` matches a call of the copy if its generic
-   arguments are the ones that the copy is for. Then the copy does what `f` does with these arguments.
-   Soundness: so it does not matter how the types are chosen, as long as it is done in the same way for the body and for the calls. *)
-let specialized_marker = "__VeriFast_specialized"
-
-(* `Some f` if this is the name of a specialized copy of `f`. *)
-let specialized_fn_of name =
-  match Str.search_backward (Str.regexp_string specialized_marker) name (String.length name - 1) with
-    i ->
-    let rest = String.sub name i (String.length name - i) in
-    if String.contains rest ':' then None else Some (String.sub name 0 i)
-  | exception Not_found -> None
-
-(* Refuse types with lifetimes in them: these are erased in the bodies of the callers. *)
-let rec check_specialized_ty: ty -> unit = function
-  Bool | Int _ | UInt _ | Char | Float _ | Param _ -> ()
-| Adt (_, _, args) ->
-  args |> List.iter (fun (arg: gen_arg) ->
-    match arg with
-      Type ty -> check_specialized_ty ty
-    | Const _ -> ()
-    | Lifetime _ -> failwith "Specializing a type parameter to a type with lifetimes is not supported")
-| Tuple tys -> List.iter check_specialized_ty tys
-| RawPtr (ty, _) | Array (ty, _) -> check_specialized_ty ty
-| ty -> failwith (Printf.sprintf "Specializing a type parameter to %s is not supported" (string_of_ty ty))
-
-(* For a type parameter that `f` returns a reference to. It can also be `[T]`, which is what a range gives for `Output` in the example above.
-   Soundness: the length of the slice is not part of the type. It is part of the returned reference, so it is compared as a part of that value: the copy must
-   get the reference by the same steps as `f`, and the types in each cast are compared, with their element types. *)
-let check_specialized_returned_ty: ty -> unit = function
-  Slice elem_ty -> check_specialized_ty elem_ty
-| ty -> check_specialized_ty ty
-
-(* Named fns in place of closures (G214)
-   VeriFast cannot verify a closure in a generic fn. So where the original has `g(a, |x, y| e)`, with `g<F: FnOnce(X, Y) -> R, R>(a: A, result: F) -> R`,
-   the verified crate may have a specialized copy of g without the parameter `result`. Where g calls `result(x, y)`, the copy calls a named fn. If
-   the closure is the only one in the fn `f`, the named fn is called `f__VeriFast_closure`.
-   - The named fn's body must refine the closure's (see check_named_fn_refines_closure). So it does what the closure does.
-   - The body of the copy must refine that of g, where F is the closure and R the result type of the copy. Only there does a call of the closure
-     match a call of the named fn, and only if they are at the same point of the two bodies and have the same arguments.
-   - A call of g matches a call of the copy if it is given this closure, and the generic arguments of the fn around the closure are those that the
-     copy gives to the named fn, with the copy's own generic arguments filled in.
-   So no call is inlined. That leaves the closure itself and its type. The exporter checks that there is no more to the closure than its code, and that g
-   does nothing with it and with F but that one call (see named_closures.rs there).
-
-   The same for Option::map (G330). Where the original has `o.map(|x| e)`, the verified crate may have
-   `match o { None => None, Some(x) => Some(f__VeriFast_closure(c, x)) }`. Here the closure may have captures: they are the first parameters of the named fn.
-   - Option::map is inlined in the original, up to the call of the closure. That call only matches a call of the named fn, with the captures and the
-     closure's argument as its arguments, and with the generic arguments of the fn around the closure.
-   - So the call of the closure is not lost, and the references that it is given stay protected until it returns. That is why the closure may do things that
-     it may not do if it is inlined itself.
-   - The borrows of the captures are steps of the original as always. So the verified version must make them at the same point: before it looks at `o`.
-   The exporter checks the closure and what Option::map is given (see mapped_closure_problem). *)
-let closure_fn_marker = "__VeriFast_closure"
-
-(* `Some f` if this is the name of the named fn for the closure in `f`. *)
-let fn_around_closure_of name =
-  if String.ends_with ~suffix:closure_fn_marker name then Some (String.sub name 0 (String.length name - String.length closure_fn_marker)) else None
-
-(* The closure that the named fn with this def path stands for, and its key *)
-let closure_of_named_fn bodies0 bodies1 name: string * body =
-  match List.find_opt (fun (_, (body1: body)) -> body1.def_path = name) bodies1 with
-    None -> failwith (Printf.sprintf "The body of %s is not known" name)
-  | Some (key, _) ->
-    match fn_around_closure_of key with
-      None -> failwith (Printf.sprintf "%s is not a named fn in place of a closure" name)
-    | Some fn ->
-      (* The closures in a fn are known by their numbers. These shift if one is left out, so there must be no others. *)
-      let closures_in_fn bodies = bodies |> List.filter (fun (key, _) -> String.starts_with ~prefix:(fn ^ "::{closure#") key) in
-      match closures_in_fn bodies0, closures_in_fn bodies1 with
-        [closure], [] when fst closure = fn ^ "::{closure#0}" -> closure
-      | _ -> failwith (Printf.sprintf "%s: the original of %s must have exactly one closure, and the verified version none" name fn)
-
-(* The closures for which the verified crate has a named fn that may be called where Option::map calls the closure, and that fn. By their def paths. *)
-let mapped_fns bodies0 bodies1: (string * string) list =
-  bodies1 |> List.filter_map (fun (key, (body1: body)) ->
-    if fn_around_closure_of key = None then None else
-    let _, (closure: body) = closure_of_named_fn bodies0 bodies1 body1.def_path in
-    if closure.mapped_fn_problem = "" then Some (closure.def_path, body1.def_path) else None)
-
-(* Leave out the lifetimes that are generic arguments of a struct, enum, union or associated type, and if `in_refs` is true, those of shared references. The
-   compiled code does not depend on these.
-   Soundness: not in other types. E.g. `for<'a> fn(&'a u8)` and `fn(&'static u8)` are different types, also in the compiled code. *)
-let rec erase_lifetimes ?(in_refs=false) (ty: ty): ty =
-  let erase = erase_lifetimes ~in_refs in
-  let erase_arg: gen_arg -> gen_arg = function
-    Type ty -> Type (erase ty)
-  | Const c -> Const c
-  | Lifetime _ -> Lifetime (Region "'<erased>")
-  in
-  match ty with
-    Bool | Int _ | UInt _ | Char | Float _ | Param _ -> ty
-  | Adt (name, kind, args) -> Adt (name, kind, List.map erase_arg args)
-  | Tuple tys -> Tuple (List.map erase tys)
-  | RawPtr (ty, mutability) -> RawPtr (erase ty, mutability)
-  | Array (ty, n) -> Array (erase ty, n)
-  | Str when in_refs -> Str
-  | Slice ty when in_refs -> Slice (erase ty)
-  | Ref (_, ty, Not) when in_refs -> Ref (Region "'<erased>", erase ty, Not)
-  | AliasProjection (name, args) when in_refs -> AliasProjection (name, List.map erase_arg args)
-  | ty -> failwith (Printf.sprintf "A closure with a capture, parameter or result of type %s cannot be replaced by a named fn" (string_of_ty ty))
-
-(* In a specialized copy: the call of a named fn in place of a closure *)
-type closure_call = {
-  closure_param: string; (* The type parameter F of the original fn *)
-  closure_index: int; (* Which parameter of the original fn has type F *)
-  closure_path: string;
-  named_fn: string;
-  named_fn_args: generic_arg list; (* As written in the copy *)
-}
-
-let closure_call_of bodies0 bodies1 (body0: body) (body1: body): closure_call option =
-  let calls = body1.basic_blocks |> List.filter_map (fun (bb: basic_block) ->
-    match bb.terminator.kind with
-      Call {func=Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name}; substs}}}}} when fn_around_closure_of name <> None -> Some (name, substs)
-    | _ -> None)
-  in
-  match calls with
-    [] -> None
-  | [named_fn, named_fn_args] ->
-    let _, (closure: body) = closure_of_named_fn bodies0 bodies1 named_fn in
-    if closure.named_fn_problem <> "" then
-      failwith (Printf.sprintf "%s must not call a named function in place of %s: %s" body1.def_path closure.def_path closure.named_fn_problem);
-    let generics1 = body1.impl_block_generics @ body1.generics in
-    let candidates =
-      body0.inputs |> List.mapi (fun i (ty: Vf_mir_decoder.ty) -> (i, ty)) |> List.filter_map (fun (i, (ty: Vf_mir_decoder.ty)) ->
-        match ty.kind with
-          Param x when List.mem x body0.only_called_type_params && not (List.mem {name=x; kind=Type} generics1) -> Some (i, x)
-        | _ -> None)
-    in
-    begin match candidates with
-      [closure_index, closure_param] -> Some {closure_param; closure_index; closure_path=closure.def_path; named_fn; named_fn_args}
-    | _ -> failwith (Printf.sprintf "%s calls %s, but %s does not have exactly one parameter that could be the closure, and that it only calls, in one place" body1.def_path named_fn body0.def_path)
-    end
-  | _ -> failwith (Printf.sprintf "%s calls named fns in place of closures in more than one place" body1.def_path)
-
-let without_closure_arg closure_call args =
-  match closure_call with
-    Some {closure_index} -> List.filteri (fun i _ -> i <> closure_index) args
-  | None -> args
-
-(* Whether these are the generic arguments of a call of a fn that a call of its specialized copy stands for. For the closure, `expected` has only the
-   generic arguments of the fn around it. The other three (its kind, signature and captures) follow from these. *)
-let specialized_args_match args expected =
-  List.length args = List.length expected &&
-  List.for_all2 (fun (arg: gen_arg) (expected: gen_arg) ->
-    match arg, expected with
-      Type (Closure (closure, args)), Type (Closure (expected_closure, expected_args)) when List.length args >= 3 ->
-      let args_of_fn_around = List.filteri (fun i _ -> i < List.length args - 3) args in
-      let without_lifetimes = List.filter (function (Lifetime _: gen_arg) -> false | _ -> true) in
-      closure = expected_closure && without_lifetimes args_of_fn_around = without_lifetimes expected_args
-    | _ -> arg = expected)
-    args expected
-
-(* The type that type parameter `x` of `body0` stands for in its specialized copy `body1` *)
-let specialized_ty_arg closure_call genv1 (body0: body) (body1: body) x: ty =
-  let inputs0 = without_closure_arg closure_call body0.inputs in
-  if List.length inputs0 <> List.length body1.inputs then failwith "A fn and its specialized copy have a different number of parameters";
-  let rec iter (inputs0: Vf_mir_decoder.ty list) inputs1 =
-    match inputs0, inputs1 with
-      {kind=Param y}::_, input1::_ when x = y -> let ty = decode_ty genv1 input1 in check_specialized_ty ty; ty
-    | _::inputs0, _::inputs1 -> iter inputs0 inputs1
-    | _ ->
-      match closure_call with
-        Some _ when body0.output.kind = Param x -> erase_lifetimes (decode_ty genv1 body1.output)
-      | _ ->
-        match closure_call, body0.output.kind, body1.output.kind with
-          None, Ref {ty={kind=Param y}; mutability=mutability0}, Ref {ty; mutability=mutability1} when x = y && mutability0 = mutability1 ->
-          let ty = decode_ty genv1 ty in check_specialized_returned_ty ty; ty
-        | _ -> failwith (Printf.sprintf "The fn has no parameter of type %s, and does not return a reference to it, so it is not known what it stands for in the specialized copy" x)
-  in
-  match closure_call with
-    Some {closure_param; closure_path; named_fn_args} when x = closure_param -> Closure (closure_path, List.map (decode_gen_arg genv1) named_fn_args)
-  | _ -> iter inputs0 body1.inputs
-
-(* If `func1` is a call of a specialized copy, returns the fn and the generic arguments that the call stands for, and the call of a named fn in place of a
-   closure that the copy makes, if any. *)
-let unspecialize_callee bodies0 bodies1 genv1 (func1: operand) =
-  match func1 with
-    Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name}; substs}}}} ->
-    begin match specialized_fn_of name with
-      None -> None
-    | Some _ ->
-      (* The def paths are unique; the keys of the bodies are what is compared with each other. *)
-      let body1_with_key = List.find_opt (fun (_, (body1: body)) -> body1.def_path = name) bodies1 in
-      let body0 = Option.bind body1_with_key (fun (key, _) -> Option.bind (specialized_fn_of key) (fun key0 -> List.assoc_opt key0 bodies0)) in
-      match body0, body1_with_key with
-        Some (body0: body), Some (_, (body1: body)) ->
-        let name0 = body0.def_path in
-        let args1 = List.map (decode_gen_arg genv1) substs in
-        (* The parameters of the impl block come first, as in the generic arguments of a call. *)
-        let generics0 = body0.impl_block_generics @ body0.generics in
-        let generics1 = body1.impl_block_generics @ body1.generics in
-        if List.length args1 <> List.length generics1 then failwith (Printf.sprintf "Call of %s: unexpected number of generic arguments" name);
-        let args1 = List.map2 (fun (param: generic_param_def) arg -> (param, arg)) generics1 args1 in
-        let genv =
-          let find f = List.filter_map f args1 in
-          {
-            lifetimes=find (function ({name}, Lifetime r) -> Some (name, r) | _ -> None);
-            types=find (function ({name}, Type ty) -> Some (name, ty) | _ -> None);
-            consts=find (function ({name}, Const c) -> Some (name, c) | _ -> None)
-          }
-        in
-        let closure_call = closure_call_of bodies0 bodies1 body0 body1 in
-        let args0 = generics0 |> List.map (fun (param: generic_param_def) ->
-          match List.assoc_opt param args1 with
-            Some arg -> arg
-          | None when param.kind = Type -> Type (specialized_ty_arg closure_call genv body0 body1 param.name)
-          | None -> failwith (Printf.sprintf "Generic parameter %s of %s is missing in %s" param.name name0 name))
-        in
-        Some (name0, args0, closure_call)
-      | _ -> failwith (Printf.sprintf "%s is a specialized copy of a function that is not in the original crate" name)
-    end
-  | _ -> None
-
-(* `named_fn`: the key of `body1`, if it is a named fn in place of the closure with key `def_path`. Then `is_specialized` is true, too. *)
-let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 def_path body0 body1 =
-  let closure_call = if is_specialized && named_fn = None then closure_call_of bodies0 bodies1 body0 body1 else None in
-  let mapped_fns = mapped_fns bodies0 bodies1 in
-  let body0 = ignore_unneeded_mut_of_params body0 in
-  let body1 = ignore_unneeded_mut_of_params body1 in
+let check_body_refines_body bodies0 bodies1 def_path body0 body1 =
   let error msg =
     Printf.printf "ERROR: %s\n" msg;
     Printf.printf "======== Original body ========\n%s\n" (Stringifier.string_of_body body0);
@@ -3341,46 +2784,16 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
   if !verbosity >= verbosity_call then Printf.printf "Checking function body %s\n" def_path;
   let visibility0 = body0.visibility in
   let visibility1 = body1.visibility in
-  if is_specialized then begin
-    if visibility1 <> Restricted then failwith "A specialized copy of a function must be private"
-  end else
-    if visibility0 <> visibility1 then failwith "The two functions have different visibilities";
+  if visibility0 <> visibility1 then failwith "The two functions have different visibilities";
   let unsafety0 = body0.unsafety in
   let unsafety1 = body1.unsafety in
   (* We allow private functions to have different unsafety *)
-  if not is_specialized && visibility0 = Public && unsafety0 = Safe && unsafety1 = Unsafe then failwith "The two functions have different unsafety";
-  (* The body of a closure mentions the generic params of the function it is in. The bodies of the two enclosing functions
-     have the same def path, so they are checked against each other too, with their params paired in the same way. *)
-  let rec generics_of bodies def_path body =
-    let own_generics =
-      List.map decode_generic_param_def body.impl_block_generics
-      @ List.map decode_hir_generic_param body.hir_generics.params
-    in
-    match Str.search_backward (Str.regexp_string "::{closure#") def_path (String.length def_path - 1) with
-      i when String.index_from def_path i '}' = String.length def_path - 1 ->
-      let parent_def_path = String.sub def_path 0 i in
-      begin match List.assoc_opt parent_def_path bodies with
-        Some parent_body -> generics_of bodies parent_def_path parent_body @ own_generics
-      | None -> own_generics
-      end
-    | _ | exception Not_found -> own_generics
-  in
-  let generics0 = generics_of bodies0 def_path body0 in
-  let generics1 = generics_of bodies1 (Option.value named_fn ~default:def_path) body1 in
-  (* The lifetimes in the body of a closure are erased. *)
-  let generics0 =
-    if named_fn = None then generics0 else
-    List.filter (fun (_, kind) -> kind <> Lifetime) generics0 @ List.filter (fun (_, kind) -> kind = Lifetime) generics1
-  in
+  if visibility0 = Public && unsafety0 = Safe && unsafety1 = Unsafe then failwith "The two functions have different unsafety";
+  let generics0 = List.map decode_generic_param_def body0.impl_block_generics in
+  let generics1 = List.map decode_generic_param_def body1.impl_block_generics in
+  let generics0 = generics0 @ List.map decode_hir_generic_param body0.hir_generics.params in
+  let generics1 = generics1 @ List.map decode_hir_generic_param body1.hir_generics.params in
   [generics0; generics1] |> List.iter (fun generics -> check_generic_names_distinct def_path (generics |> List.filter_map (fun (name, kind) -> if kind = Lifetime then None else Some name)));
-  let specialized_params, generics0 =
-    if is_specialized then generics0 |> List.partition (fun (x, kind) -> kind = Type && not (List.mem (x, kind) generics1)) else [], generics0
-  in
-  if named_fn <> None && specialized_params <> [] then failwith "A named fn in place of a closure must have the generic parameters of the fn around the closure";
-  if is_specialized then begin
-    let without_lifetimes = List.filter (fun (_, kind) -> kind <> Lifetime) in
-    if without_lifetimes generics0 <> without_lifetimes generics1 then failwith "The generic parameters of the specialized copy are not among those of the function"
-  end;
   if List.length generics0 <> List.length generics1 then failwith "The two functions have a different number of generic parameters";
   let lft_params0, generics0 = List.partition (fun (_, kind) -> kind = Lifetime) generics0 in
   let lft_params1, generics1 = List.partition (fun (_, kind) -> kind = Lifetime) generics1 in
@@ -3397,17 +2810,10 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
       | _ -> failwith (Printf.sprintf "The two functions have different kinds of generic parameters: %s and %s" (String.concat ", " (List.map fst generics0)) (String.concat ", " (List.map fst generics1)))
     in
     let {lifetimes=lifetimes0}, {lifetimes=lifetimes1} = iter [] [] [] [] [] [] lft_params0 lft_params1 in
-    (* The body of a default method of a trait mentions the trait's implicit type parameter `Self`, which is
-       neither an impl block generic nor one of the method's own generics. Both bodies belong to the same
-       trait method (they have the same def path), so `Self` is the same parameter in both. *)
-    iter lifetimes0 lifetimes1 [("Self", Param "Self")] [("Self", Param "Self")] [] [] generics0 generics1
+    iter lifetimes0 lifetimes1 [] [] [] [] generics0 generics1
   in
-  let root_genv0 =
-    {root_genv0 with types=List.map (fun (x, _) -> (x, specialized_ty_arg closure_call root_genv1 body0 body1 x)) specialized_params @ root_genv0.types}
-  in
-  (* The clauses of a specialized copy need not be the same. It is private, so rustc has checked that they hold at each call. *)
-  let clauses0 = if is_specialized then [] else body0.clauses in
-  let clauses1 = if is_specialized then [] else body1.clauses in
+  let clauses0 = body0.clauses in
+  let clauses1 = body1.clauses in
   if List.length clauses0 <> List.length clauses1 then failwith "The two functions have a different number of clauses";
   let trait_clauses0, clauses0 = List.partition (function Trait _ -> true | _ -> false) clauses0 in
   let trait_clauses1, clauses1 = List.partition (function Trait _ -> true | _ -> false) clauses1 in
@@ -3430,16 +2836,13 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
   let inputs1 = body1.inputs in
   let inputs0 = List.map (decode_ty root_genv0) inputs0 in
   let inputs1 = List.map (decode_ty root_genv1) inputs1 in
-  let erase_lifetimes_of_closure ty = if named_fn <> None then erase_lifetimes ~in_refs:true ty else ty in
-  if List.map erase_lifetimes_of_closure (without_closure_arg closure_call inputs0) <> List.map erase_lifetimes_of_closure inputs1 then
-    failwith "The two functions have different input types";
+  if inputs0 <> inputs1 then failwith "The two functions have different input types";
   let locals0 = Array.of_list body0.local_decls in
   let locals1 = Array.of_list body1.local_decls in
   (* If the output types are written in the same way, with generic params of the same names, they are the same. This
      also covers types decode_ty does not support, such as `impl Trait`. *)
   if not (body0.output = body1.output && lft_params0 = lft_params1 && generics0 = generics1)
-     && (let erase ty = if closure_call <> None then erase_lifetimes ty else erase_lifetimes_of_closure ty in
-         erase (decode_ty root_genv0 body0.output) <> erase (decode_ty root_genv1 body1.output)) then
+     && decode_ty root_genv0 body0.output <> decode_ty root_genv1 body1.output then
     failwith "The two functions have different output types";
   let local_tys0: local_tys = Hashtbl.create 100 in
   let local_tys1: local_tys = Hashtbl.create 100 in
@@ -3450,7 +2853,7 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
   let inputs = List.map (fun _ -> fresh_symbol ()) inputs0 in
   let rec check_body_refines_body_core address_taken =
     let env0 = List.mapi (fun i v -> let x = {lv_caller=None; lv_name=local_name locals0 (i + 1)} in if List.mem_assoc x address_taken then [] else [x, Value v]) inputs |> List.flatten in
-    let env1 = List.mapi (fun i v -> let x = {lv_caller=None; lv_name=local_name locals1 (i + 1)} in if List.exists (fun (x0, x1) -> x1 = x) address_taken then [] else [x, Value v]) (without_closure_arg closure_call inputs) |> List.flatten in
+    let env1 = List.mapi (fun i v -> let x = {lv_caller=None; lv_name=local_name locals1 (i + 1)} in if List.exists (fun (x0, x1) -> x1 = x) address_taken then [] else [x, Value v]) inputs |> List.flatten in
     let address_taken0, address_taken1 = address_taken |> List.map (fun (x0, x1) -> let a = fresh_symbol () in ((x0, Address a), (x1, Address a))) |> List.split in
     let env0 = address_taken0 @ env0 @ initial_storage None body0 in
     let env1 = address_taken1 @ env1 @ initial_storage None body1 in
@@ -3634,79 +3037,12 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
         | (Call call0, Call call1) ->
           let func0 = call0.func in
           let func1 = call1.func in
-          (* In the original, the call of the closure that a specialized copy has a named fn for *)
-          let is_call_of_closure =
-            match closure_call, caller0, caller1, func0, func1 with
-              Some {closure_param; named_fn}, None, None,
-              Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name=name0}; substs={kind=Type {kind=Param x}}::_}}}},
-              Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name=name1}}}}} ->
-              canonicalize_item_name name0 = "std::ops::FnOnce::call_once" && x = closure_param && name1 = named_fn
-            | _ -> false
-          in
-          let value_of genv caller env: operand -> term option = function
-            Move {local={name}; projection=[]} | Copy {local={name}; projection=[]} ->
-            begin match List.assoc_opt {lv_caller=caller; lv_name=name} env with
-              Some (Value v) -> Some v
-            | _ -> None
-            end
-          | Constant const -> Some (eval_const_operand genv const)
-          | _ -> None
-          in
-          let check_args_of_named_fn vs0 =
-            if List.length vs0 <> List.length call1.args then error "The closure and the named fn are called with a different number of arguments";
-            List.iter2 (fun v0 arg1 ->
-              match value_of i_bb1#genv caller1 env1 arg1 with
-                Some v1 when values_equal env0 env1 v0 v1 -> ()
-              | _ -> error "The closure and the named fn are not called with the same arguments")
-              vs0 call1.args
-          in
-          (* In the original, the call of a closure in Option::map, if the verified crate has a named fn for it *)
-          let mapped_closure: ty option =
-            match func0 with
-              Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name="std::ops::FnOnce::call_once--VeriFast"}; substs=closure::_}}}} ->
-              begin match decode_gen_arg i_bb0#genv closure with
-                Type ty -> Some ty
-              | _ -> error "Unexpected generic arguments of FnOnce::call_once"
-              end
-            | _ -> None
-          in
-          if mapped_closure <> None then begin
-            (* The body of Option::map in fns_to_be_inlined calls `call_once--VeriFast(f, x)`, against `named_fn(captures.., x)` *)
-            begin match mapped_closure, caller1, func1 with
-              Some (Closure (path, _) as closure), None, Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name=name1}; substs=substs1}}}}
-              when List.assoc_opt path mapped_fns = Some name1 ->
-              if not (specialized_args_match [Type closure] [Type (Closure (path, List.map (decode_gen_arg i_bb1#genv) substs1))]) then
-                error "The named fn does not have the generic arguments of the fn around the closure"
-            | _ -> error "The original calls a closure in Option::map, but the verified version does not call the named fn in its place"
-            end;
-            match List.map (value_of i_bb0#genv caller0 env0) call0.args with
-              [Some (Closure (_, _, captures)); Some arg] -> check_args_of_named_fn (captures @ [arg])
-            | _ -> error "The closure or its argument is not known"
-          end else if is_call_of_closure then begin
-            (* `call_once(f, (x, y))` against `named_fn(x, y)` *)
-            match call0.args with
-              [_; args0] ->
-              begin match value_of i_bb0#genv caller0 env0 args0 with
-                Some (Tuple vs0) -> check_args_of_named_fn vs0
-              | _ -> error "The arguments of the closure are not known"
-              end
-            | _ -> error "Unexpected arguments of FnOnce::call_once"
-          end else begin
-            let args0 =
-              match unspecialize_callee bodies0 bodies1 i_bb1#genv func1 with
-                None -> check_operand_refines_operand 0 i_bb0#genv env0 span0 caller0 func0 i_bb1#genv env1 span1 caller1 func1; call0.args
-              | Some (name, args, closure_call) ->
-                match func0 with
-                  Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name=name0}; substs}}}}
-                  when name0 = name && specialized_args_match (List.map (decode_gen_arg i_bb0#genv) substs) args -> without_closure_arg closure_call call0.args
-                | _ -> error (Printf.sprintf "The verified version calls a copy of %s specialized to [%s], but the original does not make the corresponding call" name (String.concat "; " (List.map string_of_gen_arg args)))
-            in
-            if List.length args0 <> List.length call1.args then error "The two calls have a different number of arguments";
-            let args1 = call1.args in
-            List.combine args0 args1 |> List.iteri (fun i (arg0, arg1) ->
-              check_operand_refines_operand (i + 1) i_bb0#genv env0 span0 caller0 arg0 i_bb1#genv env1 span1 caller1 arg1
-            )
-          end;
+          check_operand_refines_operand 0 i_bb0#genv env0 span0 caller0 func0 i_bb1#genv env1 span1 caller1 func1;
+          let args0 = call0.args in
+          let args1 = call1.args in
+          List.combine args0 args1 |> List.iteri (fun i (arg0, arg1) ->
+            check_operand_refines_operand (i + 1) i_bb0#genv env0 span0 caller0 arg0 i_bb1#genv env1 span1 caller1 arg1
+          );
           let dest0 = call0.destination in
           let dest1 = call1.destination in
           begin match call0.target, call1.target with
@@ -3873,7 +3209,7 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
         | Cast (kind0, operand_ty0, ty0), Cast (kind1, operand_ty1, ty1) ->
             let v, opnds0, opnds1 = consume_operand opnds0 opnds1 in
             (* E.g. `x as f32` versus `transmute::<u32, f32>(x)` *)
-            if not (is_same_cast_kind kind0 kind1) then error "Cast: The kinds of cast do not match";
+            if kind0 <> kind1 then error "Cast: The kinds of cast do not match";
             (* The result can depend on the operand's type in a way the target type does not show: which vtable (unsizing),
                which closure (coercion to a function pointer), which layout (transmute), sign extension. *)
             let operand_ty0 = decode_ty i_bb0#genv operand_ty0 in
@@ -3934,9 +3270,8 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
              counterpart of this one but an inserted one: see the next case. This one still needs a counterpart.
              The same if this one is two-phase, and the verified program has an ordinary one that is reborrowed more often: then the counterpart
              is among those.
-             ACCEPTED by Tony 2026-12-11 04:30 (G404), because Ch28 needs it. This accepts a pair that 48221f74 refuses: a copy that borrows once more and uses that borrow twice
-             (`p.set(); p.set();` against `let a = &mut *p; a.set(); a.set();`; both clean in Miri). It stays because Ch28's proof needs it:
-             without it, num::imp::flt2dec::to_exact_exp_str is refused (statement 15 of basic block 47 of the verified version). *)
+             So this accepts a verified program that borrows once more and uses that borrow twice (G404):
+             `p.set(); p.set();` against `let a = &mut *p; a.set(); a.set();`. *)
           begin match ss_i1 with
             Ref {bor_kind=bor_kind1; place={projection=[Deref]; local={name=x1}}; is_two_phase=is_two_phase1}::_ ->
             bor_kind0 = bor_kind1 &&
@@ -3968,8 +3303,7 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
         error (Printf.sprintf "In function %s, cannot prove that the terminator of basic block %s in the original version refines statement %d of basic block %s in the verified version\nTerminator: %s\n%s" def_path i_bb0#to_string i_s1 i_bb1#to_string t0 bb1)
       | _ -> check_command_refines_command ()
     and check_codepos_refines_codepos env0 opnds0 i_bb0 i_s0 ss_i0 env1 opnds1 i_bb1 i_s1 ss_i1 =
-      let unprocessed1 = (env1, opnds1, i_bb1, i_s1, ss_i1) in
-      let (env0, opnds0, i_bb0, i_s0, ss_i0) = process_commands (fun bb -> call_not_to_inline_in_original bb <> None) (fun path -> List.mem_assoc path mapped_fns) bodies0 local_tys0 env0 opnds0 i_bb0 i_s0 ss_i0 in
+      let (env0, opnds0, i_bb0, i_s0, ss_i0) = process_commands (fun bb -> call_not_to_inline_in_original bb <> None) bodies0 local_tys0 env0 opnds0 i_bb0 i_s0 ss_i0 in
       (* If the original program is at such a call, then that only refines the same call. Otherwise, the verified program may inline it: that only loses
          checks that the verified program passes. *)
       let call0 = if ss_i0 = [] then call_not_to_inline_in_original i_bb0 else None in
@@ -3978,16 +3312,7 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
           Some fn, Call {func=Constant {const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name}}}}}} -> canonicalize_item_name name = fn
         | _ -> false
       in
-      (* SOUNDNESS: a call of as_mut_slice in the verified program is never replaced by a coercion. *)
-      let is_call_not_to_inline1 bb = is_same_call bb || ends_with_array_to_slice_coercion bb in
-      let (env1, opnds1, i_bb1, i_s1, ss_i1) = process_commands is_call_not_to_inline1 (fun _ -> false) bodies1 local_tys1 env1 opnds1 i_bb1 i_s1 ss_i1 in
-      if ss_i0 = [] && ends_with_array_to_slice_coercion i_bb0 && not (is_same_call i_bb1) then
-        (* The verified program does not make this call of as_mut_slice next, so it must have the coercion. *)
-        let is_call_not_to_inline0 (bb: basic_block_info) = bb#id <> i_bb0#id && call_not_to_inline_in_original bb <> None in
-        let (env0, opnds0, i_bb0, i_s0, ss_i0) = process_commands is_call_not_to_inline0 (fun path -> List.mem_assoc path mapped_fns) bodies0 local_tys0 env0 opnds0 i_bb0 i_s0 ss_i0 in
-        let (env1, opnds1, i_bb1, i_s1, ss_i1) = unprocessed1 in
-        check_codepos_refines_codepos env0 opnds0 i_bb0 i_s0 ss_i0 env1 opnds1 i_bb1 i_s1 ss_i1
-      else
+      let (env1, opnds1, i_bb1, i_s1, ss_i1) = process_commands is_same_call bodies1 local_tys1 env1 opnds1 i_bb1 i_s1 ss_i1 in
       let rec iter env0 env1 =
         try
           check_codepos_refines_codepos_core env0 opnds0 i_bb0 i_s0 ss_i0 env1 opnds1 i_bb1 i_s1 ss_i1
@@ -4004,41 +3329,10 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
       iter env0 env1
     in
     try
-      let bbs0 = Array.of_list (Guard_refs.read_guard_refs body0) in
-      let bbs1 = Array.of_list (Guard_refs.read_guard_refs body1) in
-      check_basic_block_refines_basic_block env0 (basic_block_info_of root_genv0 bbs0 [] 0) env1 (basic_block_info_of root_genv1 bbs1 [] 0)
+      check_basic_block_refines_basic_block env0 (basic_block_info_of root_genv0 (Array.of_list body0.basic_blocks) [] 0) env1 (basic_block_info_of root_genv1 (Array.of_list body1.basic_blocks) [] 0)
     with LocalAddressTaken (x0, x1) ->
       let address_taken = (x0, x1) :: address_taken in
       if !verbosity >= verbosity_basic_block then Printf.printf "Caught LocalAddressTaken; restarting with address_taken = %s\n" (String.concat ", " (List.map (fun (x0, x1) -> Printf.sprintf "%s = %s" (string_of_lv_path x0) (string_of_lv_path x1)) address_taken));
       check_body_refines_body_core address_taken
   in
   check_body_refines_body_core []
-
-(* The body of a closure, with its captures as its first parameters. The first parameter of a closure's body is the closure itself. The exporter has checked
-   that all that the body does with it is `x = copy (closure.i)` (see is_copy_of_capture there). Anything else would be an unknown local here. *)
-let with_captures_as_params closure (body: body): body =
-  match body.inputs, body.local_decls with
-    {kind=Closure {substs}}::inputs, result::this::local_decls ->
-    let capture_tys: Vf_mir_decoder.ty list =
-      match List.rev substs with
-        {kind=Type {kind=Tuple tys}}::_ -> tys
-      | _ -> failwith (Printf.sprintf "The captures of closure %s are not known" closure)
-    in
-    let capture_name i = Printf.sprintf "capture%d" i in
-    let captures: local_decl list = List.mapi (fun i ty -> {this with id={name=capture_name i}; ty; mutability=Not}) capture_tys in
-    let rewrite_statement (statement: statement): statement =
-      match statement.kind with
-        Assign {lhs_place; rhs_rvalue=Use (Copy ({local={name}; projection=[Field {index}]} as place))} when name = this.id.name ->
-        let place = {place with local={name=capture_name (Stdint.Uint32.to_int index)}; projection=[]; local_is_mutable=false} in
-        {statement with kind=Assign {lhs_place; rhs_rvalue=Use (Copy place)}}
-      | _ -> statement
-    in
-    {body with
-      inputs=capture_tys @ inputs;
-      local_decls=result::captures @ local_decls;
-      basic_blocks=List.map (fun (bb: basic_block) -> {bb with statements=List.map rewrite_statement bb.statements}) body.basic_blocks}
-  | _ -> failwith (Printf.sprintf "Closure %s does not have itself as its first parameter" closure)
-
-(* Checks that the named fn `fn` does what the closure with key `closure` does. *)
-let check_named_fn_refines_closure bodies0 bodies1 closure (closure_body: body) fn (fn_body: body) =
-  check_body_refines_body ~is_specialized:true ~named_fn:fn bodies0 bodies1 closure (with_captures_as_params closure closure_body) fn_body

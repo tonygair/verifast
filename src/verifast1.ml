@@ -80,7 +80,6 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   let disable_overflow_check = Vfbindings.get Vfparam_disable_overflow_check vfbindings
   let fwrapv = Vfbindings.get Vfparam_fwrapv vfbindings
-  let wrapping_arithmetic = Vfbindings.get Vfparam_wrapping_arithmetic vfbindings
   let fno_strict_aliasing = Vfbindings.get Vfparam_fno_strict_aliasing vfbindings || dialect = Some Rust
   let assume_left_to_right_evaluation = Vfbindings.get Vfparam_assume_left_to_right_evaluation vfbindings
   let assume_no_provenance = Vfbindings.get Vfparam_assume_no_provenance vfbindings
@@ -5269,7 +5268,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      function that is not listed here is refused as well, so that this list stays complete. *)
   let rust_translator_pure_funcs = [
     "returning"; "unwinding"; "fn_outcome_result"; "transmute_uint";
-    "ptr_len"; "ptr_unsize_array"; "ptr_wrapping_add"; "ptr_wrapping_sub"; "ref_origin"; "int_of_const"
+    "ptr_len"; "ptr_unsize_array"; "ptr_wrapping_add"; "ptr_wrapping_sub"; "ref_origin"
   ]
 
   (* Rust: the address of the array place w (typechecked). As a value, an array place is its contents (a WDeref); its elements are found through its address. *)
@@ -5875,23 +5874,6 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let t = check_pure_type (pn, ilist) tparams Real te in
       let w = checkt_cast e t in
       w, t, None
-    | AddressOf (l, CallExpr (_, "#inductive_projection", [], [], [LitPat e_enum; LitPat (WIntLit (_, ctor_index)); LitPat (WIntLit (_, arg_index))], Static)) when is_rust ->
-      (* PROTOTYPE (enum variant places): `&(P as V).f` is `E#variant_i_field_ptr_j(&P)`. The translator declares
-         these functions only for non-generic enums. Every use of the field through this address needs a points-to
-         chunk, which is obtained with the ghost command `open_enum_variant(&P)` (only if the enum's layout keeps the
-         tag apart from every variant field) or `open_enum_variant_shared(&P)` (read-only). *)
-      let (w_addr, t_addr, _) = check (AddressOf (l, e_enum)) in
-      begin match unfold_inferred_type t_addr with
-        PtrType (InductiveType (i, [])) | RustRefType (_, _, InductiveType (i, [])) ->
-        let g = Printf.sprintf "%s#variant_%s_field_ptr_%s" i (string_of_big_int ctor_index) (string_of_big_int arg_index) in
-        if not (List.mem_assoc g purefuncmap) then
-          static_error l "Taking the address of a field of an enum variant is supported only for non-generic enums." None;
-        let (_, _, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in
-        let (_, (_, (_, _, _, param_names_types, _))) = List.nth ctormap (int_of_big_int ctor_index) in
-        let (_, tp) = List.nth param_names_types (int_of_big_int arg_index) in
-        (WPureFunCall (l, g, [], [w_addr]), PtrType tp, None)
-      | _ -> static_error l "Taking the address of a field of a variant of a generic enum is not supported." None
-      end
     | AddressOf (l, e) ->
       let (w, t, v) = check_expr_core_core functypemap funcmap classmap interfmap (pn,ilist) tparams tenv inAnnotation e in
       let t = unfold_inferred_type t in
@@ -5921,17 +5903,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let w, t, _ = check e in
       let InductiveType (i, targs) = t in
       let discrExprs = List.map (function LitPat e -> checkt e discrTp) discrExprs in
-      (* PROTOTYPE (enum variant places): if the enum is a place whose address can be taken and whose variant
-         fields can be split off (see open_enum_variant), also pass the place's address, so that the
-         discriminant can be read from an enum_variant chunk when the fields are split off. *)
-      let w_addr_opt =
-        if not is_rust || targs <> [] || not (List.mem_assoc (i ^ "#tag_apart_from_fields") purefuncmap) then None
-        else try let (w_addr, _, _) = check (AddressOf (l, e)) in Some w_addr with StaticError _ -> None
-      in
-      begin match w_addr_opt with
-        None -> (WFunCall (l, "#inductive_discriminant", [t], w::discrExprs, Static), discrTp, None)
-      | Some w_addr -> (WFunCall (l, "#inductive_discriminant_at", [t], w_addr::w::discrExprs, Static), discrTp, None)
-      end
+      (WFunCall (l, "#inductive_discriminant", [t], w::discrExprs, Static), discrTp, None)
     | CallExpr (l, "#rust_write_empty_array", [], [], [LitPat e], Static) when is_rust ->
       (* Emitted by the Rust frontend for `e = []` and `e = [x; 0]`. *)
       let (w, t, _) = check e in
@@ -5944,17 +5916,6 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | _ -> static_error l "The operand of a negation must be of a signed integer type" None
       end;
       (WOperation (l, Sub, [WIntLit (l, zero_big_int); w], t), t, None)
-    | CallExpr (l, "#elems_ptr", [elem_te], [], [LitPat e], Static) when is_rust ->
-      (* The address of a place of type [T] or [T; N], as a *T. T is taken from the place's type, if known: `elem_te` is
-         MIR's type of the element, in which the lifetimes are erased. *)
-      let w, t, _ = check e in
-      let te =
-        match unfold_inferred_type_deep t with
-          PtrType (Slice elem_t | StaticArrayType (elem_t, _)) | RustRefType (_, _, (Slice elem_t | StaticArrayType (elem_t, _))) ->
-          ManifestTypeExpr (l, elem_t)
-        | _ -> elem_te
-      in
-      check (CastExpr (l, PtrTypeExpr (l, te), TypedExpr (w, t)))
     | CallExpr (l, "#inductive_projection", [], [], [LitPat e; LitPat (WIntLit (_, ctor_index) as i1); LitPat (WIntLit (_, arg_index) as i2)], Static) ->
       let w, t, _ = check e in
       let InductiveType (i, targs) = t in
@@ -7563,72 +7524,6 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | _ -> ()
   end
 
-  (* TRUSTED. The layout of a Rust struct that is `repr(C)` or `repr(C, align(N))`, and not packed. [min_align] is N, or 1.
-     The Rust reference (Type layout, The C representation, #[repr(C)] Structs):
-       "The alignment of the struct is the alignment of the most-aligned field in it, or one if there are no fields.
-        The size and offset of fields is determined by the following algorithm. Start with a current offset of 0 bytes. For each field
-        in declaration order in the struct, first determine the size and alignment of the field. If the current offset is not a
-        multiple of the field's alignment, then add padding bytes to the current offset until it is a multiple of the field's
-        alignment. The offset for the field is what the current offset is now. Then increase the current offset by the size of the
-        field. Finally, the size of the struct is the current offset rounded up to the nearest multiple of the struct's alignment."
-     Ghost code can mention types that rustc refuses to lay out. The axioms must be consistent for those too (see
-     [mk_rust_size_limits]):
-     - The axioms below are definitions: of the offset of each field after the first, which nothing else constrains, and of the
-       functions c_struct_end, c_struct_sizes and c_struct_aligns, declared in prelude_core.rsspec for this purpose.
-     - The size and the alignment of the struct follow from these by the lemma c_struct_layout in prelude_core.rsspec, which explains
-       its own conditions. (It is a lemma, not an axiom, because Redux tries a conditional axiom only once.)
-     The offset of a field of type `dyn Tr` depends on the value, not only on the type. So these axioms must be reconsidered before
-     VeriFast supports struct fields of such types. *)
-  let align_up_symb = lazy_purefuncsymb "align_up"
-  let is_c_struct_symb = lazy_purefuncsymb "is_c_struct"
-  let c_struct_end_symb = lazy_purefuncsymb "c_struct_end"
-  let c_struct_sizes_symb = lazy_purefuncsymb "c_struct_sizes"
-  let c_struct_aligns_symb = lazy_purefuncsymb "c_struct_aligns"
-  let int_list_nil_symb = lazy_purefuncsymb "nil"
-  let int_list_cons_symb = lazy_purefuncsymb "cons"
-
-  let assume_repr_c_layout sn tparams type_info_func fmap min_align =
-    let mk_align_up n align = mk_app (align_up_symb ()) [n; align] in
-    let mk_int_list ts =
-      List.fold_right (fun t ts -> mk_app (int_list_cons_symb ()) [apply_conversion ProverInt ProverInductive t; ts])
-        ts (mk_app (int_list_nil_symb ()) [])
-    in
-    let zero = ctxt#mk_intlit 0 in
-    (* [end_], [sizes] and [aligns] describe the fields seen so far: the end of the last one, the sizes, and the alignments (and
-       [min_align]). If the size of a field is not known to VeriFast, nothing is said about what comes after it. *)
-    let rec iter fields is_first end_ sizes aligns =
-      match fields with
-        [] ->
-        let define symb mk_value =
-          assume_type_axiom tparams type_info_func begin fun targs_env targs s ->
-            let app = mk_app (symb ()) [ctxt#mk_app type_info_func targs] in
-            (sn ^ "_c_struct", app, ctxt#mk_eq app (mk_value targs_env))
-          end
-        in
-        define is_c_struct_symb (fun _ -> ctxt#mk_true);
-        define c_struct_end_symb end_;
-        define c_struct_sizes_symb (fun targs_env -> mk_int_list (sizes targs_env));
-        define c_struct_aligns_symb (fun targs_env -> mk_int_list (aligns targs_env))
-      | (f, (lf, Real, t, Some offset_func, _))::fields ->
-        let offset targs_env = if is_first then zero else mk_align_up (end_ targs_env) (alignof_core lf targs_env t) in
-        if not is_first then
-          assume_type_axiom tparams type_info_func begin fun targs_env targs s ->
-            let o = ctxt#mk_app offset_func targs in
-            (sn ^ "_" ^ f ^ "_repr_c_offset", o, ctxt#mk_eq o (offset targs_env))
-          end;
-        let size_is_known =
-          let dummy_env = List.map (fun x -> (tparam_typeid_varname x, void_pointer_typeid_term)) tparams in
-          match sizeof_core lf dummy_env t with _ -> true | exception StaticError _ -> false
-        in
-        if size_is_known then
-          iter fields false
-            (fun targs_env -> ctxt#mk_add (offset targs_env) (sizeof_core lf targs_env t))
-            (fun targs_env -> sizeof_core lf targs_env t :: sizes targs_env)
-            (fun targs_env -> alignof_core lf targs_env t :: aligns targs_env)
-      | _::fields -> iter fields is_first end_ sizes aligns
-    in
-    iter fmap true (fun _ -> zero) (fun _ -> []) (fun _ -> [ctxt#mk_intlit min_align])
-
   let () = List.combine structmap1 structdeclmap |> List.iter begin fun ((sn, (l, tparams, body_opt, padding_predsym_opt, type_info_func)), (_, (_, _, _, attrs))) ->
     let assume_axiom axiom =assume_type_axiom tparams type_info_func axiom in
     let packed = List.mem Packed attrs in
@@ -7657,11 +7552,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | _::fs -> offset_iter fs current is_first
         end
       in
-      offset_iter fmap (fun targs_env -> ctxt#mk_intlit 0) true;
-      attrs |> List.iter begin function
-        RustReprCLayout min_align -> assume_repr_c_layout sn tparams type_info_func fmap min_align
-      | _ -> ()
-      end
+      offset_iter fmap (fun targs_env -> ctxt#mk_intlit 0) true
     | None -> if packed then static_error l "A struct declaration cannot be packed." None
   end
 
@@ -9900,25 +9791,11 @@ let check_if_list_is_defined () =
       in
       if ass_term <> None then begin
         assume_eq_bounded_op t;
-        (* `x & m`, for a constant m >= 0, lies in [0, m] whatever the sign of x: the bits of the result are a
-           subset of those of m. The constant may be either operand. In Rust, a MIR constant arrives as a cast of
-           a literal to the operand type (e.g. `(u8)63`), which evaluates to the literal when it is within the
-           limits of that type. *)
-        let nonneg_int_lit e =
-          match e with
-            WIntLit (_, i) when le_big_int zero_big_int i -> Some i
-          | CastExpr (_, ManifestTypeExpr (_, (Int (_, _) as tp)), WIntLit (_, i))
-            when le_big_int zero_big_int i && is_within_limits i tp -> Some i
-          | _ -> None
-        in
-        let assume_mask_bounds vx vm i =
-          ctxt#assert_term (ctxt#mk_and (ctxt#mk_le int_zero_term v) (ctxt#mk_le v vm));
+        begin match e2, op with
+          WIntLit (_, i), BitAnd when le_big_int zero_big_int i ->
+          ctxt#assert_term (ctxt#mk_and (ctxt#mk_le int_zero_term v) (ctxt#mk_le v v2));
           if eq_big_int i unit_big_int then
-            ctxt#assert_term (ctxt#mk_eq (ctxt#mk_mod vx (ctxt#mk_intlit 2)) v)
-        in
-        begin match op, nonneg_int_lit e2, nonneg_int_lit e1 with
-          BitAnd, Some i, _ -> assume_mask_bounds v1 v2 i
-        | BitAnd, None, Some i -> assume_mask_bounds v2 v1 i
+            ctxt#assert_term (ctxt#mk_eq (ctxt#mk_mod v1 (ctxt#mk_intlit 2)) v)
         | _ -> ()
         end
       end;
@@ -9942,34 +9819,6 @@ let check_if_list_is_defined () =
       | _ -> ()
       end;
       cont state v
-    | TruncatingExpr (l, WOperation (lo, (ShiftLeft|ShiftRight as op), ([e1; e2] as es), (Int (signedness, k) as t))) when is_rust && wrapping_arithmetic && ass_term <> None ->
-      (* Rust masks a shift amount that is negative or too large. Nothing is said about the value then (nor for a negative
-         left operand), only that it is a value of the type. *)
-      evs state es $. fun state [v1; v2] ->
-      let width = ctxt#mk_mul (ctxt#mk_intlit 8) (rank_size_term k) in
-      let width = if signedness = Signed then ctxt#mk_sub width (ctxt#mk_intlit 1) else width in
-      if ctxt#query (ctxt#mk_and (ctxt#mk_le (ctxt#mk_intlit 0) v1) (ctxt#mk_and (ctxt#mk_le (ctxt#mk_intlit 0) v2) (ctxt#mk_lt v2 width))) then
-        match op with
-          ShiftLeft -> cont state (eval_op l env true op e1 v1 e2 v2 t ass_term)
-        | _ -> ev state (WOperation (lo, op, es, t)) cont
-      else begin
-        let v = get_unique_var_symb "shift_result" t in
-        assume_bounds v t;
-        cont state v
-      end
-    | TruncatingExpr (l, WOperation (lo, (Add|Sub|Mul as op), ([e1; e2] as es), (Int (_, _) as t))) when is_rust && wrapping_arithmetic && ass_term <> None ->
-      (* If the result is provably in range, it is exact. Otherwise it is some value of the type: the wrapped value is
-         one. (The exact term is an if-then-else, which makes the prover split cases at every use.) *)
-      evs state es $. fun state [v1; v2] ->
-      let v = eval_op l env false op e1 v1 e2 v2 t None in
-      let min, max = limits_of_type t in
-      if ctxt#query (ctxt#mk_and (ctxt#mk_le min v) (ctxt#mk_le v max)) then
-        cont state v
-      else begin
-        let v = get_unique_var_symb "wrapped_result" t in
-        assume_bounds v t;
-        cont state v
-      end
     | TruncatingExpr (l, WOperation (lo, op, ([e1; e2] as es), t)) ->
       evs state es $. fun state [v1; v2] -> cont state (eval_op l env true op e1 v1 e2 v2 t ass_term)
     | WOperation (l, op, ([e1; e2] as es), t) ->

@@ -39,24 +39,18 @@ extern crate rustc_index;
 extern crate rustc_infer;
 extern crate rustc_interface;
 extern crate rustc_lexer;
-extern crate rustc_metadata;
 extern crate rustc_middle;
 extern crate rustc_session;
 extern crate rustc_span;
 extern crate rustc_trait_selection;
 
-mod array_to_slice;
 mod callee_bounds;
 mod clause_lifetimes;
 mod comparison_text;
 mod constant_structs;
-mod exposed_macros;
 mod fn_ptrs;
 mod hir_utils;
 mod identity;
-mod inlined;
-mod named_closures;
-mod may_dangle;
 mod merged_types;
 mod preprocessor;
 mod rewrite_check;
@@ -65,7 +59,6 @@ mod trait_args;
 mod transmutes;
 mod two_phase;
 mod unverified_code;
-mod verifast_names;
 
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
 use rustc_driver::Compilation;
@@ -105,8 +98,6 @@ pub fn run_compiler() -> std::process::ExitCode {
             preprocess_mode = PreprocessMode::DoNotPreprocess;
             rustc_args.remove(index);
         }
-        // Only the refinement checker asks for another mode.
-        identity::FOR_REFINEMENT_CHECKER.store(preprocess_mode != PreprocessMode::Preprocess, std::sync::atomic::Ordering::Relaxed);
         {
             // Find the index of the '--vf-rust-mir-exporter:no-default-args' argument.
             if let Some(index) = rustc_args
@@ -184,8 +175,7 @@ impl Helpers {
 
     /// Soundness: VeriFast does not verify the preprocessor's helpers, and knows the calls of them by their names. So refuse
     /// - other items with such names,
-    /// - uses of helpers that the preprocessor did not add: without VeriFast, the name there means something else,
-    /// - uses of other fns with a name that VeriFast takes for that of a ghost-tail method (e.g. of another crate).
+    /// - uses of helpers that the preprocessor did not add: without VeriFast, the name there means something else.
     fn reserved_names<'tcx>(&self, tcx: TyCtxt<'tcx>, bodies: &Vec<(mir::Body<'tcx>, Span)>) -> Vec<Span> {
         use rustc_hir::def::DefKind;
         let is_reserved = |name: &str| preprocessor::HELPER_NAME_PREFIXES.iter().any(|prefix| name.starts_with(prefix));
@@ -221,12 +211,7 @@ impl<'tcx, 'b> mir::visit::Visitor<'tcx> for HelperUseVisitor<'tcx, 'b> {
     fn visit_const_operand(&mut self, constant: &mir::ConstOperand<'tcx>, _location: mir::Location) {
         if let ty::FnDef(def_id, _) = constant.const_.ty().kind() {
             let is_helper = def_id.is_local() && self.helpers.is_item(self.tcx.def_span(*def_id));
-            let is_refused = if is_helper {
-                !self.helpers.is_use(constant.span)
-            } else {
-                self.tcx.def_path_str(*def_id).contains(preprocessor::VF_GHOST_TAIL_PREFIX)
-            };
-            if is_refused {
+            if is_helper && !self.helpers.is_use(constant.span) {
                 self.spans.push(constant.span);
             }
         }
@@ -475,8 +460,6 @@ impl rustc_driver::Callbacks for CompilerCalls {
         };
         tcx.hir_visit_all_item_likes_in_crate(&mut visitor);
 
-        may_dangle::analyze(tcx, visitor.bodies.iter().map(|(def_id, _)| *def_id));
-
         let mut bodies = Vec::new();
         // Those that rustc has already optimized, such as async blocks. They are not exported, except as a text for the refinement checker.
         let mut stolen_bodies = Vec::new();
@@ -500,8 +483,6 @@ impl rustc_driver::Callbacks for CompilerCalls {
             }
         }
 
-        inlined::analyze(tcx, &bodies);
-
         // See what bodies were borrow checked.
         // let bodies_and_facts = get_bodies(tcx);
 
@@ -516,9 +497,7 @@ impl rustc_driver::Callbacks for CompilerCalls {
 
         let mut vf_mir_capnp_builder = vf_mir_builder::VfMirCapnpBuilder::new(tcx);
         vf_mir_capnp_builder.set_reserved_names(helpers.reserved_names(tcx, &bodies));
-        let mut errors = helpers.rewrite_errors(tcx);
-        errors.extend(exposed_macros::exposed_macros(tcx));
-        vf_mir_capnp_builder.set_rewrite_errors(errors);
+        vf_mir_capnp_builder.set_rewrite_errors(helpers.rewrite_errors(tcx));
         vf_mir_capnp_builder.set_unverified_code(unverified_code::find_unverified_code(tcx, |span| helpers.is_item(span)));
 
         trace!("Ghost Ranges:\n{:#?}", ghost_ranges);
@@ -1156,8 +1135,6 @@ use rustc_span::RemapPathScopeComponents;
             self.encode_trait_impls(&mut vf_mir_cpn);
             self.encode_concrete_assoc_types(&mut vf_mir_cpn);
             self.encode_nested_items(&mut vf_mir_cpn);
-            let verifast_names = crate::verifast_names::verifast_names(self.tcx);
-            vf_mir_cpn.fill_verifast_names(verifast_names.iter().map(|s| s.as_str()));
             let read_files = super::READ_FILES.lock().unwrap();
             vf_mir_cpn.fill_read_files(&*read_files, |mut read_file_cpn, (path, is_text)| {
                 read_file_cpn.set_read_path(&*path.to_string_lossy());
@@ -1332,27 +1309,6 @@ use rustc_span::RemapPathScopeComponents;
             )
         }
 
-        /// Whether it is a fn outside traits and impls, or one without `self` in an inherent impl. See `NestedItem.isPlainInherentFn`.
-        fn is_fn_without_self(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::LocalDefId) -> bool {
-            match tcx.def_kind(def_id) {
-                rustc_hir::def::DefKind::Fn => true,
-                rustc_hir::def::DefKind::AssocFn => {
-                    tcx.inherent_impl_of_assoc(def_id.to_def_id()).is_some() && !tcx.associated_item(def_id).is_method()
-                }
-                _ => false,
-            }
-        }
-
-        /// For a fn: what `NestedItem.isPlainFn` says, apart from where it is.
-        fn is_plain(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::LocalDefId) -> bool {
-            let sig = tcx.fn_sig(def_id).skip_binder();
-            sig.abi() == rustc_abi::ExternAbi::Rust
-                && !sig.c_variadic()
-                && !tcx.is_const_fn(def_id.to_def_id())
-                && !tcx.asyncness(def_id).is_async()
-                && Self::attributes(tcx, def_id).is_empty()
-        }
-
         /// See `NestedItem.fnHeader`. `#[inline]` does not change what a closure does.
         fn closure_header(tcx: TyCtxt<'tcx>, def_id: rustc_hir::def_id::LocalDefId) -> String {
             let mut header = "closure".to_string();
@@ -1502,8 +1458,6 @@ use rustc_span::RemapPathScopeComponents;
                 item_cpn.set_body_text(body_texts.get(&def_id.to_def_id()).map_or("", |text| text.as_str()));
                 item_cpn.set_text_matters(fns_whose_text_matters.contains(def_id));
                 item_cpn.set_used_as_value(fns_used_as_values.contains(&def_id.to_def_id()));
-                item_cpn.set_is_plain_fn(tcx.def_kind(*def_id) == DefKind::Fn && Self::is_plain(tcx, *def_id));
-                item_cpn.set_is_plain_inherent_fn(Self::is_fn_without_self(tcx, *def_id) && Self::is_plain(tcx, *def_id));
                 item_cpn.set_unusual_attributes(&Self::unusual_attributes(tcx, *def_id).join(" "));
                 if matches!(tcx.def_kind(*def_id), DefKind::Fn | DefKind::AssocFn) {
                     item_cpn.set_fn_signature(&crate::comparison_text::signature_text(tcx, def_id.to_def_id()));
@@ -1517,21 +1471,6 @@ use rustc_span::RemapPathScopeComponents;
         }
 
         fn encode_trait_impls(&mut self, vf_mir_cpn: &mut vf_mir_cpn::Builder<'_>) {
-            let tcx = self.tcx;
-            let freeze_impls: Vec<Span> = tcx
-                .lang_items()
-                .freeze_trait()
-                .map(|freeze_did| {
-                    tcx.all_impls(freeze_did)
-                        .filter(|impl_did| impl_did.is_local() && tcx.impl_polarity(*impl_did) != ty::ImplPolarity::Negative)
-                        .map(|impl_did| tcx.def_span(impl_did))
-                        .collect()
-                })
-                .unwrap_or_default();
-            vf_mir_cpn.fill_explicit_freeze_impls(&freeze_impls, |span_cpn, span| {
-                Self::encode_span_data(tcx, &span.data(), span_cpn);
-            });
-
             let mut enc_ctx = EncCtx::new(self.tcx, EncKind::Other, LinkedList::new(), Vec::new());
             vf_mir_cpn.fill_trait_impls(&self.trait_impls, |mut trait_impl_cpn, trait_impl| {
                 trace!("Encoding trait impl");
@@ -1826,7 +1765,7 @@ use rustc_span::RemapPathScopeComponents;
                 for impl_def_id in impls {
                     let impl_def_id = impl_def_id.to_def_id();
                     let is_generic = !self.tcx.generics_of(impl_def_id).own_params.is_empty();
-                    if is_generic && !Self::generic_impl_determines_assoc_types(self.tcx, impl_def_id) {
+                    if is_generic &&!Self::generic_impl_determines_assoc_types(self.tcx, impl_def_id) {
                         continue;
                     }
                     for item in self.tcx.associated_items(impl_def_id).in_definition_order() {
@@ -1916,16 +1855,6 @@ use rustc_span::RemapPathScopeComponents;
                 let name = crate::identity::recorded_path(self.tcx, trait_def_id);
                 trait_cpn.set_name(&name);
                 trait_cpn.set_is_unsafe(self.tcx.trait_def(trait_def_id).safety == hir::Safety::Unsafe);
-                // The clauses include `Self: Tr` for the trait Tr itself, which says nothing about its own bounds.
-                trait_cpn.set_self_is_freeze(
-                    Self::param_trait_bounds(self.tcx.clauses_of(trait_def_id).clauses).iter().any(
-                        |(param, bound_did)| {
-                            param.index == 0
-                                && *bound_did != trait_def_id
-                                && Self::trait_implies_freeze(self.tcx, *bound_did)
-                        },
-                    ),
-                );
                 Self::encode_visibility(
                     self.tcx.visibility(trait_def_id),
                     trait_cpn.reborrow().init_visibility(),
@@ -2063,8 +1992,8 @@ use rustc_span::RemapPathScopeComponents;
                                     let contract: Vec<Box<GhostRange>> = self
                                         .annots
                                         .extract_if(|annot| {
-                                            annot.end_of_preceding_token_pos()
-                                                == Some(hir_item.span.hi())
+                                            annot.end_of_preceding_token.byte_pos
+                                                == hir_item.span.hi().0
                                         })
                                         .collect();
                                     required_fn_cpn.fill_contract(&contract, |annot_cpn, annot| {
@@ -2179,36 +2108,17 @@ use rustc_span::RemapPathScopeComponents;
                     body_cpn.reborrow().init_fn_sig_span(),
                 );
                 let body_span = body.span.data();
-                // The annotations of a function nested in this one are that function's.
-                let nested_fn_spans: Vec<_> = self
-                    .bodies
-                    .iter()
-                    .filter(|(other, _)| {
-                        let other_span = other.span.data();
-                        matches!(
-                            self.tcx.def_kind(other.source.def_id()),
-                            hir::def::DefKind::Fn | hir::def::DefKind::AssocFn
-                        ) && body_span.contains(other_span)
-                            && (other_span.lo, other_span.hi) != (body_span.lo, body_span.hi)
+                let mut annots = self
+                    .annots
+                    .extract_if(|annot| {
+                        body_span.contains(
+                            annot
+                                .span()
+                                .expect("Dummy annot found during serialization")
+                                .data(),
+                        )
                     })
-                    .map(|(other, _)| other.span.data())
-                    .collect();
-                let in_body = |annot: &Box<GhostRange>| {
-                    let annot_span = annot
-                        .span()
-                        .expect("Dummy annot found during serialization")
-                        .data();
-                    body_span.contains(annot_span)
-                        && !nested_fn_spans.iter().any(|nested| nested.contains(annot_span))
-                };
-                // Every instance of a function defined inside a macro has the same body span (inside
-                // the macro definition), so each instance gets its own copy of the annotations there;
-                // they are removed once all bodies are encoded. Other bodies take their annotations.
-                let mut annots = if body.span.from_expansion() {
-                    self.annots.iter().filter(|annot| in_body(annot)).cloned().collect::<LinkedList<_>>()
-                } else {
-                    self.annots.extract_if(|annot| in_body(annot)).collect::<LinkedList<_>>()
-                };
+                    .collect::<LinkedList<_>>();
                 let mut_annots = annots.extract_if(|annot| {
                     annot.kind == GhostRangeKind::Mut
                 }).map(|annot| {
@@ -2219,20 +2129,6 @@ use rustc_span::RemapPathScopeComponents;
                 Self::encode_body(&mut enc_ctx, body_cpn);
                 req_adt_defs.extend(enc_ctx.get_req_adts());
             });
-            // Drop the annotations that the macro-expanded bodies above copied.
-            let macro_body_spans: Vec<_> = self
-                .bodies
-                .iter()
-                .filter(|(body, _)| body.span.from_expansion())
-                .map(|(body, _)| body.span.data())
-                .collect();
-            let _ = self
-                .annots
-                .extract_if(|annot| {
-                    let annot_span = annot.span().expect("Dummy annot found during serialization").data();
-                    macro_body_spans.iter().any(|body_span| body_span.contains(annot_span))
-                })
-                .count();
 
             // Encode directives
             vf_mir_cpn.fill_directives(&self.directives, |directive_cpn, directive| {
@@ -2373,8 +2269,6 @@ use rustc_span::RemapPathScopeComponents;
             });
             adt_def_cpn.set_implements_drop(adt_def.has_dtor(tcx));
             adt_def_cpn.set_is_repr_c(adt_def.repr().c());
-            adt_def_cpn.set_tag_apart_from_fields(Self::enum_tag_apart_from_fields(tcx, adt_def));
-            adt_def_cpn.set_c_layout_min_align(Self::struct_c_layout_min_align(adt_def));
             let repr = adt_def.repr();
             adt_def_cpn.set_has_explicit_align(repr.align.is_some() || repr.simd() || repr.scalable());
             adt_def_cpn.set_is_packed(repr.packed());
@@ -2487,7 +2381,7 @@ use rustc_span::RemapPathScopeComponents;
         /// `S<T>`, so this says nothing about types with type parameters.)
         fn is_adt_freeze(tcx: TyCtxt<'tcx>, adt_def: &ty::AdtDef<'tcx>) -> bool {
             let Some(freeze_did) = tcx.lang_items().freeze_trait() else { return false };
-            // An `unsafe impl Freeze for M {}` is a claim that VeriFast does not check. See trait_implies_freeze.
+            // An `unsafe impl Freeze for M {}` is a claim that VeriFast does not check.
             tcx.all_impls(freeze_did).all(|impl_did| impl_did.krate == freeze_did.krate)
                 && !tcx.generics_of(adt_def.did()).own_params.iter().any(|param| matches!(param.kind, ty::GenericParamDefKind::Type { .. }))
                 && tcx
@@ -2495,42 +2389,6 @@ use rustc_span::RemapPathScopeComponents;
                     .instantiate_identity()
                     .skip_normalization()
                     .is_freeze(tcx, ty::TypingEnv::post_analysis(tcx, adt_def.did()))
-        }
-
-        /// For a struct that rustc lays out by the plain `repr(C)` algorithm: the `N` of `repr(C, align(N))`,
-        /// or 1 for `repr(C)`. 0 for anything else, in particular `repr(Rust)` and `repr(C, packed)`.
-        fn struct_c_layout_min_align(adt_def: &ty::AdtDef<'tcx>) -> u64 {
-            let repr = adt_def.repr();
-            if !adt_def.is_struct()
-                || !repr.c()
-                || repr.packed()
-                || repr.simd()
-                || repr.scalable()
-                || repr.transparent()
-                || repr.int.is_some()
-            {
-                return 0;
-            }
-            repr.align.map_or(1, |align| align.bytes())
-        }
-
-        /// Whether, for every instance of this enum, rustc stores the tag in bytes that belong to no
-        /// variant field: the enum is not generic (so its layout is known here) and its layout is
-        /// `Multiple` with `TagEncoding::Direct` (with a niche encoding, the tag lives inside a
-        /// field of one variant), or it has exactly one variant and a `Single` layout (no tag).
-        fn enum_tag_apart_from_fields(tcx: TyCtxt<'tcx>, adt_def: &ty::AdtDef<'tcx>) -> bool {
-            if !adt_def.is_enum() || tcx.generics_of(adt_def.did()).count() != 0 {
-                return false;
-            }
-            let ty = tcx.type_of(adt_def.did()).skip_binder(); // not generic (checked above)
-            let Ok(layout) = tcx.layout_of(ty::TypingEnv::fully_monomorphized().as_query_input(ty)) else {
-                return false;
-            };
-            match &layout.variants {
-                rustc_abi::Variants::Multiple { tag_encoding: rustc_abi::TagEncoding::Direct, .. } => true,
-                rustc_abi::Variants::Single { .. } => adt_def.variants().len() == 1,
-                _ => false,
-            }
         }
 
         fn encode_adt_kind(adt_kind: ty::AdtKind, mut adt_kind_cpn: adt_kind_cpn::Builder<'_>) {
@@ -2567,43 +2425,6 @@ use rustc_span::RemapPathScopeComponents;
             }
         }
 
-        /// Whether `ty` mentions an alias, such as an associated type, that stands for a type in which an UnsafeCell
-        /// occurs, or may occur. SOUNDNESS (G284): an alias that rustc can't resolve here may stand for anything, and
-        /// a kind of type that is not listed counts as "may". As in the translator's `ty_may_have_unsafe_cell`, the
-        /// type arguments of a struct are looked at, but not its fields: they count where the struct is defined.
-        fn alias_may_have_unsafe_cell(tcx: TyCtxt<'tcx>, typing_env: ty::TypingEnv<'tcx>, ty: ty::Ty<'tcx>) -> bool {
-            use ty::TypeVisitableExt;
-            ty.walk().filter_map(|arg| arg.as_type()).any(|alias| {
-                if !matches!(alias.kind(), ty::TyKind::Alias(..)) {
-                    return false;
-                }
-                if alias.has_escaping_bound_vars() {
-                    return true;
-                }
-                let Ok(resolved) = tcx.try_normalize_erasing_regions(typing_env, ty::Unnormalized::new(alias)) else {
-                    return true;
-                };
-                resolved.walk().filter_map(|arg| arg.as_type()).any(|part| match part.kind() {
-                    ty::TyKind::Adt(def, _) => def.is_unsafe_cell(),
-                    ty::TyKind::Bool
-                    | ty::TyKind::Char
-                    | ty::TyKind::Int(_)
-                    | ty::TyKind::Uint(_)
-                    | ty::TyKind::Float(_)
-                    | ty::TyKind::Param(_)
-                    | ty::TyKind::Never
-                    | ty::TyKind::Str
-                    | ty::TyKind::FnPtr(..)
-                    | ty::TyKind::RawPtr(..)
-                    | ty::TyKind::Ref(..)
-                    | ty::TyKind::Slice(_)
-                    | ty::TyKind::Array(..)
-                    | ty::TyKind::Tuple(_) => false,
-                    _ => true,
-                })
-            })
-        }
-
         fn encode_field_def(
             tcx: TyCtxt<'tcx>,
             enc_ctx: &mut EncCtx<'tcx, 'a>,
@@ -2619,7 +2440,6 @@ use rustc_span::RemapPathScopeComponents;
             // In the ADT's own generic parameters: a type parameter without a `Copy` bound needs drop.
             let typing_env = ty::TypingEnv::post_analysis(tcx, tcx.parent(fdef.did));
             fdef_cpn.set_needs_drop(ty.needs_drop(tcx, typing_env));
-            fdef_cpn.set_alias_may_have_unsafe_cell(Self::alias_may_have_unsafe_cell(tcx, typing_env, ty));
             let vis_cpn = fdef_cpn.reborrow().init_vis();
             Self::encode_visibility(fdef.vis, vis_cpn);
             let span_cpn = fdef_cpn.init_span();
@@ -2635,55 +2455,6 @@ use rustc_span::RemapPathScopeComponents;
                 ty::Visibility::Public => vis_cpn.set_public(()),
                 ty::Visibility::Restricted(_did) => vis_cpn.set_restricted(()),
             }
-        }
-
-        /// The type parameters P with a clause `P: Tr` (no other arguments) in `clauses`, with Tr.
-        fn param_trait_bounds(
-            clauses: &[(ty::Clause<'tcx>, rustc_span::Span)],
-        ) -> Vec<(ty::ParamTy, rustc_hir::def_id::DefId)> {
-            clauses
-                .iter()
-                .filter_map(|(clause, _)| {
-                    let trait_clause = clause.as_trait_clause()?.no_bound_vars()?;
-                    if trait_clause.polarity != ty::ClausePolarity::Positive
-                        || trait_clause.trait_ref.args.len() != 1
-                    {
-                        return None;
-                    }
-                    match trait_clause.self_ty().kind() {
-                        ty::Param(param) => Some((*param, trait_clause.def_id())),
-                        _ => None,
-                    }
-                })
-                .collect()
-        }
-
-        /// Whether `T: trait_did` implies `T: Freeze` (the lang item) for every T, as checked by rustc:
-        /// - trait_did is the Freeze lang item, or
-        /// - trait_did is a trait of this crate that is not `pub` (so no other crate can implement it), it is not an auto
-        ///   trait, and its only impl is a positive blanket impl `impl<U: Freeze> Tr for U`, with the bound on U itself.
-        fn trait_implies_freeze(tcx: TyCtxt<'tcx>, trait_did: rustc_hir::def_id::DefId) -> bool {
-            let Some(freeze_did) = tcx.lang_items().freeze_trait() else { return false };
-            // An `unsafe impl Freeze for M {}` is a claim that VeriFast does not check: M can have an UnsafeCell. So there are
-            // no facts if any crate but the one that defines Freeze has an explicit impl of it (also a negative one).
-            if tcx.all_impls(freeze_did).any(|impl_did| impl_did.krate != freeze_did.krate) {
-                return false;
-            }
-            if trait_did == freeze_did {
-                return true;
-            }
-            if !trait_did.is_local() || tcx.visibility(trait_did).is_public() || tcx.trait_is_auto(trait_did) {
-                return false;
-            }
-            let impls: Vec<_> = tcx.all_impls(trait_did).collect();
-            let [impl_did] = impls[..] else { return false };
-            if tcx.impl_polarity(impl_did) != ty::ImplPolarity::Positive {
-                return false;
-            }
-            let ty::Param(impl_self) = tcx.type_of(impl_did).skip_binder().kind() else { return false };
-            Self::param_trait_bounds(tcx.clauses_of(impl_did).clauses)
-                .iter()
-                .any(|(param, bound_did)| param == impl_self && *bound_did == freeze_did)
         }
 
         fn encode_clause(
@@ -2746,7 +2517,7 @@ use rustc_span::RemapPathScopeComponents;
             if generic_param.is_anonymous_lifetime() {
                 generic_param_cpn.set_name(&Self::anonymous_early_bound_lifetime_name(generic_param.index));
             } else {
-                generic_param_cpn.set_name(&crate::identity::type_param_name(generic_param.name, generic_param.index));
+                generic_param_cpn.set_name(generic_param.name.as_str());
             }
             let mut kind_cpn = generic_param_cpn.init_kind();
             match generic_param.kind {
@@ -2775,17 +2546,6 @@ use rustc_span::RemapPathScopeComponents;
                 Self::encode_span_data(tcx, &span.data(), problem_cpn.init_span());
             }
 
-            if tcx.is_closure_like(def_id) {
-                body_cpn.set_inlining_problem(&crate::inlined::problem(def_id));
-                body_cpn.set_named_fn_problem(&crate::named_closures::closure_problem(tcx, def_id, body));
-                body_cpn.set_mapped_fn_problem(&crate::named_closures::mapped_closure_problem(tcx, def_id, body));
-            }
-            let only_called_params = crate::named_closures::only_called_type_params(tcx, def_id, body);
-            body_cpn.fill_only_called_type_params(only_called_params.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter());
-
-            let may_dangle_params = crate::may_dangle::type_params(tcx, def_id);
-            body_cpn.fill_may_dangle_type_params(may_dangle_params.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter());
-
             let kind = tcx.def_kind(def_id);
             let is_closure = match kind {
                 hir::def::DefKind::Fn | hir::def::DefKind::AssocFn => {
@@ -2801,9 +2561,6 @@ use rustc_span::RemapPathScopeComponents;
                                     if let Some(drop_did) = tcx.lang_items().drop_trait() {
                                         if trait_did == drop_did {
                                             body_cpn.set_is_drop_fn(true);
-                                            if let Some(problem) = crate::may_dangle::problem(def_id) {
-                                                body_cpn.set_may_dangle_problem(&problem);
-                                            }
                                         }
                                     }
                                 }
@@ -2910,29 +2667,12 @@ use rustc_span::RemapPathScopeComponents;
                     Self::encode_clause(enc_ctx, clause, clause_cpn);
                 });
 
-            let impl_clauses = tcx.impl_of_assoc(def_id).map_or(&[][..], |impl_did| tcx.clauses_of(impl_did).clauses);
-            let mut freeze_tparams: Vec<String> = Vec::new();
-            for (param, trait_did) in
-                Self::param_trait_bounds(impl_clauses).into_iter().chain(Self::param_trait_bounds(clauses))
-            {
-                let name = param.name.to_string();
-                if !freeze_tparams.contains(&name) && Self::trait_implies_freeze(tcx, trait_did) {
-                    freeze_tparams.push(name);
-                }
-            }
-            // A caller through a trait does not prove the facts that only the impl's bounds give. So a fn of a trait impl
-            // has them only if no verified code can call it through the trait. The translator checks that the trait fn
-            // has no contract; here, that it can have none elsewhere (another crate's spec, or a default body's).
             if let Some(trait_fn) = tcx.opt_associated_item(def_id).and_then(|item| item.trait_item_def_id()) {
                 if trait_fn != def_id {
                     body_cpn.set_implemented_trait_fn(&crate::identity::recorded_path(tcx, trait_fn));
                     body_cpn.set_is_derived(tcx.is_builtin_derived(tcx.parent(def_id)));
-                    if !trait_fn.is_local() || tcx.defaultness(trait_fn).has_value() {
-                        freeze_tparams.clear();
-                    }
                 }
             }
-            body_cpn.fill_freeze_tparams(freeze_tparams.iter().map(|x| x.as_str()));
 
             if !is_closure {
                 let contract_cpn = body_cpn.reborrow().init_contract();
@@ -3143,14 +2883,7 @@ use rustc_span::RemapPathScopeComponents;
             match n {
                 hir::ParamName::Plain(ident) => {
                     let ident_cpn = n_cpn.init_plain();
-                    let mut ident = *ident;
-                    if ident.name.as_str().starts_with("impl ") {
-                        // The same name as in encode_ty
-                        let generics = enc_ctx.tcx.generics_of(enc_ctx.tcx.local_parent(def_id));
-                        let index = generics.param_def_id_to_index(enc_ctx.tcx, def_id.to_def_id()).expect("a type parameter");
-                        ident.name = rustc_span::Symbol::intern(&crate::identity::type_param_name(ident.name, index));
-                    }
-                    Self::encode_ident(enc_ctx, &ident, ident_cpn);
+                    Self::encode_ident(enc_ctx, ident, ident_cpn);
                 }
                 hir::ParamName::Fresh => {
                     let id_cpn = n_cpn.init_fresh();
@@ -3441,7 +3174,7 @@ use rustc_span::RemapPathScopeComponents;
             false
         }
 
-        /// Approved by Tony 2026-12-07 23:30 (Ch18). Whether a `&mut` borrow of `place` is the one that rustc makes for `&mut []`: `t = const f::promoted[i]; r = &mut (*t)`.
+        /// Whether a `&mut` borrow of `place` is the one that rustc makes for `&mut []`: `t = const f::promoted[i]; r = &mut (*t)`.
         /// Only if all of this holds:
         /// - the place is `*t`, where t is a temporary of type `&mut [T; 0]`, and the length is the literal 0, not a const parameter;
         /// - t has two mentions in the whole body: this borrow, and an assignment of a promoted constant. (In the MIR of a fn, the only ones are its own.)
@@ -3649,7 +3382,7 @@ use rustc_span::RemapPathScopeComponents;
                     });
                 }
                 ty::TyKind::Param(param_ty) => {
-                    ty_kind_cpn.set_param(&crate::identity::type_param_name(param_ty.name, param_ty.index));
+                    ty_kind_cpn.set_param(&param_ty.to_string());
                 }
                 ty::TyKind::Bound(_, _) => ty_kind_cpn.set_bound(()),
                 ty::TyKind::Placeholder(_) => ty_kind_cpn.set_placeholder(()),
@@ -4427,8 +4160,7 @@ use rustc_span::RemapPathScopeComponents;
                     call_source,
                     fn_span,
                 } => {
-                    let mut fn_call_data_cpn = terminator_kind_cpn.init_call();
-                    fn_call_data_cpn.set_is_array_to_slice_coercion(crate::array_to_slice::is_replaceable_by_coercion(tcx, enc_ctx.body(), terminator_kind));
+                    let fn_call_data_cpn = terminator_kind_cpn.init_call();
                     Self::encode_fn_call_data(
                         tcx,
                         enc_ctx,
@@ -4453,34 +4185,15 @@ use rustc_span::RemapPathScopeComponents;
                     Self::encode_place(enc_ctx, place, drop_data_cpn.reborrow().init_place());
                     Self::encode_basic_block_id(*target, drop_data_cpn.reborrow().init_target());
                     Self::encode_unwind_action(unwind, drop_data_cpn.reborrow().init_unwind_action());
-                    // G43: a struct of this crate with a Drop impl and no field that needs drop is dropped by
-                    // exactly a call of its `drop`. Rust requires Drop impls to be generic over all the ADT's
-                    // parameters (E0366), so the ADT's arguments are the impl method's arguments.
-                    let mut place_ty = place.ty(&enc_ctx.body().local_decls, tcx).ty;
+                    let place_ty = place.ty(&enc_ctx.body().local_decls, tcx).ty;
                     let typing_env = enc_ctx.body().typing_env(tcx);
                     match crate::callee_bounds::real_ty(tcx, typing_env, place_ty) {
                         None => drop_data_cpn.set_bounds_unknown(true),
                         Some(real_ty) if real_ty != place_ty => {
                             let real_ty_cpn = drop_data_cpn.reborrow().init_real_ty().init_something();
                             Self::encode_ty(tcx, enc_ctx, real_ty, real_ty_cpn);
-                            place_ty = real_ty;
                         }
                         Some(_) => {}
-                    }
-                    if let ty::TyKind::Adt(adt_def, args) = place_ty.kind() {
-                        if adt_def.did().is_local() && adt_def.is_struct() {
-                            if let Some(dtor) = tcx.adt_destructor(adt_def.did()) {
-                                let fields_need_no_drop = adt_def
-                                    .all_fields()
-                                    .all(|f| !f.ty(tcx, args).skip_normalization().needs_drop(tcx, typing_env));
-                                if fields_need_no_drop {
-                                    // type_of(drop) is FnDef(drop, identity args); instantiate with the ADT's args.
-                                    let fn_ty = tcx.type_of(dtor.did).instantiate(tcx, args).skip_normalization();
-                                    Self::encode_ty(tcx, enc_ctx, fn_ty, drop_data_cpn.reborrow().init_local_drop_fn());
-                                    drop_data_cpn.set_has_local_drop_fn(true);
-                                }
-                            }
-                        }
                     }
                 }
                 mir::TerminatorKind::TailCall { .. } => terminator_kind_cpn.set_tail_call(()),
@@ -4920,23 +4633,7 @@ use rustc_span::RemapPathScopeComponents;
                     });
                     const_value_cpn.set_slice(bytes);
                 }
-                CV::Indirect { alloc_id, offset } => {
-                    // Only an allocation that holds exactly this value, has no pointers in it, and has no
-                    // uninitialized bytes is represented by its bytes.
-                    let allocation = tcx.global_alloc(*alloc_id).unwrap_memory().inner();
-                    let whole = AllocRange {
-                        start: rustc_abi::Size::ZERO,
-                        size: allocation.size(),
-                    };
-                    if *offset == rustc_abi::Size::ZERO
-                        && allocation.provenance().ptrs().is_empty()
-                        && allocation.init_mask().is_range_initialized(whole).is_ok()
-                    {
-                        const_value_cpn.set_indirect_bytes(allocation.get_bytes_unchecked(whole));
-                    } else {
-                        const_value_cpn.set_indirect(());
-                    }
-                }
+                CV::Indirect { alloc_id, offset } => const_value_cpn.set_indirect(()),
             }
         }
 

@@ -16,38 +16,6 @@ let impl_self_type_expr : type_expr option ref = ref None
    VeriFast's name for it: `'_` then denotes it, as in the fn's signature. *)
 let elided_lifetime : string option ref = ref None
 
-(* A word that is a keyword only in ghost code, such as `pred`. In Rust it is an identifier, so a struct can have a field with that name. After a `.`, and
-   before the `:` in a struct expression, it can only be the name of a field. *)
-let is_ghost_word kwd =
-  List.mem kwd rust_ghost_keywords && not (List.mem kwd rust_keywords) && kwd <> "_" &&
-  String.for_all (function 'a'..'z' | 'A'..'Z' | '0'..'9' | '_' -> true | _ -> false) kwd
-
-(* Each closure has its own VeriFast type, `std_closure_<Id>`, where Id identifies the closure by its path (G230). Id is the type
-   `std_closure_id#<N>`, where N is the closure's number in this run of VeriFast.
-   SOUNDNESS (G277): another crate's closures have other numbers when that crate is verified. So a spec file must not be able to say anything
-   about the closure with a given number. Hence the `#`: no identifier contains one, so only `{closure i}` can give such a type, and that
-   can be used only in the fn that contains the closure. *)
-let closure_id_struct_name = "std_closure_id#"
-
-let closure_id_struct_decl = Struct (dummy_loc, closure_id_struct_name, ["N"], Either.Right (Either.Left true), [])
-
-let closure_ids : (string, int) Hashtbl.t = Hashtbl.create 10
-
-let closure_id def_path =
-  match Hashtbl.find_opt closure_ids def_path with
-    Some n -> n
-  | None ->
-    let n = Hashtbl.length closure_ids in
-    Hashtbl.add closure_ids def_path n;
-    n
-
-let closure_id_type_expr l def_path =
-  StructTypeExpr (l, Some closure_id_struct_name, None, [], [LiteralConstTypeExpr (l, Z.of_int (closure_id def_path))])
-
-(* While the translator parses the specs and ghost code of a fn: the fn's path. `{closure i}` then denotes the identity of the
-   i'th closure of the fn's body, which rustc calls `{closure#i}`. *)
-let enclosing_fn_path : string option ref = ref None
-
 let lifetime_name l a =
   if a <> "_" then "'" ^ a else
   match !elided_lifetime with
@@ -102,11 +70,11 @@ let rec parse_type = function%parser
 | [ (l, Ident "f32" ) ] -> ManifestTypeExpr (l, Float)
 | [ (l, Ident "f64" ) ] -> ManifestTypeExpr (l, Double)
 | [ (l, Ident "real" ) ] -> ManifestTypeExpr (l, RealType)
+| [ (l, Ident "str") ] -> ManifestTypeExpr (l, Str)
 | [ (l, Ident x); [%let l, x = parse_simple_path_rest l x];
     [%let t = function%parser
       [ parse_type_args as targs ] -> ConstructedTypeExpr (l, x, targs)
-    (* `str` is the type `str`, unless it starts a path (e.g. the module `str::pattern`). *)
-    | [ ] -> if x = "str" then ManifestTypeExpr (l, Str) else IdentTypeExpr (l, None, x)
+    | [ ] -> IdentTypeExpr (l, None, x)
     ]
   ] -> t
 | [ (l, PrimePrefixedIdent "static") ] -> ManifestTypeExpr (l, StaticLifetime)
@@ -184,11 +152,6 @@ let rec parse_type = function%parser
     (_, Kwd "]")
   ] -> tp
 | [ (l, Int (n, _, _, _, _)) ] -> LiteralConstTypeExpr (l, Z.of_big_int n)
-| [ (l, Kwd "{"); (_, Ident "closure"); (_, Int (n, _, _, _, _)); (_, Kwd "}") ] ->
-  begin match !enclosing_fn_path with
-    Some path -> closure_id_type_expr l (Printf.sprintf "%s::{closure#%s}" path (string_of_big_int n))
-  | None -> raise (ParseException (l, "A closure can be named only in the body of the function that contains it"))
-  end
 | [ (l, Kwd "<"); parse_type as t; (_, Kwd "as"); parse_type as trait; (_, Kwd ">"); (l, Kwd "::"); (_, Ident x) ] ->
   begin match trait with
     IdentTypeExpr (ltrait, None, trait_name) ->
@@ -337,7 +300,6 @@ let rec parse_expr_funcs allowStructExprs =
            ]
          ] -> e
        | [ (_, Int (i, dec, usuffix, lsuffix, _)); [%let e = parse_suffix (Select (l, e, string_of_big_int i)) ] ] -> e
-       | [ (_, Kwd f); [%let e = parse_suffix (Select (l, e, f)) ] ] when is_ghost_word f -> e
       ]
     ] -> e
   | [ (l, Kwd "("); [%let args = rep_comma parse_pat ]; (_, Kwd ")");
@@ -359,7 +321,6 @@ let rec parse_expr_funcs allowStructExprs =
   and parse_struct_expr_field = function%parser
     [ (lf, Ident f); [%let e = parse_struct_expr_field_rest lf f] ] -> e
   | [ (lf, Int (i, dec, usuffix, lsuffix, _)); [%let e = parse_struct_expr_field_rest lf (string_of_big_int i)] ] -> e
-  | [ (lf, Kwd f); (_, Kwd ":"); parse_expr as e ] when is_ghost_word f -> (Some (lf, f), e)
   and parse_struct_expr_fields = function%parser
     [ parse_struct_expr_field as e; parse_struct_expr_fields_rest as es ] -> e::es
   | [ ] -> []
@@ -1058,8 +1019,6 @@ let rec string_of_type_expr = function
 | RustRefTypeExpr (_, _, _, tp) -> Printf.sprintf "&%s" (string_of_type_expr tp)
 | StaticArrayTypeExpr (_, tp, LiteralConstTypeExpr (_, n)) -> Printf.sprintf "[%s; %s]" (string_of_type_expr tp) (Z.to_string n)
 | StaticArrayTypeExpr (_, tp, IdentTypeExpr (_, None, n)) -> Printf.sprintf "[%s; %s]" (string_of_type_expr tp) n
-(* A const generic argument, e.g. in `impl Iterator for std::array::IntoIter<usize, 2>` *)
-| LiteralConstTypeExpr (_, n) -> Z.to_string n
 | tp -> static_error (type_expr_loc tp) "This form of type is not supported here" None
 
 let own_pred_decls_for_enum l en ctors tparams =
@@ -1107,8 +1066,7 @@ let rec parse_impl_rest l tparams = function%parser
     | SliceTypeExpr (lx, elemTp) -> (lx, Printf.sprintf "<impl [%s]>" (string_of_type_expr elemTp), [])
     (* `impl<T, N> [T; N] { ... }`: likewise *)
     | StaticArrayTypeExpr (lx, _, _) -> (lx, Printf.sprintf "<impl %s>" (string_of_type_expr tp), [])
-    (* Approved by Tony with rules 2 to 4 (2026-12-07 23:26; confirmed 2026-12-11 04:31).
-       `impl<T> *mut [T] { ... }`, for the methods of raw slices: rustc names them `<impl *mut [T]>::f`, in the modules ptr::mut_ptr and ptr::const_ptr *)
+    (* `impl<T> *mut [T] { ... }`, for the methods of raw slices: rustc names them `<impl *mut [T]>::f`, in the modules ptr::mut_ptr and ptr::const_ptr *)
     | PtrTypeExpr (lx, SliceTypeExpr (_, elemTp)) -> (lx, Printf.sprintf "<impl *mut [%s]>" (string_of_type_expr elemTp), [])
     | PtrTypeExpr (lx, ConstTypeExpr (_, SliceTypeExpr (_, elemTp))) -> (lx, Printf.sprintf "<impl *const [%s]>" (string_of_type_expr elemTp), [])
     | _ -> static_error (type_expr_loc tp) "This form of type is not supported here" None

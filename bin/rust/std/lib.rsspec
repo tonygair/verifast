@@ -26,13 +26,6 @@ mod hint {
     //@ ens true;
     //@ on_unwind_ens false;
 
-    // TRUSTED. std docs: "functionally equivalent to" `if b { true_val } else { false_val }`. The other value is dropped, and that can panic; then
-    // the chosen value is dropped as well.
-    fn select_unpredictable<T>(condition: bool, true_val: T, false_val: T) -> T;
-    //@ req thread_token(?t) &*& <T>.own(t, true_val) &*& <T>.own(t, false_val);
-    //@ ens thread_token(t) &*& <T>.own(t, result) &*& result == if condition { true_val } else { false_val };
-    //@ on_unwind_ens thread_token(t);
-
 }
 
 mod ops {
@@ -52,30 +45,10 @@ mod ops {
     
         fn call_mut<'a>(self: &'a mut Self, args: Args) -> <Self as std::ops::FnOnce<Args>>::Output;
         //@ req thread_token(?t) &*& *self |-> ?self0 &*& <Self>.own(t, self0) &*& <Args>.own(t, args);
-        /*@
-        ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& < <Self as std::ops::FnOnce<Args>>::Output>.own(t, result) &*&
-            fn_called::<Self, Args, <Self as std::ops::FnOnce<Args>>::Output>(self0, args, result, self1) == true;
-        @*/
+        //@ ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& < <Self as std::ops::FnOnce<Args>>::Output>.own(t, result);
         //@ on_unwind_ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1);
-
+        
     }
-
-    /*@
-    // TRUSTED, approved by Tony 2026-12-07 23:33 (Ch8): what a comparator answers.
-
-    // f was called in state f0 with args. It returned res and left the state f1.
-    fix fn_called<F, Args, r>(f0: F, args: Args, res: r, f1: F) -> bool;
-
-    // A call in this run, from state f0, with references to the values a and b, answered c and left the state f1.
-    fix answered<F, T>(f0: F, a: T, b: T, c: bool, f1: F) -> bool;
-
-    lem answered_intro<'a, 'b, F, T>(f0: F, x: &'a T, a: T, qa: real, y: &'b T, b: T, qb: real, c: bool, f1: F);
-        req fn_called::<F, (&'a T, &'b T), bool>(f0, std_tuple_2_::<&'a T, &'b T> { 0: x, 1: y }, c, f1) == true &*&
-            is_Freeze(typeid(T)) == true &*&
-            0 < qa &*& [qa]lifetime_token('a) &*& [_]frac_borrow('a, mk_points_to::<T>(x, a)) &*&
-            0 < qb &*& [qb]lifetime_token('b) &*& [_]frac_borrow('b, mk_points_to::<T>(y, b));
-        ens [qa]lifetime_token('a) &*& [qb]lifetime_token('b) &*& answered::<F, T>(f0, a, b, c, f1) == true;
-    @*/
     
     trait Fn<Args> {
     
@@ -113,67 +86,6 @@ mod ops {
         @*/
         //@ on_unwind_ens false;
         
-        fn rev(self: std::ops::Range<usize>) -> std::iter::Rev<std::ops::Range<usize>>;
-        //@ req true;
-        //@ ens result == std::iter::Rev::<std::ops::Range<usize>> { iter: self };
-        //@ on_unwind_ens false;
-
-    }
-
-    // TRUSTED (G99). `start..=end`. The fields are private, and std does not fix what they are once the range is exhausted. So the specs
-    // only say which values are still to come: `first`, `first + 1`, ..., `past - 1`.
-    struct RangeInclusive<Idx>;
-
-    /*@
-
-    fix RangeInclusive::of<Idx>(start: Idx, end: Idx) -> RangeInclusive<Idx>;
-    fix RangeInclusive_first(r: RangeInclusive<usize>) -> i32;
-    fix RangeInclusive_past(r: RangeInclusive<usize>) -> i32;
-
-    lem_auto(RangeInclusive_first(RangeInclusive::of::<usize>(start, end))) RangeInclusive_first_of(start: usize, end: usize);
-        req true;
-        ens RangeInclusive_first(RangeInclusive::of::<usize>(start, end)) == start;
-
-    lem_auto(RangeInclusive_past(RangeInclusive::of::<usize>(start, end))) RangeInclusive_past_of(start: usize, end: usize);
-        req true;
-        ens RangeInclusive_past(RangeInclusive::of::<usize>(start, end)) == end + 1;
-
-    @*/
-
-    impl<Idx> RangeInclusive<Idx> {
-
-        // Only for usize, the one type for which the specs say what the range is.
-        fn new(start: Idx, end: Idx) -> RangeInclusive<Idx>;
-        //@ req typeid(Idx) == typeid(usize);
-        //@ ens result == RangeInclusive::of::<Idx>(start, end);
-        //@ on_unwind_ens false;
-
-    }
-
-    impl std::iter::IntoIterator for std::ops::RangeInclusive<usize> {
-
-        fn into_iter(self: RangeInclusive<usize>) -> RangeInclusive<usize>;
-        //@ req true;
-        //@ ens result == self;
-        //@ on_unwind_ens false;
-
-    }
-
-    impl std::iter::Iterator for std::ops::RangeInclusive<usize> {
-
-        fn next<'a>(self: &'a mut RangeInclusive<usize>) -> std::option::Option<usize>;
-        //@ req *self |-> ?self0;
-        /*@
-        ens *self |-> ?self1 &*&
-            if RangeInclusive_first(self0) < RangeInclusive_past(self0) {
-                RangeInclusive_first(self1) == RangeInclusive_first(self0) + 1 &*& RangeInclusive_past(self1) == RangeInclusive_past(self0) &*&
-                result == std::option::Option::Some(RangeInclusive_first(self0))
-            } else {
-                self1 == self0 &*& result == std::option::Option::None
-            };
-        @*/
-        //@ on_unwind_ens false;
-
     }
 
     struct RangeTo<Idx> {
@@ -189,40 +101,6 @@ mod ops {
         Break(B)
     }
     
-}
-
-mod iter {
-
-    struct Rev<I> {
-        iter: I,
-    }
-
-    impl std::iter::IntoIterator for std::iter::Rev<std::ops::Range<usize>> {
-
-        fn into_iter(self: std::iter::Rev<std::ops::Range<usize>>) -> std::iter::Rev<std::ops::Range<usize>>;
-        //@ req true;
-        //@ ens result == self;
-        //@ on_unwind_ens false;
-
-    }
-
-    impl std::iter::Iterator for std::iter::Rev<std::ops::Range<usize>> {
-
-        // `Rev::next` is `Range::next_back`: the last element, if any.
-        fn next<'a>(self: &'a mut std::iter::Rev<std::ops::Range<usize>>) -> std::option::Option<usize>;
-        //@ req (*self).iter |-> ?iter0;
-        /*@
-        ens if iter0.start < iter0.end {
-                (*self).iter |-> std::ops::Range::<usize> { start: iter0.start, end: iter0.end - 1 } &*&
-                result == std::option::Option::Some(iter0.end - 1)
-            } else {
-                (*self).iter |-> iter0 &*& result == std::option::Option::None
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-    }
-
 }
 
 mod rt {
@@ -242,18 +120,8 @@ mod cmp {
         Greater,
     }
     
-    /*@
-
-    // TRUSTED (definition). A fieldless enum is plain data: like the integer types, it is shared by sharing its bytes.
-    pred_ctor Ordering_full_borrow_content(t: thread_id_t, l: *Ordering)(;) = *l |-> ?_;
-    type_pred_def <Ordering>.full_borrow_content = Ordering_full_borrow_content;
-    pred Ordering_share(k: lifetime_t, t: thread_id_t, l: *Ordering) = [_]frac_borrow(k, Ordering_full_borrow_content(t, l));
-    type_pred_def <Ordering>.share = Ordering_share;
-
-    @*/
-
     impl<T> for T = usize {
-    
+
         fn max<T>(self: usize, other: usize) -> usize;
         //@ req true;
         //@ ens result == if self < other { other } else { self };
@@ -264,16 +132,14 @@ mod cmp {
         //@ ens result == if self < other { self } else { other };
         //@ on_unwind_ens false;
 
-    }        
+    }
 
 }
 
 mod num {
 
-    struct TryFromIntError;
-
     impl u32 {
-
+    
         fn checked_add(self: u32, other: u32) -> std::option::Option<u32>;
         //@ req true;
         //@ ens if self + other <= u32::MAX { result == std::option::Option::Some(self + other) } else { result == std::option::Option::None };
@@ -283,17 +149,6 @@ mod num {
 
     impl u64 {
     
-        // TRUSTED (G122), as for u32 and usize.
-        fn checked_add(self: u64, other: u64) -> std::option::Option<u64>;
-        //@ req true;
-        //@ ens if self + other <= u64::MAX { result == std::option::Option::Some(self + other) } else { result == std::option::Option::None };
-        //@ on_unwind_ens false;
-
-        fn checked_sub(self: u64, other: u64) -> std::option::Option<u64>;
-        //@ req true;
-        //@ ens if self < other { result == std::option::Option::None } else { result == std::option::Option::Some(self - other) };
-        //@ on_unwind_ens false;
-
         fn wrapping_add(self: u64, other: u64) -> u64;
         //@ req true;
         //@ ens true;
@@ -304,29 +159,6 @@ mod num {
         //@ ens true;
         //@ on_unwind_ens false;
         
-        // TRUSTED: only that these return, without touching memory. Nothing is said about the result.
-        fn leading_zeros(self: u64) -> u32;
-        //@ req true;
-        //@ ens true;
-        //@ on_unwind_ens false;
-
-        fn carrying_mul(self: u64, rhs: u64, carry: u64) -> (u64, u64);
-        //@ req true;
-        //@ ens true;
-        //@ on_unwind_ens false;
-
-    }
-
-    // TRUSTED, approved by Tony 2026-12-11 11:29 (for Ch28's `Big8x3::mul_small`, the u8 instance of the bignum macro): the u64
-    // `carrying_mul` spec above, word for word, with u8. As there: only that it returns, without touching memory. Nothing is
-    // said about the result. std: `carrying_mul` on u8 widens to u16 and cannot overflow or panic.
-    impl u8 {
-
-        fn carrying_mul(self: u8, rhs: u8, carry: u8) -> (u8, u8);
-        //@ req true;
-        //@ ens true;
-        //@ on_unwind_ens false;
-
     }
 
     /*@
@@ -355,7 +187,7 @@ mod num {
         //@ ens if self + other > usize::MAX { result == std::option::Option::None } else { result == std::option::Option::Some(self + other) };
         //@ on_unwind_ens false;
         
-        // TRUSTED, approved by Tony 2026-12-07 23:30 (Ch18). "Checked integer multiplication. Computes `self * rhs`, returning `None` if overflow occurred."
+        // TRUSTED (Ch18). "Checked integer multiplication. Computes `self * rhs`, returning `None` if overflow occurred."
         fn checked_mul(self: usize, other: usize) -> std::option::Option<usize>;
         //@ req true;
         //@ ens if self * other > usize::MAX { result == std::option::Option::None } else { result == std::option::Option::Some(self * other) };
@@ -388,13 +220,7 @@ mod num {
         //@ req true;
         //@ ens result == (if self < other { 0 } else { self - other });
         //@ on_unwind_ens false;
-
-        // TRUSTED. std docs: "Returns `true` if `self` is an integer multiple of `rhs`, and false otherwise." Only 0 is a multiple of 0.
-        fn is_multiple_of(self: usize, rhs: usize) -> bool;
-        //@ req true;
-        //@ ens result == if rhs == 0 { self == 0 } else { self % rhs == 0 };
-        //@ on_unwind_ens false;
-
+        
     }
     
     impl std::cmp::Ord for usize {
@@ -521,11 +347,10 @@ mod marker {
         req true;
         ens <PhantomData<T>>.own(t, marker);
     
-    // SOUNDNESS (G290). There is no memory to ask for, but a reference is never null or misaligned.
     lem close_ref_initialized_PhantomData<T>(marker: *PhantomData<T>, f: real);
-        req 0 < f &*& is_valid_ref_address(marker) == true;
+        req true;
         ens [f]ref_initialized::<PhantomData<T>>(marker);
-
+    
     @*/
     
 }
@@ -537,26 +362,14 @@ mod intrinsics {
     //@ ens result == false; // TODO: Also check the case where `ub_checks()` returns `true`. https://github.com/verifast/verifast/issues/931
     //@ on_unwind_ens false;
 
-    // TRUSTED. std docs: "Aborts the execution of the process." It never returns, and it does not unwind (`rustc_nounwind`). As `std::process::abort`.
-    fn abort() -> !;
-    //@ req true;
-    //@ ens false;
-    //@ on_unwind_ens false;
-
-    // TRUSTED. Also the spec of `<*const T>::offset_from` and `<*mut T>::offset_from` (the MIR translator maps them to this name). std docs:
-    // the distance "in units of T: the distance in bytes divided by `size_of::<T>()`". Safety: both pointers are derived from a pointer to
-    // the same allocation and in bounds of it, and the distance in bytes is an exact multiple of the size of T (and fits in isize).
-    // `offset_from` panics if T is zero-sized.
     unsafe fn ptr_offset_from<T>(ptr: *const T, base: *const T) -> isize;
     /*@
     req
-        0 < std::mem::size_of::<T>() &*&
         (ptr as pointer).provenance == (base as pointer).provenance &*&
-        pointer_within_limits(ptr) == true &*& pointer_within_limits(base) == true &*&
         (ptr as usize - base as usize) % std::mem::size_of::<T>() == 0 &*&
         isize::MIN <= ptr as usize - base as usize &*& ptr as usize - base as usize <= isize::MAX;
     @*/
-    //@ ens result == (ptr as usize - base as usize) / std::mem::size_of::<T>();
+    //@ ens result == ptr as usize - base as usize;
     //@ on_unwind_ens false;
     
     // atomic_points_to(p, v) is like points_to(p, v) but additionally, it guarantees that place *p is not accessed
@@ -588,12 +401,7 @@ mod intrinsics {
     lem open_atomic_points_to<T>(p: *T);
         req atomic_points_to(p, ?f, ?inv_);
         ens [f](*p |-> ?v) &*& inv_(v) == true;
-
-    // TRUSTED. See atomic_memory in aliasing.rsspec. A T without bytes can be had at any valid address, so there need not be memory.
-    lem atomic_points_to_memory<T>(p: *T);
-        req [?f]atomic_points_to(p, ?g, ?inv_) &*& 0 < std::mem::size_of::<T>();
-        ens atomic_memory(p as *u8);
-
+    
     @*/
     
     unsafe fn atomic_store_relaxed<T>(dst: *mut T, val: T);
@@ -609,168 +417,6 @@ mod intrinsics {
     unsafe fn atomic_store_seqcst<T>(dst: *mut T, val: T);
     //@ req [?f]atomic_points_to(dst, 1, ?inv_) &*& inv_(val) == true;
     //@ ens [f]atomic_points_to(dst, 1, inv_);
-    //@ on_unwind_ens false;
-
-    // TRUSTED: specs of the const-generic atomic intrinsics (rustc since 2025: one intrinsic per
-    // operation, `core::intrinsics::atomic_store::<T, const ORD: AtomicOrdering, const VOLATILE: bool>`
-    // etc.; the `atomic_store_relaxed`-style names above no longer exist in rustc).
-    // - Const generic arguments are VeriFast type parameters (declared ?Sized so that a caller's
-    //   own const parameter can be passed on); int_of_const(typeid(ORD)) is the ordering's value:
-    //   Relaxed = 0, Release = 1, Acquire = 2, AcqRel = 3, SeqCst = 4.
-    // - Preconditions may be stronger than std's documented ones, never weaker:
-    //   * std documents only Relaxed/Release/SeqCst stores and Relaxed/Acquire/SeqCst loads
-    //     (`Atomic::store` / `Atomic::load` panic on the others); the specs require those orderings.
-    //   * std's safety condition (Atomic::from_ptr's: valid, aligned to the atomic type, no
-    //     conflicting non-synchronized accesses, no mixed-size accesses) is required through
-    //     `atomic_points_to`, also when VOLATILE is true (std then refers to the volatile methods,
-    //     whose conditions this implies for ordinary memory).
-    //   * SOUNDNESS (G325). A load needs the full backing fraction too. std asks for a pointer that is valid for writes, also for a load: on
-    //     read-only memory, every load except a small Relaxed one is undefined behavior. A fraction, such as a &T gives, can be of a static there.
-    // - Postconditions claim nothing beyond the `atomic_points_to` model: the permission is given
-    //   back, and a load's result satisfies the slot's invariant (every write that the model allows
-    //   preserves it).
-
-    unsafe fn atomic_store<T, ORD: ?Sized, VOLATILE: ?Sized>(dst: *mut T, val: T);
-    /*@
-    req [?f]atomic_points_to(dst, 1, ?inv_) &*& inv_(val) == true &*&
-        (int_of_const(typeid(ORD)) == 0 || int_of_const(typeid(ORD)) == 1 || int_of_const(typeid(ORD)) == 4);
-    @*/
-    //@ ens [f]atomic_points_to(dst, 1, inv_);
-    //@ on_unwind_ens false;
-
-    unsafe fn atomic_load<T, ORD: ?Sized, VOLATILE: ?Sized>(src: *const T) -> T;
-    /*@
-    req [?f]atomic_points_to(src, 1, ?inv_) &*&
-        (int_of_const(typeid(ORD)) == 0 || int_of_const(typeid(ORD)) == 2 || int_of_const(typeid(ORD)) == 4);
-    @*/
-    //@ ens [f]atomic_points_to(src, 1, inv_) &*& inv_(result) == true;
-    //@ on_unwind_ens false;
-
-    // TRUSTED (continued): exchange and read-modify-write intrinsics. Each is a write, so each needs
-    // the full backing fraction. All five orderings are legal for them.
-    // - xchg writes the given value: it must satisfy the slot invariant.
-    // - The read-modify-write intrinsics xadd, xsub, nand, max, min, umax and umin write a
-    //   value computed from the old one. These specs make no claim about that value, so they require
-    //   a slot whose invariant holds for every value (`atomic_inv_true`), as for integers and raw
-    //   pointers, where every bit pattern is valid.
-    // - Approved by Tony 2026-12-07 23:31 (Ch7): and, or, xor also allow another invariant, if the caller proves that the operation keeps it: for every
-    //   old value with inv_(old), inv_ holds for the value written. atomic_and_value(old, src) etc. stand for that value.
-    //   All that is said about them is below, for a u8 that is 0 or 1 (an AtomicBool's byte).
-
-    /*@
-
-    fix atomic_inv_true<T>(v: T) -> bool { true }
-
-    fix atomic_and_value<T, U>(old: T, src: U) -> T;
-    fix atomic_or_value<T, U>(old: T, src: U) -> T;
-    fix atomic_xor_value<T, U>(old: T, src: U) -> T;
-
-    lem atomic_and_value_bit(old: u8, src: u8);
-        req (old == 0 || old == 1) &*& (src == 0 || src == 1);
-        ens atomic_and_value::<u8, u8>(old, src) == if old == 1 { src } else { 0 };
-
-    lem atomic_or_value_bit(old: u8, src: u8);
-        req (old == 0 || old == 1) &*& (src == 0 || src == 1);
-        ens atomic_or_value::<u8, u8>(old, src) == if old == 1 { 1 } else { src };
-
-    lem atomic_xor_value_bit(old: u8, src: u8);
-        req (old == 0 || old == 1) &*& (src == 0 || src == 1);
-        ens atomic_xor_value::<u8, u8>(old, src) == if old == src { 0 } else { 1 };
-
-    lem_type atomic_op_keeps<T, U>(op: fix(T, U, T), inv_: fix(T, bool), src: U) = lem(old: T);
-        req inv_(old) == true;
-        ens inv_(op(old, src)) == true;
-
-    @*/
-
-    unsafe fn atomic_xchg<T, ORD: ?Sized>(dst: *mut T, src: T) -> T;
-    /*@
-    req [?f]atomic_points_to(dst, 1, ?inv_) &*& inv_(src) == true &*&
-        0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
-    @*/
-    //@ ens [f]atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
-    //@ on_unwind_ens false;
-
-    unsafe fn atomic_xadd<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
-    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
-    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
-    //@ on_unwind_ens false;
-
-    unsafe fn atomic_xsub<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
-    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
-    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
-    //@ on_unwind_ens false;
-
-    unsafe fn atomic_and<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
-    /*@
-    req [?f]atomic_points_to(dst, 1, ?inv_) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4 &*&
-        if inv_ == atomic_inv_true { true } else { [_]is_atomic_op_keeps::<T, U>(_, atomic_and_value, inv_, src) };
-    @*/
-    //@ ens [f]atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
-    //@ on_unwind_ens false;
-
-    unsafe fn atomic_nand<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
-    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
-    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
-    //@ on_unwind_ens false;
-
-    unsafe fn atomic_or<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
-    /*@
-    req [?f]atomic_points_to(dst, 1, ?inv_) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4 &*&
-        if inv_ == atomic_inv_true { true } else { [_]is_atomic_op_keeps::<T, U>(_, atomic_or_value, inv_, src) };
-    @*/
-    //@ ens [f]atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
-    //@ on_unwind_ens false;
-
-    unsafe fn atomic_xor<T, U, ORD: ?Sized>(dst: *mut T, src: U) -> T;
-    /*@
-    req [?f]atomic_points_to(dst, 1, ?inv_) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4 &*&
-        if inv_ == atomic_inv_true { true } else { [_]is_atomic_op_keeps::<T, U>(_, atomic_xor_value, inv_, src) };
-    @*/
-    //@ ens [f]atomic_points_to(dst, 1, inv_) &*& inv_(result) == true;
-    //@ on_unwind_ens false;
-
-    unsafe fn atomic_max<T, ORD: ?Sized>(dst: *mut T, src: T) -> T;
-    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
-    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
-    //@ on_unwind_ens false;
-
-    unsafe fn atomic_min<T, ORD: ?Sized>(dst: *mut T, src: T) -> T;
-    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
-    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
-    //@ on_unwind_ens false;
-
-    unsafe fn atomic_umax<T, ORD: ?Sized>(dst: *mut T, src: T) -> T;
-    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
-    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
-    //@ on_unwind_ens false;
-
-    unsafe fn atomic_umin<T, ORD: ?Sized>(dst: *mut T, src: T) -> T;
-    //@ req [?f]atomic_points_to(dst, 1, atomic_inv_true) &*& 0 <= int_of_const(typeid(ORD)) &*& int_of_const(typeid(ORD)) <= 4;
-    //@ ens [f]atomic_points_to(dst, 1, atomic_inv_true);
-    //@ on_unwind_ens false;
-
-    // TRUSTED (continued): compare-exchange. On success it writes `new`, so it needs the full backing
-    // fraction and `new` must satisfy the invariant; the returned value is the old one. The failure
-    // ordering may not be Release (1) or AcqRel (3); any success ordering is legal (15 pairs). The weak
-    // form may fail spuriously; the spec says nothing about the flag either way.
-
-    unsafe fn atomic_cxchg<T, ORD_SUCC: ?Sized, ORD_FAIL: ?Sized>(dst: *mut T, old: T, src: T) -> (T, bool);
-    /*@
-    req [?f]atomic_points_to(dst, 1, ?inv_) &*& inv_(src) == true &*&
-        0 <= int_of_const(typeid(ORD_SUCC)) &*& int_of_const(typeid(ORD_SUCC)) <= 4 &*&
-        (int_of_const(typeid(ORD_FAIL)) == 0 || int_of_const(typeid(ORD_FAIL)) == 2 || int_of_const(typeid(ORD_FAIL)) == 4);
-    @*/
-    //@ ens [f]atomic_points_to(dst, 1, inv_) &*& inv_(result.0) == true;
-    //@ on_unwind_ens false;
-
-    unsafe fn atomic_cxchgweak<T, ORD_SUCC: ?Sized, ORD_FAIL: ?Sized>(dst: *mut T, old: T, src: T) -> (T, bool);
-    /*@
-    req [?f]atomic_points_to(dst, 1, ?inv_) &*& inv_(src) == true &*&
-        0 <= int_of_const(typeid(ORD_SUCC)) &*& int_of_const(typeid(ORD_SUCC)) <= 4 &*&
-        (int_of_const(typeid(ORD_FAIL)) == 0 || int_of_const(typeid(ORD_FAIL)) == 2 || int_of_const(typeid(ORD_FAIL)) == 4);
-    @*/
-    //@ ens [f]atomic_points_to(dst, 1, inv_) &*& inv_(result.0) == true;
     //@ on_unwind_ens false;
     
 }
@@ -798,17 +444,8 @@ mod mem {
         req true;
         ens align_of_val(x) == std::mem::align_of::<T>();
     
-    // TRUSTED. Rust reference, Type layout: `()` is guaranteed to have size 0 and alignment 1.
-    lem_auto size_of_unit();
-        req true;
-        ens std::mem::size_of::<()>() == 0;
-
-    lem_auto align_of_unit();
-        req true;
-        ens std::mem::align_of::<()>() == 1;
-
     fix MAX_SLICE_LEN<T>() -> usize;
-
+    
     lem MAX_SLICE_LEN_def<T>();
         req true;
         ens MAX_SLICE_LEN::<T>() == if std::mem::size_of::<T>() == 0 { usize::MAX } else { isize::MAX / std::mem::size_of::<T>() };
@@ -840,15 +477,9 @@ mod mem {
     //@ ens thread_token(t);
     //@ on_unwind_ens thread_token(t);
     
-    // TRUSTED, approved (G80). std docs: "Takes ownership and "forgets" about the value without running its destructor." Core's body is
-    // `let _ = ManuallyDrop::new(t);`, and this contract is proved for that line in tests/rust/mem_forget.rs. `<T>.own(t, value)` isn't needed, because the
-    // destructor doesn't run: a guard can be forgotten after its resources have gone elsewhere. A caller that has the ownership keeps it, and can leak it.
-    // Not checked, as for ManuallyDrop::new: a reference or `Box` in `value` must still be valid when it is passed, and the only one in use if it is a `Box` or
-    // `&mut`. Copies of it, and older pointers to the same memory, may not be usable after the call. The spec that asked for `<T>.own(t, value)` refused such
-    // programs as they were written, but that ownership need not imply these conditions.
     fn forget<T>(value: T);
-    //@ req true;
-    //@ ens true;
+    //@ req thread_token(?t) &*& <T>.own(t, value);
+    //@ ens thread_token(t);
     //@ on_unwind_ens false;
     
     fn replace<T, 'a>(dest: &'a mut T, src: T) -> T;
@@ -869,18 +500,17 @@ mod mem {
         req true;
         ens MaybeUninit::new_maybe_uninit(v).inner() == v;
     
-    // TRUSTED (Ch28): the fraction f, here and in close_MaybeUninit.
     lem open_MaybeUninit<T>(self: *MaybeUninit<T>);
-        req [?f](*self |-> ?value);
-        ens [f](*(self as *T) |-?-> value.inner());
+        req *self |-> ?value;
+        ens *(self as *T) |-?-> value.inner();
     
     lem close_MaybeUninit_<T>(self: *MaybeUninit<T>);
         req *(self as *T) |-?-> ?value;
         ens *self |-> MaybeUninit::new_maybe_uninit(value);
         
     lem close_MaybeUninit<T>(self: *MaybeUninit<T>);
-        req [?f](*(self as *T) |-> ?value);
-        ens [f](*self |-> MaybeUninit::new(value));
+        req *(self as *T) |-> ?value;
+        ens *self |-> MaybeUninit::new(value);
     
     lem open_MaybeUninit_<T>(self: *MaybeUninit<T>);
         req *self |-?-> ?value;
@@ -906,13 +536,6 @@ mod mem {
         req array_at_lft_(?k, self, ?n, ?elems_);
         ens array_at_lft(k, self as *MaybeUninit<T>, n, map(MaybeUninit::new_maybe_uninit, elems_));
     
-    // TRUSTED (G93). What is left of fraction `f` of the permission for the shared reference `p` after MaybeUninit::assume_init_ref.
-    pred ref_MaybeUninit_token<T>(p: *MaybeUninit<T>, f: real);
-    
-    lem close_ref_initialized_MaybeUninit<T>(p: *MaybeUninit<T>);
-        req ref_MaybeUninit_token::<T>(p, ?f) &*& [f]ref_initialized::<T>(p as *T);
-        ens [f]ref_initialized::<MaybeUninit<T>>(p);
-    
     lem_auto(std::mem::size_of::<MaybeUninit<T>>()) size_of_MaybeUninit<T: ?Sized>();
         req true;
         ens std::mem::size_of::<MaybeUninit<T>>() == std::mem::size_of::<T>();
@@ -921,100 +544,17 @@ mod mem {
         req true;
         ens std::mem::align_of::<MaybeUninit<T>>() == std::mem::align_of::<T>();
     
-    // TRUSTED (G82/G122). "A wrapper type to construct uninitialized instances of T": every value of the type is valid
-    // and it owns nothing (it never drops its content: "dropping a MaybeUninit<T> will never call T's drop code").
-    // RustBelt's ownership predicate of MaybeUninit<T> is true for every byte sequence of the right length.
-    lem close_MaybeUninit_own<T>(t: thread_id_t, v: MaybeUninit<T>);
-        req true;
-        ens <MaybeUninit<T>>.own(t, v);
-
     @*/
-
-    // TRUSTED (G122). A slice method of `impl<T> [MaybeUninit<T>]` (for assume_init_ref, see slice_assume_init_ref). "Gets a mutable
-    // reference to the contained value. [...] it is up to the caller to guarantee that the MaybeUninit<T> elements really are in an
-    // initialized state." The elements' points-to chunks at type T say exactly that. Unlike for
-    // `from_raw_parts_mut`, the result is the same pointer and the chunk stays with the caller (G235). SOUNDNESS: the address has to be
-    // valid too, because an empty slice has no elements that show it.
-    impl<T> [MaybeUninit<T>] {
-
-        unsafe fn assume_init_mut<'a>(self: &'a mut [MaybeUninit<T>]) -> &'a mut [T];
-        //@ req (self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
-        //@ ens (self as *T)[..self.len()] |-> vs &*& result as *T == self as *T &*& result.len() == self.len();
-        //@ on_unwind_ens false;
-
-    }
-
+    
     impl<T> MaybeUninit<T> {
     
-        // TRUSTED, approved (G82). "Creates a new MaybeUninit<T> in an uninitialized state." Nothing is said about the result, so the
-        // spec only promises that the call returns. The body is `MaybeUninit { uninit: () }`.
-        fn uninit() -> MaybeUninit<T>;
-        //@ req true;
-        //@ ens true;
-        //@ on_unwind_ens false;
-
-        // "Creates a new MaybeUninit<T> initialized with the given value."
-        fn new(val: T) -> MaybeUninit<T>;
-        //@ req true;
-        //@ ens result == MaybeUninit::new(val);
-        //@ on_unwind_ens false;
-
-        // "Extracts the value from the MaybeUninit<T> container. [...] It is up to the caller to guarantee that the
-        // MaybeUninit<T> really is in an initialized state."
-        unsafe fn assume_init(self: MaybeUninit<T>) -> T;
-        //@ req MaybeUninit::inner(self) == some(?v);
-        //@ ens result == v;
-        //@ on_unwind_ens false;
-
         fn write<'a>(self: &'a mut MaybeUninit<T>, value: T) -> &'a mut T;
         //@ req *self |-> _;
         //@ ens *self |-> MaybeUninit::new(value);
         //@ on_unwind_ens false;
-
-        // TRUSTED (G93). "Gets a mutable pointer to the contained value." The body is the cast `self as *mut _ as *mut T`.
-        // SOUNDNESS: the place is asked for because `self` must be a valid reference when the call starts: without it, the
-        // memory could be gone. It need not be initialized. The caller gets no more permission than it had.
-        fn as_mut_ptr<'a>(self: &'a mut MaybeUninit<T>) -> *mut T;
-        //@ req [?f](*self |-> ?m);
-        //@ ens [f](*self |-> m) &*& result == self as *T;
-        //@ on_unwind_ens false;
-
-        // TRUSTED (G93). Safety of the three below (std docs): "It is up to the caller to guarantee that the
-        // MaybeUninit<T> really is in an initialized state." Ownership of the T (<T>.own) is not part of these
-        // specs: reading twice is the caller's problem, as the docs say for assume_init_read.
-        unsafe fn assume_init_read<'a>(self: &'a MaybeUninit<T>) -> T;
-        //@ req [?f](*self |-> ?m) &*& m.inner() == some(?v);
-        //@ ens [f](*self |-> m) &*& result == v;
-        //@ on_unwind_ens false;
-
-        // A shared reference made from a shared reference is the same pointer (see reborrow_ref in aliasing.rsspec).
-        // It covers the same bytes, so it can be reborrowed like `self`. The permission for `self` is exchanged for the one
-        // for the result: close_ref_initialized_MaybeUninit gives it back.
-        unsafe fn assume_init_ref<'a>(self: &'a MaybeUninit<T>) -> &'a T;
-        //@ req [?f](*self |-> ?m) &*& m.inner() == some(?v) &*& [?g]ref_initialized(self);
-        //@ ens [f](*self |-> m) &*& result == self as *T &*& [g]ref_initialized(result) &*& ref_MaybeUninit_token::<T>(self, g);
-        //@ on_unwind_ens false;
-
-        // The result is the same pointer, as for every `&mut` expression: the MIR translator does not track the
-        // creation of mutable references ("ignore &mut E for now"). Full permission is required all the same.
-        unsafe fn assume_init_mut<'a>(self: &'a mut MaybeUninit<T>) -> &'a mut T;
-        //@ req *self |-> ?m &*& m.inner() == some(?v);
-        //@ ens *self |-> m &*& result == self as *T;
-        //@ on_unwind_ens false;
-
+        
     }
-
-    //@ fix MaybeUninit_is_init<T>(m: MaybeUninit<T>) -> bool { m.inner() != none }
-
-    // TRUSTED. The spec of `[MaybeUninit<T>]::assume_init_ref` (the MIR translator maps it to this name). Safety (std
-    // docs): "it is up to the caller to guarantee that every `MaybeUninit<T>` in the slice really is in an initialized state." The body is
-    // a cast and a reborrow: the same address and length. The caller must show that it can read the whole slice. It gets that permission
-    // back, and the result gives no new access, nor ownership of a T.
-    unsafe fn slice_assume_init_ref<T, 'a>(s: &'a [MaybeUninit<T>]) -> &'a [T];
-    //@ req [?f](s as *MaybeUninit<T>)[..s.len()] |-> ?ms &*& 0 < f &*& forall(ms, MaybeUninit_is_init) == true;
-    //@ ens [f](s as *MaybeUninit<T>)[..s.len()] |-> ms &*& result as *T == s as *T &*& result.len() == s.len();
-    //@ on_unwind_ens false;
-
+    
     struct Alignment;
     
     //@ fix Alignment::as_nonzero_usize(align: Alignment) -> std::num::NonZero<usize>;
@@ -1026,11 +566,6 @@ mod mem {
         req is_power_of_2(align) == true;
         ens Alignment::new(align).as_nonzero_usize().get() == align;
     
-    // TRUSTED. Like close_Layout_own: an Alignment is a Copy type that stores a power of two; it owns nothing.
-    lem close_Alignment_own(t: thread_id_t, align: Alignment);
-        req true;
-        ens <Alignment>.own(t, align);
-
     lem Alignment_is_power_of_2(align: Alignment);
         req true;
         ens is_power_of_2(align.as_nonzero_usize().get()) == true;
@@ -1048,14 +583,7 @@ mod mem {
         //@ req true;
         //@ ens result == Alignment::new(std::mem::align_of::<T>());
         //@ on_unwind_ens false;
-
-        // TRUSTED. Safety (std docs): always safe if T is Sized; if T has a slice tail, the size of the entire value must fit in isize.
-        // (For `dyn` types, which VeriFast does not support, the vtable must also be valid.)
-        unsafe fn of_val_raw<T: ?Sized>(val: *T) -> Alignment;
-        //@ req size_of_val(val) <= isize::MAX;
-        //@ ens result == Alignment::new(align_of_val(val)) &*& result.as_nonzero_usize().get() == align_of_val(val);
-        //@ on_unwind_ens false;
-
+        
     }
     
     mod verifast {
@@ -1076,11 +604,9 @@ mod mem {
 
 mod ptr {
 
-    // Safety (std docs): "Both src and dst must be properly aligned", also if count is 0. The chunks for the bytes do not say so (G263).
     unsafe fn copy<T>(src: *mut T, dst: *mut T, count: usize);
     /*@
     req exists::<option<isize>>(?offset_opt) &*&
-        std::mem::align_of::<T>() == 1 || src as usize % std::mem::align_of::<T>() == 0 && dst as usize % std::mem::align_of::<T>() == 0 &*&
         match offset_opt {
             none => // No overlap
                 [?f](src as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*& (dst as *u8)[..count * std::mem::size_of::<T>()] |-> _ &*&
@@ -1093,16 +619,11 @@ mod ptr {
                     ens (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs
                 } else if offset > 0 {
                     // TODO: Require only read access for the part of `src` that does not overlap with `dst`
-                    // offset <= count: a larger offset is not an overlap (use `none`); without this bound the
-                    // postcondition's src[..offset] chunk would claim offset bytes from count, which proves false.
-                    offset <= count &*&
                     (src as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*& ((src + count) as *u8)[..offset * std::mem::size_of::<T>()] |-> _ &*&
                     ens (src as *u8)[..offset * std::mem::size_of::<T>()] |-?-> take(offset * std::mem::size_of::<T>(), bs) &*&
                         (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs
                 } else {
                     // TODO: Require only read access for the part of `src` that does not overlap with `dst`
-                    // -offset <= count, for the same reason as offset <= count above.
-                    -offset <= count &*&
                     (src as *u8)[..count * std::mem::size_of::<T>()] |-?-> ?bs &*& (dst as *u8)[..-offset * std::mem::size_of::<T>()] |-> _ &*&
                     ens ((dst + count) as *u8)[..-offset * std::mem::size_of::<T>()] |-?-> drop((count + offset) * std::mem::size_of::<T>(), bs) &*&
                         (dst as *u8)[..count * std::mem::size_of::<T>()] |-?-> bs
@@ -1113,9 +634,8 @@ mod ptr {
     //@ on_unwind_ens false;
     //@ terminates;
 
-    // Safety (std docs): "Both src and dst must be properly aligned", also if count is 0. Then the (empty) array chunks do not say so (G253).
     unsafe fn copy_nonoverlapping<T>(src: *mut T, dst: *mut T, count: usize);
-    //@ req [?f]src[..count] |-> ?vs &*& dst[..count] |-> _ &*& count != 0 || std::mem::align_of::<T>() == 1 || src as usize % std::mem::align_of::<T>() == 0 && dst as usize % std::mem::align_of::<T>() == 0;
+    //@ req [?f]src[..count] |-> ?vs &*& dst[..count] |-> _;
     //@ ens [f]src[..count] |-> vs &*& dst[..count] |-> vs;
     //@ on_unwind_ens false;
     //@ terminates;
@@ -1136,39 +656,9 @@ mod ptr {
     //@ req true;
     //@ ens result == addr as *T;
     
-    // TRUSTED (Ch17 E3, the same text). The shared twin of slice_from_raw_parts_mut. std docs: "Forms a raw slice from a
-    // pointer and a length." A safe function: it makes a raw pointer and accesses nothing.
-    fn slice_from_raw_parts<T>(data: *T, len: usize) -> *[T];
-    //@ req true;
-    //@ ens result as *T == data &*& result.len() == len;
-    //@ on_unwind_ens false;
-
     fn slice_from_raw_parts_mut<T>(data: *T, len: usize) -> *[T];
     //@ req true;
     //@ ens result as *T == data &*& result.len() == len;
-    //@ on_unwind_ens false;
-
-    // TRUSTED. The spec of the methods `<*const T>::byte_sub` and `<*mut T>::byte_sub` (the MIR translator maps them to this name).
-    // std docs: "For non-`Sized` pointees this operation changes only the data pointer, leaving the metadata untouched." The
-    // provenance does not change either. Safety: that of `<*const u8>::sub`: `count` must fit in isize, and the whole range between
-    // the result and `p` must be in bounds of the allocation that `p` is derived from. So both ends must be within the limits of
-    // `p`'s provenance. As for `add` and `sub`, it is not checked that the allocation is still live.
-    unsafe fn byte_sub<T: ?Sized>(p: *T, count: usize) -> *T;
-    /*@
-    req count <= isize::MAX &*&
-        ptr_within_limits(p as pointer) == true &*&
-        ptr_within_limits(ptr_add(p as pointer, -count)) == true;
-    @*/
-    //@ ens result as pointer == ptr_add(p as pointer, -count);
-    //@ on_unwind_ens false;
-
-    // TRUSTED. The spec of the methods `<*const [T]>::get_unchecked` and `<*mut [T]>::get_unchecked_mut`, for a usize index only (the
-    // MIR translator maps them to this name, and refuses the other index types). std docs: "Calling this method with an out-of-bounds
-    // index or when `self` is not dereferenceable is undefined behavior even if the resulting pointer is not used." So the caller must
-    // show that it can read the whole slice. It gets that permission back, and the result gives no new access.
-    unsafe fn slice_get_unchecked_usize<T>(p: *[T], index: usize) -> *T;
-    //@ req [?f](p as *T)[..p.len()] |-> ?vs &*& 0 < f &*& 0 <= index &*& index < p.len();
-    //@ ens [f](p as *T)[..p.len()] |-> vs &*& result == p as *T + index;
     //@ on_unwind_ens false;
 
     unsafe fn drop_in_place<T: ?Sized>(to_drop: *mut T);
@@ -1177,14 +667,9 @@ mod ptr {
     //@ on_unwind_ens thread_token(t) &*& *to_drop |-> _;
 
     struct NonNull<T>;
-
+    
     /*@
-
-    // TRUSTED. std docs: `NonNull<T>` is guaranteed to have the same layout as `*mut T` (a fat pointer if T is unsized).
-    lem_auto(std::mem::size_of::<NonNull<T>>()) size_of_NonNull<T: ?Sized>();
-        req true;
-        ens std::mem::size_of::<NonNull<T>>() == std::mem::size_of::<*T>();
-
+    
     fix NonNull::without_provenance<T>(addr: std::num::NonZero<usize>) -> NonNull<T>;
     
     lem_auto(NonNull::without_provenance::<T>(addr).as_ptr()) NonNull_as_ptr_NonNull_without_provenance<T: ?Sized>(addr: std::num::NonZero<usize>);
@@ -1213,14 +698,6 @@ mod ptr {
     lem_auto(NonNull::new(ptr).as_ptr()) NonNull_as_ptr_new<T: ?Sized>(ptr: *T);
         req ptr as usize != 0 && pointer_within_limits(ptr) && (ptr as pointer).metadata == pointer_metadata_none;
         ens NonNull::new(ptr).as_ptr() == ptr;
-
-    lem_auto(NonNull::new::<[T]>(ptr).as_ptr()) NonNull_as_ptr_new_slice<T: ?Sized>(ptr: *[T]);
-        req ptr as usize != 0 && pointer_within_limits(ptr);
-        ens NonNull::new::<[T]>(ptr).as_ptr() == ptr;
-
-    lem_auto(NonNull::new::<str>(ptr).as_ptr()) NonNull_as_ptr_new_str(ptr: *str);
-        req ptr as usize != 0 && pointer_within_limits(ptr);
-        ens NonNull::new::<str>(ptr).as_ptr() == ptr;
     
     lem NonNull_Sized_as_ptr<T>(v: NonNull<T>);
         req true;
@@ -1349,15 +826,13 @@ mod ptr {
         //@ on_unwind_ens false;
         
         unsafe fn as_mut<'a, 'b>(self: &'b mut NonNull<T>) -> &'a mut T;
-        // SOUNDNESS (G270). The result is a new reference, with the contract of create_ref_mut; it is not the pointer itself. (`&mut *p` itself is still not checked: G235.)
-        //@ req *self |-> ?v &*& *v.as_ptr() |-> ?x;
-        //@ ens *self |-> v &*& *(result as *T) |-> x &*& ref_mut_end_token(result as *T, v.as_ptr());
+        //@ req *self |-> ?v;
+        //@ ens *self |-> v &*& result == v.as_ptr();
         //@ on_unwind_ens false;
 
         unsafe fn as_ref<'a, 'b>(self: &'b NonNull<T>) -> &'a T;
-        // SOUNDNESS (G270). The result is a new reference, as for `&*p` (create_ref); it is not the pointer itself.
-        //@ req [?q](*self) |-> ?v &*& ref_precreated_token::<T>(v.as_ptr(), ?p) &*& [?f]ref_initialized::<T>(p);
-        //@ ens [q](*self) |-> v &*& [f]ref_initialized::<T>(p) &*& result as *T == p &*& ref_origin(p) == ref_origin(v.as_ptr());
+        //@ req [?q](*self) |-> ?v;
+        //@ ens [q](*self) |-> v &*& result == v.as_ptr();
         //@ on_unwind_ens false;
 
         fn as_ptr(self: NonNull<T>) -> *mut T;
@@ -1450,12 +925,12 @@ mod ptr {
         //@ req true;
         //@ ens result == Unique::from_non_null(value) &*& result.as_non_null_ptr() == value;
         //@ on_unwind_ens false;
-
+    
     }
 
     mod mut_ptr {
 
-        // TRUSTED, approved by Tony 2026-12-07 23:26 (Ch18). Proved for copies of core's bodies (library/core/src/ptr/mut_ptr.rs). The results are raw pointers: no access
+        // TRUSTED (Ch18). Proved for copies of core's bodies (library/core/src/ptr/mut_ptr.rs). The results are raw pointers: no access
         // comes with them. As with `add`, nothing here asks that the memory is still allocated (G377).
         impl<T> *mut [T] {
 
@@ -1481,14 +956,13 @@ mod ptr {
             @*/
             //@ on_unwind_ens true;
 
-            // Only for the specialization below, for a Range<usize>. For a usize, the MIR translator uses slice_get_unchecked_usize, and it refuses the
-            // other index types.
+            // Only for the specialization below, for a Range<usize>.
             unsafe fn get_unchecked_mut<I>(self: *mut [T], index: I) -> *mut T;
             //@ req false;
             //@ ens true;
             //@ on_unwind_ens false;
 
-            // TRUSTED, approved by Tony 2026-12-07 23:30 (Ch18). std docs: "Calling this method with an out-of-bounds index or when `self` is not dereferenceable is undefined
+            // TRUSTED (Ch18). std docs: "Calling this method with an out-of-bounds index or when `self` is not dereferenceable is undefined
             // behavior even if the resulting pointer is not used." SOUNDNESS: so the caller must have the full permission for the whole slice. It gets
             // exactly that permission back, and the result gives no new access. The conditions are those of Ch4's contract for the method of `&mut [T]`.
             // Proved for a copy of core's body.
@@ -1513,187 +987,11 @@ mod ptr {
 
 }
 
-mod array {
-
-    // TRUSTED (G97). "Returns a mutable slice containing the entire array. Equivalent to `&mut s[..]`." The body is `self`: an unsizing
-    // coercion, which VeriFast translates to the same function. SOUNDNESS: the elements are asked for because `self` must be a valid
-    // reference when the call starts: without them, the array's memory could be gone. The caller gets no more permission than it had.
-    impl<T, N> [T; N] {
-
-        fn as_mut_slice<'a>(self: &'a mut [T; N]) -> &'a mut [T];
-        //@ req [?f](self as *T)[..int_of_const(typeid(N))] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, int_of_const(typeid(N))) == true;
-        //@ ens [f](self as *T)[..int_of_const(typeid(N))] |-> vs &*& result == ptr_unsize_array::<T>(self as pointer, int_of_const(typeid(N)));
-        //@ on_unwind_ens false;
-
-    }
-
-}
-
 mod slice {
 
     struct Iter<'a, T>;
     
     struct IterMut<'a, T>;
-
-    /*@
-
-    // The elements that an IterMut still has to yield: `IterMut_len(it)` elements starting at `IterMut_ptr(it)`.
-    fix IterMut_ptr<'a, T>(it: IterMut<'a, T>) -> *T;
-    fix IterMut_len<'a, T>(it: IterMut<'a, T>) -> usize;
-
-    @*/
-
-    // TRUSTED. `for x in &mut s`: "iter_mut: Returns an iterator that allows modifying each value. The iterator yields all
-    // items from start to end." SOUNDNESS: into_iter asks for the elements because `self` must be a valid reference when the call
-    // starts, and next asks for those that are still to come because it makes a reference to the first of them: without them, the
-    // slice's memory could be gone. The caller gets no more permission than it had.
-    impl<'a, T> std::iter::IntoIterator for &'a mut [T] {
-
-        fn into_iter(self: &'a mut [T]) -> std::slice::IterMut<'a, T>;
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
-        //@ ens [f](self as *T)[..self.len()] |-> vs &*& IterMut_ptr(result) == self as *T &*& IterMut_len(result) == self.len();
-        //@ on_unwind_ens false;
-
-    }
-
-    impl<'a, T> std::iter::Iterator for std::slice::IterMut<'a, T> {
-
-        fn next<'b>(self: &'b mut std::slice::IterMut<'a, T>) -> std::option::Option<&'a mut T>;
-        //@ req *self |-> ?it &*& [?f](IterMut_ptr(it))[..IterMut_len(it)] |-> ?vs;
-        /*@
-        ens *self |-> ?it1 &*& [f](IterMut_ptr(it))[..IterMut_len(it)] |-> vs &*&
-            match result {
-                Option::None => IterMut_len(it) == 0 &*& it1 == it,
-                Option::Some(x) => 0 < IterMut_len(it) &*& x as *T == IterMut_ptr(it) &*& IterMut_ptr(it1) == IterMut_ptr(it) + 1 &*& IterMut_len(it1) == IterMut_len(it) - 1
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-    }
-
-    /*@
-
-    // The elements that remain to be iterated over (`slice::Iter::as_slice`), as a ghost model of the iterator.
-    fix Iter::as_slice<'a, T>(iter: Iter<'a, T>) -> *[T];
-
-    // The bytes that remain to be iterated over, for code that is generic over the byte iterator
-    // (`str::validations::next_code_point`). Unspecified for types other than `slice::Iter<u8>`.
-    fix byte_iter_slice<I>(iter: I) -> option<*[u8]>;
-
-    lem byte_iter_slice_Iter<'a>(iter: Iter<'a, u8>);
-        req true;
-        ens byte_iter_slice::<Iter<'a, u8>>(iter) == some(iter.as_slice());
-
-    // Subtyping (a shorter 'a) does not change the remaining elements.
-    lem Iter_upcast<'a0, 'a1, T>(iter: Iter<'a0, T>);
-        req true;
-        ens upcast::<Iter<'a0, T>, Iter<'a1, T>>(iter).as_slice() == iter.as_slice();
-
-    // How the caller of a method of Iter shows that the elements that remain are still there: an iterator can outlive them in unsafe code,
-    // and an erased 'a says nothing (it is 'static at a call). The methods make references to the elements and compute with their addresses,
-    // and both are undefined behavior after the memory is freed.
-    // - ReadAccess(f, vs): the caller can read the elements, vs.
-    // - OwnerAccess(k, t, q): the caller owns an Iter<k, T> over these elements, as a safe function that is given one does, and k has not ended.
-    // That the elements are shared (array_share) is not enough: what that says is up to T, and it need not say anything about the memory.
-    // Not checked: that nothing wrote to the elements between two calls (G235).
-    inductive elems_access<T> = ReadAccess(real, list<T>) | OwnerAccess(lifetime_t, thread_id_t, real);
-
-    // Abstract. Only lend_iter_elems gives it.
-    pred iter_elems_lent<T>(k: lifetime_t, t: thread_id_t, q: real, p: *T, n: usize);
-
-    pred elems_alive<T>(p: *T, n: usize, a: elems_access<T>) =
-        match a {
-            ReadAccess(f, vs) => [f]p[..n] |-> vs,
-            OwnerAccess(k, t, q) => iter_elems_lent::<T>(k, t, q, p, n)
-        };
-
-    // For a type that this crate does not define, `.own` cannot be made from something else, and no function here gives an owned Iter.
-    lem lend_iter_elems<'a, T>(iter: Iter<'a, T>);
-        req <Iter<'a, T>>.own(?t, iter) &*& [?q]lifetime_token('a);
-        ens iter_elems_lent::<T>('a, t, q, iter.as_slice() as *T, iter.as_slice().len()) &*& 0 <= iter.as_slice().len();
-
-    // The iterator that the caller gets back can have moved on: what remains is the elements from i on.
-    lem return_iter_elems<'a, T>(iter: Iter<'a, T>, i: usize);
-        req iter_elems_lent::<T>('a, ?t, ?q, ?p, ?n) &*& 0 <= i &*& i <= n &*& iter.as_slice() as *T == p + i &*& iter.as_slice().len() == n - i;
-        ens <Iter<'a, T>>.own(t, iter) &*& [q]lifetime_token('a);
-
-    @*/
-
-    impl<'a, T> Iter<'a, T> {
-
-        // "Views the underlying data as a subslice of the original data." Reading does not change the iterator.
-        fn as_slice<'b>(self: &'b Iter<'a, T>) -> &'a [T];
-        //@ req [?f](*self |-> ?iter) &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), ?a);
-        //@ ens [f](*self |-> iter) &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), a) &*& result == iter.as_slice();
-        //@ on_unwind_ens false;
-
-    }
-
-    impl<'a, T> std::iter::ExactSizeIterator for std::slice::Iter<'a, T> {
-
-        // "Returns the exact remaining length of the iterator."
-        fn len<'b>(self: &'b std::slice::Iter<'a, T>) -> usize;
-        //@ req [?f](*self |-> ?iter) &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), ?a);
-        //@ ens [f](*self |-> iter) &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), a) &*& result == iter.as_slice().len();
-        //@ on_unwind_ens false;
-
-    }
-
-    impl<'a, T> std::iter::Iterator for std::slice::Iter<'a, T> {
-
-        // TRUSTED (Ch22).
-        // "Advances the iterator and returns the next value. Returns None when iteration is finished." That the iterator is unchanged after None is from
-        // the source (slice/iter/macros.rs), not from the documentation.
-        // The caller shows that the elements that remain are still there (elems_alive), and gets that back for the same elements. The result gives no new
-        // access: the caller reads the element with the permission that it has.
-        fn next<'b>(self: &'b mut std::slice::Iter<'a, T>) -> std::option::Option<&'a T>;
-        //@ req *self |-> ?iter0 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), ?a);
-        /*@
-        ens *self |-> ?iter1 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), a) &*&
-            match result {
-                Option::None => iter0.as_slice().len() == 0 &*& iter1 == iter0,
-                Option::Some(r) =>
-                    0 < iter0.as_slice().len() &*& r as *T == iter0.as_slice() as *T &*&
-                    iter1.as_slice() as *T == iter0.as_slice() as *T + 1 &*& iter1.as_slice().len() == iter0.as_slice().len() - 1
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-        // Safety (Iterator::__iterator_get_unchecked, source comment): "must be called with `0 <= idx` and
-        // `idx < self.size()`". The result is a reference to the element at `idx` of what remains (slice/iter/macros.rs).
-        unsafe fn __iterator_get_unchecked<'b>(self: &'b mut std::slice::Iter<'a, T>, idx: usize) -> &'a T;
-        //@ req *self |-> ?iter &*& idx < iter.as_slice().len() &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), ?a);
-        //@ ens *self |-> iter &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), a) &*& result as *T == iter.as_slice() as *T + idx;
-        //@ on_unwind_ens false;
-
-        // "Advances the iterator by `n` elements. [...] will return `Ok(())` if the iterator successfully advances
-        // by `n` elements, or a `Err(NonZero<usize>)` with value `k` if `None` is encountered, where `k` is
-        // remaining number of steps that could not be advanced because the iterator ran out."
-        fn advance_by<'b>(self: &'b mut std::slice::Iter<'a, T>, n: usize) -> std::result::Result<(), std::num::NonZero<usize>>;
-        //@ req *self |-> ?iter0 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), ?a);
-        /*@
-        ens *self |-> ?iter1 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), a) &*&
-            if n <= iter0.as_slice().len() {
-                result == std::result::Result::Ok(std_tuple_0_ {}) &*&
-                iter1.as_slice() as *T == iter0.as_slice() as *T + n &*&
-                iter1.as_slice().len() == iter0.as_slice().len() - n
-            } else {
-                result == std::result::Result::Err(?k) &*& k.get() == n - iter0.as_slice().len() &*&
-                iter1.as_slice() as *T == iter0.as_slice() as *T + iter0.as_slice().len() &*&
-                iter1.as_slice().len() == 0
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-        // The contract of a safe function with this signature: the iterator, the initial value and the
-        // closure are owned. Calling `f` is sound because a closure can be passed only if its body is
-        // verified against the contract of a safe function with its signature.
-        fn fold<B, F>(self: std::slice::Iter<'a, T>, init: B, f: F) -> B;
-        //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, T>>.own(t, self) &*& <B>.own(t, init) &*& <F>.own(t, f);
-        //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <B>.own(t, result);
-        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
-
-    }
 
     // Safety (std docs): `data` must be non-null, valid for both reads and writes for `len * size_of::<T>()`
     // many bytes, and properly aligned; it must point to `len` consecutive properly initialized values of
@@ -1718,191 +1016,17 @@ mod slice {
     //@ req slice_ref_precreated_token::<T>(data, len, ?p) &*& [?f]slice_ref_initialized::<T>(p, len) &*& slice_ptr_valid::<T>(data, len) == true;
     //@ ens [f]slice_ref_initialized::<T>(p, len) &*& result as *T == p &*& result.len() == len;
     //@ on_unwind_ens false;
-
     /*@
-
-    @*/
-
-    // `Output` is the element type for an index, and the slice type for a range.
-    trait SliceIndex<T> {
-
-        type Output: ?Sized;
-
-    }
-
-    /*@
-
-    // `some(i)` if `index` is the `usize` index `i`. Unspecified for other index types (ranges), so calls of
-    // `[T]::get` / `[T]::get_unchecked` with those cannot be verified.
-    fix slice_index_usize<I>(index: I) -> option<usize>;
-
-    lem_auto(slice_index_usize::<usize>(i)) slice_index_usize_usize(i: usize);
-        req true;
-        ens slice_index_usize::<usize>(i) == some(i);
-
-    // TRUSTED (G97). What an index means, for each index type (std docs of `[T]::get_unchecked_mut` and of the impls of SliceIndex).
-    // Unspecified for the other index types.
-    // Whether `index` is in bounds of a slice of length `len`:
-    fix slice_index_in_bounds<I>(index: I, len: usize) -> bool;
-    // The pointer to the element or the subslice of the slice that starts at `p`:
-    fix slice_index_ptr<T, I>(p: *T, index: I) -> pointer;
-
-    lem_auto(slice_index_in_bounds::<usize>(index, len)) slice_index_in_bounds_usize(index: usize, len: usize);
-        req true;
-        ens slice_index_in_bounds::<usize>(index, len) == (0 <= index && index < len);
-
-    lem_auto(slice_index_ptr::<T, usize>(p, index)) slice_index_ptr_usize<T: ?Sized>(p: *T, index: usize);
-        req true;
-        ens slice_index_ptr::<T, usize>(p, index) == (p + index) as pointer;
-
-    lem_auto(slice_index_in_bounds::<std::ops::Range<usize>>(index, len)) slice_index_in_bounds_Range(index: std::ops::Range<usize>, len: usize);
-        req true;
-        ens slice_index_in_bounds::<std::ops::Range<usize>>(index, len) == (0 <= index.start && index.start <= index.end && index.end <= len);
-
-    lem_auto(slice_index_ptr::<T, std::ops::Range<usize>>(p, index)) slice_index_ptr_Range<T: ?Sized>(p: *T, index: std::ops::Range<usize>);
-        req true;
-        ens slice_index_ptr::<T, std::ops::Range<usize>>(p, index) == ptr_unsize_array::<T>((p + index.start) as pointer, index.end - index.start) as pointer;
-
-    lem_auto(slice_index_in_bounds::<std::ops::RangeTo<usize>>(index, len)) slice_index_in_bounds_RangeTo(index: std::ops::RangeTo<usize>, len: usize);
-        req true;
-        ens slice_index_in_bounds::<std::ops::RangeTo<usize>>(index, len) == (0 <= index.end && index.end <= len);
-
-    lem_auto(slice_index_ptr::<T, std::ops::RangeTo<usize>>(p, index)) slice_index_ptr_RangeTo<T: ?Sized>(p: *T, index: std::ops::RangeTo<usize>);
-        req true;
-        ens slice_index_ptr::<T, std::ops::RangeTo<usize>>(p, index) == ptr_unsize_array::<T>(p as pointer, index.end) as pointer;
-
     // Read access to the elements of a slice. An empty slice has no memory, so there it asks for nothing: a `&[T]` of length 0 may
     // have an address outside every allocation, for which there is no array chunk. (A length is never negative. `<=` is there because
     // ghost code can't always show that.)
     pred elems_or_empty<T>(p: *T, n: usize; vs: list<T>) = if n <= 0 { vs == nil } else { p[..n] |-> vs };
-
     @*/
-
     impl<T> [T] {
-
-        // TRUSTED (G216). "Returns an unsafe mutable pointer to the slice's buffer." The body is the cast
-        // `self as *mut [T] as *mut T`. SOUNDNESS: the elements are asked for because `self` must be a valid reference when
-        // the call starts: without them, the slice's memory could be gone. The caller gets no more permission than it had.
-        fn as_mut_ptr<'a>(self: &'a mut [T]) -> *mut T;
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
-        //@ ens [f](self as *T)[..self.len()] |-> vs &*& result == self as *T;
-        //@ on_unwind_ens false;
-
-        // TRUSTED (G122). "Returns a mutable reference to the last item in the slice, or None if it is empty." SOUNDNESS: the
-        // elements are asked for because `self` must be a valid reference when the call starts: without them, the slice's memory
-        // could be gone. The caller gets no more permission than it had.
-        fn last_mut<'a>(self: &'a mut [T]) -> std::option::Option<&'a mut T>;
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
-        /*@
-        ens [f](self as *T)[..self.len()] |-> vs &*&
-            match result {
-                Option::None => self.len() == 0,
-                Option::Some(r) => 1 <= self.len() &*& r as *T == self as *T + (self.len() - 1)
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-        // "Returns a reference to an element [...] depending on the type of index. If given a position,
-        // returns a reference to the element at that position or None if out of bounds."
-        // TRUSTED. As for get_unchecked below, the caller must show that it can read the whole slice, so `self` cannot be a reference to
-        // memory that was freed (G338). It gets that permission back, and the result gives no new access.
-        fn get<I, 'a>(self: &'a [T], index: I) -> std::option::Option<&'a T>;
-        //@ req [?f]elems_or_empty::<T>(self as *T, self.len(), ?vs) &*& 0 < f &*& slice_index_usize::<I>(index) == some(?i);
-        /*@
-        ens [f]elems_or_empty::<T>(self as *T, self.len(), vs) &*&
-            match result {
-                Option::None => self.len() <= i,
-                Option::Some(r) => i < self.len() &*& r as *T == self as *T + i
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-        // "If given a range, returns the subslice corresponding to that range, or None if out of bounds."
-        // TRUSTED. The caller must show that it can read the whole slice, as for a position (G338).
-        impl<I> for I = std::ops::Range<usize> {
-
-            fn get<I, 'a>(self: &'a [T], index: std::ops::Range<usize>) -> std::option::Option<&'a [T]>;
-            //@ req [?f]elems_or_empty::<T>(self as *T, self.len(), ?vs) &*& 0 < f;
-            /*@
-            ens [f]elems_or_empty::<T>(self as *T, self.len(), vs) &*&
-                match result {
-                    Option::None => !(index.start <= index.end && index.end <= self.len()),
-                    Option::Some(r) =>
-                        index.start <= index.end && index.end <= self.len() &*&
-                        r as *T == self as *T + index.start &*& r.len() == index.end - index.start
-                };
-            @*/
-            //@ on_unwind_ens false;
-
-        }
-
-        // TRUSTED. Safety (std docs): "Calling this method with an out-of-bounds index is undefined behavior even if
-        // the resulting reference is not used." As for `..end` below, the caller must show that it can read the whole slice, so `self`
-        // cannot be a reference to memory that was freed (G338). It gets that permission back, and the result gives no new access.
-        unsafe fn get_unchecked<I, 'a>(self: &'a [T], index: I) -> &'a T;
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f &*& slice_index_usize::<I>(index) == some(?i) &*& 0 <= i &*& i < self.len();
-        //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as *T == self as *T + i;
-        //@ on_unwind_ens false;
-
-        // TRUSTED. get_unchecked with `..end`: the subslice, as `get` returns it in bounds. The caller must show that it
-        // can read the whole slice, so `self` cannot be a reference to memory that was freed (G338). It gets that permission back, and
-        // the result gives no new access.
-        impl<I> for I = std::ops::RangeTo<usize> {
-
-            unsafe fn get_unchecked<I, 'a>(self: &'a [T], index: std::ops::RangeTo<usize>) -> &'a [T];
-            //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f &*& 0 <= index.end &*& index.end <= self.len();
-            //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as *T == self as *T &*& result.len() == index.end;
-            //@ on_unwind_ens false;
-
-        }
-
-        // TRUSTED (G93, G97). Safety as for get_unchecked: the index must be in bounds. SOUNDNESS: the elements are asked for because
-        // `self` must be a valid reference when the call starts: without them, the slice's memory could be gone. The caller gets no
-        // more permission than it had.
-        unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: I) -> &'a mut <I as std::slice::SliceIndex<[T]>>::Output;
-        /*@
-        req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*&
-            slice_index_in_bounds::<I>(index, self.len()) == true;
-        @*/
-        //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as pointer == slice_index_ptr::<T, I>(self as *T, index);
-        //@ on_unwind_ens false;
-
-        // The same for `usize`, where `Output` is T.
-        impl<I> for I = usize {
-
-            unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: usize) -> &'a mut T;
-            /*@
-            req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*&
-                0 <= index &*& index < self.len();
-            @*/
-            //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as *T == self as *T + index;
-            //@ on_unwind_ens false;
-
-        }
-
-        // TRUSTED (Ch22). "Splits the slice into a slice of `N`-element arrays, starting at the beginning of the slice,
-        // and a remainder slice with length strictly less than `N`." "Panics if `N` is zero."
-        // SOUNDNESS: the caller must show that it can read the whole slice, so `self` cannot be a reference to memory that was freed (G338). It gets that
-        // permission back, and the results give no new access.
-        fn as_chunks<N: ?Sized, 'a>(self: &'a [T]) -> (&'a [[T; N]], &'a [T]);
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f &*& 0 < int_of_const(typeid(N));
-        /*@
-        ens [f](self as *T)[..self.len()] |-> vs &*&
-            result.0 as *[T; N] as *T == self as *T &*& 0 <= result.0.len() &*&
-            result.0.len() * int_of_const(typeid(N)) + result.1.len() == self.len() &*&
-            result.1 as *T == self as *T + result.0.len() * int_of_const(typeid(N)) &*& 0 <= result.1.len() &*& result.1.len() < int_of_const(typeid(N));
-        @*/
-        //@ on_unwind_ens false;
 
         fn is_empty<'a>(self: &'a [T]) -> bool;
         //@ req true;
         //@ ens result == (self.len() == 0);
-        //@ on_unwind_ens false;
-
-        // "Returns an iterator over the slice. The iterator yields all items from start to end."
-        fn iter<'a>(self: &'a [T]) -> Iter<'a, T>;
-        //@ req true;
-        //@ ens result.as_slice() == self;
         //@ on_unwind_ens false;
 
     }
@@ -1913,7 +1037,7 @@ mod slice {
     // It gets that permission back, cut at the bounds of the range, so that a call on the result (as in `f(&s[i..])`) finds its
     // elements; or in one piece if the call panics or the slice is empty. The result gives no new access.
 
-    // TRUSTED (Tony, 2026-12-11): `&v[i..]` and `&v[..n]`, with read permission (as before) or for a shared slice.
+    // TRUSTED:`&v[i..]` and `&v[..n]`, with read permission (as before) or for a shared slice.
     // SharedPart is only sound where T is a type parameter; VeriFast does not check that.
 
     /*@
@@ -1984,283 +1108,20 @@ mod slice {
 
     }
 
-    // TRUSTED (G122): as `index`, for `&mut s[..end]`. SOUNDNESS: the elements are asked for because `self` must be a valid
-    // reference when the call starts: without them, the slice's memory could be gone. The caller gets no more permission than it had,
-    // also if the call panics.
-    impl<T> std::ops::IndexMut<std::ops::RangeTo<usize>> for [T] {
-
-        fn index_mut<'a>(self: &'a mut [T], index: std::ops::RangeTo<usize>) -> &'a mut [T];
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
-        //@ ens [f](self as *T)[..self.len()] |-> vs &*& index.end <= self.len() &*& result as *T == self as *T &*& result.len() == index.end;
-        //@ on_unwind_ens [f](self as *T)[..self.len()] |-> vs;
-
-    }
-
-    // TRUSTED (G122): the same for `&mut s[start..end]`.
-    impl<T> std::ops::IndexMut<std::ops::Range<usize>> for [T] {
-
-        fn index_mut<'a>(self: &'a mut [T], index: std::ops::Range<usize>) -> &'a mut [T];
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
-        /*@
-        ens [f](self as *T)[..self.len()] |-> vs &*& index.start <= index.end &*& index.end <= self.len() &*&
-            result as *T == self as *T + index.start &*& result.len() == index.end - index.start;
-        @*/
-        //@ on_unwind_ens [f](self as *T)[..self.len()] |-> vs;
-
-    }
-
-
-    impl<T> std::ops::Index<std::ops::Range<usize>> for [T] {
-
-        fn index<'a>(self: &'a [T], index: std::ops::Range<usize>) -> &'a [T];
-        //@ req [?f]std::slice::elems_or_empty::<T>(self as *T, self.len(), ?vs) &*& 0 < f;
-        /*@
-        ens index.start <= index.end &*& index.end <= self.len() &*&
-            result as *T == self as *T + index.start &*& result.len() == index.end - index.start &*&
-            if self.len() <= 0 {
-                [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs)
-            } else {
-                [f](self as *T)[..index.start] |-> take(index.start, vs) &*&
-                [f](result as *T)[..result.len()] |-> take(index.end - index.start, drop(index.start, vs)) &*&
-                [f](self as *T + index.end)[..self.len() - index.end] |-> drop(index.end, vs)
-            };
-        @*/
-        //@ on_unwind_ens [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs);
-
-    }
-
-    impl std::cmp::PartialEq<[u8]> for [u8] {
-
-        fn eq<'a, 'b>(self: &'a [u8], other: &'b [u8]) -> bool;
-        //@ req [?f1](self as *u8)[..self.len()] |-> ?bs1 &*& [?f2](other as *u8)[..other.len()] |-> ?bs2;
-        //@ ens [f1](self as *u8)[..self.len()] |-> bs1 &*& [f2](other as *u8)[..other.len()] |-> bs2 &*& result == (bs1 == bs2);
-        //@ on_unwind_ens false;
-
-    }
-
-    // TRUSTED, approved by Tony 2026-12-11 11:29 (for Ch28's `Big64x20::mul_small`): `&mut a[..end]` on an ARRAY.
-    // std: `impl<T, I, const N: usize> IndexMut<I> for [T; N] where [T]: IndexMut<I>` is the slice's indexing of the whole
-    // array (`as_mut_slice`, G97, then the slice form above, G122). So: panics unless `end <= N`; if it returns, the result
-    // starts where the array starts and has length `end`. SOUNDNESS, as for both of those: the elements are asked for
-    // because `self` must be a valid reference when the call starts, and they are given back unchanged, also if the call
-    // panics. The caller gets no more permission than it had: the result is a pointer and a length, nothing else.
-    // Written for the two array types Ch28's bignum macro uses (as the `[u8; 4]` spec below is concrete): a spec's parameter
-    // type cannot be `[T; N]` with a type parameter N ("This type expression is not supported in function spec").
-    impl std::ops::IndexMut<std::ops::RangeTo<usize>> for [u64; 20] {
-
-        fn index_mut<'a>(self: &'a mut [u64; 20], index: std::ops::RangeTo<usize>) -> &'a mut [u64];
-        //@ req [?f](self as *u64)[..20] |-> ?vs &*& slice_ptr_valid::<u64>(self as *u64, 20) == true;
-        //@ ens [f](self as *u64)[..20] |-> vs &*& index.end <= 20 &*& result as *u64 == self as *u64 &*& result.len() == index.end;
-        //@ on_unwind_ens [f](self as *u64)[..20] |-> vs;
-
-    }
-
-    // The same for `[u8; 3]` (Ch28's test-only `Big8x3`).
-    impl std::ops::IndexMut<std::ops::RangeTo<usize>> for [u8; 3] {
-
-        fn index_mut<'a>(self: &'a mut [u8; 3], index: std::ops::RangeTo<usize>) -> &'a mut [u8];
-        //@ req [?f](self as *u8)[..3] |-> ?vs &*& slice_ptr_valid::<u8>(self as *u8, 3) == true;
-        //@ ens [f](self as *u8)[..3] |-> vs &*& index.end <= 3 &*& result as *u8 == self as *u8 &*& result.len() == index.end;
-        //@ on_unwind_ens [f](self as *u8)[..3] |-> vs;
-
-    }
-
-    // Range indexing of a `[u8; 4]` (`impl<T, I, const N: usize> Index<I> for [T; N] where [T]: Index<I>`:
-    // the slice's indexing): panics unless the range is within bounds; if it returns, the result is the subslice.
-    // TRUSTED. The bytes are asked for and given back as for a slice, above (G338).
-    impl std::ops::Index<std::ops::Range<usize>> for [u8; 4] {
-
-        fn index<'a>(self: &'a [u8; 4], index: std::ops::Range<usize>) -> &'a [u8];
-        //@ req [?f](self as *u8)[..4] |-> ?vs &*& 0 < f;
-        /*@
-        ens index.start <= index.end &*& index.end <= 4 &*&
-            result as *u8 == self as *u8 + index.start &*& result.len() == index.end - index.start &*&
-            [f](self as *u8)[..index.start] |-> take(index.start, vs) &*&
-            [f](result as *u8)[..result.len()] |-> take(index.end - index.start, drop(index.start, vs)) &*&
-            [f](self as *u8 + index.end)[..4 - index.end] |-> drop(index.end, vs);
-        @*/
-        //@ on_unwind_ens [f](self as *u8)[..4] |-> vs;
-
-    }
-
-    // `a == b` on two `&[u8]` (`impl PartialEq<&B> for &A where A: PartialEq<B>`: compares the referents):
-    // true iff the two slices have the same bytes.
-    impl<'x, 'y> std::cmp::PartialEq<&'y [u8]> for &'x [u8] {
-
-        fn eq<'a, 'b>(self: &'a &'x [u8], other: &'b &'y [u8]) -> bool;
-        /*@
-        req [?q1](*self) |-> ?s1 &*& [?q2](*other) |-> ?s2 &*&
-            [?f1](s1 as *u8)[..s1.len()] |-> ?bs1 &*& [?f2](s2 as *u8)[..s2.len()] |-> ?bs2;
-        @*/
-        /*@
-        ens [q1](*self) |-> s1 &*& [q2](*other) |-> s2 &*&
-            [f1](s1 as *u8)[..s1.len()] |-> bs1 &*& [f2](s2 as *u8)[..s2.len()] |-> bs2 &*& result == (bs1 == bs2);
-        @*/
-        //@ on_unwind_ens false;
-
-    }
-
-    mod memchr {
-
-        // Only bounds and equality are said: a returned index is in bounds and holds `x`.
-        fn memchr<'a>(x: u8, text: &'a [u8]) -> std::option::Option<usize>;
-        //@ req [?f](text as *u8)[..text.len()] |-> ?bs;
-        /*@
-        ens [f](text as *u8)[..text.len()] |-> bs &*&
-            match result {
-                Option::None => true,
-                Option::Some(i) => i < text.len() &*& nth(i, bs) == x
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-        fn memrchr<'a>(x: u8, text: &'a [u8]) -> std::option::Option<usize>;
-        //@ req [?f](text as *u8)[..text.len()] |-> ?bs;
-        /*@
-        ens [f](text as *u8)[..text.len()] |-> bs &*&
-            match result {
-                Option::None => true,
-                Option::Some(i) => i < text.len() &*& nth(i, bs) == x
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-    }
-
 }
 
 mod str {
 
     //@ pred str(str: *str; bytes: list<u8>);
 
-    // `core::str::pattern`: the guarantees documented on the unsafe traits `Searcher` and `ReverseSearcher` and on
-    // `DoubleEndedSearcher`, as specs for generic callers (`str::iter`). An `unsafe impl` promises them. TRUSTED.
-    mod pattern {
-
-        /*@
-
-        // Thread `t` owns the searcher `s`. `haystack` is the string it searches ("Will always return the same
-        // &str") and `hb` that string's bytes. Every later forward match starts at or after `front` and every later
-        // backward match ends at or before `back`. Abstract, so a searcher may keep its state anywhere.
-        pred Searcher_state<'a, S>(t: thread_id_t, s: S, haystack: *str, hb: list<u8>, front: usize, back: usize);
-
-        // `p` is a shared reference to a searcher in that state. Abstract, because the searcher may have an UnsafeCell, so that `haystack`
-        // can change its value: then nobody else may read or write it as long as `p` is in use, and only `haystack` may use `p`.
-        pred Searcher_ref<'a, S>(t: thread_id_t, p: *S, haystack: *str, hb: list<u8>, front: usize, back: usize);
-        pred Searcher_ref_end_token<'a, S>(p: *S, x: *S);
-
-        // As init_ref_readonly, whose `*p |-> _` also says that `p` is within limits.
-        lem init_ref_Searcher<'a, S>(p: *S);
-            nonghost_callers_only
-            req ref_init_perm(p, ?x) &*& *x |-> ?s &*& Searcher_state::<'a, S>(?t, s, ?haystack, ?hb, ?front, ?back);
-            ens ref_initialized(p) &*& pointer_within_limits(p) == true &*& Searcher_ref::<'a, S>(t, p, haystack, hb, front, back) &*& Searcher_ref_end_token::<'a, S>(p, x);
-
-        // The searcher's value need not be what it was.
-        lem end_ref_Searcher<'a, S>(p: *S);
-            nonghost_callers_only
-            req ref_initialized(p) &*& Searcher_ref::<'a, S>(?t, p, ?haystack, ?hb, ?front, ?back) &*& Searcher_ref_end_token::<'a, S>(p, ?x);
-            ens *x |-> ?s &*& Searcher_state::<'a, S>(t, s, haystack, hb, front, back);
-
-        // True only if `S: DoubleEndedSearcher` and keeps that trait's conditions: then `next()` and `next_back()` "can not walk past
-        // each other". The docs say this of `next` and `next_back`; that it also holds for `next_match` and `next_match_back` is our reading.
-        // It is a safe marker trait, so an impl need not keep the conditions, and VeriFast does not check them.
-        fix is_double_ended(searcher_typeid: *_) -> bool;
-
-        // True only if the type's `into_searcher` keeps the promise in the docs of `Pattern`. Nothing here says of which types it is
-        // true, so a proof can only be about the pattern types for which it holds.
-        fix is_honest_pattern(pattern_typeid: *_) -> bool;
-
-        @*/
-
-        trait Pattern {
-
-            type Searcher<'a>;
-
-            // "The returned searcher must search the provided `haystack`. In particular, Searcher::haystack() must return
-            // the same string slice passed to this method." Nothing has been matched yet. Only for a pattern type that keeps
-            // this promise: in this version of Rust `Pattern` is a safe trait, so an impl need not, and VeriFast does not check it.
-            fn into_searcher<'a>(self: Self, haystack: &'a str) -> <Self as std::str::pattern::Pattern<'a>>::Searcher;
-            //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& is_honest_pattern(typeid(Self)) == true &*& <Self>.own(t, self) &*& exists::<list<u8>>(?hb) &*& [_]frac_borrow('a, mk_array(haystack as *u8, haystack.len(), hb)) &*& is_valid_utf8(hb) == true;
-            //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& Searcher_state::<'a, <Self as std::str::pattern::Pattern<'a>>::Searcher>(t, result, haystack, hb, 0, haystack.len());
-
-        }
-
-        trait Searcher<'a> {
-
-            // "Getter for the underlying string to be searched in. Will always return the same &str." Only on the thread that owns
-            // the searcher, and as long as the string is there: an impl may count its calls in an Rc<Cell<u32>> or in a Cell of its own,
-            // and it may read the string.
-            fn haystack<'b>(self: &'b Self) -> &'a str;
-            //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& Searcher_ref::<'a, Self>(t, self, ?haystack, ?hb, ?front, ?back);
-            //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& Searcher_ref::<'a, Self>(t, self, haystack, hb, front, back) &*& result == haystack;
-
-            // "Every returned Some((a, b)) must satisfy a <= b <= self.haystack().len(), and both endpoints must lie on
-            // UTF-8 character boundaries. Matched ranges must be returned in forward order, without revisiting
-            // previously consumed portions of the haystack." Backward matches count as consumed only for a
-            // double-ended searcher. So otherwise `back` must still be the end: there was no backward match, or only empty ones at the end.
-            fn next_match<'b>(self: &'b mut Self) -> std::option::Option<(usize, usize)>;
-            /*@
-            req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?s0 &*& Searcher_state::<'a, Self>(t, s0, ?haystack, ?hb, ?front, ?back) &*&
-                back == haystack.len() || is_double_ended(typeid(Self));
-            @*/
-            /*@
-            ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s1 &*&
-                match result {
-                    Option::None => Searcher_state::<'a, Self>(t, s1, haystack, hb, front, back),
-                    Option::Some(r) =>
-                        Searcher_state::<'a, Self>(t, s1, haystack, hb, r.1, back) &*&
-                        front <= r.0 &*& r.0 <= r.1 &*& r.1 <= back &*&
-                        is_char_boundary(hb, r.0) == true &*& is_char_boundary(hb, r.1) == true
-                };
-            @*/
-
-        }
-
-        trait ReverseSearcher<'a> {
-
-            // As `Searcher::next_match`, from the back.
-            fn next_match_back<'b>(self: &'b mut Self) -> std::option::Option<(usize, usize)>;
-            /*@
-            req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?s0 &*& Searcher_state::<'a, Self>(t, s0, ?haystack, ?hb, ?front, ?back) &*&
-                front == 0 || is_double_ended(typeid(Self));
-            @*/
-            /*@
-            ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?s1 &*&
-                match result {
-                    Option::None => Searcher_state::<'a, Self>(t, s1, haystack, hb, front, back),
-                    Option::Some(r) =>
-                        Searcher_state::<'a, Self>(t, s1, haystack, hb, front, r.0) &*&
-                        front <= r.0 &*& r.0 <= r.1 &*& r.1 <= back &*&
-                        is_char_boundary(hb, r.0) == true &*& is_char_boundary(hb, r.1) == true
-                };
-            @*/
-
-        }
-
-    }
-
     struct Chars<'a>;
     
-    struct CharIndices<'a>;
-
     struct Utf8Error;
 
     /*@
 
     // The string slice that remains to be iterated over (`Chars::as_str`).
     fix Chars::as_str<'a>(chars: Chars<'a>) -> *str;
-
-    // The string slice that remains to be iterated over (`CharIndices::as_str`) and the byte position of
-    // its start in the original string (`CharIndices::offset`). These are ghost models. The Rust function
-    // `CharIndices::as_str` has a spec below; `CharIndices::offset` has none.
-    fix CharIndices::as_str<'a>(ci: CharIndices<'a>) -> *str;
-    fix CharIndices::offset<'a>(ci: CharIndices<'a>) -> usize;
-
-    // Subtyping (a shorter 'a) does not change the remaining string or the offset.
-    lem CharIndices_upcast<'a0, 'a1>(ci: CharIndices<'a0>);
-        req true;
-        ens upcast::<CharIndices<'a0>, CharIndices<'a1>>(ci).as_str() == ci.as_str() &*&
-            upcast::<CharIndices<'a0>, CharIndices<'a1>>(ci).offset() == ci.offset();
 
     // The byte range `[start, end)` that index `i` selects in `str::get_unchecked`. Only defined for
     // `Range<usize>`; for other index types it is unspecified, so their calls cannot be verified.
@@ -2309,94 +1170,10 @@ mod str {
         @*/
         //@ on_unwind_ens false;
 
-        // TRUSTED. For `chars` and `char_indices`, the caller must show that it can read the whole string, so `self` cannot be a reference to
-        // memory that was freed (G338). It gets that permission back, and the result gives no new access. The bytes must be valid UTF-8,
-        // which every function on `str` may assume (primitive_docs.rs).
         fn chars<'a>(self: &'a str) -> Chars<'a>;
-        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f &*& is_valid_utf8(bs) == true;
-        //@ ens [f](self as *u8)[..self.len()] |-> bs &*& result.as_str() as *u8 == self as *u8 &*& result.as_str().len() == self.len();
-        //@ on_unwind_ens false;
-
-        fn char_indices<'a>(self: &'a str) -> CharIndices<'a>;
-        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f &*& is_valid_utf8(bs) == true;
-        /*@
-        ens [f](self as *u8)[..self.len()] |-> bs &*&
-            result.as_str() as *u8 == self as *u8 &*& result.as_str().len() == self.len() &*& result.offset() == 0;
-        @*/
-        //@ on_unwind_ens false;
-
-        fn is_empty<'a>(self: &'a str) -> bool;
         //@ req true;
-        //@ ens result == (self.len() == 0);
+        //@ ens result.as_str() as *u8 == self as *u8 &*& result.as_str().len() == self.len();
         //@ on_unwind_ens false;
-
-        fn as_bytes<'a>(self: &'a str) -> &'a [u8];
-        //@ req true;
-        //@ ens result as *u8 == self as *u8 &*& result.len() == self.len();
-        //@ on_unwind_ens false;
-
-        // "Finds the closest `x` not below `index` where `is_char_boundary(x)` is `true`. If `index` is
-        // greater than the length of the string, this returns the length of the string." The spec says
-        // that the result is a char boundary of the string's bytes (`is_char_boundary`, as for
-        // `get_unchecked`), not below `index` unless `index` is past the end, and not past the end; it
-        // does not say "closest" in general. It does say the one case of "closest" that needs no search:
-        // an `index` within the string that is already a char boundary is returned unchanged (the closest
-        // boundary not below `index` is `index` itself). The bytes must be valid UTF-8, which every
-        // function on `str` may assume (primitive_docs.rs); they are returned unchanged.
-        fn ceil_char_boundary<'a>(self: &'a str, index: usize) -> usize;
-        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
-        /*@
-        ens [f](self as *u8)[..self.len()] |-> bs &*& result <= self.len() &*& is_char_boundary(bs, result) == true &*&
-            (index <= self.len() && index <= result || self.len() < index && result == self.len()) &*&
-            (!(index <= self.len() && is_char_boundary(bs, index)) || result == index);
-        @*/
-        //@ on_unwind_ens false;
-
-        // "Finds the closest `x` not exceeding `index` where `is_char_boundary(x)` is `true`. If `index`
-        // is greater than the length of the string, this returns the length of the string." As for
-        // `ceil_char_boundary`: the result is a char boundary of the string's bytes, not above `index`
-        // unless `index` is past the end, and not past the end; "closest" in general is not said, only
-        // that an `index` within the string that is already a char boundary is returned unchanged. Valid
-        // UTF-8 is required (the implementation relies on byte 0 being a char boundary).
-        fn floor_char_boundary<'a>(self: &'a str, index: usize) -> usize;
-        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& is_valid_utf8(bs) == true;
-        /*@
-        ens [f](self as *u8)[..self.len()] |-> bs &*& result <= self.len() &*& is_char_boundary(bs, result) == true &*&
-            (index <= self.len() && result <= index || self.len() < index && result == self.len()) &*&
-            (!(index <= self.len() && is_char_boundary(bs, index)) || result == index);
-        @*/
-        //@ on_unwind_ens false;
-
-    }
-
-    // Range indexing (`&s[start..]`, `&s[..end]`) panics unless the range is within bounds (and on char
-    // boundaries); if it returns, the result is the substring.
-    // TRUSTED. The caller must show that it can read the whole string, and gets that permission back cut at the bound of the range, as for
-    // a slice (G338). The bytes must be valid UTF-8: if the bound is not on a char boundary, the panic message decodes the string.
-
-    impl std::ops::Index<std::ops::RangeFrom<usize>> for str {
-
-        fn index<'a>(self: &'a str, index: std::ops::RangeFrom<usize>) -> &'a str;
-        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f &*& is_valid_utf8(bs) == true;
-        /*@
-        ens index.start <= self.len() &*& result as *u8 == self as *u8 + index.start &*& result.len() == self.len() - index.start &*&
-            [f](self as *u8)[..index.start] |-> take(index.start, bs) &*&
-            [f](result as *u8)[..result.len()] |-> drop(index.start, bs);
-        @*/
-        //@ on_unwind_ens [f](self as *u8)[..self.len()] |-> bs;
-
-    }
-
-    impl std::ops::Index<std::ops::RangeTo<usize>> for str {
-
-        fn index<'a>(self: &'a str, index: std::ops::RangeTo<usize>) -> &'a str;
-        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f &*& is_valid_utf8(bs) == true;
-        /*@
-        ens index.end <= self.len() &*& result as *u8 == self as *u8 &*& result.len() == index.end &*&
-            [f](result as *u8)[..result.len()] |-> take(index.end, bs) &*&
-            [f](self as *u8 + index.end)[..self.len() - index.end] |-> drop(index.end, bs);
-        @*/
-        //@ on_unwind_ens [f](self as *u8)[..self.len()] |-> bs;
 
     }
 
@@ -2423,115 +1200,6 @@ mod str {
 
     }
 
-    impl<'a> Chars<'a> {
-
-        // "Views the underlying data as a subslice of the original data." The result is the string slice that
-        // remains to be iterated over, which the ghost function `Chars::as_str` names. Reading it does not
-        // change the iterator. (A shared reference to a local `Chars` can be made with `init_ref_readonly`.)
-        // TRUSTED. The caller must show that it can read that string slice, so it cannot be in memory that was freed (G338), and that it is
-        // valid UTF-8: the body calls `from_utf8_unchecked`.
-        fn as_str<'b>(self: &'b Chars<'a>) -> &'a str;
-        //@ req [?f](*self |-> ?chars) &*& [?g](chars.as_str() as *u8)[..chars.as_str().len()] |-> ?bs &*& 0 < g &*& is_valid_utf8(bs) == true;
-        //@ ens [f](*self |-> chars) &*& [g](chars.as_str() as *u8)[..chars.as_str().len()] |-> bs &*& result == chars.as_str();
-        //@ on_unwind_ens false;
-
-    }
-
-    impl<'a> CharIndices<'a> {
-
-        // "Returns the underlying data as a subslice of the original data." As `Chars::as_str`: the string
-        // slice that remains to be iterated over, which the ghost function `CharIndices::as_str` names.
-        // TRUSTED. The caller must show that it can read it and that it is valid UTF-8, as for `Chars::as_str` (G338).
-        fn as_str<'b>(self: &'b CharIndices<'a>) -> &'a str;
-        //@ req [?f](*self |-> ?ci) &*& [?g](ci.as_str() as *u8)[..ci.as_str().len()] |-> ?bs &*& 0 < g &*& is_valid_utf8(bs) == true;
-        //@ ens [f](*self |-> ci) &*& [g](ci.as_str() as *u8)[..ci.as_str().len()] |-> bs &*& result == ci.as_str();
-        //@ on_unwind_ens false;
-
-    }
-
-    impl<'a> std::iter::DoubleEndedIterator for std::str::Chars<'a> {
-
-        // Decodes the last UTF-8 sequence of the remaining bytes, which must be valid UTF-8
-        // (`core::str::validations::next_code_point_reverse`). The remaining string shrinks at the end by
-        // the char's length; the removed bytes are the char's UTF-8 encoding, so (UTF-8 sequences being
-        // self-delimiting) the bytes that remain are valid UTF-8, and the first removed byte is the lead
-        // byte of a sequence of the char's length.
-        fn next_back<'b>(self: &'b mut std::str::Chars<'a>) -> std::option::Option<char>;
-        //@ req *self |-> ?chars0 &*& [?f](chars0.as_str() as *u8)[..chars0.as_str().len()] |-> ?bs &*& is_valid_utf8(bs) == true;
-        /*@
-        ens [f](chars0.as_str() as *u8)[..chars0.as_str().len()] |-> bs &*& *self |-> ?chars1 &*&
-            match result {
-                Option::None => bs == [],
-                Option::Some(c) =>
-                    bs != [] &*&
-                    chars1.as_str() as *u8 == chars0.as_str() as *u8 &*&
-                    chars1.as_str().len() == chars0.as_str().len() - char_len_utf8(c) &*&
-                    char_len_utf8(c) <= chars0.as_str().len() &*&
-                    is_unicode_scalar_value(c) == true &*&
-                    drop(chars1.as_str().len(), bs) == char_utf8(c) &*&
-                    utf8_seq_len(nth(chars1.as_str().len(), bs)) == char_len_utf8(c) &*&
-                    is_valid_utf8(take(chars1.as_str().len(), bs)) == true
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-    }
-
-    // `CharIndices` is modelled by the string that remains to be iterated over (`CharIndices::as_str`)
-    // and the byte position of its start in the original string (`CharIndices::offset`).
-
-    impl<'a> std::iter::Iterator for std::str::CharIndices<'a> {
-
-        // As `Chars::next`; the index is the byte position of the char ("the position of the char"):
-        // `offset()` before the call, which then grows by the char's length.
-        fn next<'b>(self: &'b mut std::str::CharIndices<'a>) -> std::option::Option<(usize, char)>;
-        //@ req *self |-> ?ci0 &*& [?f](ci0.as_str() as *u8)[..ci0.as_str().len()] |-> ?bs &*& is_valid_utf8(bs) == true;
-        /*@
-        ens [f](ci0.as_str() as *u8)[..ci0.as_str().len()] |-> bs &*& *self |-> ?ci1 &*&
-            match result {
-                Option::None => bs == [] &*& ci1.as_str() == ci0.as_str() &*& ci1.offset() == ci0.offset(),
-                Option::Some(r) =>
-                    bs != [] &*&
-                    r.0 == ci0.offset() &*&
-                    char_utf8(r.1) == take(utf8_seq_len(head(bs)), bs) &*&
-                    char_len_utf8(r.1) == utf8_seq_len(head(bs)) &*&
-                    is_unicode_scalar_value(r.1) == true &*&
-                    ci1.as_str() as *u8 == ci0.as_str() as *u8 + utf8_seq_len(head(bs)) &*&
-                    ci1.as_str().len() == ci0.as_str().len() - utf8_seq_len(head(bs)) &*&
-                    ci1.offset() == ci0.offset() + utf8_seq_len(head(bs))
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-    }
-
-    impl<'a> std::iter::DoubleEndedIterator for std::str::CharIndices<'a> {
-
-        // As `Chars::next_back`; the index is the byte position of the char: `offset()` plus the length
-        // of the string that remains after the call. `offset()` does not change.
-        fn next_back<'b>(self: &'b mut std::str::CharIndices<'a>) -> std::option::Option<(usize, char)>;
-        //@ req *self |-> ?ci0 &*& [?f](ci0.as_str() as *u8)[..ci0.as_str().len()] |-> ?bs &*& is_valid_utf8(bs) == true;
-        /*@
-        ens [f](ci0.as_str() as *u8)[..ci0.as_str().len()] |-> bs &*& *self |-> ?ci1 &*&
-            match result {
-                Option::None => bs == [] &*& ci1.as_str() == ci0.as_str() &*& ci1.offset() == ci0.offset(),
-                Option::Some(r) =>
-                    bs != [] &*&
-                    ci1.as_str() as *u8 == ci0.as_str() as *u8 &*&
-                    ci1.as_str().len() == ci0.as_str().len() - char_len_utf8(r.1) &*&
-                    char_len_utf8(r.1) <= ci0.as_str().len() &*&
-                    ci1.offset() == ci0.offset() &*&
-                    r.0 == ci0.offset() + ci1.as_str().len() &*&
-                    is_unicode_scalar_value(r.1) == true &*&
-                    drop(ci1.as_str().len(), bs) == char_utf8(r.1) &*&
-                    utf8_seq_len(nth(ci1.as_str().len(), bs)) == char_len_utf8(r.1) &*&
-                    is_valid_utf8(take(ci1.as_str().len(), bs)) == true
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-    }
-
 }
 
 mod char {
@@ -2539,12 +1207,6 @@ mod char {
     mod methods {
 
         impl char {
-
-            // Safety (std docs): "This function is unsafe, as it may construct invalid char values."
-            unsafe fn from_u32_unchecked(i: u32) -> char;
-            //@ req 0 <= i && i <= 0xD7FF || 0xE000 <= i && i <= 0x10FFFF;
-            //@ ens result as u32 == i &*& is_unicode_scalar_value(result) == true;
-            //@ on_unwind_ens false;
 
             // "Returns the number of bytes this char would need if encoded in UTF-8."
             fn len_utf8(self: char) -> usize;
@@ -2562,11 +1224,7 @@ mod char {
             ens (dst as *u8)[..char_len_utf8(self)] |-> char_utf8(self) &*&
                 (dst as *u8 + char_len_utf8(self))[..dst.len() - char_len_utf8(self)] |-> drop(char_len_utf8(self), bs0) &*&
                 result as *u8 == dst as *u8 &*& result.len() == char_len_utf8(self) &*&
-                if is_unicode_scalar_value(self) {
-                    is_valid_utf8(char_utf8(self)) == true &*&
-                    // TRUSTED: the encoding is ONE UTF-8 sequence; its lead byte encodes its length.
-                    utf8_seq_len(head(char_utf8(self))) == char_len_utf8(self)
-                } else { true };
+                if is_unicode_scalar_value(self) { is_valid_utf8(char_utf8(self)) == true } else { true };
             @*/
             //@ on_unwind_ens false;
 
@@ -2631,13 +1289,12 @@ mod alloc {
         req true;
         ens Layout::from_size_align(l.size(), l.align()) == l;
     
-    // std: `repeat` does not include padding after the last element.
     lem Layout_repeat_some(layout: Layout, n: usize);
         req layout.repeat(n) == some(pair(?result, ?stride));
         ens layout.size() <= stride &*&
             stride % layout.align() == 0 &*&
             stride - layout.size() < layout.align() &*&
-            result.size() == (if n == 0 { 0 } else { (n - 1) * stride + layout.size() }) &*&
+            result.size() == n * stride &*&
             result.align() == layout.align();
     
     lem Layout_repeat_some_size_aligned(layout: Layout, n: usize);
@@ -2692,16 +1349,6 @@ mod alloc {
         //@ ens [f](*self |-> l) &*& result == l.align() &*& is_power_of_2(result) == true;
         //@ on_unwind_ens false;
         
-        // TRUSTED. std: the smallest multiple of `alignment` that is at least `self.size()`, minus `self.size()`. That multiple is at
-        // most `Alignment::MAX` (aka `isize::MAX + 1`), because `self.size()` is at most `isize::MAX`.
-        fn padding_needed_for<'a>(self: &'a Layout, alignment: std::mem::Alignment) -> usize;
-        //@ req [?f](*self |-> ?l);
-        /*@
-        ens [f](*self |-> l) &*& result == align_up(l.size(), alignment.as_nonzero_usize().get()) - l.size() &*&
-            align_up(l.size(), alignment.as_nonzero_usize().get()) <= isize::MAX + 1;
-        @*/
-        //@ on_unwind_ens false;
-
         fn alignment<'a>(self: &'a Layout) -> std::mem::Alignment;
         //@ req [?f](*self |-> ?l);
         //@ ens [f](*self |-> l) &*& result == std::mem::Alignment::new(l.align()) &*& result.as_nonzero_usize().get() == l.align();
@@ -2713,7 +1360,7 @@ mod alloc {
             match result {
                 Result::Ok(r) =>
                     l.repeat(n) == some(pair(r.0, r.1)) &*&
-                    r.0.size() == (if n == 0 { 0 } else { (n - 1) * r.1 + l.size() }) &*& // no padding after the last element
+                    r.0.size() == n * r.1 &*&
                     l.size() <= r.1 &*&
                     r.1 % l.align() == 0 &*&
                     r.1 - l.size() < l.align() &*&
@@ -2880,11 +1527,7 @@ mod alloc {
     //@ terminates;
     
     fn realloc(buffer: *u8, layout: Layout, new_size: usize) -> *u8;
-    /*@
-    req buffer[..?len] |-> ?vs1 &*& buffer[len..layout.size()] |-?-> ?vs2 &*& alloc_block(buffer, layout) &*& layout.size() <= new_size &*&
-        // std: `new_size` is greater than zero and, rounded up to a multiple of `layout.align()`, at most `isize::MAX`.
-        1 <= new_size &*& new_size <= isize::MAX - isize::MAX % layout.align();
-    @*/
+    //@ req buffer[..?len] |-> ?vs1 &*& buffer[len..layout.size()] |-?-> ?vs2 &*& alloc_block(buffer, layout) &*& layout.size() <= new_size;
     /*@
     ens
         if result == 0 {
@@ -3079,14 +1722,13 @@ mod boxed {
         //@ on_unwind_ens thread_token(t);
         
         fn from_raw(x: *T) -> Box<T, std::alloc::Global>;
-        // A Box of a type of size 0 has no allocation.
-        //@ req *x |-> ?value &*& if std::mem::size_of::<T>() == 0 { true } else { std::alloc::alloc_block(x as *u8, std::alloc::Layout::new::<T>()) };
+        //@ req *x |-> ?value &*& std::alloc::alloc_block(x as *u8, std::alloc::Layout::new::<T>());
         //@ ens Box(result, value);
         //@ on_unwind_ens false;
         
         fn into_raw(b: Box<T, std::alloc::Global>) -> *T;
         //@ req Box(b, ?value);
-        //@ ens *result |-> value &*& result as usize != 0 &*& if std::mem::size_of::<T>() == 0 { true } else { std::alloc::alloc_block(result as *u8, std::alloc::Layout::new::<T>()) };
+        //@ ens *result |-> value &*& std::alloc::alloc_block(result as *u8, std::alloc::Layout::new::<T>()) &*& result as usize != 0;
         //@ on_unwind_ens false;
         
     }
@@ -3105,20 +1747,16 @@ mod boxed {
     
         fn leak<'a>(b: Box<T, A>) -> &'a mut T;
         //@ req Box_in::<T, A>(?t, b, ?alloc_id, ?value);
-        //@ ens points_to_at_lft(alloc_id.lft, result, value) &*& result as *_ as usize != 0 &*& if std::mem::size_of::<T>() == 0 { true } else { std::alloc::alloc_block_in(alloc_id, result as *u8, std::alloc::Layout::new::<T>()) };
+        //@ ens points_to_at_lft(alloc_id.lft, result, value) &*& std::alloc::alloc_block_in(alloc_id, result as *u8, std::alloc::Layout::new::<T>()) &*& result as *_ as usize != 0;
         //@ on_unwind_ens false;
     
         fn into_non_null_with_allocator(b: Box<T, A>) -> (std::ptr::NonNull<T>, A);
         //@ req Box_in::<T, A>(?t, b, ?alloc_id, ?value);
         /*@
         ens points_to_at_lft(alloc_id.lft, result.0.as_ptr(), value) &*&
+            std::alloc::alloc_block_in(alloc_id, result.0.as_ptr() as *u8, std::alloc::Layout::new::<T>()) &*&
             result.0.as_ptr() as usize != 0 &*&
-            std::alloc::Allocator(t, result.1, alloc_id) &*&
-            if std::mem::size_of::<T>() == 0 {
-                true
-            } else {
-                std::alloc::alloc_block_in(alloc_id, result.0.as_ptr() as *u8, std::alloc::Layout::new::<T>())
-            };
+            std::alloc::Allocator(t, result.1, alloc_id);
         @*/
         //@ on_unwind_ens false;
     
@@ -3196,16 +1834,6 @@ mod option {
         req [?f]Option_Some(l) &*& [f](*Option_Some_0_ptr(l) |-> ?v0);
         ens [f](*l |-> Option::Some(v0));
     
-    // What is left of fraction `f` of the Option at `o`, which is Some(v), while there is a shared reference `r` to its value (see Option::as_ref).
-    pred Option_as_ref_token<T>(o: *Option<T>, r: *T, f: real, v: T) =
-        [f]Option_Some::<T>(o) &*& [f/2](*Option_Some_0_ptr(o) |-> v) &*& ref_readonly_end_token(r, Option_Some_0_ptr(o), f/2);
-
-    // Not an axiom of its own: it follows from the definition of the token, end_ref_readonly and close_points_to_Option_Some
-    // (proved in tests/rust/option_as_ref.rs).
-    lem Option_as_ref_end<T>(o: *Option<T>);
-        req Option_as_ref_token::<T>(o, ?r, ?f, ?v) &*& [f/2](*r |-> v) &*& ref_initialized(r);
-        ens [f](*o |-> Option::Some(v));
-
     lem init_ref_Option_None<T>(p: *Option<T>, coef: real);
         req ref_init_perm::<Option<T>>(p, ?x) &*& [?f](*x |-> Option::None) &*& 0 < coef &*& coef < 1;
         ens ref_initialized::<Option<T>>(p) &*& ref_end_token(p, x, coef*f) &*& [(1-coef)*f](*x |-> Option::None) &*& [coef*f](*p |-> Option::None);
@@ -3237,19 +1865,6 @@ mod option {
         //@ ens [f](*self |-> v) &*& result == (v != Option::None);
         //@ on_unwind_ens false;
         
-        // TRUSTED. "Converts from &Option<T> to Option<&T>." The body is `match *self { Some(ref x) => Some(x), None => None }`. The result
-        // is a new shared reference to the value inside: half of the caller's fraction moves to it, as with init_ref_readonly.
-        // Option_as_ref_end gives everything back. Nothing can be written to a cell inside the value through the result.
-        fn as_ref<'a>(self: &'a Option<T>) -> Option<&'a T>;
-        //@ req [?f](*self |-> ?o);
-        /*@
-        ens match o {
-                Option::None => [f](*self |-> o) &*& result == Option::None,
-                Option::Some(v) => result == Option::Some(?r) &*& [f/2](*r |-> v) &*& ref_initialized(r) &*& Option_as_ref_token::<T>(self, r, f, v)
-            };
-        @*/
-        //@ on_unwind_ens false;
-
         fn take<'a>(self: &'a mut Option<T>) -> Option<T>;
         //@ req *self |-> ?v;
         //@ ens *self |-> Option::None &*& result == v;
@@ -3310,12 +1925,6 @@ mod result {
     }
     
     impl<T, E> Result<T, E> {
-
-        // Safety (std docs): "Calling this method on an Err is undefined behavior."
-        unsafe fn unwrap_unchecked(self: Result<T, E>) -> T;
-        //@ req self == Result::Ok(?v);
-        //@ ens result == v;
-        //@ on_unwind_ens false;
     
         fn unwrap(self: Result<T, E>) -> T;
         /*@
@@ -3327,27 +1936,7 @@ mod result {
         @*/
         //@ ens true;
         //@ on_unwind_ens thread_token(t);
-
-        // "Returns the contained Ok value, consuming the self value. Panics if the value is an Err, with a panic
-        // message including the passed message."
-        // TRUSTED. The panic reads the message, so the caller must show that it can read it and that it is valid UTF-8 (G338). It gets
-        // that permission back, also after a panic. An Ok value is returned without a panic.
-        // Each case has its own on_unwind_ens: an `ens` inside the req replaces the outer ens and on_unwind_ens.
-        fn expect<'a>(self: Result<T, E>, msg: &'a str) -> T;
-        /*@
-        req thread_token(?t) &*& [?g](msg as *u8)[..msg.len()] |-> ?cs &*& 0 < g &*& is_valid_utf8(cs) == true &*&
-            match self {
-                Result::Ok(r) =>
-                    ens thread_token(t) &*& [g](msg as *u8)[..msg.len()] |-> cs &*& result == r
-                    on_unwind_ens false,
-                Result::Err(err) => <E>.own(t, err) &*&
-                    ens false
-                    on_unwind_ens thread_token(t) &*& [g](msg as *u8)[..msg.len()] |-> cs
-            };
-        @*/
-        //@ ens true;
-        //@ on_unwind_ens false;
-
+    
     }
 
     impl<T, E> std::ops::Try for std::result::Result<T, E> {
@@ -3425,10 +2014,9 @@ mod vec {
     
     /*@
     
-    // For elements of size 0, the capacity is usize::MAX.
     lem_auto Vec_inv<T: ?Sized, A: ?Sized>();
         req [?f]Vec::<T, A>(?vec, ?capacity, ?elems);
-        ens [f]Vec::<T, A>(vec, capacity, elems) &*& length(elems) <= capacity &*& capacity <= usize::MAX &*& std::mem::size_of::<T>() == 0 || capacity <= isize::MAX;
+        ens [f]Vec::<T, A>(vec, capacity, elems) &*& length(elems) <= capacity &*& capacity <= isize::MAX;
     
     lem Vec_separate_buffer<T, A>(self: Vec<T, A>) -> *T;
         req [?f]Vec::<T, A>(self, ?capacity, ?elems);
@@ -3538,13 +2126,8 @@ mod io {
 mod sync {
     mod atomic {
 
-        // All five, in std's order, although only SeqCst has specs: if some were missing, VeriFast would conclude that an ordering that is none of
-        // the others is SeqCst (atomic_weak_orderings.rs).
         enum Ordering {
             Relaxed,
-            Release,
-            Acquire,
-            AcqRel,
             SeqCst
         }
 
@@ -3617,18 +2200,14 @@ mod sync {
             //@ on_unwind_ens false;
 
             fn from_ptr<'a>(ptr: *mut usize) -> &'a AtomicUsize;
-            // std: aligned, and valid for reads and writes during 'a. The spec asks for the memory at the call only; later accesses through the result need the chunk anyway.
-            //@ req ptr as usize % std::mem::align_of::<AtomicUsize>() == 0 &*& *ptr |-> ?v;
-            //@ ens *ptr |-> v &*& result as *mut usize == ptr;
+            //@ req ptr as usize % std::mem::align_of::<AtomicUsize>() == 0;
+            //@ ens result as *mut usize == ptr;
             //@ on_unwind_ens false;
 
             fn fetch_add<'a>(self: &'a AtomicUsize, val: usize, order: Ordering) -> usize;
             /*@
             req match order {
                     Ordering::Relaxed => false,
-                    Ordering::Release => false,
-                    Ordering::Acquire => false,
-                    Ordering::AcqRel => false,
                     Ordering::SeqCst => is_AtomicUsize_fetch_add_ghop(?ghop, self, val, ?pre, ?post) &*& pre() &*& ens post(result) on_unwind_ens false,
                 };
             @*/
@@ -3753,111 +2332,9 @@ mod iter {
         //@ req thread_token(?t) &*& *self |-> ?self0 &*& <Self>.own(t, self0);
         //@ ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1) &*& <std::option::Option< <Self as std::iter::Iterator>::Item>>.own(t, result);
         //@ on_unwind_ens thread_token(t) &*& *self |-> ?self1 &*& <Self>.own(t, self1);
-
+        
     }
-
-    /*@
-
-    // Whether a type is that of a closure whose body VeriFast verifies. Nothing else is known about this function.
-    fix is_verified_closure(type_id: *_) -> bool;
-
-    // TRUSTED (Ch22). VeriFast gives the type std_closure_<Id> only to a closure that captures nothing and whose body
-    // it verifies in the same run, against the contract of a safe function with its signature. Use as `closure_is_verified::<{closure 0}>()`.
-    lem closure_is_verified<Id>();
-        req true;
-        ens is_verified_closure(typeid(std_closure_<Id>)) == true;
-
-    @*/
-
-    struct Map<I, F>;
-
-    impl<F> std::iter::Iterator for std::iter::Map<std::array::IntoIter<bool, 32>, F> {
-
-        // TRUSTED (Ch22). "Takes each element, adds them together, and returns the result." Nothing is said about the
-        // value. It can panic: "this method will panic if the computation overflows and overflow checks are enabled."
-        // SOUNDNESS: only for S = u8 and an `f` that returns u8, so that this is core's `impl Sum for u8`. A crate can write `impl Sum<u8> for Local` and
-        // `impl Sum<Local> for u8` for a type of its own, and with -skip_specless_fns their bodies are not verified.
-        // SOUNDNESS: this calls `f`, so it must be a closure whose body is verified. That `map` asks for this is not enough: the Map can also come from code
-        // that is not verified, e.g. as an argument.
-        fn sum<S>(self: std::iter::Map<std::array::IntoIter<bool, 32>, F>) -> S;
-        /*@
-        req thread_token(?t) &*& <std::iter::Map<std::array::IntoIter<bool, 32>, F>>.own(t, self) &*&
-            typeid(S) == typeid(u8) &*& typeid(<F as std::ops::FnOnce<(bool,)>>::Output) == typeid(u8) &*&
-            std::iter::is_verified_closure(typeid(F)) == true;
-        @*/
-        //@ ens thread_token(t);
-        //@ on_unwind_ens thread_token(t);
-
-    }
-
-}
-
-mod array {
-
-    // TRUSTED (Ch22). For `start_bytes.into_iter().map(|i| i as u8).sum::<u8>()` in Chars::advance_by.
-    // "Creates a consuming iterator, that is, one that moves each value out of the array (from start to end)." Nothing is said about the values.
-    impl std::iter::IntoIterator for [bool; 32] {
-
-        fn into_iter(self: [bool; 32]) -> std::array::IntoIter<bool, 32>;
-        //@ req thread_token(?t);
-        //@ ens thread_token(t) &*& <std::array::IntoIter<bool, 32>>.own(t, result);
-        //@ on_unwind_ens false;
-
-    }
-
-    impl std::iter::Iterator for std::array::IntoIter<bool, 32> {
-
-        // TRUSTED (Ch22). "Takes a closure and creates an iterator which calls that closure on each element."
-        // `map` itself only stores `f`. Whoever has the result can call `f`, so SOUNDNESS: only for a closure whose body is verified against the contract
-        // of a safe function with its signature (is_verified_closure). A program can also implement FnMut for a type of its own, and with
-        // -skip_specless_fns that body is not verified (G381).
-        // That `f` returns B is its bound in the signature, `F: FnMut(Self::Item) -> B`. SOUNDNESS: only for B = u8. If B mentions a lifetime, that is
-        // erased at a call, and the equality of the types could be wrong (G357).
-        fn map<B, F>(self: std::array::IntoIter<bool, 32>, f: F) -> std::iter::Map<std::array::IntoIter<bool, 32>, F>;
-        /*@
-        req thread_token(?t) &*& <std::array::IntoIter<bool, 32>>.own(t, self) &*& <F>.own(t, f) &*& typeid(B) == typeid(u8) &*&
-            std::iter::is_verified_closure(typeid(F)) == true;
-        @*/
-        /*@
-        ens thread_token(t) &*& <std::iter::Map<std::array::IntoIter<bool, 32>, F>>.own(t, result) &*&
-            typeid(<F as std::ops::FnOnce<(bool,)>>::Output) == typeid(u8);
-        @*/
-        //@ on_unwind_ens thread_token(t);
-
-    }
-
-    // TRUSTED, approved (G79). By-value iteration over a [usize; 2] (`for x in [a, b]`). std docs, `impl IntoIterator for [T; N]`: "Creates a
-    // consuming iterator, that is, one that moves each value out of the array (from start to end)." `IntoIter` is a
-    // FusedIterator: after the last element, `next` keeps returning None. The iterator's `own` is what its drop needs.
-    // Only for this element type and length: a parameter N here would be a type parameter.
-    struct IntoIter<T, N>;
-
-    //@ fix IntoIter_rest<T, N>(it: IntoIter<T, N>) -> list<T>; // The elements still to come
-
-    impl std::iter::IntoIterator for [usize; 2] {
-
-        fn into_iter(self: [usize; 2]) -> std::array::IntoIter<usize, 2>;
-        //@ req thread_token(?t);
-        //@ ens thread_token(t) &*& <std::array::IntoIter<usize, 2>>.own(t, result) &*& IntoIter_rest(result) == Array_elems(self);
-        //@ on_unwind_ens false;
-
-    }
-
-    impl std::iter::Iterator for std::array::IntoIter<usize, 2> {
-
-        fn next<'a>(self: &'a mut std::array::IntoIter<usize, 2>) -> std::option::Option<usize>;
-        //@ req thread_token(?t) &*& *self |-> ?it0 &*& <std::array::IntoIter<usize, 2>>.own(t, it0);
-        /*@
-        ens thread_token(t) &*& *self |-> ?it1 &*& <std::array::IntoIter<usize, 2>>.own(t, it1) &*&
-            match IntoIter_rest(it0) {
-                nil => IntoIter_rest(it1) == nil &*& result == std::option::Option::None,
-                cons(x, xs) => IntoIter_rest(it1) == xs &*& result == std::option::Option::Some(x)
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-    }
-
+    
 }
 
 mod fmt {
@@ -3913,48 +2390,7 @@ mod convert {
         fn into(self: Self) -> T;
         //@ req thread_token(currentThread) &*& <Self>.own(currentThread, self);
         //@ ens thread_token(currentThread) &*& <T>.own(currentThread, result);
-
+    
     }
-
-    // TRUSTED (G93). `impl From<u16> for usize`: "Converts `u16` to `usize` losslessly."
-    impl std::convert::From<u16> for usize {
-
-        fn from(value: u16) -> usize;
-        //@ req true;
-        //@ ens result == value;
-        //@ on_unwind_ens false;
-
-    }
-
-    // TRUSTED (G99). `impl From<NonZero<T>> for T`: the body is `nonzero.get()`. (`into` goes through it.)
-    impl std::convert::Into<usize> for std::num::NonZero<usize> {
-
-        fn into(self: std::num::NonZero<usize>) -> usize;
-        //@ req true;
-        //@ ens result == self.get();
-        //@ on_unwind_ens false;
-
-    }
-
-    // `impl From<u8> for usize`: "Converts `u8` to `usize` losslessly." (`u8::into` goes through it.)
-    impl std::convert::Into<usize> for u8 {
-
-        fn into(self: u8) -> usize;
-        //@ req true;
-        //@ ens result == self;
-        //@ on_unwind_ens false;
-
-    }
-
-    // The narrowing conversion `usize` to `u8` (through the blanket `impl TryInto<U> for T where U: TryFrom<T>`):
-    // `Ok(value)` if it fits, an error otherwise.
-    impl std::convert::TryInto<u8> for usize {
-
-        fn try_into(self: usize) -> std::result::Result<u8, std::num::TryFromIntError>;
-        //@ req true;
-        //@ ens if self <= 255 { result == std::result::Result::Ok(self as u8) } else { result == std::result::Result::Err(?e) &*& <std::num::TryFromIntError>.own(currentThread, e) };
-        //@ on_unwind_ens false;
-
-    }
-
+    
 }

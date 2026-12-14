@@ -191,11 +191,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     check_breakpoint [] env l;
     major_success ()
   
-  (* allow_post_leaks: chunks left after consuming post0 from post are dropped instead of reported. Used only for a
-     Rust Drop::drop impl with an explicit spec (see verifast.ml): its precondition must still follow from the
-     generated contract (so generic drop sites, which hold only the value's ownership, can run it), and extra
-     postcondition chunks are usable at the crate's own drop sites and simply lost elsewhere, which is sound. *)
-  let check_func_header_compat_core ?(allow_post_leaks = false) l l' msg0 msg env00 (k, tparams_with_bounds, rt, xmap, nonghost_callers_only, pre, post, epost, terminates) (k0, tparams0_with_bounds, rt0, xmap0, nonghost_callers_only0, tpenv0, cenv0, pre0, post0, epost0, terminates0) prolog =
+  let check_func_header_compat_core l l' msg0 msg env00 (k, tparams_with_bounds, rt, xmap, nonghost_callers_only, pre, post, epost, terminates) (k0, tparams0_with_bounds, rt0, xmap0, nonghost_callers_only0, tpenv0, cenv0, pre0, post0, epost0, terminates0) prolog =
     let msg1 = msg in
     let msg = msg ^ ": " in
     if k <> k0 then 
@@ -268,7 +264,6 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           produce_asn tparam_typeid_env tpenv h [] env post real_unit None None (fun h _ _ ->
             epilog h result @@ fun h ->
             consume_asn rules tpenv0 h tparam_typeid_env [] env0 post0 true real_unit (fun _ h _ env0 _ ->
-              if allow_post_leaks then major_success () else
               check_leaks h env0 l (msg ^ "Implementation leaks heap chunks")
             )
           )
@@ -2390,8 +2385,6 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          each token with its own fraction pattern. After the caller's lifetime parameters, the caller's function
          lifetime (whose token every Rust fn body holds in full) is a candidate, as a lifetime type whose typeid is
          `typeid_of_lft(func_lft)`, as `let_lft` does. *)
-      (* Rust only: other dialects' preludes do not declare lifetime_token (the C runtime build failed here). *)
-      if dialect <> Some Rust then [] else
       let lifetime_token_symb = get_pred_symb "lifetime_token" in
       let holds k =
         h |> List.exists begin function
@@ -2473,7 +2466,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end;
       !extra_env
     in
-    (* Kept by Tony 2026-12-11 07:13, though no test reaches it: it only ever refuses.
+    (* No test reaches this, but it only ever refuses.
        SOUNDNESS (G412): the body of a Rust function may assume that the lifetimes in its type arguments outlive the call. For the caller's
        parameters this holds because the caller may assume it too, and for a `let_lft` lifetime because its block holds back a part of the token. The
        caller has the whole token of its function lifetime, so hold back half of what it has during the call: then the callee cannot end it. That is
@@ -3283,29 +3276,6 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       assert_false h env l "This call of a trait fn is not supported: VeriFast cannot determine the lifetimes in the generic arguments of the trait, and the contract of the trait fn is known to hold only for the real ones" None
     | WFunCall (l, "#verifast_call_with_unknown_bounds", [], [], Static) ->
       assert_false h env l "This call or drop is not supported: VeriFast cannot determine the lifetimes for which the trait bounds of the callee, or of the types in its generic arguments, hold, and the callee is verified only for those" None
-    | WFunCall (l, "#inductive_discriminant_at", [InductiveType (i, targs) as t], w_addr::w::discrExprs, Static) ->
-      (* PROTOTYPE (enum variant places): if the enum's fields are split off (an enum_variant chunk for its
-         address is present), read the variant from that chunk, which owns the tag; otherwise read the value. *)
-      eval_h h env w_addr $. fun h env a ->
-      let enum_variant_symb = get_pred_symb "enum_variant" in
-      (* SOUNDNESS (G418): the chunk must be for the enum type that is read. Through a cast, the same address can be read as another enum. *)
-      let variant_chunk =
-        h |> List.find_opt (function Chunk ((g, true), [t'], _, a'::_, _) -> g == enum_variant_symb && unfold_inferred_type_deep t' = unfold_inferred_type_deep t && definitely_equal a' a | _ -> false)
-      in
-      begin match variant_chunk with
-        None -> eval_h h env (WFunCall (l, "#inductive_discriminant", [t], w::discrExprs, Static)) cont
-      | Some (Chunk (_, _, _, [_; k], _)) ->
-        let (_, _, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in
-        let rec iter ctor_index ctormap =
-          let _::ctormap = ctormap in
-          let verify_case () =
-            assume (ctxt#mk_eq k (ctxt#mk_intlit ctor_index)) $. fun () ->
-            cont h env (eval None [] (List.nth discrExprs ctor_index))
-          in
-          if ctormap = [] then verify_case () else branch verify_case (fun () -> iter (ctor_index + 1) ctormap)
-        in
-        iter 0 ctormap
-      end
     | WFunCall (l, "#inductive_discriminant", [InductiveType (i, targs)], w::discrExprs, Static) ->
       eval_h h env w $. fun h env v ->
       let (_, inductive_tparams, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in
