@@ -155,13 +155,18 @@ impl Drop for Outer {
     }
 }
 
-// The assignment drops the old value.
-unsafe fn outer_is_generic(g: *mut Outer, new: Outer)
-//@ req thread_token(?t) &*& *g |-> ?old &*& <Outer>.own(t, old);
-//@ ens thread_token(t) &*& *g |-> new &*& *old.p |-> 7; //~should_fail
-//@ on_unwind_ens thread_token(t) &*& *g |-> new;
+unsafe fn outer(g: Outer)
+//@ req thread_token(?t) &*& <Outer>.own(t, g);
+//@ ens thread_token(t);
+//@ on_unwind_ens thread_token(t);
 {
-    *g = new;
+}
+
+unsafe fn outer_is_generic(g: Outer)
+//@ req thread_token(?t) &*& <Outer>.own(t, g);
+//@ ens thread_token(t) &*& *g.p |-> 7; //~should_fail
+//@ on_unwind_ens thread_token(t);
+{
 }
 
 // So may a field of type T.
@@ -195,6 +200,15 @@ impl<T> Drop for Holds<T> {
     }
 }
 
+unsafe fn holds<T>(p: *mut i32, value: T)
+//@ req thread_token(?t) &*& *p |-> _ &*& <T>.own(t, value);
+//@ ens thread_token(t);
+//@ on_unwind_ens thread_token(t);
+{
+    let g = Holds { p, value };
+    //@ close <Holds<T>>.own(t, g);
+}
+
 unsafe fn holds_is_generic<T>(p: *mut i32, value: T)
 //@ req thread_token(?t) &*& *p |-> _ &*& <T>.own(t, value);
 //@ ens thread_token(t) &*& *p |-> 7; //~should_fail
@@ -219,6 +233,15 @@ impl Drop for Plain {
         unsafe { *p = 7; }
         //@ leak *p |-> _;
     }
+}
+
+unsafe fn plain(p: *mut i32)
+//@ req thread_token(?t) &*& *p |-> _;
+//@ ens thread_token(t);
+//@ on_unwind_ens thread_token(t);
+{
+    let g = Plain { p };
+    //@ close <Plain>.own(t, g);
 }
 
 unsafe fn plain_is_generic(p: *mut i32)
