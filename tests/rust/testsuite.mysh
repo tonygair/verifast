@@ -494,6 +494,8 @@ verifast -allow_dead_code -allow_should_fail loop_spec_body.rs
 verifast -allow_dead_code -allow_should_fail loop_spec_unwind.rs
 verifast -allow_dead_code -allow_should_fail loop_spec_unwind_outside.rs
 verifast -allow_dead_code -allow_should_fail loop_spec_unwind_continue.rs
+verifast -allow_dead_code -allow_should_fail drop_contract_unwind.rs
+verifast -allow_dead_code -allow_should_fail drop_contract_unwind_refused.rs
 verifast -allow_dead_code -allow_should_fail loop_inv_binding.rs
 verifast -allow_should_fail type_pred_defs_for_imported_structs.rs
 verifast -allow_should_fail duplicate_type_pred_defs.rs
