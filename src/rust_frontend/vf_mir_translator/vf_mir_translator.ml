@@ -3494,9 +3494,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 ] )
           in
           (* G43: dropping a struct of this crate with a Drop impl and no field that needs drop is exactly a call of
-             that impl's `drop`, verified against its (possibly explicit) spec. With unwind paths, keep the generic
-             drop_in_place. *)
-          let* drop_stmt =
+             that impl's `drop`, verified against its explicit spec. So, like any other call, it returns or unwinds. If it
+             unwinds, control goes where this terminator says: in a cleanup block, that is an abort. Either way, the place
+             keeps its storage, and the drop's contract gives that back. *)
+          let* drop_stmt, unwind_targets =
             (* Soundness (G302): a Drop impl is verified only for the lifetimes for which the trait bounds of the type hold. *)
             let* real_targs =
               match OptionRd.get (real_ty_get drop_data_cpn) with
@@ -3516,8 +3517,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                      Static ))
             in
             if bounds_unknown_get drop_data_cpn then
-              Ok (Ast.ExprStmt (CallExpr (loc, "#verifast_call_with_unknown_bounds", [], [], [], Static)))
-            else if has_local_drop_fn_get drop_data_cpn && TranslatorArgs.ignore_unwind_paths then
+              Ok (Ast.ExprStmt (CallExpr (loc, "#verifast_call_with_unknown_bounds", [], [], [], Static)), [])
+            else if has_local_drop_fn_get drop_data_cpn then
               match (D.decode_ty (local_drop_fn_get drop_data_cpn)).kind with
               | FnDef fn_def_ty when List.mem fn_def_ty.id.name !explicit_drop_fn_paths ->
                   let fn_name = translate_fn_name fn_def_ty.id.name fn_def_ty.substs in
@@ -3539,22 +3540,43 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                          | Mir.GenArgLifetime region -> [ targ_of_region loc region ]
                          | Mir.GenArgConst ty -> [ ty ])
                   in
-                  Ok
-                    (Ast.ExprStmt
-                       (CallExpr
+                  let call =
+                    Ast.CallExpr
+                      ( loc,
+                        fn_name,
+                        targs,
+                        [],
+                        [ LitPat (AddressOf (loc, place)) ],
+                        Static )
+                  in
+                  if TranslatorArgs.ignore_unwind_paths then Ok (Ast.ExprStmt call, [])
+                  else
+                    let unwind_stmts, unwind_targets =
+                      translate_unwind_action (unwind_action_get drop_data_cpn) loc
+                    in
+                    Ok
+                      ( Ast.SwitchStmt
                           ( loc,
-                            fn_name,
-                            targs,
-                            [],
-                            [ LitPat (AddressOf (loc, place)) ],
-                            Static )))
-              | _ -> Ok generic_drop
-            else Ok generic_drop
+                            call,
+                            [
+                              Ast.SwitchStmtClause
+                                ( loc,
+                                  CallExpr (loc, "returning", [], [], [ LitPat (Var (loc, "__result")) ], Static),
+                                  [] );
+                              Ast.SwitchStmtClause
+                                ( loc,
+                                  CallExpr (loc, "unwinding", [], [], [], Static),
+                                  (* These statements leave the clause, so they skip the freeze_stmts after the switch. *)
+                                  freeze_stmts @ unwind_stmts );
+                            ] ),
+                        unwind_targets )
+              | _ -> Ok (generic_drop, [])
+            else Ok (generic_drop, [])
           in
           Ok
             ( unfreeze_stmts @ [ drop_stmt ] @ freeze_stmts,
               Mir.GotoTerminator (loc, target),
-              [ target ] )
+              target :: unwind_targets )
       | Assert assert_data_cpn ->
           (* `Assert { cond, expected, target, unwind }`: continue at `target` if `cond == expected`,
              otherwise panic (i.e. unwind). With -ignore_unwind_paths the panicking branch is
