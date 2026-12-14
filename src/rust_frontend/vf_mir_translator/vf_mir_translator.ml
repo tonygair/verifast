@@ -3579,10 +3579,33 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                          Static ));
                 ] )
           in
+          (* Soundness: like any other call, a drop returns or unwinds. If it unwinds, control goes where this terminator says: in
+             a cleanup block, that is an abort. Either way, the place keeps its storage, and the callee's contract gives that back. *)
+          let call_drop fn_name targs =
+            let call = Ast.CallExpr (loc, fn_name, targs, [], [ LitPat (AddressOf (loc, place)) ], Static) in
+            if TranslatorArgs.ignore_unwind_paths then (Ast.ExprStmt call, [])
+            else
+              let unwind_stmts, unwind_targets =
+                translate_unwind_action (unwind_action_get drop_data_cpn) loc
+              in
+              ( Ast.SwitchStmt
+                  ( loc,
+                    call,
+                    [
+                      Ast.SwitchStmtClause
+                        ( loc,
+                          CallExpr (loc, "returning", [], [], [ LitPat (Var (loc, "__result")) ], Static),
+                          [] );
+                      Ast.SwitchStmtClause
+                        ( loc,
+                          CallExpr (loc, "unwinding", [], [], [], Static),
+                          (* These statements leave the clause, so they skip the freeze_stmts after the switch. *)
+                          freeze_stmts @ unwind_stmts );
+                    ] ),
+                unwind_targets )
+          in
           (* G43: dropping a struct of this crate with a Drop impl and no field that needs drop is exactly a call of
-             that impl's `drop`, verified against its explicit spec. So, like any other call, it returns or unwinds. If it
-             unwinds, control goes where this terminator says: in a cleanup block, that is an abort. Either way, the place
-             keeps its storage, and the drop's contract gives that back. *)
+             that impl's `drop`, verified against its explicit spec. Any other drop is a call of std::ptr::drop_in_place. *)
           let* drop_stmt, unwind_targets =
             (* Soundness (G302): a Drop impl is verified only for the lifetimes for which the trait bounds of the type hold. *)
             let* real_targs =
@@ -3592,16 +3615,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   let* ty_info = translate_decoded_ty (D.decode_ty (VfMirRd.of_pointer ptr_cpn)) loc in
                   Ok [ ty_info.Mir.vf_ty ]
             in
-            let generic_drop =
-              Ast.ExprStmt
-                (CallExpr
-                   ( loc,
-                     "std::ptr::drop_in_place",
-                     real_targs,
-                     [],
-                     [ LitPat (AddressOf (loc, place)) ],
-                     Static ))
-            in
+            let generic_drop () = call_drop "std::ptr::drop_in_place" real_targs in
             if bounds_unknown_get drop_data_cpn then
               Ok (Ast.ExprStmt (CallExpr (loc, "#verifast_call_with_unknown_bounds", [], [], [], Static)), [])
             else if has_local_drop_fn_get drop_data_cpn then
@@ -3626,38 +3640,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                          | Mir.GenArgLifetime region -> [ targ_of_region loc region ]
                          | Mir.GenArgConst ty -> [ ty ])
                   in
-                  let call =
-                    Ast.CallExpr
-                      ( loc,
-                        fn_name,
-                        targs,
-                        [],
-                        [ LitPat (AddressOf (loc, place)) ],
-                        Static )
-                  in
-                  if TranslatorArgs.ignore_unwind_paths then Ok (Ast.ExprStmt call, [])
-                  else
-                    let unwind_stmts, unwind_targets =
-                      translate_unwind_action (unwind_action_get drop_data_cpn) loc
-                    in
-                    Ok
-                      ( Ast.SwitchStmt
-                          ( loc,
-                            call,
-                            [
-                              Ast.SwitchStmtClause
-                                ( loc,
-                                  CallExpr (loc, "returning", [], [], [ LitPat (Var (loc, "__result")) ], Static),
-                                  [] );
-                              Ast.SwitchStmtClause
-                                ( loc,
-                                  CallExpr (loc, "unwinding", [], [], [], Static),
-                                  (* These statements leave the clause, so they skip the freeze_stmts after the switch. *)
-                                  freeze_stmts @ unwind_stmts );
-                            ] ),
-                        unwind_targets )
-              | _ -> Ok (generic_drop, [])
-            else Ok (generic_drop, [])
+                  Ok (call_drop fn_name targs)
+              | _ -> Ok (generic_drop ())
+            else Ok (generic_drop ())
           in
           Ok
             ( unfreeze_stmts @ [ drop_stmt ] @ freeze_stmts,
