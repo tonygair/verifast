@@ -5023,6 +5023,33 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               else if k'' = k then ()
               else set_parent bb k k'' path'
       in
+      let refuse_secondary_entry (head : basic_block) (bb : basic_block) path =
+        let loc (bb : basic_block) =
+          match (bb.statements @ bb.terminator_stmts, bb.terminator) with
+          | s :: _, _ -> Ast.stmt_loc s
+          | [], GotoTerminator (l, _) -> l
+          | [], EncodedTerminator -> State.body_imp_loc
+        in
+        let ids bbs = List.map (fun (bb : basic_block) -> bb.id) bbs in
+        Ast.static_error (loc bb)
+          (Printf.sprintf
+             "This control flow is not yet supported: this code is in the loop that starts at %s, but it can also be reached \
+              without passing the start of that loop. (Loop head: basic block %s; children: %s; path of the other entry: %s)"
+             (Ast.string_of_loc (loc head))
+             head.id
+             (String.concat ", " (ids head.children))
+             (String.concat " -> " (List.rev (ids (bb :: path)))))
+          None
+      in
+      (* The entries into the code of a loop spec block f, other than through f, that come from the loop h around f: (f, entered block, path).
+       *
+       * If f is the body of the `while`, `while let` or `for` loop h, the code that runs before f (the condition, or the iterator's `next`)
+       * can unwind into a cleanup block that the body can unwind into too, such as the one that drops the iterator. rustc gives
+       * that drop the location of the closing brace of the body, so the cleanup block gets f as its fictional successor.
+       * This is fine if the loop spec is moved from f to h (see below): then f is not a loop, and the cleanup block is just part
+       * of loop h, like all other code of f. Otherwise f would be a loop with two entries, only one of which checks the loop spec.
+       * So each of these entries is refused below if f is still a loop after that. *)
+      let late_entries = ref [] in
       let rec iter path k bb_id =
         let bb = Hashtbl.find bblocks_table bb_id in
         match bb.walk_state with
@@ -5049,21 +5076,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             | Some bb' -> (
                 match bb'.walk_state with
                 | Walking (k', _) -> set_parent bb' k' (k - 1) path
-                | Exhausted ->
-                    failwith
-                      (Printf.sprintf
-                         "Error: found a loop with head %s and children %s and \
-                          a secondary entry point with path %s"
-                         bb'.id
-                         (String.concat ", "
-                            (List.map
-                               (fun (bb : basic_block) -> bb.id)
-                               bb'.children))
-                         (String.concat " -> "
-                            (List.rev
-                               (List.map
-                                  (fun (bb : basic_block) -> bb.id)
-                                  (bb :: path)))))))
+                | Exhausted -> (
+                    match bb'.parent with
+                    | Some { walk_state = Walking (k'', _) } when Hashtbl.mem loop_spec_stmts bb'.id ->
+                        let h = Option.get bb'.parent in
+                        late_entries := (bb', bb, path) :: !late_entries;
+                        set_parent h k'' (k - 1) path
+                    | _ -> refuse_secondary_entry bb' bb path)))
       in
       iter [] 0 entry_id;
       (* A loop spec at the start of the body of a `while`, `while let` or `for` loop is not at the head of the loop:
@@ -5131,6 +5150,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                      | _ -> ())
                  | _ -> ())
              | _ -> ());
+      List.rev !late_entries
+      |> List.iter (fun ((f : basic_block), bb, path) ->
+             if f.is_block_head then refuse_secondary_entry f bb path);
       !toplevel_blocks
 
     let rec translate_to_vf_basic_block
