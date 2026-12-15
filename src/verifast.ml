@@ -4513,6 +4513,27 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                   [] -> static_error lproof "Missing 'call()' statement." None
                 | ExprStmt (CallExpr (lc, "call", [], [], [], Static))::ss ->
                   call lc tenv ghostenv h env None ss cont
+                (* T3, Approved 2026-12-15. With -ignore_unwind_paths, no call unwinds, and `call()` yields the result itself, not a fn_outcome. A Rust
+                   safety proof written for both runs, `let o = call(); match o { returning(x) => { S1 } unwinding => { S2 } } S3`, is checked here as
+                   `{ let x = call(); S1 } S3`: the outcome is always returning(result), so the unwinding arm is dead and is not checked. Exactly this
+                   shape: no type on `let`, these two arms in this order, each a block. As in the arm, x is in scope in S1 only (the result is bound under
+                   a name that source text cannot write, and x is declared at the start of S1's block); `o` itself is not bound. Anything else is checked
+                   as before. *)
+                | DeclStmt (ld, [_, None, o, Some (CallExpr (lc, "call", [], [], [], Static)), _])
+                  ::SwitchStmt (_, Var (_, o'), [
+                      SwitchStmtClause (_, CallExpr (_, "returning", [], [], [LitPat (Var (lx, x))], Static), [BlockStmt (lb, ds1, ss1, lb', vars1)]);
+                      SwitchStmtClause (_, (Var (_, "unwinding") | CallExpr (_, "unwinding", [], [], [], Static)), [BlockStmt _])
+                    ])::ss
+                  when dialect = Some Rust && Vfbindings.get Vfparam_ignore_unwind_paths vfbindings && o' = o ->
+                  if List.mem_assoc o tenv || List.mem_assoc x tenv then static_error lc "Duplicate variable name." None;
+                  let t =
+                    match rt with
+                      None -> static_error ld "Function does not return a value" None
+                    | Some rt -> rt
+                  in
+                  let hidden = "#outcome_result" in
+                  let s1 = BlockStmt (lb, ds1, DeclStmt (lx, [lx, None, x, Some (Var (lx, hidden)), (ref false, ref None)])::ss1, lb', vars1) in
+                  call lc tenv ghostenv h env (Some (hidden, t)) (s1::ss) cont
                 | DeclStmt (ld, [lx, tx, x, Some (CallExpr (lc, "call", [], [], [], Static)), _])::ss ->
                   if List.mem_assoc x tenv then static_error lc "Duplicate variable name." None;
                   let t = option_map (check_pure_type (pn,ilist) tparams0 Ghost) tx in
