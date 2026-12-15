@@ -343,7 +343,8 @@ type term =
 | Closure of string * gen_arg list * term list (* The closure's def path and generic args. The bodies of two closures with the same def path are checked against each other, like those of functions. *)
 | FnDef of string * gen_arg list
 | ScalarInt of literal_const_expr
-| StaticPtr of string
+| StaticPtr of ty * string (* The type of the constant pointer, and the static it points to (at offset 0). Approved 2026-12-15 (T1 fix): with the type,
+                             because a `const` can point to a static at another type, and then reads through it give other values. *)
 | ConstPtr of ty * allocation (* The type of the constant pointer and the memory it points to, with that which the pointers in it point to *)
 | SliceConstant of ty * string
 | IndirectConstant of ty * string (* A value of the type, as bytes (no pointers) *)
@@ -363,7 +364,7 @@ let rec string_of_term = function
 | FnDef (fn, genArgs) -> Printf.sprintf "FnDef %s [%s]" fn (String.concat "; " (List.map string_of_gen_arg genArgs))
 | ScalarInt literal -> Printf.sprintf "ScalarInt %s" (string_of_literal_const_expr literal)
 | ConstPtr (ty, {bytes; pointers}) -> Printf.sprintf "ConstPtr (%s) %s with %d pointers inside" (string_of_ty ty) bytes (List.length pointers)
-| StaticPtr def_id -> Printf.sprintf "StaticPtr %s" def_id
+| StaticPtr (ty, def_id) -> Printf.sprintf "StaticPtr (%s) %s" (string_of_ty ty) def_id
 | SliceConstant (ty, bytes) -> Printf.sprintf "SliceConstant %s %s" (string_of_ty ty) bytes
 | IndirectConstant (ty, bytes) -> Printf.sprintf "IndirectConstant %s %s" (string_of_ty ty) (String.escaped bytes)
 | Closure (id, args, ts) -> Printf.sprintf "Closure %s [%s] %s" id (String.concat "; " (List.map string_of_gen_arg args)) (string_of_terms ts)
@@ -440,7 +441,7 @@ let eval_mir_const genv mir_const_cpn =
         match provenance.alloc with
           Function -> failwith "TODO: GlobalAlloc::Function"
         | VTable -> failwith "TODO: GlobalAlloc::VTable"
-        | Static def_id -> StaticPtr def_id
+        | Static def_id -> StaticPtr (ty, def_id)
         | Memory alloc -> check_allocation_is_comparable alloc; ConstPtr (ty, alloc)
         | TypeId -> failwith "TODO: GlobalAlloc::TypeId"
       end

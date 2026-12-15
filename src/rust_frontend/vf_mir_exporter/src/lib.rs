@@ -4506,6 +4506,7 @@ use rustc_span::RemapPathScopeComponents;
                     let mut val_cpn = const_cpn.init_val();
                     Self::encode_const_value(
                         tcx,
+                        enc_ctx,
                         *ty,
                         const_value,
                         val_cpn.reborrow().init_const_value(),
@@ -4517,6 +4518,7 @@ use rustc_span::RemapPathScopeComponents;
                         let mut val_cpn = const_cpn.init_val();
                         Self::encode_const_value(
                             tcx,
+                            enc_ctx,
                             *ty,
                             &const_value,
                             val_cpn.reborrow().init_const_value(),
@@ -4682,25 +4684,144 @@ use rustc_span::RemapPathScopeComponents;
                     allocation_cpn.set_has_partial_pointers(has_partial_pointers);
                     allocation_cpn.fill_pointers(&pointers, |mut pointer_cpn, (offset, provenance)| {
                         pointer_cpn.set_offset(offset.bytes());
-                        Self::encode_provenance(tcx, *provenance, pointer_cpn.init_provenance());
+                        Self::encode_provenance(tcx, None, *provenance, pointer_cpn.init_provenance());
                     });
                 }
                 rustc_middle::mir::interpret::GlobalAlloc::TypeId{..} => global_alloc_cpn.set_type_id(()),
             }
         }
 
+        /// `enc_ctx` is given only for the pointer that is the value of a constant operand (see `staticTy` in vf_mir.capnp).
         fn encode_provenance(
             tcx: TyCtxt<'tcx>,
+            enc_ctx: Option<&mut EncCtx<'tcx, 'a>>,
             provenance: rustc_middle::mir::interpret::CtfeProvenance,
             mut provenance_cpn: crate::vf_mir_capnp::ctfe_provenance::Builder<'_>,
         ) {
             Self::encode_alloc_id(tcx, provenance.alloc_id(), provenance_cpn.reborrow().init_alloc());
             provenance_cpn.set_immutable(provenance.immutable());
             provenance_cpn.set_shared_ref(provenance.shared_ref());
+            // Approved 2026-12-15 (statics): the value of a `static` that nothing can write. Writing an immutable `static` whose type has no
+            // `UnsafeCell` is undefined behavior through any pointer, so its memory holds, for the whole run, the value that
+            // rustc evaluated for its initializer (the bytes rustc puts in the program). Not for `static mut`, not for a foreign
+            // or thread-local static, and not for a type with interior mutability.
+            if let rustc_middle::mir::interpret::GlobalAlloc::Static(def_id) = tcx.global_alloc(provenance.alloc_id()) {
+                // Approved 2026-12-15 (T1a link attributes): not for a static whose symbol the linker or the loader can bind to another definition
+                // (weak or other linkage, an exported or unmangled symbol name, its own section, std-internal or externally
+                // implementable symbols): then the memory read at run time need not hold this initializer. The same list as the
+                // SYMBOL check of unverified_code.rs, plus import_linkage, but checked on the static itself, so that it also
+                // covers statics of other crates.
+                let link_attrs = {
+                    use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;
+                    let attrs = tcx.codegen_fn_attrs(def_id);
+                    attrs.flags.contains(CodegenFnAttrFlags::NO_MANGLE)
+                        || attrs.flags.contains(CodegenFnAttrFlags::RUSTC_STD_INTERNAL_SYMBOL)
+                        || attrs.flags.contains(CodegenFnAttrFlags::EXTERNALLY_IMPLEMENTABLE_ITEM)
+                        || attrs.symbol_name.is_some()
+                        || attrs.link_section.is_some()
+                        || attrs.linkage.is_some()
+                        || attrs.import_linkage.is_some()
+                };
+                let frozen = !tcx.is_foreign_item(def_id)
+                    && tcx.static_mutability(def_id) == Some(rustc_middle::mir::Mutability::Not)
+                    && !tcx.is_thread_local_static(def_id)
+                    && tcx.generics_of(def_id).count() == 0
+                    && !link_attrs;
+                if frozen {
+                    let typing_env = ty::TypingEnv::fully_monomorphized();
+                    // Approved 2026-12-15 (T1 fix): normalized, as the types in a MIR body are, so that it can be compared with a pointer's type.
+                    let ty = tcx.type_of(def_id).instantiate_identity();
+                    let ty = tcx.try_normalize_erasing_regions(typing_env, ty).unwrap_or(ty.skip_normalization());
+                    if ty.is_freeze(tcx, typing_env) {
+                        // Approved 2026-12-15 (statics), as in our earlier draft 73cfe608 (vf-static28-wt): rustc does not set these flags on the
+                        // pointer to a `static` that a MIR body reads; the refinement checker needs them to evaluate the read.
+                        provenance_cpn.set_immutable(true);
+                        provenance_cpn.set_shared_ref(true);
+                        // Approved 2026-12-15 (T1 fix): the value only with the static's own type (staticTy), and only for a constant operand's
+                        // pointer: the MIR translator compares that type with the pointer's pointee type.
+                        if let (Some(enc_ctx), Ok(alloc)) = (enc_ctx, tcx.eval_static_initializer(def_id)) {
+                            let alloc = alloc.inner();
+                            if Self::static_value_supported(tcx, alloc, rustc_abi::Size::ZERO, ty) {
+                                provenance_cpn.set_has_static_value(true);
+                                Self::encode_ty(tcx, enc_ctx, ty, provenance_cpn.reborrow().init_static_ty());
+                                if let Ok(layout) = tcx.layout_of(typing_env.as_query_input(ty)) {
+                                    if let rustc_abi::FieldsShape::Array { stride, .. } = layout.fields {
+                                        provenance_cpn.set_static_elem_size(stride.bytes());
+                                    }
+                                }
+                                Self::encode_static_value(tcx, alloc, rustc_abi::Size::ZERO, ty, provenance_cpn.reborrow().init_static_value());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        /// Approved 2026-12-15 (statics): the value at `offset` in `alloc` can be given as a tree of integers, bools and chars (all bytes initialized,
+        /// no pointer among them).
+        fn static_value_supported(
+            tcx: TyCtxt<'tcx>,
+            alloc: &rustc_middle::mir::interpret::Allocation,
+            offset: rustc_abi::Size,
+            ty: ty::Ty<'tcx>,
+        ) -> bool {
+            let typing_env = ty::TypingEnv::fully_monomorphized();
+            let Ok(layout) = tcx.layout_of(typing_env.as_query_input(ty)) else { return false };
+            match ty.kind() {
+                ty::Int(_) | ty::Uint(_) | ty::Bool | ty::Char => {
+                    let range = rustc_middle::mir::interpret::AllocRange { start: offset, size: layout.size };
+                    matches!(alloc.read_scalar(&tcx, range, false), Ok(rustc_middle::mir::interpret::Scalar::Int(_)))
+                        && alloc.provenance().range_empty(range, &tcx)
+                }
+                ty::Array(elem_ty, _) => {
+                    let rustc_abi::FieldsShape::Array { stride, count } = layout.fields else { return false };
+                    (0..count).all(|i| Self::static_value_supported(tcx, alloc, offset + stride * i, *elem_ty))
+                }
+                ty::Tuple(tys) => tys
+                    .iter()
+                    .enumerate()
+                    .all(|(i, fty)| Self::static_value_supported(tcx, alloc, offset + layout.fields.offset(i), fty)),
+                _ => false,
+            }
+        }
+
+        fn encode_static_value(
+            tcx: TyCtxt<'tcx>,
+            alloc: &rustc_middle::mir::interpret::Allocation,
+            offset: rustc_abi::Size,
+            ty: ty::Ty<'tcx>,
+            cpn: crate::vf_mir_capnp::static_value::Builder<'_>,
+        ) {
+            let typing_env = ty::TypingEnv::fully_monomorphized();
+            let layout = tcx.layout_of(typing_env.as_query_input(ty)).unwrap();
+            match ty.kind() {
+                ty::Int(_) | ty::Uint(_) | ty::Bool | ty::Char => {
+                    let range = rustc_middle::mir::interpret::AllocRange { start: offset, size: layout.size };
+                    let Ok(rustc_middle::mir::interpret::Scalar::Int(scalar_int)) = alloc.read_scalar(&tcx, range, false) else {
+                        unreachable!()
+                    };
+                    Self::encode_scalar_int(tcx, &scalar_int, cpn.init_leaf());
+                }
+                ty::Array(elem_ty, _) => {
+                    let rustc_abi::FieldsShape::Array { stride, count } = layout.fields else { unreachable!() };
+                    let mut fields_cpn = cpn.init_fields(count.try_into().unwrap());
+                    for i in 0..count {
+                        Self::encode_static_value(tcx, alloc, offset + stride * i, *elem_ty, fields_cpn.reborrow().get(i.try_into().unwrap()));
+                    }
+                }
+                ty::Tuple(tys) => {
+                    let mut fields_cpn = cpn.init_fields(tys.len().try_into().unwrap());
+                    for (i, fty) in tys.iter().enumerate() {
+                        Self::encode_static_value(tcx, alloc, offset + layout.fields.offset(i), fty, fields_cpn.reborrow().get(i.try_into().unwrap()));
+                    }
+                }
+                _ => unreachable!(),
+            }
         }
 
         fn encode_const_value(
             tcx: TyCtxt<'tcx>,
+            enc_ctx: &mut EncCtx<'tcx, 'a>,
             ty: ty::Ty<'tcx>,
             const_value: &mir::ConstValue,
             mut const_value_cpn: const_value_cpn::Builder<'_>,
@@ -4719,7 +4840,7 @@ use rustc_span::RemapPathScopeComponents;
                     let scalar_cpn = const_value_cpn.init_scalar();
                     let mut scalar_ptr_cpn = scalar_cpn.init_ptr();
                     let (prov, offset) = pointer.prov_and_relative_offset();
-                    Self::encode_provenance(tcx, prov, scalar_ptr_cpn.reborrow().init_provenance());
+                    Self::encode_provenance(tcx, Some(enc_ctx), prov, scalar_ptr_cpn.reborrow().init_provenance());
                     scalar_ptr_cpn.set_offset(offset.bits());
                 }
                 CV::ZeroSized => {
