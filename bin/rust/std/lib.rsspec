@@ -12,6 +12,23 @@ mod verifast {
     //@ ens thread_token(t) &*& <&'static T>.own(t, result) &*& [_]ref_initialized(result);
     //@ on_unwind_ens false;
 
+    // Approved 2026-12-15 (statics). The MIR translator, and only it (ghost code cannot call a fn), translates a shared reference
+    // to a `static` that nothing can write (not `static mut`, not foreign, not thread-local, type without `UnsafeCell`) to a call
+    // of one of these two, with the value that rustc evaluated for the static's initializer. Writing such a static is undefined
+    // behavior through any pointer, so its memory holds that value for the whole run; the fraction is a dummy one, so the
+    // permission can never be used to write. For an array, the elements as an array chunk (so `S[i]` can be read).
+    fn produce_static_ref<T>(v: T) -> &'static T;
+    //@ req thread_token(?t);
+    //@ ens thread_token(t) &*& [_](<&'static T>.own(t, result)) &*& [_]ref_initialized(result) &*& [_]frac_borrow('static, ref_initialized_(result)) &*& [_](*result |-> v);
+    //@ on_unwind_ens false;
+
+    // For an array type A = [T; N] (a spec's parameter type cannot be `[T; N]`): `elems` are its N elements, and `elem_size` is
+    // rustc's size of T (the array's stride, from rustc's layout for the target), so that the address of element i is linear in i.
+    fn produce_static_array_ref<A, T>(elems: list<T>, n: usize, elem_size: usize) -> &'static A;
+    //@ req thread_token(?t) &*& length(elems) == n;
+    //@ ens thread_token(t) &*& [_](<&'static A>.own(t, result)) &*& [_]ref_initialized(result) &*& [_]frac_borrow('static, ref_initialized_(result)) &*& [_](result as *T)[..n] |-> elems &*& slice_ptr_valid::<T>(result as *T, n) == true &*& std::mem::size_of::<T>() == elem_size;
+    //@ on_unwind_ens false;
+
     fn unevaluated_constant<T>() -> T; // For now, the MIR translator translates a use of a const item to a call to this function
     //@ req true;
     //@ ens true;
@@ -232,6 +249,37 @@ mod iter {
         req true;
         ens rev_cloned_slice::<T, std::iter::Rev<std::iter::Cloned<std::slice::Iter<'a, T>>>>(i) == i.iter.it.as_slice();
     @*/
+
+    // Approved 2026-12-15 (statics, for Ch28's `div_rem_small`). `for a in s.iter_mut().rev()`. std: `impl<I: Iterator>
+    // IntoIterator for I` returns `self`; `Rev::next` is `self.iter.next_back()`, and slice::IterMut's `next_back` yields a
+    // reference to the LAST element still to come and shortens the iterator by one at the end (slice/iter/macros.rs). As for
+    // `IterMut::next` (TRUSTED, approved): the elements still to come are asked for because a reference to one of them is made;
+    // they are given back unchanged; the caller gets no more permission than it had (the result is a pointer).
+    impl<'a, T> std::iter::IntoIterator for std::iter::Rev<std::slice::IterMut<'a, T>> {
+
+        fn into_iter(self: std::iter::Rev<std::slice::IterMut<'a, T>>) -> std::iter::Rev<std::slice::IterMut<'a, T>>;
+        //@ req true;
+        //@ ens result == self;
+        //@ on_unwind_ens false;
+
+    }
+
+    impl<'a, T> std::iter::Iterator for std::iter::Rev<std::slice::IterMut<'a, T>> {
+
+        fn next<'b>(self: &'b mut std::iter::Rev<std::slice::IterMut<'a, T>>) -> std::option::Option<&'a mut T>;
+        //@ req (*self).iter |-> ?it &*& [?f](std::slice::IterMut_ptr(it))[..std::slice::IterMut_len(it)] |-> ?vs;
+        /*@
+        ens (*self).iter |-> ?it1 &*& [f](std::slice::IterMut_ptr(it))[..std::slice::IterMut_len(it)] |-> vs &*&
+            match result {
+                Option::None => std::slice::IterMut_len(it) == 0 &*& it1 == it,
+                Option::Some(x) => 0 < std::slice::IterMut_len(it) &*&
+                    x as *T == std::slice::IterMut_ptr(it) + (std::slice::IterMut_len(it) - 1) &*&
+                    std::slice::IterMut_ptr(it1) == std::slice::IterMut_ptr(it) &*& std::slice::IterMut_len(it1) == std::slice::IterMut_len(it) - 1
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
 
     impl std::iter::IntoIterator for std::iter::Rev<std::ops::Range<usize>> {
 
@@ -1621,6 +1669,13 @@ mod slice {
         @*/
         //@ on_unwind_ens false;
 
+        // Approved 2026-12-15 (statics, for Ch28's `div_rem_small`). `it.rev()`: std (iter/traits/iterator.rs) `Rev::new(self)`,
+        // which is `Rev { iter }`. Nothing is read or written.
+        fn rev(self: std::slice::IterMut<'a, T>) -> std::iter::Rev<std::slice::IterMut<'a, T>>;
+        //@ req true;
+        //@ ens result == std::iter::Rev::<std::slice::IterMut<'a, T>> { iter: self };
+        //@ on_unwind_ens false;
+
     }
 
     /*@
@@ -1837,6 +1892,14 @@ mod slice {
     @*/
 
     impl<T> [T] {
+
+        // Approved 2026-12-15 (statics, for Ch28's `div_rem_small`). `s.iter_mut()`. std (slice/mod.rs): `IterMut::new(self)`;
+        // `impl IntoIterator for &'a mut [T]` is `self.iter_mut()`, so this is the into_iter spec above (TRUSTED, approved),
+        // word for word. The caller gets no more permission than it had: the iterator is a pointer and a length.
+        fn iter_mut<'a>(self: &'a mut [T]) -> std::slice::IterMut<'a, T>;
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
+        //@ ens [f](self as *T)[..self.len()] |-> vs &*& std::slice::IterMut_ptr(result) == self as *T &*& std::slice::IterMut_len(result) == self.len();
+        //@ on_unwind_ens false;
 
         // TRUSTED (G216). "Returns an unsafe mutable pointer to the slice's buffer." The body is the cast
         // `self as *mut [T] as *mut T`. SOUNDNESS: the elements are asked for because `self` must be a valid reference when
