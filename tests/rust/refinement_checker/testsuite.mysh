@@ -255,6 +255,9 @@ begin_parallel
   !refinement-checker nested-const-block-swap_orig.rs nested-const-block-swap_verified_bad.rs
   !refinement-checker nested-fn-scope_orig.rs nested-fn-scope_verified_bad.rs
   refinement-checker static-closure_orig.rs static-closure_verified.rs
+  refinement-checker static-type-pun_orig.rs static-type-pun_verified.rs
+  !refinement-checker static-type-pun_orig.rs static-type-pun_verified_bad.rs
+  refinement-checker static-own-type_orig.rs static-own-type_verified.rs
   !refinement-checker promoted-generic_orig.rs promoted-generic_verified_bad.rs
   !refinement-checker promoted-two_orig.rs promoted-two_verified_bad.rs
   !refinement-checker promoted-in-array_orig.rs promoted-in-array_verified_bad.rs
