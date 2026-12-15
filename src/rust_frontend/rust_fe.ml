@@ -229,9 +229,30 @@ module Make (Args : RUST_FE_ARGS) = struct
 
   let parse_rs_file (rustc_args : string list) (extern_specs : string list) (rs_file_path : string) =
     Perf.init_windows_error_mode ();
-    (* The MIR is that of a build without overflow checks, so it has no unwind edge at an operation that overflows. *)
-    if Args.wrapping_arithmetic && not Args.ignore_unwind_paths then
-      raise (Parser.CompilationError "-wrapping_arithmetic requires -ignore_unwind_paths: in a build with overflow checks, an overflow panics, and the unwinding from there is not verified");
+    (* The MIR is that of a build without overflow checks, so it has no unwind edge at an operation that overflows.
+       DRAFT (not approved): with the paths after a panic checked, -wrapping_arithmetic is allowed only for a run that
+       says, in its own rustc arguments, that the build has no overflow checks (the last -C overflow-checks wins, as
+       in rustc). In such a build + - * << >> and negation wrap and never panic, so the MIR verified has every unwind
+       edge that the build has. The success message names the build. *)
+    let overflow_checks_off =
+      let norm s = String.map (fun c -> if c = '_' then '-' else c) s in
+      let setting s =
+        let s = norm s in
+        let p = "overflow-checks=" in
+        let lp = String.length p in
+        if String.length s >= lp && String.sub s 0 lp = p then Some (String.sub s lp (String.length s - lp)) else None
+      in
+      let rec last acc = function
+        | "-C" :: a :: rest -> last (match setting a with Some v -> Some v | None -> acc) rest
+        | a :: rest when String.length a > 2 && String.sub a 0 2 = "-C" ->
+          last (match setting (String.sub a 2 (String.length a - 2)) with Some v -> Some v | None -> acc) rest
+        | _ :: rest -> last acc rest
+        | [] -> acc
+      in
+      match last None rustc_args with Some ("off" | "no" | "n" | "false") -> true | _ -> false
+    in
+    if Args.wrapping_arithmetic && not Args.ignore_unwind_paths && not overflow_checks_off then
+      raise (Parser.CompilationError "-wrapping_arithmetic requires -ignore_unwind_paths, or -C overflow-checks=off in -rustc_args: in a build with overflow checks, an overflow panics, and the unwinding from there is not verified");
     match get_vf_mir_rd rustc_args rs_file_path with
     | Ok vf_mir_rd ->
       let targetTriple = VfMirRd.VfMir.target_triple_get vf_mir_rd in
@@ -241,7 +262,11 @@ module Make (Args : RUST_FE_ARGS) = struct
       if pointerWidth <> 8 * (1 lsl data_model.ptr_width) then
         raise (Parser.CompilationError (Printf.sprintf "C target %s does not match rustc target %s; specify a matching C target using the -target command-line option" data_model_name targetTriple));
       (* This changes what a successful run claims, so it is part of the success message. *)
-      let arithmetic = if Args.wrapping_arithmetic then "; -wrapping_arithmetic: overflow of + - * << >> and negation is allowed, not excluded; for builds without overflow checks or with panic=abort" else "" in
+      let arithmetic =
+        if not Args.wrapping_arithmetic then ""
+        else if Args.ignore_unwind_paths then "; -wrapping_arithmetic: overflow of + - * << >> and negation is allowed, not excluded; for builds without overflow checks or with panic=abort"
+        else "; -wrapping_arithmetic with the paths after a panic checked: overflow of + - * << >> and negation is allowed, not excluded; ONLY for builds without overflow checks"
+      in
       let trusted = match List.length (List.sort_uniq compare Args.trusted_fns) with 0 -> "" | n -> Printf.sprintf "; %d functions NOT VERIFIED (-trust_fn)" n in
       (!Stats.stats)#set_success_qualifier (Printf.sprintf "target: %s (%s)%s%s" targetTriple data_model_name arithmetic trusted);
       VfMirTr.translate_vf_mir extern_specs vf_mir_rd
