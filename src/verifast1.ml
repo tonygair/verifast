@@ -5342,7 +5342,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      function that is not listed here is refused as well, so that this list stays complete. *)
   let rust_translator_pure_funcs = [
     "returning"; "unwinding"; "fn_outcome_result"; "transmute_uint";
-    "ptr_len"; "ptr_unsize_array"; "ptr_wrapping_add"; "ptr_wrapping_sub"; "ref_origin"; "int_of_const"
+    "ptr_len"; "ptr_unsize_array"; "ptr_wrapping_add"; "ptr_wrapping_sub"; "ref_origin"; "int_of_const";
+    (* Approved 2026-12-15 (statics): the list of the elements of an array `static`, passed to std::verifast::produce_static_array_ref *)
+    "cons"; "nil"
   ]
 
   (* Rust: the address of the array place w (typechecked). As a value, an array place is its contents (a WDeref); its elements are found through its address. *)
@@ -5669,6 +5671,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | Operation (l, Not, [e]) -> 
       let w = checkcon e in
       (WOperation (l, Not, [w], boolt), boolt, None)
+    | Operation (l, (BitAnd|BitOr|BitXor as operator), [e1; e2]) when is_rust && (let (_, t1, _) = check e1 in unfold_inferred_type t1 = Bool) ->
+      (* Approved 2026-12-15 (as daa5f285 of 2026-12-11, not in 8fa5c41b): Rust's `&`, `|` and `^` on two bools (MIR emits `BitAnd` for the overflow
+         check of a signed division): both operands are MIR operands without side effects, so they are `&&`, `||` and `!=`. *)
+      check (Operation (l, (match operator with BitAnd -> And | BitOr -> Or | _ -> Neq), [e1; e2]))
     | Operation (l, (BitAnd|BitOr|BitXor|Mod as operator), [e1; e2]) ->
       let (w1, w2, t) = promote l e1 e2 in
       begin match t with
@@ -5885,6 +5891,24 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       *)
       let e = make_addr_of le e in
       check_deref_core functypemap funcmap classmap interfmap (pn,ilist) l tparams tenv inAnnotation e f
+    | Select (l, CallExpr (_, "#array_elem_value", [], [], [LitPat e], Static), f) when is_rust ->
+      (* Approved 2026-12-15 (statics): the MIR translator's read of a field of an array element (a Copy or Move operand `P[i].f`): the element's
+         value is read (from the array chunk, as for `P[i]`), then the field of that value. Reading the whole element asks for more
+         than reading the field, never less. *)
+      let (w, t, _) = check e in
+      begin match w, t with
+        WReadArray _, StructType (sn, targs) ->
+        begin match try_assoc sn structmap with
+        | Some (_, tparams, Some (_, fds, _), _, _) ->
+          begin match try_assoc f fds with
+          | None -> static_error l ("No such field in struct '" ^ sn ^ "'.") None
+          | Some (_, gh, ft, offset, _) ->
+            (WSelect (l, w, sn, tparams, f, ft, targs), instantiate_type (List.combine tparams targs) ft, None)
+          end
+        | _ -> static_error l ("Invalid dereference; struct type '" ^ sn ^ "' has not been defined.") None
+        end
+      | _ -> static_error l "DRAFT (statics): #array_elem_value: an array element of a struct type expected" None
+      end
     | Select (l, e, f) ->
       let (w, t, _) = check e in
       begin match w with

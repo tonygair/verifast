@@ -552,6 +552,25 @@ struct CtfeProvenance {
     alloc @0: GlobalAlloc; # For now, we assume the allocation graph is a tree
     immutable @1: Bool;
     sharedRef @2: Bool;
+    # Approved 2026-12-15 (statics): set only if `alloc` is a `static` that nothing can write (not `static mut`, not foreign, not thread-local,
+    # and its type is Freeze), and its type is built from integers, bools, arrays and tuples only. Then `staticValue` is its
+    # value, as rustc evaluated it (the bytes that are in the program), read field by field with rustc's layout.
+    # Set only for a pointer that is the value of a constant operand (not for a pointer stored inside a constant's memory).
+    hasStaticValue @3: Bool;
+    staticValue @4: StaticValue;
+    staticElemSize @5: UInt64; # If the static is an array: the size in bytes of its element type, from rustc's layout (its stride)
+    # Approved 2026-12-15 (T1 fix): the static's own type. `staticValue` and `staticElemSize` are read at this type. A pointer to the static can
+    # have another type (`std::array::from_ref(&S)`, a pointer cast in a `const`), so the MIR translator uses the value only if the
+    # pointer's pointee type is exactly this type.
+    staticTy @6: Ty;
+}
+
+# Approved 2026-12-15 (statics). A value of an integer, bool or char type is a leaf; an array or tuple has one child per element or field, in order.
+struct StaticValue {
+    union {
+        leaf @0: ScalarInt;
+        fields @1: List(StaticValue);
+    }
 }
 
 struct Pointer {

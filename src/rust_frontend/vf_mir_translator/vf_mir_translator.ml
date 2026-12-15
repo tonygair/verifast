@@ -2461,11 +2461,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           Field (name, Stdint.Uint32.to_int index)
       | Downcast variant_index -> Downcast (Stdint.Uint32.to_int variant_index)
 
-    let translate_projection (loc : Ast.loc) (elems : place_element list)
+    let translate_projection ?(value_read = false) (loc : Ast.loc) (elems : place_element list)
         (e : Ast.expr) (e_is_mutable : bool) :
         Ast.expr * bool (* result is mutable *) =
       let rec iter elems =
         match elems with
+        | Field (name, field_idx) :: ((Index _ | ConstantIndex _) :: _ as elems) when value_read ->
+            (* Approved 2026-12-15 (statics): a Copy operand `P[i].f`: the field of the element's value (see #array_elem_value in verifast1.ml) *)
+            let name = match name with Some name -> name | None -> string_of_int field_idx in
+            let e1, e1_is_mutable = iter elems in
+            (Ast.Select (loc, Ast.CallExpr (loc, "#array_elem_value", [], [], [ LitPat e1 ], Static), name), e1_is_mutable)
         | [] -> (e, e_is_mutable)
         | Deref :: elems ->
             let e1, e1_is_mutable = iter elems in
@@ -2518,7 +2523,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       in
       iter elems
 
-    let translate_place (place_cpn : PlaceRd.t) (loc : Ast.loc) :
+    let translate_place ?(value_read = false) (place_cpn : PlaceRd.t) (loc : Ast.loc) :
         (Ast.expr * bool (* the place is mutable *), _) result =
       let open PlaceRd in
       Rocq_writer.rocq_print_tuple TranslatorArgs.rocq_writer @@ fun () ->
@@ -2537,7 +2542,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 decode_place_element loc pe_cpn
       in
       Ok
-        (translate_projection loc (List.rev place_elems)
+        (translate_projection ~value_read loc (List.rev place_elems)
            (Ast.Var (loc, id))
            local_is_mutable)
 
@@ -2547,11 +2552,62 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         Ast.CallExpr
           (loc, "fn_outcome_result", [], [], [ LitPat expr ], Static)
 
+    (* Approved 2026-12-15 (T1 fix): t1 and t2 are the same type, for the types that a static value can have (see hasStaticValue in vf_mir.capnp):
+       integers, bool, char, arrays of a literal length, tuples. Source locations are ignored. Any other type: false. *)
+    let rec same_static_value_ty (t1 : Ast.type_expr) (t2 : Ast.type_expr) =
+      match t1, t2 with
+      | Ast.ManifestTypeExpr (_, (Ast.Int _ | Ast.Bool | Ast.RustChar as t1)), Ast.ManifestTypeExpr (_, t2) -> t1 = t2
+      | Ast.StaticArrayTypeExpr (_, elem_ty1, Ast.LiteralConstTypeExpr (_, n1)), Ast.StaticArrayTypeExpr (_, elem_ty2, Ast.LiteralConstTypeExpr (_, n2)) ->
+          n1 = n2 (* Z.t is a canonical decimal text *) && same_static_value_ty elem_ty1 elem_ty2
+      | Ast.StructTypeExpr (_, Some name1, None, [], tys1), Ast.StructTypeExpr (_, Some name2, None, [], tys2) ->
+          name1 = name2 && name1 = TrTyTuple.make_tuple_type_name (List.length tys1)
+          && List.length tys1 = List.length tys2 && List.for_all2 same_static_value_ty tys1 tys2
+      | _ -> false
+
     let translate_scalar (s_cpn : D.scalar) (ty : Ast.type_expr) (loc : Ast.loc)
         =
       let open ScalarRd in
       match s_cpn with
       | Int scalar_int_cpn -> translate_scalar_int scalar_int_cpn ty loc
+      | Ptr { provenance = { has_static_value = true; static_value; static_elem_size; static_ty; _ }; offset }
+        when Stdint.Uint64.to_int offset = 0
+             && (match ty with
+                 | Ast.RustRefTypeExpr (_, _, Shared, pointee_ty) ->
+                     (* Approved 2026-12-15 (T1 fix): only if the reference's pointee type is exactly the static's own type. A pointer to the
+                        static can have another type (`std::array::from_ref(&S)`, a pointer cast in a `const`); the value and the
+                        element size are those of the static's type, so at another type they would be false. Otherwise the
+                        reference is translated as any other constant reference (below), with no value. *)
+                     (match translate_decoded_ty static_ty loc with
+                      | Ok { Mir.vf_ty = static_vf_ty } -> same_static_value_ty static_vf_ty pointee_ty
+                      | Error _ -> false)
+                 | _ -> false) ->
+          (* Approved 2026-12-15 (statics): a shared reference to a `static` that nothing can write (see hasStaticValue in vf_mir.capnp). The
+             value is the one rustc evaluated. For an array, the elements as an array chunk, so that `S[i]` can be read. *)
+          let Ast.RustRefTypeExpr (_, _, Shared, pointee_ty) = ty in
+          let rec value_expr (v : D.static_value) (vty : Ast.type_expr) =
+            match v, vty with
+            | Leaf scalar_int, _ -> translate_scalar_int scalar_int vty loc
+            | Fields vs, Ast.StaticArrayTypeExpr (_, elem_ty, len_ty) ->
+                let* es = ListAux.try_map (fun v -> value_expr v elem_ty) vs in
+                Ok (Ast.CallExpr (loc, "Array_of_elems", [ elem_ty; len_ty ], [], [ LitPat (Ast.CallExpr (loc, "#list", [], [], List.map (fun e -> Ast.LitPat e) es, Static)) ], Static))
+            | Fields vs, Ast.StructTypeExpr (_, Some _, None, [], field_tys) when List.length vs = List.length field_tys ->
+                let* es = ListAux.try_map (fun (v, fty) -> value_expr v fty) (List.combine vs field_tys) in
+                Ok (Ast.CastExpr (loc, vty, Ast.InitializerList (loc, List.map (fun e -> (None, e)) es)))
+            | _ -> Ast.static_error loc "DRAFT (statics): this type of static value is not supported" None
+          in
+          let* expr =
+            match pointee_ty, static_value with
+            | Ast.StaticArrayTypeExpr (_, elem_ty, _), Fields vs ->
+                let* es = ListAux.try_map (fun v -> value_expr v elem_ty) vs in
+                Ok (Ast.CallExpr (loc, "std::verifast::produce_static_array_ref", [ pointee_ty; elem_ty ], [],
+                  [ LitPat (Ast.CallExpr (loc, "#list", [], [], List.map (fun e -> Ast.LitPat e) es, Static));
+                    LitPat (Ast.IntLit (loc, Big_int.big_int_of_int (List.length vs), true, false, NoLSuffix));
+                    LitPat (Ast.IntLit (loc, Big_int.big_int_of_int (Stdint.Uint64.to_int static_elem_size), true, false, NoLSuffix)) ], Static))
+            | _ ->
+                let* value = value_expr static_value pointee_ty in
+                Ok (Ast.CallExpr (loc, "std::verifast::produce_static_ref", [ pointee_ty ], [], [ LitPat value ], Static))
+          in
+          Ok (result_of_outcome loc expr)
       | Ptr _ ->
           match ty with
           | Ast.RustRefTypeExpr (_, _, Shared, pointee_ty) ->
@@ -2698,7 +2754,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | Copy place_cpn ->
           Rocq_writer.rocq_print_application TranslatorArgs.rocq_writer "Copy" @@ fun () ->
           Rocq_writer.rocq_print_argument TranslatorArgs.rocq_writer @@ fun () ->
-          let* place, place_is_mutable = translate_place place_cpn loc in
+          let* place, place_is_mutable = translate_place ~value_read:true place_cpn loc in
           Ok (`TrOperandCopy place)
       | Move place_cpn ->
           Rocq_writer.rocq_print_application TranslatorArgs.rocq_writer "Move" @@ fun () ->
