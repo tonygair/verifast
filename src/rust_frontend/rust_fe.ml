@@ -230,7 +230,7 @@ module Make (Args : RUST_FE_ARGS) = struct
   let parse_rs_file (rustc_args : string list) (extern_specs : string list) (rs_file_path : string) =
     Perf.init_windows_error_mode ();
     (* The MIR is that of a build without overflow checks, so it has no unwind edge at an operation that overflows.
-       DRAFT (not approved): with the paths after a panic checked, -wrapping_arithmetic is allowed only for a run that
+       Approved 2026-12-15: with the paths after a panic checked, -wrapping_arithmetic is allowed only for a run that
        says, in its own rustc arguments, that the build has no overflow checks (the last -C overflow-checks wins, as
        in rustc). In such a build + - * << >> and negation wrap and never panic, so the MIR verified has every unwind
        edge that the build has. The success message names the build. *)
