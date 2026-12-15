@@ -625,6 +625,10 @@ verifast -allow_should_fail -allow_dead_code raw_slice_as_mut_ptr.rs
 verifast -allow_should_fail -allow_dead_code raw_slice_as_mut_ptr_own.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_range_index.rs
 verifast -ignore_ref_creation -allow_should_fail -allow_dead_code ch28_array_index_rev_cmp.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code outcome_thin_pointer.rs
+verifast -allow_should_fail -allow_dead_code outcome_thin_pointer.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code outcome_thin_pointer_not_call.rs
+verifast -allow_should_fail -allow_dead_code outcome_thin_pointer_not_call.rs
 verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code slice_str_alive.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_searcher_std_specs.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_chars_as_str.rs
