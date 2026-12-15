@@ -2731,6 +2731,25 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             in
             let t = instantiate_type tpenv t0 in
             let r = get_unique_var_symb_ symbol_name t pure in
+            (* T4, Approved 2026-12-15. With unwind paths checked, a call of real code yields a fn_outcome<R>; the R it returns is reached only
+               through `returning`, and so never gets the G392 fact (no metadata) that the same call's result gets with -ignore_unwind_paths. Here,
+               and only here (the result of a call made by real code, in the run with unwind paths checked), give that R the fact: the outcome is
+               `unwinding`, or `returning(v)` for a fresh real value v of type R. Only if R is a pointer to a Sized type (assert_mk_pointer's test). *)
+            begin match unfold_inferred_type t with
+              InductiveType ("fn_outcome", [rt]) when dialect = Some Rust && not pure && not (Vfbindings.get Vfparam_ignore_unwind_paths vfbindings) ->
+              begin match unfold_inferred_type rt with
+                (PtrType pointeeType | RustRefType (_, _, pointeeType)) as rt
+                  when unfold_inferred_type pointeeType <> Void && sizedness_of_type pointeeType = Some true ->
+                let value = get_unique_var_symb symbol_name rt in
+                assert_mk_pointer value pointeeType false;
+                (* A pointer's prover type is ProverInductive, the boxed type of `returning`'s argument: no conversion. *)
+                ctxt#assert_term (ctxt#mk_or
+                  (ctxt#mk_eq r (mk_app (get_pure_func_symb "unwinding") []))
+                  (ctxt#mk_eq r (mk_app (get_pure_func_symb "returning") [value])))
+              | _ -> ()
+              end
+            | _ -> ()
+            end;
             let env'' = update env' result_var (prover_convert_term r t t0) in
             r, env''
         in
