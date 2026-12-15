@@ -54,6 +54,17 @@ let lifetime_name l a =
     Some x -> x
   | None -> raise (ParseException (l, "`'_` can be used only in a function that has exactly one elided lifetime"))
 
+(* T5, Approved 2026-12-15. The function that the parsed form of an `on_unwind { S }` block calls first (see `parse_on_unwind_stmt`).
+   No identifier contains a `#`. *)
+let on_unwind_marker_name = "#on_unwind"
+
+(* T5, Approved 2026-12-15. If `s` is a body ghost command that is an `on_unwind { S }` block and nothing else (`//@ on_unwind { S }` or
+   `/*@ on_unwind { S } @*/`), `Some` of the block `{ S }`. *)
+let on_unwind_block_body s =
+  match s with
+    PureStmt (_, BlockStmt (_, [], [ ExprStmt (CallExpr (_, f, [], [], [], Static)); body ], _, _)) when f = on_unwind_marker_name -> Some body
+  | _ -> None
+
 let is_expr_with_block = function
   IfExpr (_, _, _, _) -> true
 | SwitchExpr (_, _, _, _) -> true
@@ -663,10 +674,12 @@ and parse_spec_clauses l k = function%parser
 and parse_stmt = function%parser
   [ (Lexed (sp1, _), Kwd "/*@");
     [%let binder = opt (function%parser [ (_, Kwd "|"); (lx, Ident x); (_, Kwd "|") ] -> (lx, x))];
-    parse_stmt as s;
+    parse_ghost_command as s;
     (Lexed (_, sp2), Kwd "@*/") ] ->
   begin match binder with
     None -> PureStmt (Lexed (sp1, sp2), s)
+  | Some (lx, _) when on_unwind_block_body (PureStmt (Lexed (sp1, sp2), s)) <> None ->
+    raise (ParseException (lx, "An on_unwind block cannot have a binder |x|."))
   | Some (lx, x) ->
     (* A ghost command `|x| S` after an expression (Part B of the Ch21 three-limits design): x is bound to the value of
        the expression, in S only. The translator replaces the placeholder `#ghost_tail_value` with the place that the
@@ -739,9 +752,29 @@ and parse_stmt = function%parser
     (_, Kwd ";") 
   ]
   -> MergeFractionsStmt (l, a)
+| [ parse_nested_on_unwind_stmt as s ] -> s
 | [ parse_block_stmt as s ] -> s
 | [ parse_expr as e; (_, Kwd ";") ] -> ExprStmt e
 | [ (Lexed(spos, _), Kwd "return"); [%let e = opt parse_expr]; (Lexed(_, epos), Kwd ";") ] -> ReturnStmt (Lexed(spos, epos), e)
+(* T5, Approved 2026-12-15. `on_unwind { S }`, a ghost block for the path after a panic of the call, `assert!` or drop on the next line
+   (see `on_unwind_block_body` and the translator's `State.on_unwind_blocks`). `on_unwind` is not a keyword (an identifier followed by
+   `{`). It is allowed only as a ghost command of its own (`//@ on_unwind { S }` or `/*@ on_unwind { S } @*/`), and is parsed into
+   `{ #on_unwind(); { S } }`. No source text can name the function `#on_unwind`, so if such a command is not in a fn body that the
+   translator verifies, verifying it fails. Anywhere else (inside other ghost code, in S itself, in a lemma or a safety proof) it is
+   refused here. *)
+and parse_ghost_command stream =
+  match Lexer.Stream.npeek 2 stream with
+    [ (l, Ident "on_unwind"); (_, Kwd "{") ] ->
+    Lexer.Stream.junk stream;
+    let body = parse_block_stmt stream in
+    let (BlockStmt (_, _, _, closeBraceLoc, _)) = body in
+    BlockStmt (l, [], [ ExprStmt (CallExpr (l, on_unwind_marker_name, [], [], [], Static)); body ], closeBraceLoc, ref [])
+  | _ -> parse_stmt stream
+and parse_nested_on_unwind_stmt stream =
+  match Lexer.Stream.npeek 2 stream with
+    [ (l, Ident "on_unwind"); (_, Kwd "{") ] ->
+    raise (ParseException (l, "An on_unwind block is allowed only as a ghost command of its own (//@ on_unwind { ... }), not inside other ghost code."))
+  | _ -> raise Lexer.Stream.Failure
 and parse_match_stmt_arm = function%parser
   [ parse_expr as pat; (l, Kwd "=>"); parse_block_stmt as s ] -> SwitchStmtClause (l, pat, [s])
 and parse_produce_lemma_function_pointer_chunk_stmt_function_type_clause = function%parser

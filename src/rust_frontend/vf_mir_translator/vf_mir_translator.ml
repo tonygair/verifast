@@ -2295,23 +2295,193 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             |> Option.map fst
         in
         let line_of gs = let (_, gs_line, _), _ = Ast.(gs |> stmt_loc |> lexed_loc) in gs_line in
+        let take gs =
+          tagged_ghost_stmts := gs :: !tagged_ghost_stmts;
+          (* T5, Approved 2026-12-15: an `on_unwind` block does nothing where it is written; see `on_unwind_stmts_for_site`. *)
+          begin match Rust_parser.on_unwind_block_body gs with
+          | Some _ -> let l = Ast.stmt_loc gs in Ast.PureStmt (l, Ast.BlockStmt (l, [], [], l, ref []))
+          | None -> gs
+          end
+        in
         match by_position with
-        | Some gs -> tagged_ghost_stmts := gs :: !tagged_ghost_stmts; gs
+        | Some gs -> take gs
         | None ->
         match List.find_opt (fun gs -> line_of gs = line) untaken with
-        | Some gs -> tagged_ghost_stmts := gs :: !tagged_ghost_stmts; gs
+        | Some gs -> take gs
         | None ->
             (* Before, an uncaught Failure. *)
             Ast.static_error tag_loc
               (Printf.sprintf "No ghost command (left) on line %d for this ghost tag: the code here is reached more than once in the compiled program (for example, a ghost command in a macro that is used more than once, or in a match guard with several patterns). Move the ghost command out of the macro or guard" line)
               None
+
+      (* T5, Approved 2026-12-15. A ghost command `//@ on_unwind { S }` (or `/*@ on_unwind { S } @*/`) in a fn body, whose closing brace is
+         on the line just before a call, an `assert!` or a statement with a drop: if that call (or assert, or drop) unwinds, S is run on the path
+         after the panic once that path has left the `let_lft` blocks it is in, and before the unwind action (cleanup blocks, freeing the
+         locals, `on_unwind_ens`, the leak check). To that end the unwinding branch of the site jumps to a basic block of its own (an "on_unwind
+         block" `ouN`, see `on_unwind_branch`) that runs S and then the unwind action. That block is on no cycle through the head of a ghost
+         declaration block (it leads only to cleanup blocks or out of the fn), so `find_blocks` puts it outside the ghost declaration blocks,
+         and the jump to it leaves them: VeriFast's own rule for leaving such a block gives back the part of each `let_lft` token that the
+         block held, and the ghost variables declared in the block are not in scope in S. If the block is still inside a ghost declaration
+         block (which a loop around the site can cause), the fn is refused (`check_on_unwind_blocks_placed`). S is an ordinary ghost command
+         there (`PureStmt`: no writes to real memory or real locals). The call's result is bound only in the `returning` arm, not in S.
+         With -ignore_unwind_paths there is no such path, so S is not run (it is parsed only).
+         A site is a terminator that may unwind (unwind action `Continue` or `Cleanup`, as MIR says, in both runs): a call that VeriFast models
+         with an outcome (not a ghost tag), a drop, or an `Assert` (`assert!` is a call of a panic fn). A call that VeriFast evaluates itself
+         has no unwinding branch: it is not a site. Refused (`check_on_unwind_blocks`): a block with no site on the next line (with its own
+         message if a call that VeriFast evaluates itself is there), a block with more than one site on the next line, and two blocks for the
+         same line. An `on_unwind` block inside other ghost code is refused by the parser. *)
+      type on_unwind_block = { ou_loc : Ast.loc; ou_path : string; ou_line : int; ou_body : Ast.stmt; ou_sites : Ast.loc list ref }
+
+      let on_unwind_blocks : on_unwind_block list =
+        Args.ghost_stmts |> List.filter_map @@ fun gs ->
+          match Rust_parser.on_unwind_block_body gs with
+          | None -> None
+          | Some (Ast.BlockStmt (_, _, _, close_brace_loc, _) as body) ->
+            (* The block's last line: that of the end of its ghost range (just after `@*/`; the range of a `//@` line ends at the start of
+               the next line, column 1), and at least that of the closing brace of S. *)
+            let _, (path, brace_line, _) = Ast.lexed_loc close_brace_loc in
+            let _, (_, end_line, end_col) = Ast.lexed_loc (Ast.stmt_loc gs) in
+            let end_line = if end_col <= 1 then end_line - 1 else end_line in
+            Some { ou_loc = Ast.stmt_loc gs; ou_path = path; ou_line = max brace_line end_line + 1; ou_body = body; ou_sites = ref [] }
+
+      let on_unwind_line_of (b : on_unwind_block) (loc : Ast.loc) =
+        let (path, line, _), _ = Ast.lexed_loc loc in
+        b.ou_path = path && b.ou_line = line
+
+      (* The variables that ghost statement `s` uses (`Var`) and the ones it declares (`let`, `?x` patterns, parameters of a produced
+         fn or lemma pointer chunk), with their locations. For the statement forms of Rust ghost code (Rust_parser.parse_stmt). *)
+      let on_unwind_names (s : Ast.stmt) : (Ast.loc * string) list * (Ast.loc * string) list =
+        let used = ref [] and bound = ref [] in
+        let rec pat_binders p =
+          match p with
+          | Ast.VarPat (l, x) -> bound := (l, x) :: !bound
+          | Ast.CtorPat (_, _, ps) -> List.iter pat_binders ps
+          | Ast.LitPat e -> expr e
+          | _ -> ()
+        and expr e =
+          e |> Ast.expr_iter @@ function
+            | Ast.Var (l, x) -> used := (l, x) :: !used
+            | Ast.CallExpr (_, _, _, ps0, ps, _) -> List.iter pat_binders (ps0 @ ps)
+            | Ast.ExprCallExpr (_, _, ps) -> List.iter pat_binders ps
+            | Ast.PointsTo (_, _, _, p) | Ast.MatchAsn (_, _, p) -> pat_binders p
+            | Ast.PredAsn (_, _, _, ps0, ps, _) -> List.iter pat_binders (ps0 @ ps)
+            | Ast.PredExprAsn (_, _, ps) -> List.iter pat_binders ps
+            | Ast.CoefAsn (_, p, _) -> pat_binders p
+            | _ -> ()
+        in
+        let stmt_exprs (s : Ast.stmt) =
+          match s with
+          | Ast.ExprStmt e | Ast.Assert (_, e) | Ast.Leak (_, e) | Ast.InvariantStmt (_, e) | Ast.MergeFractionsStmt (_, e)
+          | Ast.ReturnStmt (_, Some e) | Ast.IfStmt (_, e, _, _) -> expr e
+          | Ast.SpecStmt (_, req, ens) -> expr req; expr ens
+          | Ast.DeclStmt (_, ds) ->
+            ds |> List.iter (fun (lx, _, x, init, _) -> Option.iter expr init; bound := (lx, x) :: !bound)
+          | Ast.Open (_, target, _, _, ps0, ps, coef) | Ast.Close (_, target, _, _, ps0, ps, coef) ->
+            Option.iter expr target; List.iter pat_binders (ps0 @ ps); Option.iter pat_binders coef
+          | Ast.SwitchStmt (_, e, cs) ->
+            expr e;
+            cs |> List.iter (function Ast.SwitchStmtClause (_, p, _) -> expr p | _ -> ())
+          | Ast.WhileStmt (_, e, spec, decr, _, _) ->
+            expr e; Option.iter expr decr;
+            begin match spec with
+            | Some (Ast.LoopInv p) -> expr p
+            | Some (Ast.LoopSpec (pre, post)) -> expr pre; expr post
+            | None -> ()
+            end
+          | Ast.ProduceLemmaFunctionPointerChunkStmt (_, e_opt, ft_opt, _) ->
+            Option.iter expr e_opt;
+            ft_opt |> Option.iter (fun (_, _, args, params, _, _, _) ->
+              List.iter expr args; List.iter (fun (l, x) -> bound := (l, x) :: !bound) params)
+          | Ast.ProduceFunctionPointerChunkStmt (_, _, fpe, _, args, params, _, _, _) ->
+            expr fpe; List.iter expr args; List.iter (fun (l, x) -> bound := (l, x) :: !bound) params
+          | _ -> ()
+        in
+        Ast.stmt_iter stmt_exprs s;
+        (!used, !bound)
+
+      (* The source ranges of the ghost declaration blocks of this body that declare a `let_lft` lifetime. *)
+      let let_lft_block_ranges =
+        Args.ghost_stmts |> List.filter_map @@ function
+          | Ast.BlockStmt (l, decls, [ ExprStmt (CallExpr (_, "#ghost_decl_block_start", [], [], [], Static)) ], close_brace_loc, _)
+            when List.exists (function Ast.TypeWithTypeidDecl _ -> true | _ -> false) decls ->
+            let start, _ = Ast.lexed_loc l in
+            let _, end_ = Ast.lexed_loc close_brace_loc in
+            Some (start, end_)
+          | _ -> None
+
+      let pos_within ((path, line, col) : Ast.srcpos) (((path0, line0, col0), (path1, line1, col1)) : Ast.srcpos * Ast.srcpos) =
+        path = path0 && path = path1 && (line, col) >= (line0, col0) && (line, col) <= (line1, col1)
+
+      (* Ghost variables declared inside the let_lft blocks around a site are not in scope in S. (VeriFast keeps them in its
+         environment when a path jumps out of such a block, so this is checked here, by name: S may not use a name that a ghost
+         command inside one of those blocks declares.) *)
+      let check_on_unwind_scope (b : on_unwind_block) (site : Ast.loc) =
+        let site_pos, _ = Ast.lexed_loc site in
+        let ranges = let_lft_block_ranges |> List.filter (pos_within site_pos) in
+        if ranges <> [] then begin
+          let declared_inside =
+            Args.ghost_stmts |> List.concat_map @@ fun gs ->
+              let gs_pos, _ = Ast.lexed_loc (Ast.stmt_loc gs) in
+              if Rust_parser.on_unwind_block_body gs = None && List.exists (pos_within gs_pos) ranges then
+                List.map snd (snd (on_unwind_names gs))
+              else []
+          in
+          let used, _ = on_unwind_names b.ou_body in
+          used |> List.iter @@ fun (l, x) ->
+            if List.mem x declared_inside then
+              Ast.static_error l (Printf.sprintf "'%s' is a ghost variable declared inside a let_lft block around this site; it is not in scope in the on_unwind block, which runs after the path after the panic has left that block." x) None
+        end
+
+      (* The S of the `on_unwind` block for the site at `loc`, if any (records the site). *)
+      let on_unwind_stmts_for_site (loc : Ast.loc) =
+        on_unwind_blocks |> List.filter_map @@ fun b ->
+          if on_unwind_line_of b loc then begin
+            b.ou_sites := loc :: !(b.ou_sites);
+            (* With -ignore_unwind_paths, S is only parsed. *)
+            if not TranslatorArgs.ignore_unwind_paths then check_on_unwind_scope b loc;
+            Some (Ast.PureStmt (b.ou_loc, b.ou_body))
+          end else None
+
+      (* The locations of the calls that VeriFast evaluates itself (no unwinding branch); only for the message of a refusal. *)
+      let self_evaluated_calls : Ast.loc list ref = ref []
+
+      let check_on_unwind_blocks () =
+        on_unwind_blocks |> List.iter @@ fun b ->
+          if List.exists (fun b' -> b' != b && b'.ou_path = b.ou_path && b'.ou_line = b.ou_line) on_unwind_blocks then
+            Ast.static_error b.ou_loc "There is another on_unwind block for the same line. Write one block." None;
+          match !(b.ou_sites) with
+          | [ _ ] -> ()
+          | [] when List.exists (on_unwind_line_of b) !self_evaluated_calls ->
+            Ast.static_error b.ou_loc "The only call on the next line is one that VeriFast evaluates itself; it cannot unwind, so this on_unwind block is for nothing." None
+          | [] -> Ast.static_error b.ou_loc "This on_unwind block has no call, assert! or drop that may unwind on the next line." None
+          | _ -> Ast.static_error b.ou_loc "There is more than one call, assert! or drop that may unwind on the next line. An on_unwind block must be for one of them only." None
+
+      (* The basic blocks made for on_unwind ghost steps, in the order made: `u<N>` for a block written directly after a call (Part C;
+         see translate_fn_call) and `ou<N>` for a `//@ on_unwind { S }` command before a site (T5; see `on_unwind_branch`). *)
+      let on_unwind_bblocks : Mir.basic_block list ref = ref []
+
+      (* After `find_blocks`: no on_unwind block, of either form, is inside a ghost declaration block (such as that of a `let_lft`). *)
+      let check_on_unwind_blocks_placed () =
+        !on_unwind_bblocks |> List.iter @@ fun (bb : Mir.basic_block) ->
+          let rec iter (p : Mir.basic_block option) =
+            match p with
+            | None -> ()
+            | Some p ->
+              begin match p.terminator_stmts with
+              | [ Ast.BlockStmt (_, _, [ ExprStmt (CallExpr (_, "#ghost_decl_block_start", [], [], [], Static)) ], _, _) ] ->
+                let Ast.PureStmt (l, _) :: _ = bb.statements in
+                Ast.static_error l "Not supported: the path after the panic of this site does not leave the let_lft (or other ghost declaration) block around it before the on_unwind block would run (a loop around the site can cause this)." None
+              | _ -> ()
+              end;
+              iter p.parent
+          in
+          iter bb.parent
+
       let body_tr_defs_ctx = Args.body_tr_defs_ctx
 
       (* -track_raw_ref_mut: when the first local (MIR name) goes out of scope, end_ref_mut is called for the reference in the second. And the `&mut` locals from which a reborrow is not tracked. See find_ref_mut_ends. *)
       let raw_ref_mut_ends : (string * string) list ref = ref []
 
-      (* The basic blocks `u<N>` made for the `on_unwind` ghost blocks of calls (Part C; see translate_fn_call). *)
-      let on_unwind_bblocks : Mir.basic_block list ref = ref []
       let handed_on_refs : string list ref = ref []
 
       (* The parameters of the body that are not `mut`: their value is the argument for the whole body. An argument cannot be
@@ -3396,6 +3566,40 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           Ast.PureStmt (pl, Ast.BlockStmt (bl, [], Ast.DeclStmt (dl, [ (lx, None, x, Some value, r) ]) :: ss, cl, lf))
       | s -> s
 
+    (* T5, Approved 2026-12-15. Whether a terminator with this unwind action is a site for an `on_unwind` block (see
+       `State.on_unwind_stmts_for_site`): its unwinding continues in this body or in the caller. *)
+    let unwind_action_may_unwind (unwind_action_cpn : UnwindActionRd.t) =
+      let open UnwindActionRd in
+      match get unwind_action_cpn with
+      | Continue | Cleanup _ -> true
+      | _ -> false
+
+    (* T5, Approved 2026-12-15. The unwinding branch of a site with the S of its `on_unwind` block (`on_unwind_stmts`, from
+       `State.on_unwind_stmts_for_site`): a jump to a new basic block that runs S and then the unwind action (`unwind_stmts`, to
+       `unwind_targets`). See `State.on_unwind_blocks`. Without S, the unwind action itself. *)
+    let on_unwind_branch (loc : Ast.loc) (on_unwind_stmts : Ast.stmt list) ((unwind_stmts, unwind_targets) : Ast.stmt list * string list) =
+      match on_unwind_stmts with
+      | [] -> (unwind_stmts, unwind_targets)
+      | _ ->
+          let id = Printf.sprintf "ou%d" (List.length !State.on_unwind_bblocks) in
+          let bb : Mir.basic_block =
+            {
+              id;
+              statements = on_unwind_stmts;
+              terminator_stmts = unwind_stmts;
+              terminator = EncodedTerminator;
+              successors = unwind_targets;
+              external_predecessor_count = 0;
+              internal_predecessor_count = 0;
+              walk_state = NotSeen;
+              is_block_head = false;
+              parent = None;
+              children = [];
+            }
+          in
+          State.on_unwind_bblocks := !State.on_unwind_bblocks @ [ bb ];
+          ([ Ast.GotoStmt (loc, id) ], [ id ])
+
     let translate_fn_call (fn_call_data_cpn : FnCallDataRd.t) (loc : Ast.loc) =
       let open FnCallDataRd in
       Rocq_writer.rocq_print_application TranslatorArgs.rocq_writer "Call" @@ fun () ->
@@ -3419,9 +3623,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           ghost_generic_arg_list_opt_cpn (List.map D.decode_generic_arg (real_substs_get_list fn_call_data_cpn)) (trait_args_unknown_get fn_call_data_cpn)
           (bounds_unknown_get fn_call_data_cpn)
       in
+      (* T5, Approved 2026-12-15: the S of an `on_unwind` block for this call, on its unwinding branch (see `on_unwind_branch`). *)
+      let on_unwind_stmts =
+        match fn_call_rexpr with
+        | FnCallOutcome (Ast.CallExpr (_, "VeriFast_ghost_command", [], [], [], Ast.Static)) -> []
+        | FnCallOutcome _ when unwind_action_may_unwind (unwind_action_get fn_call_data_cpn) ->
+            State.on_unwind_stmts_for_site loc
+        | FnCallOutcome _ -> []
+        | FnCallResult (Ast.CallExpr (_, "#VeriFast_ghost_tail", _, _, _, _)) -> []
+        | FnCallResult _ -> State.self_evaluated_calls := loc :: !State.self_evaluated_calls; []
+      in
       let unwind_stmts, unwind_targets =
         if TranslatorArgs.ignore_unwind_paths then ([], [])
-        else translate_unwind_action (unwind_action_get fn_call_data_cpn) loc
+        else on_unwind_branch loc on_unwind_stmts (translate_unwind_action (unwind_action_get fn_call_data_cpn) loc)
       in
       (* Part C: `f(..) /*@ on_unwind { S } @*/`. On the path where the call unwinds, the unwind action U (return unwinding,
          or goto the cleanup block) becomes `goto u<N>`, and a new basic block u<N> holds `S; U`. u<N> cannot reach the end of
@@ -3706,6 +3920,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let* place, place_is_mutable = translate_place place_cpn loc in
           let target_cpn = target_get drop_data_cpn in
           let target = translate_basic_block_id target_cpn in
+          (* T5, Approved 2026-12-15: the S of an `on_unwind` block for this drop, on its unwinding branch (see `on_unwind_branch`). *)
+          let on_unwind_stmts =
+            if unwind_action_may_unwind (unwind_action_get drop_data_cpn) then State.on_unwind_stmts_for_site loc else []
+          in
           let unfreeze_stmts, freeze_stmts =
             if place_is_mutable then ([], [])
             else
@@ -3737,7 +3955,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             if TranslatorArgs.ignore_unwind_paths then (Ast.ExprStmt call, [])
             else
               let unwind_stmts, unwind_targets =
-                translate_unwind_action (unwind_action_get drop_data_cpn) loc
+                on_unwind_branch loc on_unwind_stmts (translate_unwind_action (unwind_action_get drop_data_cpn) loc)
               in
               ( Ast.SwitchStmt
                   ( loc,
@@ -3809,6 +4027,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           in
           let expected = expected_get assert_data_cpn in
           let target = translate_basic_block_id (target_get assert_data_cpn) in
+          (* T5, Approved 2026-12-15: the S of an `on_unwind` block for this assert, on its unwinding branch (see `on_unwind_branch`). *)
+          let on_unwind_stmts =
+            if unwind_action_may_unwind (unwind_action_get assert_data_cpn) then State.on_unwind_stmts_for_site loc else []
+          in
           let fail_stmts, fail_targets =
             if TranslatorArgs.ignore_unwind_paths then
               ( [
@@ -3816,7 +4038,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                     (Ast.CallExpr (loc, "std::process::abort", [], [], [], Ast.Static));
                 ],
                 [] )
-            else translate_unwind_action (unwind_action_get assert_data_cpn) loc
+            else on_unwind_branch loc on_unwind_stmts (translate_unwind_action (unwind_action_get assert_data_cpn) loc)
           in
           let goto_target = [ Ast.GotoStmt (loc, target) ] in
           let if_stmt =
@@ -7062,7 +7284,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       translate_basic_block ret_place_id bblock_cpn)
                     bblocks_cpn
             in
+            (* T5, Approved 2026-12-15: each `on_unwind` block has exactly one site; the basic blocks that run their S (both forms) come
+               after the MIR's (the first basic block is the entry), and are outside every ghost declaration block. *)
+            State.check_on_unwind_blocks ();
             let toplevel_blocks = find_blocks (bblocks @ !State.on_unwind_bblocks) in
+            State.check_on_unwind_blocks_placed ();
             let vf_bblocks =
               translate_basic_blocks_to_stmts toplevel_blocks []
             in

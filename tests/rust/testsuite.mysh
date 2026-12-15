@@ -581,6 +581,29 @@ verifast -allow_dead_code -allow_should_fail loop_spec_unwind_continue.rs
 verifast -allow_dead_code -allow_should_fail drop_contract_unwind.rs
 verifast -allow_dead_code -allow_should_fail drop_contract_unwind_refused.rs
 verifast -allow_dead_code -allow_should_fail drop_generic_unwind.rs
+verifast -allow_dead_code -allow_should_fail on_unwind_g3.rs
+verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail on_unwind_g3.rs
+verifast -allow_dead_code -allow_should_fail on_unwind_p5.rs
+verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail on_unwind_p5.rs
+verifast -allow_dead_code -allow_should_fail on_unwind_sites.rs
+verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail on_unwind_sites.rs
+verifast -allow_dead_code -allow_should_fail on_unwind_refused.rs
+verifast -allow_dead_code -allow_should_fail on_unwind_scope.rs
+verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail on_unwind_parse_only.rs
+verifast -allow_dead_code -allow_should_fail on_unwind_dangling.rs
+verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail on_unwind_dangling.rs
+verifast -allow_dead_code -allow_should_fail on_unwind_two_sites.rs
+verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail on_unwind_two_sites.rs
+verifast -allow_dead_code -allow_should_fail on_unwind_self_evaluated.rs
+verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail on_unwind_self_evaluated.rs
+verifast -allow_dead_code -allow_should_fail on_unwind_two_blocks.rs
+verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail on_unwind_two_blocks.rs
+!verifast -allow_dead_code on_unwind_nested.rs
+!verifast -ignore_unwind_paths -allow_dead_code on_unwind_nested.rs
+!verifast -allow_dead_code on_unwind_in_lemma.rs
+!verifast -ignore_unwind_paths -allow_dead_code on_unwind_in_lemma.rs
+!verifast -allow_dead_code on_unwind_in_safety_proof.rs
+!verifast -ignore_unwind_paths -allow_dead_code on_unwind_in_safety_proof.rs
 verifast -allow_dead_code -allow_should_fail loop_inv_binding.rs
 verifast -allow_should_fail type_pred_defs_for_imported_structs.rs
 verifast -allow_should_fail duplicate_type_pred_defs.rs
