@@ -27,6 +27,14 @@ verifast -ignore_unwind_paths -allow_dead_code array_repeat_write.rs
 verifast -allow_should_fail unsized_cast.rs
 verifast -allow_should_fail size_of_ptr_unsized.rs
 verifast -allow_should_fail -allow_dead_code leaked_fraction_merge.rs
+verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code t1fix_static_type_pun.rs
+verifast -skip_specless_fns -allow_should_fail -allow_dead_code t1fix_static_type_pun.rs
+verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code t1fix_static_from_ref_safe.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code t1fix_static_values.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code t1fix_static_mut_refused.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code t1fix_static_cell_refused.rs
+verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code t1fix_static_link_attrs.rs
+verifast -skip_specless_fns -allow_should_fail -allow_dead_code t1fix_static_link_attrs.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/ref_share.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/ref_own.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume type_pred_foreign/ptr_share.rs
@@ -397,6 +405,9 @@ cd same_path
     cargo verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code
   cd ../..
 cd ..
+cd t1fix_extern_weak/main
+  cargo verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code
+cd ../..
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code specialized_impls.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code specialized_impls_trait_spec.rs
 verifast -ignore_unwind_paths -allow_should_fail generic_required_fn_spec.rs
