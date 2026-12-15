@@ -197,6 +197,42 @@ mod iter {
         iter: I,
     }
 
+    // DRAFT S8 (bignum `Ord::cmp`): `iter().cloned().rev()` on a slice, and `cmp` of two of those, for T = u64 and T = u8 only.
+    struct Cloned<I> {
+        it: I,
+    }
+
+    impl<'a, T> std::iter::Iterator for std::iter::Cloned<std::slice::Iter<'a, T>> {
+        fn rev(self: std::iter::Cloned<std::slice::Iter<'a, T>>) -> std::iter::Rev<std::iter::Cloned<std::slice::Iter<'a, T>>>;
+        //@ req true;
+        //@ ens result == std::iter::Rev::<std::iter::Cloned<std::slice::Iter<'a, T>>> { iter: self };
+        //@ on_unwind_ens false;
+    }
+
+    impl<'a, T> std::iter::Iterator for std::iter::Rev<std::iter::Cloned<std::slice::Iter<'a, T>>> {
+        fn cmp<I>(self: std::iter::Rev<std::iter::Cloned<std::slice::Iter<'a, T>>>, other: I) -> std::cmp::Ordering;
+        /*@
+        req (typeid(T) == typeid(u64) || typeid(T) == typeid(u8)) == true &*&
+            typeid(I) == typeid(std::iter::Rev<std::iter::Cloned<std::slice::Iter<'a, T>>>) &*&
+            std::slice::elems_alive::<T>(self.iter.it.as_slice() as *T, self.iter.it.as_slice().len(), ?a) &*&
+            std::slice::elems_alive::<T>(std::iter::rev_cloned_slice::<T, I>(other) as *T, std::iter::rev_cloned_slice::<T, I>(other).len(), ?b);
+        @*/
+        /*@
+        ens std::slice::elems_alive::<T>(self.iter.it.as_slice() as *T, self.iter.it.as_slice().len(), a) &*&
+            std::slice::elems_alive::<T>(std::iter::rev_cloned_slice::<T, I>(other) as *T, std::iter::rev_cloned_slice::<T, I>(other).len(), b);
+        @*/
+        //@ on_unwind_ens false;
+    }
+
+    /*@
+    // DRAFT S8: the elements that remain in `other` of `cmp`, when it is a `Rev<Cloned<slice::Iter<T>>>`. Unspecified for other types.
+    fix rev_cloned_slice<T, I>(i: I) -> *[T];
+
+    lem_auto(rev_cloned_slice::<T, std::iter::Rev<std::iter::Cloned<std::slice::Iter<'a, T>>>>(i)) rev_cloned_slice_def<'a, T: ?Sized>(i: std::iter::Rev<std::iter::Cloned<std::slice::Iter<'a, T>>>);
+        req true;
+        ens rev_cloned_slice::<T, std::iter::Rev<std::iter::Cloned<std::slice::Iter<'a, T>>>>(i) == i.iter.it.as_slice();
+    @*/
+
     impl std::iter::IntoIterator for std::iter::Rev<std::ops::Range<usize>> {
 
         fn into_iter(self: std::iter::Rev<std::ops::Range<usize>>) -> std::iter::Rev<std::ops::Range<usize>>;
@@ -330,7 +366,6 @@ mod num {
         //@ req true;
         //@ ens true;
         //@ on_unwind_ens false;
-
         // TRUSTED, approved by Tony 2026-12-11 14:53 (for Ch28's `from_u64`): only that it returns, without touching memory.
         // Nothing is said about the result. std: `unbounded_shr` gives 0 when `rhs >= 64` and cannot panic.
         fn unbounded_shr(self: u64, rhs: u32) -> u64;
@@ -349,7 +384,6 @@ mod num {
         //@ req true;
         //@ ens true;
         //@ on_unwind_ens false;
-
     }
 
     /*@
@@ -1777,6 +1811,12 @@ mod slice {
         //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <B>.own(t, result);
         //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
 
+        // DRAFT S8 (bignum `Ord::cmp`): wraps the iterator.
+        fn cloned<'c, U>(self: std::slice::Iter<'a, T>) -> std::iter::Cloned<std::slice::Iter<'a, T>>;
+        //@ req true;
+        //@ ens result == std::iter::Cloned::<std::slice::Iter<'a, T>> { it: self };
+        //@ on_unwind_ens false;
+
     }
 
     // Safety (std docs): `data` must be non-null, valid for both reads and writes for `len * size_of::<T>()`
@@ -2198,6 +2238,26 @@ mod slice {
     impl std::ops::IndexMut<std::ops::RangeTo<usize>> for [u8; 3] {
 
         fn index_mut<'a>(self: &'a mut [u8; 3], index: std::ops::RangeTo<usize>) -> &'a mut [u8];
+        //@ req [?f](self as *u8)[..3] |-> ?vs &*& slice_ptr_valid::<u8>(self as *u8, 3) == true;
+        //@ ens [f](self as *u8)[..3] |-> vs &*& index.end <= 3 &*& result as *u8 == self as *u8 &*& result.len() == index.end;
+        //@ on_unwind_ens [f](self as *u8)[..3] |-> vs;
+
+    }
+
+    // DRAFT S5 (bignum): `&a[..end]` on an ARRAY, shared. As the approved `&mut a[..end]` array form above.
+    impl std::ops::Index<std::ops::RangeTo<usize>> for [u64; 20] {
+
+        fn index<'a>(self: &'a [u64; 20], index: std::ops::RangeTo<usize>) -> &'a [u64];
+        //@ req [?f](self as *u64)[..20] |-> ?vs &*& slice_ptr_valid::<u64>(self as *u64, 20) == true;
+        //@ ens [f](self as *u64)[..20] |-> vs &*& index.end <= 20 &*& result as *u64 == self as *u64 &*& result.len() == index.end;
+        //@ on_unwind_ens [f](self as *u64)[..20] |-> vs;
+
+    }
+
+    // DRAFT S5 (bignum), `[u8; 3]` form.
+    impl std::ops::Index<std::ops::RangeTo<usize>> for [u8; 3] {
+
+        fn index<'a>(self: &'a [u8; 3], index: std::ops::RangeTo<usize>) -> &'a [u8];
         //@ req [?f](self as *u8)[..3] |-> ?vs &*& slice_ptr_valid::<u8>(self as *u8, 3) == true;
         //@ ens [f](self as *u8)[..3] |-> vs &*& index.end <= 3 &*& result as *u8 == self as *u8 &*& result.len() == index.end;
         //@ on_unwind_ens [f](self as *u8)[..3] |-> vs;
