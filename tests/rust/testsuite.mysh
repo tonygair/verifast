@@ -155,6 +155,7 @@ verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_
 verifast -ignore_unwind_paths -skip_specless_fns -allow_should_fail -allow_dead_code trait_impl_routing_generic_trait.rs
 verifast -allow_should_fail -allow_dead_code slice_iter_specs.rs
 verifast -allow_should_fail -allow_dead_code slice_iter_next.rs
+verifast -allow_should_fail -allow_dead_code slice_iter_own.rs
 verifast -allow_should_fail -allow_dead_code slice_as_chunks.rs
 verifast -allow_should_fail -allow_dead_code nonzero_own.rs
 verifast -rustc_args "--edition 2021" -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code iter_map_sum.rs

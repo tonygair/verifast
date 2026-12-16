@@ -1576,13 +1576,21 @@ mod slice {
     // and an erased 'a says nothing (it is 'static at a call). The methods make references to the elements and compute with their addresses,
     // and both are undefined behavior after the memory is freed.
     // - ReadAccess(f, vs): the caller can read the elements, vs.
-    // - OwnerAccess(k, t, q): the caller owns an Iter<k, T> over these elements, as a safe function that is given one does, and k has not ended.
-    // That the elements are shared (array_share) is not enough: what that says is up to T, and it need not say anything about the memory.
+    // - OwnerAccess(k, t, q): the elements are the rest of a slice that thread t shares for k (`<[T]>.share`, which slice_share defines:
+    //   the pointer is valid and each element is shared), as an owned Iter<k, T> says, and k has not ended (lend_iter_elems).
+    //   The elements of an array_share alone would not be enough: what <T>.share says is up to T. This relies on what every share must give
+    //   when a reference is made from it: VeriFast asks a program's type to prove init_ref_<S>, which needs [_]frac_borrow(k, ref_initialized_(p))
+    //   (G303), and it holds for the types of the spec files (e.g. slice_share, array_share).
     // Not checked: that nothing wrote to the elements between two calls (G235).
     inductive elems_access<T> = ReadAccess(real, list<T>) | OwnerAccess(lifetime_t, thread_id_t, real);
 
-    // Abstract. Only lend_iter_elems gives it.
-    pred iter_elems_lent<T>(k: lifetime_t, t: thread_id_t, q: real, p: *T, n: usize);
+    // The n elements at p are the elements from j on of a slice s that thread t shares for k. It gives nothing that the share does not.
+    pred elems_in_shared_slice<T>(k: lifetime_t, t: thread_id_t, s: *[T], j: usize, p: *T, n: usize) =
+        [_](<[T]>.share)(k, t, s) &*& 0 <= j &*& j <= s.len() &*& p == s as *T + j &*& n == s.len() - j;
+
+    // Lent by lend_iter_elems: the elements that the Iter had, and the lifetime token that keeps them alive.
+    pred iter_elems_lent<T>(k: lifetime_t, t: thread_id_t, q: real, p: *T, n: usize) =
+        [q]lifetime_token(k) &*& elems_in_shared_slice::<T>(k, t, ?s, ?j, p, n);
 
     pred elems_alive<T>(p: *T, n: usize, a: elems_access<T>) =
         match a {
@@ -1590,15 +1598,68 @@ mod slice {
             OwnerAccess(k, t, q) => iter_elems_lent::<T>(k, t, q, p, n)
         };
 
-    // For a type that this crate does not define, `.own` cannot be made from something else, and no function here gives an owned Iter.
-    lem lend_iter_elems<'a, T>(iter: Iter<'a, T>);
+    // TRUSTED (definition; replaces the abstract <Iter<'a, T>>.own). The interpretation of slice::Iter, as RustBelt's: a safe
+    // Iter<'a, T> is a shared borrow, for 'a, of the elements that remain, as a &'a [T] is (Shared_ref_own in prelude_core.rsspec).
+    // Here: they are the elements from some index on of a slice that thread t shares for 'a. (Std's Iter is a pointer to the next
+    // element and one to the end, with PhantomData<&'a T>; that it stays within the slice it was made from is its invariant.)
+    // The share is for the Iter's own 'a and for thread t: an Iter cannot outlive what it borrows, and changes thread only as
+    // is_Send allows (VeriFast has no is_Send fact for Iter).
+    pred<'a, T> <Iter<'a, T>>.own(t, iter) = elems_in_shared_slice::<T>('a, t, ?s, ?j, iter.as_slice() as *T, iter.as_slice().len());
+
+    lem array_share_length_nonneg<T>(k: lifetime_t, t: thread_id_t, p: *T, n: usize)
+        req [_]array_share::<T>(k, t, p, n);
+        ens 0 <= n;
+    {
+        open array_share::<T>(k, t, p, n);
+        if n != 0 {
+            array_share_length_nonneg::<T>(k, t, p + 1, n - 1);
+        }
+    }
+
+    lem slice_share_length_nonneg<T>(k: lifetime_t, t: thread_id_t, s: *[T])
+        req [_](<[T]>.share)(k, t, s);
+        ens 0 <= s.len();
+    {
+        open slice_share::<T>()(k, t, s);
+        array_share_length_nonneg::<T>(k, t, strip_pointer_metadata(s as pointer) as *T, s.len());
+    }
+
+    // Proved: `s.iter()` where the caller shares s for 'a gives an owned Iter<'a, T>, as the contract of a safe
+    // `fn(&'a [T]) -> Iter<'a, T>` says. The share must be for the Iter's own 'a.
+    lem iter_own_from_share<'a, T>(iter: Iter<'a, T>)
+        req [_](<[T]>.share)('a, ?t, iter.as_slice());
+        ens <Iter<'a, T>>.own(t, iter);
+    {
+        slice_share_length_nonneg::<T>('a, t, iter.as_slice());
+        close elems_in_shared_slice::<T>('a, t, iter.as_slice(), 0, iter.as_slice() as *T, iter.as_slice().len());
+        close Iter_own::<'a, T>()(t, iter);
+    }
+
+    // Proved from the definition of <Iter<'a, T>>.own.
+    lem lend_iter_elems<'a, T>(iter: Iter<'a, T>)
         req <Iter<'a, T>>.own(?t, iter) &*& [?q]lifetime_token('a);
         ens iter_elems_lent::<T>('a, t, q, iter.as_slice() as *T, iter.as_slice().len()) &*& 0 <= iter.as_slice().len();
+    {
+        open Iter_own::<'a, T>()(t, iter);
+        assert elems_in_shared_slice::<T>('a, t, ?s, ?j, _, _);
+        open elems_in_shared_slice::<T>('a, t, s, j, iter.as_slice() as *T, iter.as_slice().len());
+        close elems_in_shared_slice::<T>('a, t, s, j, iter.as_slice() as *T, iter.as_slice().len());
+        close iter_elems_lent::<T>('a, t, q, iter.as_slice() as *T, iter.as_slice().len());
+    }
 
-    // The iterator that the caller gets back can have moved on: what remains is the elements from i on.
-    lem return_iter_elems<'a, T>(iter: Iter<'a, T>, i: usize);
+    // Proved from the definition of <Iter<'a, T>>.own. The iterator that the caller gets back can have moved on: what remains is the
+    // elements from i on.
+    lem return_iter_elems<'a, T>(iter: Iter<'a, T>, i: usize)
         req iter_elems_lent::<T>('a, ?t, ?q, ?p, ?n) &*& 0 <= i &*& i <= n &*& iter.as_slice() as *T == p + i &*& iter.as_slice().len() == n - i;
         ens <Iter<'a, T>>.own(t, iter) &*& [q]lifetime_token('a);
+    {
+        open iter_elems_lent::<T>('a, t, q, p, n);
+        assert elems_in_shared_slice::<T>('a, t, ?s, ?j, p, n);
+        open elems_in_shared_slice::<T>('a, t, s, j, p, n);
+        assert iter.as_slice() as *T == s as *T + (j + i);
+        close elems_in_shared_slice::<T>('a, t, s, j + i, iter.as_slice() as *T, iter.as_slice().len());
+        close Iter_own::<'a, T>()(t, iter);
+    }
 
     @*/
 

@@ -1086,6 +1086,25 @@ let own_pred_decls_for_enum l en ctors tparams =
   in
   own_pred_decls @ [own_pred_def]
 
+(* A struct that a spec file declares gets an abstract <S>.own (`S_own`, declared but not defined) and nothing that makes one. The same
+   module can define it instead, as a program does for its own structs: `pred<Ts> <S<Ts>>.own(t, v) = ...;`. That definition then replaces
+   the abstract one (verifast1.ml turns it into the predicate constructor `S_own`). TRUSTED, as every spec is: the definition says what owning
+   an S means, and the contracts of S's functions in the spec must agree with it. *)
+let drop_abstract_own_of_defined_structs ds =
+  let defined = ds |> List.filter_map begin function
+      TypePredDef (_, _, (ConstructedTypeExpr (_, sn, _) | IdentTypeExpr (_, None, sn)), "own", Right _) -> Some sn
+    | _ -> None
+  end in
+  let declared = ds |> List.filter_map begin function Struct (_, sn, _, _, _) -> Some sn | _ -> None end in
+  let defined = List.filter (fun sn -> List.mem sn declared) defined in
+  if defined = [] then ds else
+  ds |> List.filter begin function
+      Func (_, Fixpoint, _, Some (PredTypeExpr _), g, [], _, _, None, _, None, _, _) -> not (List.exists (fun sn -> g = sn ^ "_own") defined)
+    | PredFamilyDecl (_, g, [], 0, _, None, _) -> not (List.exists (fun sn -> g = sn ^ "_own") defined)
+    | TypePredDef (_, _, StructTypeExpr (_, Some sn, _, _, _), "own", Left (_, g)) -> not (List.mem sn defined && g = sn ^ "_own")
+    | _ -> true
+  end
+
 let parse_decls parse_rsspec_file =
 let rec parse_impl_rest l tparams = function%parser
   [
@@ -1182,7 +1201,7 @@ and parse_decl = function%parser
 | [ (l, Kwd "mod"); (lx, Ident x); (_, Kwd "{");
     [%let ds = rep parse_decl];
     (_, Kwd "}")
-  ] -> [ModuleDecl (l, x, [], List.flatten ds)]
+  ] -> [ModuleDecl (l, x, [], drop_abstract_own_of_defined_structs (List.flatten ds))]
 | [ (l, Ident "include"); (_, Kwd "!"); (_, Kwd "{"); (ls, String path); (_, Kwd "}") ] ->
   parse_rsspec_file ls path
 | [ (l, Kwd "type"); (lx, Ident x); parse_type_params as tparams;
