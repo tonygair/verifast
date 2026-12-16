@@ -3232,6 +3232,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let bblock_id = translate_basic_block_id bblock_id_cpn in
           ([ Ast.GotoStmt (loc, bblock_id) ], [ bblock_id ])
 
+    (* The binder of a ghost command `|x| S` (see Rust_parser.parse_stmt): the placeholder declaration that starts it. *)
+    let ghost_tail_binder (s : Ast.stmt) =
+      match s with
+      | Ast.PureStmt (_, Ast.BlockStmt (_, [], Ast.DeclStmt (_, [ (_, None, x, Some (Ast.CallExpr (_, "#ghost_tail_value", [], [], [], Ast.Static)), _) ]) :: _, _, _)) -> Some x
+      | _ -> None
+
+    let bind_ghost_tail_value (s : Ast.stmt) (value : Ast.expr) =
+      match s with
+      | Ast.PureStmt (pl, Ast.BlockStmt (bl, [], Ast.DeclStmt (dl, [ (lx, None, x, Some (Ast.CallExpr (_, "#ghost_tail_value", [], [], [], Ast.Static)), r) ]) :: ss, cl, lf)) ->
+          Ast.PureStmt (pl, Ast.BlockStmt (bl, [], Ast.DeclStmt (dl, [ (lx, None, x, Some value, r) ]) :: ss, cl, lf))
+      | s -> s
+
     let translate_fn_call (fn_call_data_cpn : FnCallDataRd.t) (loc : Ast.loc) =
       let open FnCallDataRd in
       Rocq_writer.rocq_print_application TranslatorArgs.rocq_writer "Call" @@ fun () ->
@@ -3339,12 +3351,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             in
             let tag_pos = get_start_loc (Ast.lexed_loc fn_loc) in
             let ghost_stmt = State.take_tagged_ghost_stmt (`Stmt_tag_at tag_pos) in
+            if ghost_tail_binder ghost_stmt <> None then
+              Ast.static_error (Ast.stmt_loc ghost_stmt) "A ghost command with a binder |x| must directly follow an expression (x is bound to its value)" None;
             ([ ghost_stmt ], targets)
         | FnCallResult (Ast.CallExpr (call_loc, "#VeriFast_ghost_tail", _, _, _, _)) ->
             (* The call ends on the line of its ghost command (the tag is inserted just before it);
                it starts with the tail expression, possibly on an earlier line. *)
             let _, (_, end_line, end_col) = Ast.lexed_loc fn_loc in
             let ghost_stmt = State.take_tagged_ghost_stmt (`Tail_tag_ending_at (end_line, end_col)) in
+            (* `e /*@ |x| S @*/`: x is bound to the value of e, which the assignment above has put in dst (Part B). *)
+            let ghost_stmt = bind_ghost_tail_value ghost_stmt dst in
             let call_stmts =
               if ListAux.is_empty fn_call_tmp_rval_ctx then call_stmts
               else [ Ast.BlockStmt (loc, [], fn_call_tmp_rval_ctx @ call_stmts, loc, ref []) ]

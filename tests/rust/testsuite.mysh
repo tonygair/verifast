@@ -256,6 +256,10 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code let_lft_stmt_s
 !verifast -ignore_unwind_paths -allow_dead_code let_lft_stmt_scope_not_stmt_arg.rs
 !verifast -ignore_unwind_paths -allow_dead_code let_lft_stmt_scope_not_stmt_arm.rs
 !verifast -ignore_unwind_paths -allow_dead_code let_lft_stmt_scope_twice.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ghost_tail_binder.rs
+!verifast -ignore_unwind_paths -allow_dead_code ghost_tail_binder_no_expr.rs
+!verifast -ignore_unwind_paths -allow_dead_code ghost_tail_binder_place.rs
+!verifast -ignore_unwind_paths -allow_dead_code ghost_tail_binder_temp.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code local_lemma_outer_types.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code local_auto_lemma.rs
 verifast -allow_should_fail auto_lemma_prototype.rs

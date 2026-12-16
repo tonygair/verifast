@@ -169,8 +169,9 @@ pub const VF_GHOST_TAIL_PREFIX: &str = "VeriFast_ghost_tail_";
 static VF_GHOST_TAIL_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Whether the next token after the ghost range that starts at the beginning of `rest` (just after
-/// its opening `//@` or `/*@`) closes a block, ends a match arm, or ends a statement (`;`).
-fn ghost_range_is_followed_by_block_end(rest: &str, is_block_comment: bool) -> bool {
+/// its opening `//@` or `/*@`) closes a block, ends a match arm, ends a statement (`;`), or is the `.` of a method call or
+/// field access (a ghost command in the middle of a chain, `recv.m() /*@ |x| S @*/ .next(..)`; not `..`, a range).
+fn ghost_range_is_followed_by_end_or_dot(rest: &str, is_block_comment: bool) -> bool {
     let bytes = rest.as_bytes();
     let mut i = 0;
     // Skip a block comment that starts before `i` (nesting allowed); returns the index after it.
@@ -210,7 +211,9 @@ fn ghost_range_is_followed_by_block_end(rest: &str, is_block_comment: bool) -> b
         } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
             i = skip_block_comment(bytes, i + 2);
         } else {
-            return i < bytes.len() && (bytes[i] == b'}' || bytes[i] == b',' || bytes[i] == b';');
+            return i < bytes.len()
+                && (bytes[i] == b'}' || bytes[i] == b',' || bytes[i] == b';'
+                    || (bytes[i] == b'.' && bytes.get(i + 1) != Some(&b'.')));
         }
     }
 }
@@ -261,7 +264,7 @@ fn header_is_const_impl(output: &str) -> bool {
 /// The text that tags a ghost command in a function body: the statement `crate::VeriFast_ghost_command();`,
 /// or, after a tail expression, a call of this file's ghost-tail method (see `VF_GHOST_TAIL_PREFIX`).
 fn ghost_tag(rest: &str, is_block_comment: bool, after_expression: bool, ghost_tail_name: &mut Option<String>) -> String {
-    if after_expression && ghost_range_is_followed_by_block_end(rest, is_block_comment) {
+    if after_expression && ghost_range_is_followed_by_end_or_dot(rest, is_block_comment) {
         ghost_tail_tag(ghost_tail_name)
     } else {
         VF_GHOST_CMD_TAG.to_string()

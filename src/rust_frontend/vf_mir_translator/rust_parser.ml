@@ -661,8 +661,19 @@ and parse_spec_clauses l k = function%parser
   if cs <> [] then raise (Stream.Error "The number, kind, or order of specification clauses is incorrect. Expected: nonghost_callers_only clause (optional), function type clause (optional), 'req', 'ens', and 'on_unwind_ens' clauses (optional), terminates clause (optional), safety_proof clause (optional), assume_correct clause (optional).");
   ((nonghost_callers_only, (ft, safetyProof), pre_post, terminates), assume_correct)
 and parse_stmt = function%parser
-  [ (Lexed (sp1, _), Kwd "/*@"); parse_stmt as s; (Lexed (_, sp2), Kwd "@*/") ] ->
-  PureStmt (Lexed (sp1, sp2), s)
+  [ (Lexed (sp1, _), Kwd "/*@");
+    [%let binder = opt (function%parser [ (_, Kwd "|"); (lx, Ident x); (_, Kwd "|") ] -> (lx, x))];
+    parse_stmt as s;
+    (Lexed (_, sp2), Kwd "@*/") ] ->
+  begin match binder with
+    None -> PureStmt (Lexed (sp1, sp2), s)
+  | Some (lx, x) ->
+    (* A ghost command `|x| S` after an expression (Part B of the Ch21 three-limits design): x is bound to the value of
+       the expression, in S only. The translator replaces the placeholder `#ghost_tail_value` with the place that the
+       ghost-tail tag assigns that value to, and refuses the binder on any other ghost command. *)
+    let l = Lexed (sp1, sp2) in
+    PureStmt (l, BlockStmt (l, [], [DeclStmt (lx, [lx, None, x, Some (CallExpr (lx, "#ghost_tail_value", [], [], [], Static)), (ref false, ref None)]); s], l, ref []))
+  end
 | [ (l, Kwd "inv"); parse_asn as p; (_, Kwd ";") ] -> InvariantStmt (l, p)
 | [ (l, Kwd "req"); parse_asn as req; (_, Kwd ";"); (_, Kwd "ens"); parse_asn as ens; (_, Kwd ";") ] -> SpecStmt (l, req, ens)
 | [ (l, Kwd "open");
