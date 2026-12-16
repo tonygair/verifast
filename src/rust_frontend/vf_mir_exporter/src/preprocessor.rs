@@ -155,7 +155,6 @@ fn ghost_range_kind_of_ghost_range_contents(contents: &str) -> GhostRangeKind {
 const VF_SYNTHETIC_FIRST_TOKENS: &str = "#[allow(warnings)]";
 const VF_SYNTHETIC_FIRST_TOKENS_LEN: u32 = VF_SYNTHETIC_FIRST_TOKENS.len() as u32;
 const VF_GHOST_CMD_TAG: &str = "crate::VeriFast_ghost_command();";
-const VF_GHOST_CMD_TAG_LEN: u32 = VF_GHOST_CMD_TAG.len() as u32;
 
 /// A ghost command that follows the tail expression of a block (the next token is the block's
 /// closing brace, or the comma after a match arm) cannot be tagged with the statement
@@ -263,13 +262,99 @@ fn header_is_const_impl(output: &str) -> bool {
 /// or, after a tail expression, a call of this file's ghost-tail method (see `VF_GHOST_TAIL_PREFIX`).
 fn ghost_tag(rest: &str, is_block_comment: bool, after_expression: bool, ghost_tail_name: &mut Option<String>) -> String {
     if after_expression && ghost_range_is_followed_by_block_end(rest, is_block_comment) {
-        let name = ghost_tail_name.get_or_insert_with(|| {
-            format!("{}{}", VF_GHOST_TAIL_PREFIX, VF_GHOST_TAIL_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
-        });
-        format!(".{}()", name)
+        ghost_tail_tag(ghost_tail_name)
     } else {
         VF_GHOST_CMD_TAG.to_string()
     }
+}
+
+/// A call of this file's ghost-tail method (see `VF_GHOST_TAIL_PREFIX`).
+fn ghost_tail_tag(ghost_tail_name: &mut Option<String>) -> String {
+    let name = ghost_tail_name.get_or_insert_with(|| {
+        format!("{}{}", VF_GHOST_TAIL_PREFIX, VF_GHOST_TAIL_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+    });
+    format!(".{}()", name)
+}
+
+/// The tag that ends the scope of a `let_lft` (see `OpenBlock`) where the next token is the closing brace of the block (or a
+/// ghost command that is followed by it): after a tail expression, the ghost-tail method, so that the block keeps its value;
+/// otherwise the statement tag. After a `}` it is always the statement tag: `if c { .. } else { .. }.m()` is not an expression
+/// statement that rustc accepts as such (a block-like tail expression with a value is not supported; it gets a type error).
+fn scope_end_tag(output: &str, last_token_char: Option<char>, fn_body_is_const: bool, ghost_tail_name: &mut Option<String>) -> String {
+    if last_token_char != Some('}') && ghost_follows_expression(output, last_token_char) && !fn_body_is_const {
+        ghost_tail_tag(ghost_tail_name)
+    } else {
+        VF_GHOST_CMD_TAG.to_string()
+    }
+}
+
+/// The first byte of the next token after the ghost range that starts at the beginning of `rest` (just after its opening `//@`
+/// or `/*@`), skipping whitespace and comments.
+fn next_token_after_ghost_range(rest: &str, is_block_comment: bool) -> Option<u8> {
+    let bytes = rest.as_bytes();
+    let mut i = 0;
+    if is_block_comment {
+        i = skip_block_comment(bytes, i);
+    } else {
+        while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
+            i += 1;
+        }
+    }
+    next_token_byte(bytes, i)
+}
+
+/// The first byte of the next token at or after `i`, skipping whitespace and comments.
+fn next_token_byte(bytes: &[u8], mut i: usize) -> Option<u8> {
+    loop {
+        while i < bytes.len() && (bytes[i] as char).is_ascii_whitespace() {
+            i += 1;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
+                i += 1;
+            }
+        } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i = skip_block_comment(bytes, i + 2);
+        } else {
+            return bytes.get(i).copied();
+        }
+    }
+}
+
+/// Skip a block comment whose opening `/*` ends just before `i` (nesting allowed); returns the index after it.
+fn skip_block_comment(bytes: &[u8], mut i: usize) -> usize {
+    let mut depth = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            i += 2;
+            if depth == 0 {
+                return i;
+            }
+            depth -= 1;
+        } else if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            depth += 1;
+        } else {
+            i += 1;
+        }
+    }
+    i
+}
+
+/// Whether `contents` (a ghost range's contents after its `//@` or `/*@`) is a `let_lft` declaration.
+fn is_let_lft(contents: &str) -> bool {
+    contents.trim_ascii_start().starts_with("let_lft ")
+}
+
+/// Whether the statement that starts at the beginning of `rest` is block-like (an expression statement that ends at its last `}`
+/// without a `;`): a block, `unsafe` block, `if`, `match`, `loop`, `while` or `for`, possibly with a label.
+fn statement_is_block_like(rest: &str) -> bool {
+    let rest = rest.trim_ascii_start();
+    if rest.starts_with('{') || rest.starts_with('\'') {
+        return true;
+    }
+    let word_end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
+    matches!(&rest[..word_end], "if" | "match" | "loop" | "while" | "for" | "unsafe")
 }
 
 /// The prefixes of the names of the helper items that the preprocessor adds. No other item may have such a name.
@@ -433,6 +518,7 @@ pub fn preprocess(
     let mut inside_word = false;
     let mut brace_depth = 0;
     let mut bracket_depth = 0;
+    let mut paren_depth = 0;
     let mut last_token_was_fn = false;
     // Whether we are between a named `fn` and its body. Also inside a fn body: a ghost range there is (part of) the
     // contract of a nested fn, not a ghost command of the enclosing fn.
@@ -452,6 +538,84 @@ pub fn preprocess(
     struct OpenBlock {
         start_ghost_range_index: usize, // An index into `ghost_ranges`
         brace_depth: i32,               // The number of *enclosing* blocks.
+        // A `let_lft` at statement position that is not the first thing in its block has the scope of one statement: the
+        // next statement, or the tail expression of the block. It is a block with ghost decls whose end is
+        // - just after the `;` that ends the statement (at the same brace and bracket depth), or
+        // - just before the first ghost command after the statement: after a block-like statement (`if`, `match`, `{ .. }`,
+        //   ...) that ends at a `}`, or after the tail expression (the ghost command is followed by the block's `}`), or
+        // - just before the `}` of the block (tail expression), or
+        // - just before the next token after a block-like statement (whose `}` ends it).
+        // A ghost command in the middle of the statement (e.g. followed by `.` or `;`) is inside the scope.
+        stmt_scope: bool,
+        bracket_depth: i32,
+        paren_depth: i32,
+        started: bool,                // Whether a token of the statement has been seen
+        block_like: bool,             // Whether the statement is block-like (see `statement_is_block_like`)
+        after_block_like_close: bool, // Whether the last token was the `}` that ends a block-like statement (or its `if` part)
+    }
+    // Whether the innermost open block is a statement scope at the current depth.
+    fn stmt_scope_here(open_blocks: &[OpenBlock], brace_depth: i32, bracket_depth: i32, paren_depth: i32) -> bool {
+        open_blocks.last().is_some_and(|b| {
+            b.stmt_scope && b.brace_depth == brace_depth && b.bracket_depth == bracket_depth && b.paren_depth == paren_depth
+        })
+    }
+    // End the innermost open block, a statement scope, here, with the given tag.
+    fn end_stmt_scope(
+        open_blocks: &mut Vec<OpenBlock>,
+        ghost_ranges: &mut Vec<Box<GhostRange>>,
+        pos: &mut SrcPos,
+        output: &mut String,
+        helper_text: &mut HelperText,
+        read_only: bool,
+        tag: &str,
+    ) {
+        let block = open_blocks.pop().unwrap();
+        ghost_ranges[block.start_ghost_range_index].block_end = Some(*pos);
+        if !read_only {
+            helper_text.add_use(output, pos.byte_pos, tag.len());
+            output.push_str(tag);
+            pos.byte_pos += tag.len() as u32;
+        }
+    }
+    // At a ghost command (`rest` starts just after its `//@` or `/*@`; `pos` is where its tag goes): if it follows the statement
+    // of a statement-scoped `let_lft` at this depth, end the scope here. That is so after a block-like statement whose `}` was
+    // the last token, and after the tail expression (the ghost command is followed by the block's `}`). A ghost command in the
+    // middle of the statement (followed by `.`, `;`, ...) is inside the scope. A ghost command right after the `let_lft`
+    // (before any token of its statement) is an error: the scope would be empty or ambiguous (two `let_lft`s in a row).
+    #[allow(clippy::too_many_arguments)]
+    fn end_stmt_scope_before_ghost_cmd(
+        open_blocks: &mut Vec<OpenBlock>,
+        ghost_ranges: &mut Vec<Box<GhostRange>>,
+        pos: &mut SrcPos,
+        output: &mut String,
+        helper_text: &mut HelperText,
+        read_only: bool,
+        brace_depth: i32,
+        bracket_depth: i32,
+        paren_depth: i32,
+        rest: &str,
+        is_block_comment: bool,
+        last_token_char: &mut Option<char>,
+        fn_body_is_const: bool,
+        ghost_tail_name: &mut Option<String>,
+    ) {
+        if !stmt_scope_here(open_blocks, brace_depth, bracket_depth, paren_depth) {
+            return;
+        }
+        let b = open_blocks.last().unwrap();
+        if !b.started {
+            panic!(
+                "Line {}: a statement-scoped let_lft must be followed directly by the statement that it is for, not by another ghost command. Put the ghost commands before the let_lft, or use a block {{ let_lft ..; .. }}",
+                pos.line
+            );
+        }
+        if b.after_block_like_close || next_token_after_ghost_range(rest, is_block_comment) == Some(b'}') {
+            let tag = scope_end_tag(output, *last_token_char, fn_body_is_const, ghost_tail_name);
+            end_stmt_scope(open_blocks, ghost_ranges, pos, output, helper_text, read_only, &tag);
+            if tag == VF_GHOST_CMD_TAG {
+                *last_token_char = Some(';');
+            }
+        }
     }
     let mut open_blocks: Vec<OpenBlock> = Vec::new();
     // The last character of the last token output (not of whitespace, comments or tags).
@@ -492,12 +656,35 @@ pub fn preprocess(
                 return output;
             }
             Some(c) => {
+                // A statement-scoped `let_lft` (see `OpenBlock`): note the start of its statement, and end it after a block-like
+                // statement that ends at a `}`.
+                let is_comment_start = c == '/' && matches!(input.as_bytes().get(cs.src_pos as usize + 1), Some(b'/' | b'*'));
+                if !matches!(c, ' ' | '\n' | '\r' | '\t') && !is_comment_start
+                    && stmt_scope_here(&open_blocks, brace_depth, bracket_depth, paren_depth)
+                {
+                    let rest = &input[cs.src_pos as usize..];
+                    let b = open_blocks.last_mut().unwrap();
+                    if !b.started {
+                        b.started = true;
+                        b.block_like = statement_is_block_like(rest);
+                    } else if b.after_block_like_close {
+                        b.after_block_like_close = false;
+                        let is_else = rest.starts_with("else")
+                            && !rest[4..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+                        if !(matches!(c, '.' | '?' | ';' | '}') || is_else) {
+                            end_stmt_scope(&mut open_blocks, ghost_ranges, &mut cs.pos, &mut output, helper_text, read_only, VF_GHOST_CMD_TAG);
+                        }
+                    }
+                }
                 match c {
                     ';' => {
                         cs.next();
                         output.push(c);
                         if bracket_depth == 0 { // We are not inside an array type [T; N].
                             next_block_is_fn_body = false;
+                        }
+                        if stmt_scope_here(&open_blocks, brace_depth, bracket_depth, paren_depth) {
+                            end_stmt_scope(&mut open_blocks, ghost_ranges, &mut cs.pos, &mut output, helper_text, read_only, VF_GHOST_CMD_TAG);
                         }
                     }
                     '{' => {
@@ -519,20 +706,35 @@ pub fn preprocess(
                         brace_depth += 1;
                     }
                     '}' => {
-                        if let Some(last) = open_blocks.last() {
-                            if last.brace_depth == brace_depth {
-                                let ghost_range = &mut ghost_ranges[last.start_ghost_range_index];
-                                ghost_range.block_end = Some(cs.pos);
-                                open_blocks.pop();
-                                if !read_only && ghost_range.kind == GhostRangeKind::BlockDecls {
-                                    helper_text.add_use(&output, cs.pos.byte_pos, VF_GHOST_CMD_TAG.len());
-                                    output.push_str(VF_GHOST_CMD_TAG);
-                                    cs.pos.byte_pos += VF_GHOST_CMD_TAG_LEN;
+                        // The blocks that end here: a block with ghost decls or a loop spec block, and a statement-scoped
+                        // `let_lft` inside it whose statement is the tail expression.
+                        while let Some(last) = open_blocks.last() {
+                            if last.brace_depth != brace_depth {
+                                break;
+                            }
+                            let ghost_range = &mut ghost_ranges[last.start_ghost_range_index];
+                            ghost_range.block_end = Some(cs.pos);
+                            open_blocks.pop();
+                            if !read_only && ghost_range.kind == GhostRangeKind::BlockDecls {
+                                // After a tail expression, the ghost-tail method, so that the block keeps its value (before,
+                                // always the statement tag, which rustc refused after a tail expression).
+                                let tag = scope_end_tag(&output, last_token_char, fn_body_is_const, &mut ghost_tail_name);
+                                helper_text.add_use(&output, cs.pos.byte_pos, tag.len());
+                                output.push_str(&tag);
+                                cs.pos.byte_pos += tag.len() as u32;
+                                if tag == VF_GHOST_CMD_TAG {
+                                    last_token_char = Some(';');
                                 }
                             }
                         }
                         cs.next();
                         brace_depth -= 1;
+                        if stmt_scope_here(&open_blocks, brace_depth, bracket_depth, paren_depth) {
+                            let b = open_blocks.last_mut().unwrap();
+                            if b.block_like {
+                                b.after_block_like_close = true;
+                            }
+                        }
                         if fn_body_brace_depth == brace_depth {
                             fn_body_brace_depth = -1;
                         }
@@ -569,8 +771,11 @@ pub fn preprocess(
                                         cs.next();
                                         cs.pos.byte_pos -= 3;
                                         cs.pos.column -= 3;
-                                        let start = cs.pos;
                                         let in_fn_body = fn_body_brace_depth != -1 && !next_block_is_fn_body;
+                                        if in_fn_body {
+                                            end_stmt_scope_before_ghost_cmd(&mut open_blocks, ghost_ranges, &mut cs.pos, &mut output, helper_text, read_only, brace_depth, bracket_depth, paren_depth, &input[cs.src_pos as usize..], false, &mut last_token_char, fn_body_is_const, &mut ghost_tail_name);
+                                        }
+                                        let start = cs.pos;
                                         if !read_only {
                                             if in_fn_body {
                                                 let tag = ghost_tag(&input[cs.src_pos as usize..], false, ghost_follows_expression(&output, last_token_char) && !fn_body_is_const, &mut ghost_tail_name);
@@ -611,6 +816,7 @@ pub fn preprocess(
                                                 }
                                             }
                                         }
+                                        let mut stmt_scope = false;
                                         let kind = 
                                             if in_fn_body
                                             && start_of_whitespace.byte_pos
@@ -620,6 +826,12 @@ pub fn preprocess(
                                             ghost_range_kind_of_ghost_range_contents(
                                                 contents.strip_prefix("//@").unwrap(),
                                             )
+                                        } else if in_fn_body
+                                            && is_let_lft(contents.strip_prefix("//@").unwrap())
+                                            && matches!(last_token_char, Some(';' | '{' | '}'))
+                                        {
+                                            stmt_scope = true;
+                                            GhostRangeKind::BlockDecls
                                         } else {
                                             GhostRangeKind::Regular
                                         };
@@ -627,6 +839,12 @@ pub fn preprocess(
                                             open_blocks.push(OpenBlock {
                                                 start_ghost_range_index: ghost_ranges.len(),
                                                 brace_depth: brace_depth,
+                                                stmt_scope,
+                                                bracket_depth,
+                                                paren_depth,
+                                                started: false,
+                                                block_like: false,
+                                                after_block_like_close: false,
                                             });
                                         }
                                         ghost_ranges.push(Box::new(GhostRange {
@@ -751,6 +969,11 @@ pub fn preprocess(
                                         cs.pos.byte_pos -= 3;
                                         is_ghost_range = true;
                                         ghost_range.in_fn_body = fn_body_brace_depth != -1 && !next_block_is_fn_body;
+                                        if ghost_range.in_fn_body
+                                            && !matches!(cs.peek(), Some(':' | '~'))
+                                        {
+                                            end_stmt_scope_before_ghost_cmd(&mut open_blocks, ghost_ranges, &mut cs.pos, &mut output, helper_text, read_only, brace_depth, bracket_depth, paren_depth, &input[cs.src_pos as usize..], true, &mut last_token_char, fn_body_is_const, &mut ghost_tail_name);
+                                        }
                                         ghost_range.start = cs.pos;
                                         if ghost_range.in_fn_body {
                                             is_ghost_cmd = match cs.peek() {
@@ -838,6 +1061,7 @@ pub fn preprocess(
                                 }
                                 if is_ghost_range {
                                     ghost_range.end = cs.pos;
+                                    let mut stmt_scope = false;
                                     ghost_range.kind = if is_generic_args {
                                         GhostRangeKind::GenericArgs
                                     } else if ghost_range.contents == "/*@~mut@*/" {
@@ -850,6 +1074,12 @@ pub fn preprocess(
                                         ghost_range_kind_of_ghost_range_contents(
                                             ghost_range.contents.strip_prefix("/*@").unwrap(),
                                         )
+                                    } else if ghost_range.in_fn_body
+                                        && is_let_lft(ghost_range.contents.strip_prefix("/*@").unwrap())
+                                        && matches!(last_token_char, Some(';' | '{' | '}'))
+                                    {
+                                        stmt_scope = true;
+                                        GhostRangeKind::BlockDecls
                                     } else {
                                         GhostRangeKind::Regular
                                     };
@@ -857,6 +1087,12 @@ pub fn preprocess(
                                         open_blocks.push(OpenBlock {
                                             start_ghost_range_index: ghost_ranges.len(),
                                             brace_depth: brace_depth,
+                                            stmt_scope,
+                                            bracket_depth,
+                                            paren_depth,
+                                            started: false,
+                                            block_like: false,
+                                            after_block_like_close: false,
                                         });
                                     }
                                     ghost_ranges.push(ghost_range);
@@ -1084,6 +1320,13 @@ pub fn preprocess(
                     '(' => {
                         cs.next();
                         output.push(c);
+                        paren_depth += 1;
+                    }
+                    ')' => {
+                        cs.next();
+                        output.push(c);
+                        paren_depth -= 1;
+                        next_block_is_fn_body |= old_last_token_was_fn;
                     }
                     c @ (' ' | '\n' | '\r' | '\t') => {
                         inside_whitespace = true;

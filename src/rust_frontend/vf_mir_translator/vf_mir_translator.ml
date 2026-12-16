@@ -2214,6 +2214,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
   module TrBody (Args : sig
     val var_id_trs_map_ref : var_id_trs_map ref
     val ghost_stmts : Ast.stmt list
+    val ghost_stmt_tag_positions : (Ast.stmt * (int * int)) list
     val body_imp_loc : Ast.loc
     val body_tr_defs_ctx : body_tr_defs_ctx
   end) =
@@ -2230,9 +2231,36 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          so the others never ran). Each ghost command is run once, by one tag. *)
       let tagged_ghost_stmts : Ast.stmt list ref = ref []
 
-      let take_tagged_ghost_stmt (line : int) =
+      (* A tag is matched with the ghost command whose tag it is by position, in the text that rustc saw (the positions in
+         ghost_stmt_tag_positions). A statement tag `crate::VeriFast_ghost_command()` starts where its ghost command's tag is
+         (`Stmt_tag_at`); a ghost-tail tag `e.VeriFast_ghost_tail_n()` ends just before its ghost command (`Tail_tag_ending_at`),
+         so its ghost command is the last one on that line whose tag starts before that point. (Before, by line only, taking
+         the first command in the list: the starts of blocks with ghost decls, then their ends, then the others. With a
+         statement-scoped let_lft, the end of one block and a ghost command or the start of another block can be on one
+         line, in either order.) If no command is found that way, the first one on the line left, as before. *)
+      let take_tagged_ghost_stmt (tag : [ `Stmt_tag_at of int * int | `Tail_tag_ending_at of int * int ]) =
+        let line = match tag with `Stmt_tag_at (l, _) | `Tail_tag_ending_at (l, _) -> l in
+        let untaken = List.filter (fun gs -> not (List.memq gs !tagged_ghost_stmts)) !ghost_stmts in
+        let tag_pos gs = List.find_map (fun (gs', pos) -> if gs' == gs then Some pos else None) Args.ghost_stmt_tag_positions in
+        let by_position =
+          match tag with
+          | `Stmt_tag_at pos -> List.find_opt (fun gs -> tag_pos gs = Some pos) untaken
+          | `Tail_tag_ending_at (l, c) ->
+            List.fold_left
+              (fun best gs ->
+                 match tag_pos gs, best with
+                 | Some (l', c'), _ when l' <> l || c' >= c -> best
+                 | Some (_, c'), Some (_, best_c) when c' <= best_c -> best
+                 | Some (_, c'), _ -> Some (gs, c')
+                 | None, _ -> best)
+              None untaken
+            |> Option.map fst
+        in
         let line_of gs = let (_, gs_line, _), _ = Ast.(gs |> stmt_loc |> lexed_loc) in gs_line in
-        match List.find_opt (fun gs -> line_of gs = line && not (List.memq gs !tagged_ghost_stmts)) !ghost_stmts with
+        match by_position with
+        | Some gs -> tagged_ghost_stmts := gs :: !tagged_ghost_stmts; gs
+        | None ->
+        match List.find_opt (fun gs -> line_of gs = line) untaken with
         | Some gs -> tagged_ghost_stmts := gs :: !tagged_ghost_stmts; gs
         | None -> failwith (Printf.sprintf "No ghost command (left) on line %d for a ghost tag" line)
       let body_tr_defs_ctx = Args.body_tr_defs_ctx
@@ -3309,14 +3337,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               let (_, ln, col), _ = loc in
               (ln, col)
             in
-            let phl_l, _ = get_start_loc (Ast.lexed_loc call_loc) in
-            let ghost_stmt = State.take_tagged_ghost_stmt phl_l in
+            let tag_pos = get_start_loc (Ast.lexed_loc fn_loc) in
+            let ghost_stmt = State.take_tagged_ghost_stmt (`Stmt_tag_at tag_pos) in
             ([ ghost_stmt ], targets)
         | FnCallResult (Ast.CallExpr (call_loc, "#VeriFast_ghost_tail", _, _, _, _)) ->
             (* The call ends on the line of its ghost command (the tag is inserted just before it);
                it starts with the tail expression, possibly on an earlier line. *)
-            let _, (_, end_line, _) = Ast.lexed_loc call_loc in
-            let ghost_stmt = State.take_tagged_ghost_stmt end_line in
+            let _, (_, end_line, end_col) = Ast.lexed_loc fn_loc in
+            let ghost_stmt = State.take_tagged_ghost_stmt (`Tail_tag_ending_at (end_line, end_col)) in
             let call_stmts =
               if ListAux.is_empty fn_call_tmp_rval_ctx then call_stmts
               else [ Ast.BlockStmt (loc, [], fn_call_tmp_rval_ctx @ call_stmts, loc, ref []) ]
@@ -4787,18 +4815,29 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   (closeBraceLoc, "#ghost_decl_block_end", [], [], [], Static));
              ] ->
                  explicit_block_ends :=
-                   (closeBraceLoc, bb.terminator, bb) :: !explicit_block_ends
+                   (closeBraceLoc, bb.terminator, [], bb) :: !explicit_block_ends
+             | stmts when
+                 (match List.rev stmts with
+                  | Ast.ExprStmt (CallExpr (_, "#ghost_decl_block_end", [], [], [], Static)) :: _ :: _ -> true
+                  | _ -> false) ->
+                 (* The end of a block with ghost decls after a tail expression (or the statement of a statement-scoped let_lft
+                    that is an expression followed by a ghost command): the preprocessor tagged it with the ghost-tail method, so
+                    the basic block ends with the assignment of the expression's value (see translate_fn_call), then the end.
+                    The assignment is inside the block. *)
+                 let (Ast.ExprStmt (CallExpr (closeBraceLoc, _, _, _, _, _)) :: rev_prefix) = List.rev stmts in
+                 explicit_block_ends :=
+                   (closeBraceLoc, bb.terminator, List.rev rev_prefix, bb) :: !explicit_block_ends
              | _ -> Hashtbl.add bblocks_table bb.id bb);
       let loop_spec_blocks = !loop_spec_blocks in
       !explicit_block_ends
-      |> List.iter (fun (closeBraceLoc, gotoStmt, (bb : Mir.basic_block)) ->
+      |> List.iter (fun (closeBraceLoc, gotoStmt, prefix_stmts, (bb : Mir.basic_block)) ->
              let head_bb =
                Hashtbl.find explicit_block_heads_table closeBraceLoc
              in
              Hashtbl.add bblocks_table bb.id
                {
                  bb with
-                 terminator_stmts = [];
+                 terminator_stmts = prefix_stmts;
                  terminator = gotoStmt;
                  successors = head_bb.id :: bb.successors;
                });
@@ -6257,6 +6296,26 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let* fn_sig_loc = translate_span_data (fn_sig_span_get body_cpn) in
     let ghost_stmts_cpn = ghost_stmts_get_list body_cpn in
     let* ghost_stmts = ListAux.try_map translate_ghost_stmt ghost_stmts_cpn in
+    (* Where the tag of each ghost command is, in the text that rustc saw (see take_tagged_ghost_stmt): the start of the span of
+       its annotation (the preprocessor puts the tag just before the ghost range, and the range's span starts at the tag), or,
+       for the end of a block with ghost decls, the start of its close brace span (the tag is put there). *)
+    let tag_pos_of_span_cpn span_cpn =
+      let* span = translate_span_data span_cpn in
+      let (_, l, c), _ = Ast.lexed_loc span in
+      Ok (l, c)
+    in
+    let* regular_tag_positions =
+      ListAux.try_map (fun cpn -> tag_pos_of_span_cpn (AnnotationRd.span_get cpn)) ghost_stmts_cpn
+    in
+    let* block_start_tag_positions =
+      ListAux.try_map (fun gdb_cpn -> tag_pos_of_span_cpn (AnnotationRd.span_get (BodyRd.GhostDeclBlock.start_get gdb_cpn)))
+        (ghost_decl_blocks_get_list body_cpn)
+    in
+    let* loop_spec_tag_positions =
+      ListAux.try_map (fun lsb_cpn -> tag_pos_of_span_cpn (AnnotationRd.span_get (BodyRd.LoopSpecBlock.start_get lsb_cpn)))
+        (loop_spec_blocks_get_list body_cpn)
+    in
+    let regular_tag_positions = List.combine ghost_stmts regular_tag_positions in
     let* ghost_stmts =
       ListAux.try_sort LocAux.compare_err_desc
         (fun s1 s2 ->
@@ -6292,6 +6351,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       ListAux.try_map translate_loop_spec_block
         (loop_spec_blocks_get_list body_cpn)
     in
+    let ghost_stmt_tag_positions =
+      List.combine ghost_decl_block_start_stmts block_start_tag_positions
+      @ List.map (fun (Ast.ExprStmt (CallExpr (closeBraceLoc, _, _, _, _, _)) as s) ->
+          let (_, l, c), _ = Ast.lexed_loc closeBraceLoc in (s, (l, c))) ghost_decl_block_end_stmts
+      @ List.combine loop_spec_blocks loop_spec_tag_positions
+      @ regular_tag_positions
+    in
     let ghost_stmts =
       ghost_decl_block_start_stmts @ ghost_decl_block_end_stmts @ loop_spec_blocks @ ghost_stmts
     in
@@ -6300,6 +6366,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let open TrBody (struct
       let var_id_trs_map_ref = var_id_trs_map_ref
       let ghost_stmts = ghost_stmts
+      let ghost_stmt_tag_positions = ghost_stmt_tag_positions
       let body_imp_loc = imp_loc
       let body_tr_defs_ctx = body_tr_defs_ctx
     end) in
