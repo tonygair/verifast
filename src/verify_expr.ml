@@ -2967,6 +2967,74 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         consume_c_object_core_core l dummypat addr tp h env false false $. fun _ _ (Some value) ->
         cont value
     in
+    (* Rust: a read of a simple scalar (an integer or a bool) through a shared reference, without its points_to chunk. This is the step
+       `open_frac_borrow`, read, `close_frac_borrow` (as `init_ref_readonly_points_to_shared` does by hand), done here because real code that reads
+       through a shared reference cannot always hold ghost code, for example in a closure.
+       SOUNDNESS: it is taken only where the heap holds
+       - the share of `*target` for some k and t: `[_]T_share(k, t, target)` or `[_]frac_borrow(k, T_full_borrow_content(t, target))`
+         (the first is defined as the second in general.rsspec, and T_full_borrow_content(t, l)() is `*l |-> ?_`);
+       - a part of `lifetime_token(k)`, so k is alive and `open_frac_borrow` would give a part of `*target |-> v`; and
+       - `thread_token(t)`. A share of these types does not depend on t (see u32_sync), so this asks for more than the rule needs.
+       Nothing in the heap changes: the borrow is opened and closed in the same step, and nothing is written. The value is a new symbol within the
+       bounds of T, as the value in `*target |-> v` would be: a second read gives another symbol, which loses only completeness.
+       Only for these types: their full_borrow_content holds no other chunk, and every value of them is valid. Not for char (its full_borrow_content
+       has char_own), raw pointers, references, structs, arrays or an UnsafeCell. Not in ghost code: open_frac_borrow is nonghost_callers_only.
+       Not if the heap holds a points_to or points_to_ chunk for `*target` of this type: then the read is as before. *)
+    let try_read_through_share h env l target tp =
+      if dialect <> Some Rust || pure then None else
+      let name_opt =
+        match unfold_inferred_type tp with
+          Bool -> Some "bool"
+        | Int (signedness, FixedWidthRank k) when 0 <= k && k <= 4 -> Some ((if signedness = Signed then "i" else "u") ^ string_of_int (8 lsl k))
+        | Int (signedness, PtrRank) -> Some (if signedness = Signed then "isize" else "usize")
+        | _ -> None
+      in
+      match name_opt with
+        None -> None
+      | Some name ->
+      let has_points_to =
+        h |> List.exists begin function
+          Chunk ((g, true), [tp'], _, [addr'; _], _) ->
+          (g == generic_points_to_symb () || g == generic_points_to__symb ()) && unify_place_types tp tp' && definitely_equal addr' target
+        | _ -> false
+        end
+      in
+      if has_points_to then None else
+      match try_assoc (name ^ "_full_borrow_content") predctormap with
+        Some (PredCtorInfo (_, [], [_; _], [], _, _, fbc_symb)) ->
+        begin try
+          let share_symb = get_pred_symb (name ^ "_share") in
+          let frac_borrow_symb = get_pred_symb "frac_borrow" in
+          let lifetime_token_symb = get_pred_symb "lifetime_token" in
+          let thread_token_symb = get_pred_symb "thread_token" in
+          let args_of symb arity =
+            h |> flatmap begin function
+              Chunk ((g, true), [], _, args, _) when g == symb && List.length args = arity -> [args]
+            | _ -> []
+            end
+          in
+          let lifetimes = args_of lifetime_token_symb 1 |> List.map List.hd in
+          let threads = args_of thread_token_symb 1 |> List.map List.hd in
+          let is_share k t =
+            h |> List.exists begin function
+              Chunk ((g, true), [], _, [k'; t'; l'], _) when g == share_symb ->
+              definitely_equal k' k && definitely_equal t' t && definitely_equal l' target
+            | Chunk ((g, false), [], _, [k'; t'; l'], _) when definitely_equal g share_symb ->
+              definitely_equal k' k && definitely_equal t' t && definitely_equal l' target
+            | Chunk ((g, true), [], _, [k'; p], _) when g == frac_borrow_symb ->
+              definitely_equal k' k && definitely_equal p (mk_app fbc_symb [t; target])
+            | _ -> false
+            end
+          in
+          if lifetimes |> List.exists (fun k -> threads |> List.exists (fun t -> is_share k t)) then begin
+            check_alignment l h env target tp;
+            Some (get_unique_var_symb_non_ghost ("shared_read_" ^ name) tp)
+          end else
+            None
+        with NoSuchPredicate _ -> None
+        end
+      | _ -> None
+    in
     let rec read_lvalue h env lvalue cont =
       match lvalue with
         LValues.Var (l, x, scope) ->
@@ -2995,6 +3063,9 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           read_rust_array l h env target tp $. fun value ->
           cont h env value
         | _ ->
+          match try_read_through_share h env l target pointeeType with
+            Some value -> cont h env value
+          | None ->
           consume_c_object_core l dummypat target pointeeType h env false $. fun chunks h (Some value) ->
           cont (chunks @ h) env value
         end

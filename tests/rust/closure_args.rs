@@ -55,8 +55,7 @@ unsafe fn count_bytes_generic<'a, T>(it: std::slice::Iter<'a, u8>, _v: T) -> u64
 }
 
 // A closure inside a function whose body is assumed correct is not verified either: the body that
-// contains it is not translated, so nothing passes it. (This closure's read through `&u8` needs a ghost
-// step that a closure has no place for.)
+// contains it is not translated, so nothing passes it.
 unsafe fn or_bits_assumed<'a>(it: std::slice::Iter<'a, u8>) -> u64
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
 //@ ens thread_token(t) &*& [q]lifetime_token('a);
@@ -66,7 +65,8 @@ unsafe fn or_bits_assumed<'a>(it: std::slice::Iter<'a, u8>) -> u64
     it.fold(0, |acc, &b| acc | (b as u64))
 }
 
-// The same closure in a verified function is verified, and the read fails.
+// The same closure in a verified function is verified. Its read through `&u8` uses the share and the
+// lifetime token from the closure's contract (see try_read_through_share in verify_expr.ml).
 unsafe fn or_bits<'a>(it: std::slice::Iter<'a, u8>) -> u64
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
 //@ ens thread_token(t) &*& [q]lifetime_token('a);
@@ -74,7 +74,29 @@ unsafe fn or_bits<'a>(it: std::slice::Iter<'a, u8>) -> u64
 {
     //@ close_closure_own::<{closure 0}>(t);
     //@ close u64_own(t, 0);
-    it.fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |acc, &b| acc | (b as u64)) //~should_fail
+    it.fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |acc, &b| acc | (b as u64))
+}
+
+// byteset_create's closure (Ch21), with the shift.
+unsafe fn fold_bits<'a>(it: std::slice::Iter<'a, u8>) -> u64
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+{
+    //@ close_closure_own::<{closure 0}>(t);
+    //@ close u64_own(t, 0);
+    it.fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, &b| (1 << (b & 0x3f)) | a)
+}
+
+// The read gives no particular value: a shift by the byte itself may overflow.
+unsafe fn fold_bits_unmasked<'a>(it: std::slice::Iter<'a, u8>) -> u64
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+{
+    //@ close_closure_own::<{closure 0}>(t);
+    //@ close u64_own(t, 0);
+    it.fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, &b| (1 << b) | a) //~should_fail
 }
 
 fn main() {}
