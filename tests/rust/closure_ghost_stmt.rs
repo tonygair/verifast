@@ -43,4 +43,38 @@ unsafe fn fold_param<'a>(it: std::slice::Iter<'a, u8>) -> u64
     })
 }
 
+// What ghost commands in a closure are for: reading through the closure's shared `&u8` argument (compare `or_bits` in
+// closure_args.rs, whose `|acc, &b|` reads at the closure's entry, before any ghost command can run).
+unsafe fn fold_read<'a>(it: std::slice::Iter<'a, u8>) -> u64
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+{
+    //@ close_closure_own::<{closure 0}>(t);
+    //@ close u64_own(t, 0);
+    it.fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, b| {
+        //@ assert [_]frac_borrow(?k, u8_full_borrow_content(_t, b)) &*& [?q1]lifetime_token(k);
+        //@ let f = open_frac_borrow(k, u8_full_borrow_content(_t, b), q1);
+        //@ open [f]u8_full_borrow_content(_t, b)();
+        let x = *b;
+        //@ close [f]u8_full_borrow_content(_t, b)();
+        //@ close_frac_borrow(f, u8_full_borrow_content(_t, b));
+        (1 << (x & 0x3f)) | a
+    })
+}
+
+// Without the ghost steps the same read is refused.
+unsafe fn fold_read_no_ghost<'a>(it: std::slice::Iter<'a, u8>) -> u64
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+{
+    //@ close_closure_own::<{closure 0}>(t);
+    //@ close u64_own(t, 0);
+    it.fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, b| {
+        let x = *b; //~should_fail
+        (1 << (x & 0x3f)) | a
+    })
+}
+
 fn main() {}
