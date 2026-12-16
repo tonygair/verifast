@@ -300,6 +300,10 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_impl_l
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_nested.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_drop.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_generic_size.rs
+verifast -allow_should_fail -allow_dead_code is_zst_unwind.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code is_zst_unwind.rs
+!verifast -allow_dead_code max_slice_len_unwind.rs
+verifast -ignore_unwind_paths -allow_dead_code max_slice_len_unwind.rs
 cd closure_other_crate
   cargo verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code
   cd with_spec
