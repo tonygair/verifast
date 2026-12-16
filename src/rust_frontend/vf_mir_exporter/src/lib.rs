@@ -2179,7 +2179,11 @@ use rustc_span::RemapPathScopeComponents;
                     body_cpn.reborrow().init_fn_sig_span(),
                 );
                 let body_span = body.span.data();
-                // The annotations of a function nested in this one are that function's.
+                // The annotations of a function nested in this one are that function's. So are those of a closure
+                // inside this one whose body is encoded too (a verified closure): its ghost tags are in its own MIR body,
+                // so its ghost commands must be too. (Before, the function around it took them, and translating the
+                // closure body failed: "No ghost command (left) on line N for a ghost tag".) A closure whose body is not
+                // encoded is not in `self.bodies`, so nothing changes for it.
                 let nested_fn_spans: Vec<_> = self
                     .bodies
                     .iter()
@@ -2187,7 +2191,7 @@ use rustc_span::RemapPathScopeComponents;
                         let other_span = other.span.data();
                         matches!(
                             self.tcx.def_kind(other.source.def_id()),
-                            hir::def::DefKind::Fn | hir::def::DefKind::AssocFn
+                            hir::def::DefKind::Fn | hir::def::DefKind::AssocFn | hir::def::DefKind::Closure
                         ) && body_span.contains(other_span)
                             && (other_span.lo, other_span.hi) != (body_span.lo, body_span.hi)
                     })
