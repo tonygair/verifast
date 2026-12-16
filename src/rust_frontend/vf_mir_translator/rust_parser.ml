@@ -1331,6 +1331,12 @@ let parse_ghost_generic_arg = function%parser
 let parse_ghost_generic_arg_list = function%parser
   [ (_, Kwd "/*@"); (_, Kwd "::"); (_, Kwd "<"); [%let targs = rep_comma parse_ghost_generic_arg]; parse_right_angle_bracket as dummy; (_, Kwd "@*/") ] -> targs
 
+(* `/*@ on_unwind { S } @*/` after a call (Part C of the Ch21 three-limits design): ghost steps on the path where the call
+   unwinds. It is a ghost statement like any other: a ghost block. *)
+let parse_on_unwind_ghost = function%parser
+  [ (Lexed (sp1, _), Kwd "/*@"); (_, Ident "on_unwind"); parse_block_stmt as s; (Lexed (_, sp2), Kwd "@*/") ] ->
+  PureStmt (Lexed (sp1, sp2), s)
+
 let parse_use_decl = function%parser
   [ (l, Kwd "use"); [%let imports = parse_use_tree []]; (_, Kwd ";") ] -> imports
 

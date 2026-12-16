@@ -2947,6 +2947,16 @@ use rustc_span::RemapPathScopeComponents;
             let loop_spec_blocks = ghost_stmts
                 .extract_if(|annot| annot.kind == GhostRangeKind::LoopSpec)
                 .collect::<LinkedList<_>>();
+            // Part C: an `on_unwind` that no call took (encode_fn_call_data) is not directly after a call. It is never dropped
+            // silently: that would leave out ghost steps that the proof's author meant to run.
+            for annot in &ghost_stmts {
+                if annot.kind == GhostRangeKind::OnUnwind {
+                    panic!(
+                        "on_unwind is not directly after a call, at line {}: write it right after the call's closing parenthesis",
+                        annot.start_pos().line
+                    );
+                }
+            }
             for b in &ghost_decl_blocks {
                 if b.kind == GhostRangeKind::GenericArgs {
                     panic!(
@@ -4443,6 +4453,42 @@ use rustc_span::RemapPathScopeComponents;
                     let annot_opt_cpn = fn_call_data_cpn.reborrow().init_ghost_generic_arg_list();
                     let annot_cpn = annot_opt_cpn.init_something();
                     Self::encode_annotation(tcx, &ghost_generic_arg_lists[0], annot_cpn);
+                }
+            }
+
+            // Part C: an `on_unwind { .. }` written directly after the call's `)` (only whitespace and comments between) belongs
+            // to the call whose span ends there. If several calls end there (`a + f(x)` with an overloaded `+`), it belongs to the
+            // outermost one, whose span starts first; two such calls with the same span are an error. A range that no call takes
+            // is an error too (see encode_body).
+            let call_hi = fn_span.hi();
+            if enc_ctx.annots.iter().any(|annot| {
+                annot.kind == GhostRangeKind::OnUnwind && annot.end_of_preceding_token_pos() == Some(call_hi)
+            }) {
+                let others_ending_here: Vec<rustc_span::Span> = enc_ctx
+                    .body()
+                    .basic_blocks
+                    .iter()
+                    .filter_map(|bb| match &bb.terminator().kind {
+                        mir::TerminatorKind::Call { fn_span: other, .. } if other.hi() == call_hi => Some(*other),
+                        _ => None,
+                    })
+                    .collect();
+                if others_ending_here.iter().filter(|other| other.lo() == fn_span.lo()).count() > 1 {
+                    panic!("on_unwind after {:?}: more than one call has this span, so which one it is for is not clear", fn_span);
+                }
+                let is_outermost = others_ending_here.iter().all(|other| other.lo() >= fn_span.lo());
+                if is_outermost {
+                    let on_unwinds: Vec<_> = enc_ctx
+                        .annots
+                        .extract_if(|annot| {
+                            annot.kind == GhostRangeKind::OnUnwind && annot.end_of_preceding_token_pos() == Some(call_hi)
+                        })
+                        .collect();
+                    if on_unwinds.len() > 1 {
+                        panic!("More than one on_unwind after the call at {:?}; put the ghost steps in one block", fn_span);
+                    }
+                    let annot_cpn = fn_call_data_cpn.reborrow().init_on_unwind_ghost().init_something();
+                    Self::encode_annotation(tcx, &on_unwinds[0], annot_cpn);
                 }
             }
         }

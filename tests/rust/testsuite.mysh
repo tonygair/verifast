@@ -260,6 +260,14 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ghost_tail_bin
 !verifast -ignore_unwind_paths -allow_dead_code ghost_tail_binder_no_expr.rs
 !verifast -ignore_unwind_paths -allow_dead_code ghost_tail_binder_place.rs
 !verifast -ignore_unwind_paths -allow_dead_code ghost_tail_binder_temp.rs
+verifast -allow_should_fail -allow_dead_code on_unwind_ghost.rs
+verifast -ignore_unwind_paths -allow_dead_code on_unwind_ghost_ignored.rs
+!verifast -allow_dead_code on_unwind_ghost_ignored.rs
+!verifast -allow_dead_code on_unwind_ghost_not_call.rs
+!verifast -allow_dead_code on_unwind_ghost_not_adjacent.rs
+!verifast -allow_dead_code on_unwind_ghost_no_unwind.rs
+!verifast -allow_dead_code on_unwind_ghost_loop_spec.rs
+!verifast -allow_dead_code on_unwind_ghost_goto.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code local_lemma_outer_types.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code local_auto_lemma.rs
 verifast -allow_should_fail auto_lemma_prototype.rs

@@ -66,6 +66,13 @@ pub enum GhostRangeKind {
     LoopSpec,
     GenericArgs,
     Mut,
+    OnUnwind, // `/*@ on_unwind { .. } @*/` directly after a call: ghost steps on the call's unwind path. No tag.
+}
+
+/// Whether the contents of a ghost range (after its `/*@`) are an `on_unwind` block.
+fn is_on_unwind_contents(rest: &str) -> bool {
+    let rest = rest.trim_ascii_start();
+    rest.starts_with("on_unwind") && !rest["on_unwind".len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
 }
 
 #[derive(Clone, Debug)]
@@ -965,6 +972,7 @@ pub fn preprocess(
                                 let mut is_ghost_range = false;
                                 let is_ghost_cmd;
                                 let mut is_generic_args = false;
+                                let mut is_on_unwind = false;
                                 match cs.peek() {
                                     Some('@') => {
                                         cs.next();
@@ -972,8 +980,14 @@ pub fn preprocess(
                                         cs.pos.byte_pos -= 3;
                                         is_ghost_range = true;
                                         ghost_range.in_fn_body = fn_body_brace_depth != -1 && !next_block_is_fn_body;
+                                        // `f(..) /*@ on_unwind { S } @*/`: ghost steps on the path where the call just before
+                                        // unwinds (Part C). Like ghost generic args, it is attached to a call by the exporter and
+                                        // gets no tag: to rustc it is a comment.
+                                        is_on_unwind = ghost_range.in_fn_body
+                                            && is_on_unwind_contents(&input[cs.src_pos as usize..]);
                                         if ghost_range.in_fn_body
                                             && !matches!(cs.peek(), Some(':' | '~'))
+                                            && !is_on_unwind
                                         {
                                             end_stmt_scope_before_ghost_cmd(&mut open_blocks, ghost_ranges, &mut cs.pos, &mut output, helper_text, read_only, brace_depth, bracket_depth, paren_depth, &input[cs.src_pos as usize..], true, &mut last_token_char, fn_body_is_const, &mut ghost_tail_name);
                                         }
@@ -981,7 +995,7 @@ pub fn preprocess(
                                         if ghost_range.in_fn_body {
                                             is_ghost_cmd = match cs.peek() {
                                                 Some(':'|'~') => false,
-                                                _ => true,
+                                                _ => !is_on_unwind,
                                             };
                                             if is_ghost_cmd {
                                                 if !read_only {
@@ -1067,6 +1081,8 @@ pub fn preprocess(
                                     let mut stmt_scope = false;
                                     ghost_range.kind = if is_generic_args {
                                         GhostRangeKind::GenericArgs
+                                    } else if is_on_unwind {
+                                        GhostRangeKind::OnUnwind
                                     } else if ghost_range.contents == "/*@~mut@*/" {
                                             GhostRangeKind::Mut
                                     } else if fn_body_brace_depth != -1

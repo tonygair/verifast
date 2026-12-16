@@ -855,6 +855,9 @@ struct TerminatorKind {
         boundsUnknown @9: Bool; # The same for the trait bounds of the callee and of the types in its generic args (see callee_bounds.rs)
         # A call of `<[T; N]>::as_mut_slice` that can be replaced by a coercion of its argument. For the refinement checker. See array_to_slice.rs.
         isArrayToSliceCoercion @10: Bool;
+        # An `on_unwind { .. }` ghost block written directly after the call (its range starts at the end of the call's span). Ghost
+        # steps on the path where the call unwinds, run before the unwind action. See preprocessor.rs, GhostRangeKind::OnUnwind.
+        onUnwindGhost @11: Option(Annotation);
     }
 
     struct DropData {

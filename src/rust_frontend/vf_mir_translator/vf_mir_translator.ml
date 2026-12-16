@@ -2267,6 +2267,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
 
       (* -track_raw_ref_mut: when the first local (MIR name) goes out of scope, end_ref_mut is called for the reference in the second. And the `&mut` locals from which a reborrow is not tracked. See find_ref_mut_ends. *)
       let raw_ref_mut_ends : (string * string) list ref = ref []
+
+      (* The basic blocks `u<N>` made for the `on_unwind` ghost blocks of calls (Part C; see translate_fn_call). *)
+      let on_unwind_bblocks : Mir.basic_block list ref = ref []
       let handed_on_refs : string list ref = ref []
 
       let fetch_ghost_stmts_before (l : Ast.loc0) =
@@ -3265,6 +3268,41 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         if TranslatorArgs.ignore_unwind_paths then ([], [])
         else translate_unwind_action (unwind_action_get fn_call_data_cpn) loc
       in
+      (* Part C: `f(..) /*@ on_unwind { S } @*/`. On the path where the call unwinds, the unwind action U (return unwinding,
+         or goto the cleanup block) becomes `goto u<N>`, and a new basic block u<N> holds `S; U`. u<N> cannot reach the end of
+         any block with ghost decls nor any loop's back edge, so find_blocks puts it outside every let_lft region and loop body
+         the call is in: S runs after the jump out of them has given back their held-back lifetime tokens, and before the
+         cleanup blocks and the unwind postcondition. With -ignore_unwind_paths no unwind path is checked, so S is dropped. *)
+      let* on_unwind_ghost =
+        match OptionRd.get (on_unwind_ghost_get fn_call_data_cpn) with
+        | Nothing -> Ok None
+        | Something ptr_cpn ->
+            let* annot = translate_annotation (VfMirRd.of_pointer ptr_cpn) in
+            Ok (Some (VfMirAnnotParser.parse_on_unwind_ghost (translate_annot_to_vf_parser_inp annot)))
+      in
+      let unwind_stmts, unwind_targets =
+        match on_unwind_ghost with
+        | Some s when not TranslatorArgs.ignore_unwind_paths ->
+            let id = Printf.sprintf "u%d" (List.length !State.on_unwind_bblocks) in
+            let bb : Mir.basic_block =
+              {
+                id;
+                statements = [ s ];
+                terminator_stmts = unwind_stmts;
+                terminator = Mir.EncodedTerminator;
+                successors = unwind_targets;
+                external_predecessor_count = 0;
+                internal_predecessor_count = 0;
+                walk_state = NotSeen;
+                is_block_head = false;
+                parent = None;
+                children = [];
+              }
+            in
+            State.on_unwind_bblocks := !State.on_unwind_bblocks @ [ bb ];
+            ([ Ast.GotoStmt (loc, id) ], [ id ])
+        | _ -> (unwind_stmts, unwind_targets)
+      in
       let* dst, dst_is_mutable =
         Rocq_writer.rocq_print_big_record_field TranslatorArgs.rocq_writer "destination" @@ fun () ->
         translate_place (destination_get fn_call_data_cpn) loc
@@ -3354,6 +3392,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             if ghost_tail_binder ghost_stmt <> None then
               Ast.static_error (Ast.stmt_loc ghost_stmt) "A ghost command with a binder |x| must directly follow an expression (x is bound to its value)" None;
             ([ ghost_stmt ], targets)
+        | FnCallResult _ when on_unwind_ghost <> None && not TranslatorArgs.ignore_unwind_paths ->
+            (* VeriFast models this call without an unwind path, so S would never run: refuse rather than drop it. *)
+            Ast.static_error fn_loc "on_unwind: VeriFast models this call as one that cannot unwind, so these ghost steps would never run" None
         | FnCallResult (Ast.CallExpr (call_loc, "#VeriFast_ghost_tail", _, _, _, _)) ->
             (* The call ends on the line of its ghost command (the tag is inserted just before it);
                it starts with the tail expression, possibly on an earlier line. *)
@@ -6687,7 +6728,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       translate_basic_block ret_place_id bblock_cpn)
                     bblocks_cpn
             in
-            let toplevel_blocks = find_blocks bblocks in
+            let toplevel_blocks = find_blocks (bblocks @ !State.on_unwind_bblocks) in
             let vf_bblocks =
               translate_basic_blocks_to_stmts toplevel_blocks []
             in
