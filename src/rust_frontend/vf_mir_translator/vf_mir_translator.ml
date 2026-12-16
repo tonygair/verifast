@@ -1997,8 +1997,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     in
     let vf_ty = Ast.StaticArrayTypeExpr (loc, elem_ty, len_ty) in
     let size = Ast.SizeofExpr (loc, TypeExpr vf_ty) in
+    (* `<[T; N]>.own`, which bin/rust/prelude_core.rsspec defines (TRUSTED, type_pred_def) as `Array_own`: owning each element.
+       The same predicate that a user annotation `<[T; N]>.own(t, v)` denotes, so no new meaning is given here. *)
     let own tid vs =
-      Error "Expressing ownership of an array is not yet supported"
+      Ok
+        (Ast.ExprCallExpr
+           (loc, TypePredExpr (loc, vf_ty, "own"), [ LitPat tid; LitPat vs ]))
     in
     let full_bor_content t l =
       Error
@@ -5421,11 +5425,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let add_in_out_param_asns suffix asn =
       List.fold_right
         (fun (loc, id, ty) asn ->
-          let (Some pointee_fbc) = ty.Mir.interp.pointee_fbc in
-          let (Ok pointee_fbc) =
-            pointee_fbc (Var (loc, thread_id_name)) id suffix
-          in
-          Sep (loc, pointee_fbc, asn))
+          (* A refusal, not a crash, if the pointee's ownership cannot be expressed. *)
+          match ty.Mir.interp.pointee_fbc with
+          | None ->
+              Ast.static_error loc
+                "Generating the contract: the content of this mutable reference parameter cannot be expressed"
+                None
+          | Some pointee_fbc -> (
+              match pointee_fbc (Var (loc, thread_id_name)) id suffix with
+              | Ok pointee_fbc -> Sep (loc, pointee_fbc, asn)
+              | Error msg ->
+                  Ast.static_error loc
+                    ("Generating the contract of this mutable reference parameter: " ^ msg)
+                    None))
         in_out_params asn
     in
     let pre_na_token =

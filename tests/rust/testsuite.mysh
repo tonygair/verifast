@@ -304,6 +304,8 @@ verifast -allow_should_fail -allow_dead_code is_zst_unwind.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code is_zst_unwind.rs
 !verifast -allow_dead_code max_slice_len_unwind.rs
 verifast -ignore_unwind_paths -allow_dead_code max_slice_len_unwind.rs
+verifast -allow_should_fail -allow_dead_code array_mut_ref_param.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_mut_ref_param.rs
 cd closure_other_crate
   cargo verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code
   cd with_spec
@@ -750,6 +752,7 @@ cd safe_abstraction
   verifast -allow_should_fail -allow_dead_code drop_test.rs
   verifast -allow_should_fail array_field_drop.rs
   verifast -allow_should_fail array_field_drop_glue.rs
+  verifast -allow_should_fail array_field_drop_glue_lemma.rs
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code array_share.rs
   verifast -ignore_unwind_paths -ignore_ref_creation tparam_own.rs
   verifast -ignore_unwind_paths -ignore_ref_creation generic_pair.rs
