@@ -63,7 +63,8 @@ unsafe fn fold_read<'a>(it: std::slice::Iter<'a, u8>) -> u64
     })
 }
 
-// Without the ghost steps the same read is refused.
+// Without the ghost steps the same read verifies too, since 75ed099f (Piece 2: an integer read through a shared
+// reference takes its value from the share and lifetime token). Before that commit it was refused.
 unsafe fn fold_read_no_ghost<'a>(it: std::slice::Iter<'a, u8>) -> u64
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
 //@ ens thread_token(t) &*& [q]lifetime_token('a);
@@ -72,7 +73,7 @@ unsafe fn fold_read_no_ghost<'a>(it: std::slice::Iter<'a, u8>) -> u64
     //@ close_closure_own::<{closure 0}>(t);
     //@ close u64_own(t, 0);
     it.fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, b| {
-        let x = *b; //~should_fail
+        let x = *b;
         (1 << (x & 0x3f)) | a
     })
 }
