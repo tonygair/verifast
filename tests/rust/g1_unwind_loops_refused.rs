@@ -70,21 +70,21 @@ fn claims_no_panic(n: u64)
     }
 }
 
-// The body owns more than U says: the cell is leaked at the panic.
+// The body owns more than U says: at the panic it still holds the cell, which U does not mention (the fn's on_unwind_ens does not ask
+// for it either, so only the loop's leak check sees it).
 unsafe fn leaks(x: *mut u64, n: u64)
 //@ req thread_token(?t) &*& *x |-> _;
-//@ ens thread_token(t);
+//@ ens thread_token(t) &*& *x |-> _;
 //@ on_unwind_ens thread_token(t);
 {
     let mut i = 0;
     while i < n {
         /*@ req thread_token(t) &*& *x |-> _; //~should_fail
-        ens thread_token(t);
+        ens thread_token(t) &*& *x |-> _;
         on_unwind_ens thread_token(t);
         @*/
         may_panic(i);
-        //@ leak *x |-> _;
-        break;
+        i += 1;
     }
 }
 
@@ -106,22 +106,35 @@ fn not_kept(n: u64)
     }
 }
 
-// The fn's on_unwind_ens asks for more than the frame plus U: the body may give the cell away, and U does not give it back.
+// Loses the cell if it panics.
+unsafe fn eat(x: *mut u64)
+//@ req thread_token(?t) &*& *x |-> ?v;
+//@ ens thread_token(t) &*& *x |-> v;
+//@ on_unwind_ens thread_token(t);
+{
+    if *x == 7 {
+        //@ leak *x |-> _;
+        panic!();
+    }
+}
+
+// The fn's on_unwind_ens asks for more than the frame plus U: at a panic the body has given the cell away (U is right not to
+// mention it), so the fn cannot give it back.
 unsafe fn fn_wants_more(x: *mut u64, n: u64)
 //@ req thread_token(?t) &*& *x |-> _;
-//@ ens thread_token(t);
+//@ ens thread_token(t) &*& *x |-> _;
 //@ on_unwind_ens thread_token(t) &*& *x |-> _; //~should_fail
 {
     let mut i = 0;
     while i < n {
         /*@
         req thread_token(t) &*& *x |-> _;
-        ens thread_token(t);
+        ens thread_token(t) &*& *x |-> _;
         on_unwind_ens thread_token(t);
         @*/
-        //@ leak *x |-> _;
-        may_panic(i);
-        break;
+        *x = i;
+        eat(x);
+        i += 1;
     }
 }
 
