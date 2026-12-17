@@ -290,15 +290,12 @@ struct AdtDef {
     # For an enum: true if rustc's layout stores the tag apart from every variant's fields (no niche),
     # i.e. it is non-generic and its layout is `Multiple` with direct tag encoding, or it has a single variant.
     tagApartFromFields @12: Bool;
-    # For a struct that rustc lays out by the plain repr(C) algorithm (repr(C), possibly with align(N); not packed):
-    # N, or 1 if there is no align(N). Otherwise 0.
-    cLayoutMinAlign @13: UInt64;
     # Whether the alignment can be more than that of the fields: repr(align(N)) or repr(simd)
-    hasExplicitAlign @14: Bool;
-    isPacked @15: Bool;
-    implementsCopy @16: Bool; # Whether there is an impl of Copy for at least some instances
+    hasExplicitAlign @13: Bool;
+    isPacked @14: Bool;
+    implementsCopy @15: Bool; # Whether there is an impl of Copy for at least some instances
     # The type has no type parameters, and there is no UnsafeCell in its own bytes.
-    isFreeze @17: Bool;
+    isFreeze @16: Bool;
 }
 
 enum AliasTyKind {

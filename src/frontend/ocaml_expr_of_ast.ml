@@ -1173,7 +1173,6 @@ and of_ctor = function
 and of_struct_attr = function
   Packed -> c "Packed"
 | ReprC -> c "ReprC"
-| RustReprCLayout minAlign -> C ("RustReprCLayout", [I minAlign])
 | RustExplicitAlign -> c "RustExplicitAlign"
 and of_constant_value = function
   IntConst n -> C ("IntConst", [BigInt n])

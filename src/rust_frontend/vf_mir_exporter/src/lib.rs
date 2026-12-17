@@ -2396,7 +2396,6 @@ use rustc_span::RemapPathScopeComponents;
             adt_def_cpn.set_implements_drop(adt_def.has_dtor(tcx));
             adt_def_cpn.set_is_repr_c(adt_def.repr().c());
             adt_def_cpn.set_tag_apart_from_fields(Self::enum_tag_apart_from_fields(tcx, adt_def));
-            adt_def_cpn.set_c_layout_min_align(Self::struct_c_layout_min_align(adt_def));
             let repr = adt_def.repr();
             adt_def_cpn.set_has_explicit_align(repr.align.is_some() || repr.simd() || repr.scalable());
             adt_def_cpn.set_is_packed(repr.packed());
@@ -2416,23 +2415,6 @@ use rustc_span::RemapPathScopeComponents;
                     .instantiate_identity()
                     .skip_normalization()
                     .is_freeze(tcx, ty::TypingEnv::post_analysis(tcx, adt_def.did()))
-        }
-
-        /// For a struct that rustc lays out by the plain `repr(C)` algorithm: the `N` of `repr(C, align(N))`,
-        /// or 1 for `repr(C)`. 0 for anything else, in particular `repr(Rust)` and `repr(C, packed)`.
-        fn struct_c_layout_min_align(adt_def: &ty::AdtDef<'tcx>) -> u64 {
-            let repr = adt_def.repr();
-            if !adt_def.is_struct()
-                || !repr.c()
-                || repr.packed()
-                || repr.simd()
-                || repr.scalable()
-                || repr.transparent()
-                || repr.int.is_some()
-            {
-                return 0;
-            }
-            repr.align.map_or(1, |align| align.bytes())
         }
 
         /// Whether, for every instance of this enum, rustc stores the tag in bytes that belong to no

@@ -34,10 +34,6 @@ fix truncate_signed(x: i32, nbBits: i32) -> i32; // nbBits does not include the 
 
 fix abs(x: i32) -> i32 { if x < 0 { -x } else { x } }
 
-// The least multiple of `align` that is at least `n` (if `0 <= n` and `1 <= align`). The offsets of the fields of a `repr(C)` struct,
-// and its size, are defined in terms of this function (see `RustReprCLayout` in verifast1.ml).
-fix align_up(n: i32, align: i32) -> i32 { (n + align - 1) / align * align }
-
 fix is_power_of_2(n: i32) -> bool;
 
 lem_auto is_power_of_2_lem();
@@ -71,48 +67,6 @@ lem div_rem_nonneg(D: i32, d: i32);
 lem div_rem_nonneg_unique(D: i32, d: i32, q: i32, r: i32);
     req 0 <= D &*& 0 <= r &*& r < d &*& D == d * q + r;
     ens D / d == q &*& D % d == r;
-
-// `align_up(n, align)` is the only multiple of `align` between `n` and `n + align - 1`.
-lem align_up_unique(n: i32, align: i32, q: i32)
-    req 0 <= n &*& 1 <= align &*& n <= q * align &*& q * align < n + align;
-    ens align_up(n, align) == q * align;
-{
-    div_rem_nonneg_unique(n + align - 1, align, q, n + align - 1 - q * align);
-}
-
-// VeriFast defines these for each Rust struct that is `repr(C)` or `repr(C, align(N))`, and not packed (see `assume_repr_c_layout` in
-// verifast1.ml). For other types, they are unspecified.
-fix is_c_struct(type_id: *_) -> bool;
-fix c_struct_end(type_id: *_) -> i32; // The offset of the last field plus its size
-fix c_struct_sizes(type_id: *_) -> list<i32>; // The sizes of the fields
-fix c_struct_aligns(type_id: *_) -> list<i32>; // The alignments of the fields, and N (or 1)
-
-fix all_at_least(n: i32, xs: list<i32>) -> bool {
-    match xs {
-        nil => true,
-        cons(x, xs0) => n <= x && all_at_least(n, xs0)
-    }
-}
-
-fix max_align(aligns: list<i32>) -> i32 {
-    match aligns {
-        nil => 1,
-        cons(align, aligns0) => if align <= max_align(aligns0) { max_align(aligns0) } else { align }
-    }
-}
-
-// TRUSTED. The size and the alignment of a `repr(C)` struct (the Rust reference is quoted in verifast1.ml).
-// The conditions hold for each struct that has a layout, unless it takes up half of the address space. They are there because ghost
-// code can also mention types that rustc refuses to lay out. Without the last one, a struct with a field of size isize::MAX and one of
-// alignment 8 would have a size of at least isize::MAX (that of its field), but also, by `is_valid_layout_size_of_align_of` in
-// std/lib.rsspec, of at most isize::MAX - 7.
-lem c_struct_layout<S>();
-    req is_c_struct(typeid(S)) == true &*&
-        all_at_least(0, c_struct_sizes(typeid(S))) == true &*&
-        all_at_least(1, c_struct_aligns(typeid(S))) == true &*&
-        c_struct_end(typeid(S)) <= isize::MAX / 2;
-    ens std::mem::align_of::<S>() == max_align(c_struct_aligns(typeid(S))) &*&
-        std::mem::size_of::<S>() == align_up(c_struct_end(typeid(S)), std::mem::align_of::<S>());
 
 inductive pointer_provenance =
     pointer_provenance_ctor(i32); // Do not rely on this definition; it is subject to change.
@@ -296,52 +250,6 @@ pred points_to_<t>(p: *t; v: option<t>);
 pred points_to<t>(p: *t; v: t) = points_to_::<t>(p, some(v));
 
 pred_ctor mk_points_to<T>(p: *T, v: T)(;) = points_to(p, v);
-
-// Wrapping pointer arithmetic (`p.wrapping_add(n)`, `p.wrapping_sub(n)` on `*const T`/`*mut T`; the MIR
-// translator emits these). The real operations compute the address modulo 2^bits and keep the provenance; that
-// is never UB, so nothing about limits is required. TRUSTED facts, each true of that arithmetic:
-fix ptr_wrapping_add<T>(p: *T, n: usize) -> *T;
-fix ptr_wrapping_sub<T>(p: *T, n: usize) -> *T;
-
-lem_auto(ptr_wrapping_add(p, 0)) ptr_wrapping_add_zero<T: ?Sized>(p: *T);
-    req true;
-    ens ptr_wrapping_add(p, 0) == p;
-
-lem_auto(ptr_wrapping_sub(p, 0)) ptr_wrapping_sub_zero<T: ?Sized>(p: *T);
-    req true;
-    ens ptr_wrapping_sub(p, 0) == p;
-
-// Adding back what was subtracted gives the original address (both are modulo 2^bits), and the original pointer, unless the pointer in
-// between had address 0.
-// In Rust, also in that case the result is the original pointer, with its provenance. But VeriFast assumes two things about each real
-// pointer, which a pointer made by wrapping arithmetic can violate: that it is within the limits of its provenance (`produce_limits`;
-// function parameters), and that if its address is 0, it is the null pointer (`ptr_provenance_min_addr_zero`; comparisons of pointers in
-// verify_expr.ml). So we have to read the VeriFast value of a real pointer as follows:
-// - if it is in bounds, it has its own provenance;
-// - if it is out of bounds and its address is not 0, it has a separate provenance for each original provenance and address, whose limits
-//   are just that address;
-// - if its address is 0, it is the null pointer. The original provenance is then lost, so it cannot be recovered by adding. If it could,
-//   two pointers with the same address into different allocations would be equal: subtract that address from both, and add it again.
-lem_auto(ptr_wrapping_add(ptr_wrapping_sub(p, n), n)) ptr_wrapping_add_sub_address<T: ?Sized>(p: *T, n: usize);
-    req true;
-    ens ptr_wrapping_add(ptr_wrapping_sub(p, n), n) as usize == p as usize;
-
-lem_auto(ptr_wrapping_add(ptr_wrapping_sub(p, n), n)) ptr_wrapping_add_sub<T: ?Sized>(p: *T, n: usize);
-    req ptr_wrapping_sub(p, n) as usize != 0;
-    ens ptr_wrapping_add(ptr_wrapping_sub(p, n), n) == p;
-
-// When the result is within limits, no wrapping happened: it is ordinary pointer arithmetic. (For addition, not if the address of p is
-// 0: the original provenance is then lost, as explained above, and the limits of the null provenance say nothing about it. Subtracting
-// from address 0 never gives a result within limits, unless the offset is 0 bytes.)
-lem ptr_wrapping_add_in_limits<T>(p: *T, n: usize);
-    req p as usize != 0 &*& pointer_within_limits(p + n) == true;
-    ens ptr_wrapping_add(p, n) == p + n;
-
-// SOUNDNESS (G279, G304). In ghost code, p can be outside the limits of its provenance, or its address can be greater than usize::MAX. No real
-// pointer is like that. Without the first condition, `ptr_wrapping_add_sub` would then say that adding to a real pointer can give p.
-lem ptr_wrapping_sub_in_limits<T>(p: *T, n: usize);
-    req pointer_within_limits(p) == true &*& pointer_within_limits(p - n) == true;
-    ens ptr_wrapping_sub(p, n) == p - n;
 
 lem points_to_bool_to_u8(p: *bool);
     req *p |-> ?b;
