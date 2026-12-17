@@ -158,6 +158,7 @@ struct Helpers {
     items: Vec<(BytePos, BytePos)>,
     uses: Vec<(BytePos, BytePos)>,
     uses_before_end: Vec<BytePos>, // The starts of the uses that a `;` or a closing brace follows
+    binder_tag_ends: Vec<BytePos>, // The ends of the ghost-tail tags of ghost commands with a binder `|x|`
     errors: Vec<(Span, &'static str)>,
 }
 
@@ -278,6 +279,7 @@ impl SourceFiles {
             helpers
                 .uses_before_end
                 .extend(source_file.helper_text.uses.iter().filter(|u| u.is_before_end).map(|u| range(u).0));
+            helpers.binder_tag_ends.extend(source_file.helper_text.binder_tag_ends.iter().map(|end| start_pos + BytePos(*end)));
             for (u, message) in &source_file.helper_text.errors {
                 let (lo, hi) = range(u);
                 helpers.errors.push((Span::with_root_ctxt(lo, hi), *message));
@@ -518,6 +520,27 @@ impl rustc_driver::Callbacks for CompilerCalls {
         vf_mir_capnp_builder.set_reserved_names(helpers.reserved_names(tcx, &bodies));
         let mut errors = helpers.rewrite_errors(tcx);
         errors.extend(exposed_macros::exposed_macros(tcx));
+        // Part C: each `on_unwind { .. }` belongs to the one call whose span ends where the range's preceding token ends. If no
+        // call or more than one call ends there, it is an ordinary error here (reported before any body is verified), and the
+        // range is attached to no call (see encode_fn_call_data and encode_body).
+        for gr in ghost_ranges.iter_mut() {
+            if gr.kind != preprocessor::GhostRangeKind::OnUnwind {
+                continue;
+            }
+            let (Some(pos), Some(span)) = (gr.end_of_preceding_token_pos(), gr.span()) else { continue };
+            let calls_ending_here = bodies
+                .iter()
+                .flat_map(|(body, _)| body.basic_blocks.iter())
+                .filter(|bb| matches!(&bb.terminator().kind, mir::TerminatorKind::Call { fn_span, .. } if fn_span.hi() == pos))
+                .count();
+            let message = match calls_ending_here {
+                1 => continue,
+                0 => "on_unwind is not directly after a call: write it right after the call's closing parenthesis",
+                _ => "on_unwind is not supported here: more than one call ends at this point (for example an overloaded operator, a `?`, or a `for` loop), so which call it is for is not clear. Put the call in a statement of its own, such as `let r = f(..) /*@ on_unwind { .. } @*/;`",
+            };
+            gr.on_unwind_refused = true;
+            errors.push((span, message));
+        }
         vf_mir_capnp_builder.set_rewrite_errors(errors);
         vf_mir_capnp_builder.set_unverified_code(unverified_code::find_unverified_code(tcx, |span| helpers.is_item(span)));
 
@@ -2948,9 +2971,13 @@ use rustc_span::RemapPathScopeComponents;
                 .extract_if(|annot| annot.kind == GhostRangeKind::LoopSpec)
                 .collect::<LinkedList<_>>();
             // Part C: an `on_unwind` that no call took (encode_fn_call_data) is not directly after a call. It is never dropped
-            // silently: that would leave out ghost steps that the proof's author meant to run.
+            // silently: that would leave out ghost steps that the proof's author meant to run. One that was refused with an
+            // ordinary error (after_analysis) is dropped here; VeriFast reports the error before it verifies any body.
+            let _refused_on_unwinds = ghost_stmts
+                .extract_if(|annot| annot.kind == GhostRangeKind::OnUnwind && annot.on_unwind_refused)
+                .count();
             for annot in &ghost_stmts {
-                if annot.kind == GhostRangeKind::OnUnwind {
+                if annot.kind == GhostRangeKind::OnUnwind && !annot.on_unwind_refused {
                     panic!(
                         "on_unwind is not directly after a call, at line {}: write it right after the call's closing parenthesis",
                         annot.start_pos().line
@@ -4457,31 +4484,31 @@ use rustc_span::RemapPathScopeComponents;
             }
 
             // Part C: an `on_unwind { .. }` written directly after the call's `)` (only whitespace and comments between) belongs
-            // to the call whose span ends there. If several calls end there (`a + f(x)` with an overloaded `+`), it belongs to the
-            // outermost one, whose span starts first; two such calls with the same span are an error. A range that no call takes
-            // is an error too (see encode_body).
+            // to the call whose span ends there, if it is the only call that ends there. If no call or several calls end there
+            // (`a + f(x)` with an overloaded `+`, `f(x)?`), it was refused with an ordinary error already (`on_unwind_refused`,
+            // see after_analysis) and is attached to no call.
             let call_hi = fn_span.hi();
             if enc_ctx.annots.iter().any(|annot| {
-                annot.kind == GhostRangeKind::OnUnwind && annot.end_of_preceding_token_pos() == Some(call_hi)
+                annot.kind == GhostRangeKind::OnUnwind
+                    && !annot.on_unwind_refused
+                    && annot.end_of_preceding_token_pos() == Some(call_hi)
             }) {
-                let others_ending_here: Vec<rustc_span::Span> = enc_ctx
+                let calls_ending_here = enc_ctx
                     .body()
                     .basic_blocks
                     .iter()
-                    .filter_map(|bb| match &bb.terminator().kind {
-                        mir::TerminatorKind::Call { fn_span: other, .. } if other.hi() == call_hi => Some(*other),
-                        _ => None,
-                    })
-                    .collect();
-                if others_ending_here.iter().filter(|other| other.lo() == fn_span.lo()).count() > 1 {
-                    panic!("on_unwind after {:?}: more than one call has this span, so which one it is for is not clear", fn_span);
+                    .filter(|bb| matches!(&bb.terminator().kind, mir::TerminatorKind::Call { fn_span: other, .. } if other.hi() == call_hi))
+                    .count();
+                if calls_ending_here != 1 {
+                    panic!("on_unwind after {:?}: {} calls end here, but the check in after_analysis found one", fn_span, calls_ending_here);
                 }
-                let is_outermost = others_ending_here.iter().all(|other| other.lo() >= fn_span.lo());
-                if is_outermost {
+                {
                     let on_unwinds: Vec<_> = enc_ctx
                         .annots
                         .extract_if(|annot| {
-                            annot.kind == GhostRangeKind::OnUnwind && annot.end_of_preceding_token_pos() == Some(call_hi)
+                            annot.kind == GhostRangeKind::OnUnwind
+                                && !annot.on_unwind_refused
+                                && annot.end_of_preceding_token_pos() == Some(call_hi)
                         })
                         .collect();
                     if on_unwinds.len() > 1 {

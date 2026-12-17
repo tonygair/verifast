@@ -253,21 +253,37 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code let_lft_unknow
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code let_lft_outer_chunks.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code let_lft_local_lemmas.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code let_lft_stmt_scope.rs
-!verifast -ignore_unwind_paths -allow_dead_code let_lft_stmt_scope_not_stmt_arg.rs
-!verifast -ignore_unwind_paths -allow_dead_code let_lft_stmt_scope_not_stmt_arm.rs
-!verifast -ignore_unwind_paths -allow_dead_code let_lft_stmt_scope_twice.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code let_lft_stmt_scope_forms.rs
+[ "$(verifast -ignore_unwind_paths -allow_dead_code let_lft_stmt_scope_not_stmt_arg.rs 2>&1 | grep -o 'error: expected one of' | head -n 1)" = $'error: expected one of' ]
+[ "$(verifast -ignore_unwind_paths -allow_dead_code let_lft_stmt_scope_not_stmt_arm.rs 2>&1 | grep -o 'error: expected one of' | head -n 1)" = $'error: expected one of' ]
+[ "$(verifast -ignore_unwind_paths -allow_dead_code let_lft_stmt_scope_twice.rs 2>&1 | grep -o 'must be followed directly by the statement that it is for' | head -n 1)" = $'must be followed directly by the statement that it is for' ]
+[ "$(verifast -ignore_unwind_paths -allow_dead_code let_lft_stmt_scope_macro.rs 2>&1 | grep -o 'let_lft_stmt_scope_macro.rs.26,5-6.: error: A statement-scoped let_lft is not supported before this statement' | head -n 1)" = $'let_lft_stmt_scope_macro.rs(26,5-6): error: A statement-scoped let_lft is not supported before this statement' ]
+[ "$(verifast -ignore_unwind_paths -allow_dead_code let_lft_stmt_scope_item.rs 2>&1 | grep -o 'A statement-scoped let_lft is not supported before this statement' | head -n 1)" = $'A statement-scoped let_lft is not supported before this statement' ]
+[ "$(verifast -ignore_unwind_paths -allow_dead_code let_lft_stmt_scope_attr.rs 2>&1 | grep -o 'A statement-scoped let_lft is not supported before this statement' | head -n 1)" = $'A statement-scoped let_lft is not supported before this statement' ]
+[ "$(verifast -ignore_unwind_paths -allow_dead_code let_lft_stmt_scope_const_block.rs 2>&1 | grep -o 'A statement-scoped let_lft is not supported before this statement' | head -n 1)" = $'A statement-scoped let_lft is not supported before this statement' ]
+[ "$(verifast -ignore_unwind_paths -allow_dead_code let_lft_stmt_scope_after_expr.rs 2>&1 | grep -o 'A let_lft is not supported here: it is not at the start of a statement' | head -n 1)" = $'A let_lft is not supported here: it is not at the start of a statement' ]
+[ "$(verifast -ignore_unwind_paths -allow_dead_code let_lft_stmt_scope_empty.rs 2>&1 | grep -o 'must be followed by the statement that it is for' | head -n 1)" = $'must be followed by the statement that it is for' ]
+[ "$(verifast -ignore_unwind_paths -allow_dead_code let_lft_stmt_scope_return.rs 2>&1 | grep -o 'let_lft_stmt_scope_return.rs.26,24-26.: error: No such lifetime: .k. A lifetime declared with let_lft is in scope only on the paths' | head -n 1 | tr -d \\047)" = $'let_lft_stmt_scope_return.rs(26,24-26): error: No such lifetime: k. A lifetime declared with let_lft is in scope only on the paths' ]
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ghost_tail_binder.rs
-!verifast -ignore_unwind_paths -allow_dead_code ghost_tail_binder_no_expr.rs
-!verifast -ignore_unwind_paths -allow_dead_code ghost_tail_binder_place.rs
-!verifast -ignore_unwind_paths -allow_dead_code ghost_tail_binder_temp.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ghost_tail_binder_parens.rs
+[ "$(verifast -ignore_unwind_paths -allow_dead_code ghost_tail_binder_no_expr.rs 2>&1 | grep -o 'must directly follow an expression' | head -n 1)" = $'must directly follow an expression' ]
+[ "$(verifast -ignore_unwind_paths -allow_dead_code ghost_tail_binder_place.rs 2>&1 | grep -o 'the code uses the place, not its value' | head -n 1)" = $'the code uses the place, not its value' ]
+[ "$(verifast -ignore_unwind_paths -allow_dead_code ghost_tail_binder_temp.rs 2>&1 | grep -o 'it borrows a temporary value' | head -n 1)" = $'it borrows a temporary value' ]
+[ "$(verifast -ignore_unwind_paths -allow_dead_code ghost_tail_binder_operand.rs 2>&1 | grep -o 'is not supported after an operand of an operator' | head -n 1)" = $'is not supported after an operand of an operator' ]
+[ "$(verifast -ignore_unwind_paths -allow_dead_code ghost_tail_binder_and.rs 2>&1 | grep -o 'is not supported after an operand of an operator' | head -n 1)" = $'is not supported after an operand of an operator' ]
+[ "$(verifast -ignore_unwind_paths -allow_dead_code ghost_tail_binder_deref.rs 2>&1 | grep -o 'is not supported after an operand of an operator' | head -n 1)" = $'is not supported after an operand of an operator' ]
+[ "$(verifast -ignore_unwind_paths -allow_dead_code ghost_cmd_macro_twice.rs 2>&1 | grep -o 'is reached more than once in the compiled program' | head -n 1)" = $'is reached more than once in the compiled program' ]
 verifast -allow_should_fail -allow_dead_code on_unwind_ghost.rs
-verifast -ignore_unwind_paths -allow_dead_code on_unwind_ghost_ignored.rs
-!verifast -allow_dead_code on_unwind_ghost_ignored.rs
-!verifast -allow_dead_code on_unwind_ghost_not_call.rs
-!verifast -allow_dead_code on_unwind_ghost_not_adjacent.rs
-!verifast -allow_dead_code on_unwind_ghost_no_unwind.rs
-!verifast -allow_dead_code on_unwind_ghost_loop_spec.rs
-!verifast -allow_dead_code on_unwind_ghost_goto.rs
+[ "$(verifast -ignore_unwind_paths -allow_dead_code on_unwind_ghost_ignored.rs 2>&1 | grep -o 'on_unwind is not supported with -ignore_unwind_paths' | head -n 1)" = $'on_unwind is not supported with -ignore_unwind_paths' ]
+[ "$(verifast -allow_dead_code on_unwind_ghost_ignored.rs 2>&1 | grep -o 'on_unwind_ghost_ignored.rs.18,46-51.: error: Assertion might not hold' | head -n 1)" = $'on_unwind_ghost_ignored.rs(18,46-51): error: Assertion might not hold' ]
+[ "$(verifast -allow_dead_code on_unwind_ghost_not_call.rs 2>&1 | grep -o 'on_unwind is not directly after a call' | head -n 1)" = $'on_unwind is not directly after a call' ]
+[ "$(verifast -allow_dead_code on_unwind_ghost_not_adjacent.rs 2>&1 | grep -o 'on_unwind is not directly after a call' | head -n 1)" = $'on_unwind is not directly after a call' ]
+[ "$(verifast -allow_dead_code on_unwind_ghost_no_unwind.rs 2>&1 | grep -o 'VeriFast models this call as one that cannot unwind' | head -n 1)" = $'VeriFast models this call as one that cannot unwind' ]
+[ "$(verifast -allow_dead_code on_unwind_ghost_loop_spec.rs 2>&1 | grep -o 'Returning out of a requires-ensures loop is not yet supported' | head -n 1)" = $'Returning out of a requires-ensures loop is not yet supported' ]
+[ "$(verifast -allow_dead_code on_unwind_ghost_goto.rs 2>&1 | grep -o 'on_unwind_ghost_goto.rs.16,44-45.: error: Parse error' | head -n 1)" = $'on_unwind_ghost_goto.rs(16,44-45): error: Parse error' ]
+[ "$(verifast -allow_dead_code on_unwind_ghost_overloaded.rs 2>&1 | grep -o 'more than one call ends at this point' | head -n 1)" = $'more than one call ends at this point' ]
+[ "$(verifast -allow_dead_code on_unwind_ghost_try.rs 2>&1 | grep -o 'more than one call ends at this point' | head -n 1)" = $'more than one call ends at this point' ]
+[ "$(verifast -allow_dead_code on_unwind_ghost_line_form.rs 2>&1 | grep -o 'on_unwind must be written as a block comment directly after' | head -n 1)" = $'on_unwind must be written as a block comment directly after' ]
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code local_lemma_outer_types.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code local_auto_lemma.rs
 verifast -allow_should_fail auto_lemma_prototype.rs

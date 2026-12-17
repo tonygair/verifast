@@ -22,6 +22,8 @@ const PLACE_USED: &str =
     "A ghost command is not supported after this expression: the code uses the place, not its value. Put it after the statement";
 const TEMPORARY_BORROWED: &str =
     "A ghost command is not supported after this expression: it borrows a temporary value, which can live longer than VeriFast would take it to. Put it after the statement";
+const BINDER_OPERAND: &str =
+    "A ghost command with a binder |x| is not supported after an operand of an operator (unary, binary, &&, ||, *, &, as, or =): x would be bound to the operand, not to the whole expression, and after && or || the ghost command might not run. Put the expression in parentheses: (a + b) /*@ |x| .. @*/";
 const NOT_STD_ALLOC: &str = "VeriFast takes this for a call of std::alloc::alloc with std::alloc::Layout::new, but it is not";
 const NOT_STD_DEALLOC: &str = "VeriFast takes this for a call of std::alloc::dealloc with std::alloc::Layout::new, but it is not";
 const ALLOC_OPERAND: &str = "An allocation of this form is not supported as the operand of a unary operator";
@@ -213,6 +215,24 @@ impl<'tcx, 'b> RewriteVisitor<'tcx, 'b> {
                 }
                 if borrows_extended_temporary(receiver) {
                     self.errors.push((receiver.span, TEMPORARY_BORROWED));
+                }
+                // `-a /*@ |x| .. @*/` is `-a.VeriFast_ghost_tail_n()`: x would be the operand a, not the value of -a. And after
+                // `c && g()`, the ghost command would run only when c is true.
+                let parent_is_operator = match self.tcx.parent_hir_node(expr.hir_id) {
+                    hir::Node::Expr(parent) => matches!(
+                        parent.kind,
+                        hir::ExprKind::Unary(..)
+                            | hir::ExprKind::Binary(..)
+                            | hir::ExprKind::AddrOf(..)
+                            | hir::ExprKind::Cast(..)
+                            | hir::ExprKind::Type(..)
+                            | hir::ExprKind::Assign(..)
+                            | hir::ExprKind::AssignOp(..)
+                    ),
+                    _ => false,
+                };
+                if parent_is_operator && self.helpers.binder_tag_ends.contains(&expr.span.hi()) {
+                    self.errors.push((receiver.span, BINDER_OPERAND));
                 }
             }
             _ => {}

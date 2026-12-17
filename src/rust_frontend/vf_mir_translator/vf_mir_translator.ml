@@ -2238,7 +2238,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          the first command in the list: the starts of blocks with ghost decls, then their ends, then the others. With a
          statement-scoped let_lft, the end of one block and a ghost command or the start of another block can be on one
          line, in either order.) If no command is found that way, the first one on the line left, as before. *)
-      let take_tagged_ghost_stmt (tag : [ `Stmt_tag_at of int * int | `Tail_tag_ending_at of int * int ]) =
+      let take_tagged_ghost_stmt (tag_loc : Ast.loc) (tag : [ `Stmt_tag_at of int * int | `Tail_tag_ending_at of int * int ]) =
         let line = match tag with `Stmt_tag_at (l, _) | `Tail_tag_ending_at (l, _) -> l in
         let untaken = List.filter (fun gs -> not (List.memq gs !tagged_ghost_stmts)) !ghost_stmts in
         let tag_pos gs = List.find_map (fun (gs', pos) -> if gs' == gs then Some pos else None) Args.ghost_stmt_tag_positions in
@@ -2262,7 +2262,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         | None ->
         match List.find_opt (fun gs -> line_of gs = line) untaken with
         | Some gs -> tagged_ghost_stmts := gs :: !tagged_ghost_stmts; gs
-        | None -> failwith (Printf.sprintf "No ghost command (left) on line %d for a ghost tag" line)
+        | None ->
+            (* Before, an uncaught Failure. *)
+            Ast.static_error tag_loc
+              (Printf.sprintf "No ghost command (left) on line %d for this ghost tag: the code here is reached more than once in the compiled program (for example, a ghost command in a macro that is used more than once, or in a match guard with several patterns). Move the ghost command out of the macro or guard" line)
+              None
       let body_tr_defs_ctx = Args.body_tr_defs_ctx
 
       (* -track_raw_ref_mut: when the first local (MIR name) goes out of scope, end_ref_mut is called for the reference in the second. And the `&mut` locals from which a reborrow is not tracked. See find_ref_mut_ends. *)
@@ -3272,7 +3276,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          or goto the cleanup block) becomes `goto u<N>`, and a new basic block u<N> holds `S; U`. u<N> cannot reach the end of
          any block with ghost decls nor any loop's back edge, so find_blocks puts it outside every let_lft region and loop body
          the call is in: S runs after the jump out of them has given back their held-back lifetime tokens, and before the
-         cleanup blocks and the unwind postcondition. With -ignore_unwind_paths no unwind path is checked, so S is dropped. *)
+         cleanup blocks and the unwind postcondition. With -ignore_unwind_paths no unwind path is checked, so on_unwind is an
+         error (S would not be checked at all). *)
       let* on_unwind_ghost =
         match OptionRd.get (on_unwind_ghost_get fn_call_data_cpn) with
         | Nothing -> Ok None
@@ -3282,7 +3287,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       in
       let unwind_stmts, unwind_targets =
         match on_unwind_ghost with
-        | Some s when not TranslatorArgs.ignore_unwind_paths ->
+        | Some s when TranslatorArgs.ignore_unwind_paths ->
+            (* With -ignore_unwind_paths no unwind path is checked, so S would be neither run nor even type-checked (VeriFast
+               checks ghost code by running it). Refuse rather than drop it unchecked. *)
+            Ast.static_error (Ast.stmt_loc s)
+              "on_unwind is not supported with -ignore_unwind_paths: no unwind path is checked, so these ghost steps would not be checked at all. Verify without -ignore_unwind_paths"
+              None
+        | Some s ->
             let id = Printf.sprintf "u%d" (List.length !State.on_unwind_bblocks) in
             let bb : Mir.basic_block =
               {
@@ -3388,7 +3399,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               (ln, col)
             in
             let tag_pos = get_start_loc (Ast.lexed_loc fn_loc) in
-            let ghost_stmt = State.take_tagged_ghost_stmt (`Stmt_tag_at tag_pos) in
+            let ghost_stmt = State.take_tagged_ghost_stmt fn_loc (`Stmt_tag_at tag_pos) in
             if ghost_tail_binder ghost_stmt <> None then
               Ast.static_error (Ast.stmt_loc ghost_stmt) "A ghost command with a binder |x| must directly follow an expression (x is bound to its value)" None;
             ([ ghost_stmt ], targets)
@@ -3399,7 +3410,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             (* The call ends on the line of its ghost command (the tag is inserted just before it);
                it starts with the tail expression, possibly on an earlier line. *)
             let _, (_, end_line, end_col) = Ast.lexed_loc fn_loc in
-            let ghost_stmt = State.take_tagged_ghost_stmt (`Tail_tag_ending_at (end_line, end_col)) in
+            let ghost_stmt = State.take_tagged_ghost_stmt fn_loc (`Tail_tag_ending_at (end_line, end_col)) in
             (* `e /*@ |x| S @*/`: x is bound to the value of e, which the assignment above has put in dst (Part B). *)
             let ghost_stmt = bind_ghost_tail_value ghost_stmt dst in
             let call_stmts =
@@ -4889,7 +4900,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       !explicit_block_ends
       |> List.iter (fun (closeBraceLoc, gotoStmt, prefix_stmts, (bb : Mir.basic_block)) ->
              let head_bb =
-               Hashtbl.find explicit_block_heads_table closeBraceLoc
+               match Hashtbl.find_opt explicit_block_heads_table closeBraceLoc with
+               | Some head_bb -> head_bb
+               | None ->
+                   (* Before, an uncaught Not_found. The preprocessor refuses the forms known to lead here (a let_lft after an
+                      expression that ends with `}`), but if one is missed, this is an ordinary error. *)
+                   Ast.static_error closeBraceLoc
+                     "VeriFast cannot find the start of the block with ghost declarations (let_lft) that ends here. Put the let_lft at the start of a statement, or in a block of its own"
+                     None
              in
              Hashtbl.add bblocks_table bb.id
                {

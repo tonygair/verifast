@@ -1,6 +1,7 @@
-// With -ignore_unwind_paths no unwind path is checked, so the ghost steps of an `on_unwind` are dropped: this verifies
-// there (and is refused with unwind paths checked, see on_unwind_ghost.rs, attack 14). A package that is verified in
-// both modes checks the steps in the other mode.
+// With -ignore_unwind_paths no unwind path is checked, so the ghost steps of an `on_unwind` would be neither run nor even
+// type-checked (attack C05: before the fix round they were dropped, and `close NoSuchPred(nosuchvar)` verified). So an
+// `on_unwind` is an ordinary error with -ignore_unwind_paths (run with a check of the reason). With unwind paths checked, the
+// `assert false` is refused (see on_unwind_ghost.rs, attack 14).
 
 unsafe fn may_panic_plain()
 //@ req true;

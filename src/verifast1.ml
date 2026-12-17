@@ -2546,6 +2546,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         reportUseSite DeclKind_Union ld l;
         UnionType id
       | _ ->
+      if is_rust && String.length id > 1 && id.[0] = '\'' then
+        (* A lifetime that is not in scope here. Often a `let_lft` lifetime used on a path that leaves its scope early. *)
+        static_error l (Printf.sprintf "No such lifetime: %s. A lifetime declared with let_lft is in scope only on the paths through its block (for a statement-scoped let_lft, its statement) that reach the block's end. Code on a path that leaves it early, through return, break, continue, ? or a panic, is outside the scope (also when it is written inside it). Compute the value in a statement inside the scope (let r = f::<..>(..);) and leave afterwards, or end the scope before leaving" id) None
+      else
       static_error l ("No such type parameter, inductive datatype, class, interface, or function type: "^id) None
       end
     | IdentTypeExpr (l, Some(pac), id) ->
