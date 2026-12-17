@@ -620,7 +620,13 @@ pub fn preprocess(
             );
         }
         if b.after_block_like_close || next_token_after_ghost_range(rest, is_block_comment) == Some(b'}') {
-            let tag = scope_end_tag(output, *last_token_char, fn_body_is_const, ghost_tail_name);
+            // Read-only (the refinement checker): no tag is inserted, so no ghost-tail method may be named either (its trait
+            // would be added at the end of the file).
+            let tag = if read_only {
+                VF_GHOST_CMD_TAG.to_string()
+            } else {
+                scope_end_tag(output, *last_token_char, fn_body_is_const, ghost_tail_name)
+            };
             end_stmt_scope(open_blocks, ghost_ranges, pos, output, helper_text, read_only, &tag);
             if tag == VF_GHOST_CMD_TAG {
                 *last_token_char = Some(';');
