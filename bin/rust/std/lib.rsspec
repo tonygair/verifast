@@ -822,9 +822,9 @@ mod ptr {
         //@ req true;
         //@ ens result == Unique::from_non_null(value) &*& result.as_non_null_ptr() == value;
         //@ on_unwind_ens false;
-
+    
     }
-
+    
 }
 
 mod slice {
@@ -999,18 +999,6 @@ mod slice {
         //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f &*& slice_index_usize::<I>(index) == some(?i) &*& 0 <= i &*& i < self.len();
         //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as *T == self as *T + i;
         //@ on_unwind_ens false;
-
-        // TRUSTED. get_unchecked with `..end`: the subslice, as `get` returns it in bounds. The caller must show that it
-        // can read the whole slice, so `self` cannot be a reference to memory that was freed (G338). It gets that permission back, and
-        // the result gives no new access.
-        impl<I> for I = std::ops::RangeTo<usize> {
-
-            unsafe fn get_unchecked<I, 'a>(self: &'a [T], index: std::ops::RangeTo<usize>) -> &'a [T];
-            //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f &*& 0 <= index.end &*& index.end <= self.len();
-            //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as *T == self as *T &*& result.len() == index.end;
-            //@ on_unwind_ens false;
-
-        }
 
         fn is_empty<'a>(self: &'a [T]) -> bool;
         //@ req true;
@@ -1412,20 +1400,6 @@ mod str {
                     chars1.as_str().len() == chars0.as_str().len() - utf8_seq_len(head(bs))
             };
         @*/
-        //@ on_unwind_ens false;
-
-    }
-
-    impl<'a> Chars<'a> {
-
-        // "Views the underlying data as a subslice of the original data." The result is the string slice that
-        // remains to be iterated over, which the ghost function `Chars::as_str` names. Reading it does not
-        // change the iterator. (A shared reference to a local `Chars` can be made with `init_ref_readonly`.)
-        // TRUSTED. The caller must show that it can read that string slice, so it cannot be in memory that was freed (G338), and that it is
-        // valid UTF-8: the body calls `from_utf8_unchecked`.
-        fn as_str<'b>(self: &'b Chars<'a>) -> &'a str;
-        //@ req [?f](*self |-> ?chars) &*& [?g](chars.as_str() as *u8)[..chars.as_str().len()] |-> ?bs &*& 0 < g &*& is_valid_utf8(bs) == true;
-        //@ ens [f](*self |-> chars) &*& [g](chars.as_str() as *u8)[..chars.as_str().len()] |-> bs &*& result == chars.as_str();
         //@ on_unwind_ens false;
 
     }
