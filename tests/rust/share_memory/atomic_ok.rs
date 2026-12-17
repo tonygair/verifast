@@ -9,7 +9,7 @@ pub struct A { v: UnsafeCell<u8> }
 /*@
 pred <A>.own(t, a) = true;
 
-pred_ctor A_content(l: *A)(;) = atomic_points_to::<u8>(&(*l).v, 1, atomic_inv_true);
+pred_ctor A_content(l: *A)(;) = atomic_points_to::<u8>(&(*l).v as *u8, 1, atomic_inv_true);
 
 pred <A>.share(k, t, l) = is_valid_ref_address(ref_origin(l)) == true &*& [_]frac_borrow(k, A_content(ref_origin(l)));
 
@@ -34,13 +34,13 @@ lem A_share_full(k: lifetime_t, t: thread_id_t, l: *A)
     open A_v(l, _);
     points_to_limits(&(*l).v);
     div_rem_nonneg(&(*l).v as usize, 1);
-    std::intrinsics::close_atomic_points_to_m::<u8>(&(*l).v, atomic_inv_true);
+    std::intrinsics::close_atomic_points_to_m::<u8>(&(*l).v as *u8, atomic_inv_true);
     {
         pred Ctx() = struct_A_padding(l);
         produce_lem_ptr_chunk full_borrow_convert_strong(Ctx, A_content(l), kl, A_full_borrow_content(t, l))() {
             open Ctx();
             open A_content(l)();
-            std::intrinsics::open_atomic_points_to(&(*l).v);
+            std::intrinsics::open_atomic_points_to(&(*l).v as *u8);
             close_points_to(l);
             close A_own(t, *l);
             close A_full_borrow_content(t, l)();
@@ -92,7 +92,7 @@ lem A_share_memory(k: lifetime_t, t: thread_id_t, l: *A)
     open_frac_borrow_m(k, A_content(ref_origin(l)), q);
     open [?f]A_content(ref_origin(l))();
     let v = &(*ref_origin(l)).v;
-    std::intrinsics::atomic_points_to_memory(v);
+    std::intrinsics::atomic_points_to_memory(v as *u8);
     close exists(true);
     close place_has_memory(v);
     close field_has_memory(v);
