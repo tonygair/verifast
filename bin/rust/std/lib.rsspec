@@ -2160,10 +2160,13 @@ mod slice {
 
     inductive part_access<T> = ReadPart(real, list<T>) | SharedPart(lifetime_t, thread_id_t, real);
 
-    pred whole_slice<T>(s: *[T], a: part_access<T>) =
+    // Stated on the slice's element pointer `p` and length `n`, not on the slice value (Ch28, 2026-12-17), as slice_alive above: a
+    // slice made inside one expression (`parts[..n]` reborrows `parts`) cannot be named by ghost code, but its element pointer and
+    // length can. The share is that of a slice with both.
+    pred whole_slice<T>(p: *T, n: usize, a: part_access<T>) =
         match a {
-            ReadPart(f, vs) => [f]std::slice::elems_or_empty::<T>(s as *T, s.len(), vs) &*& 0 < f,
-            SharedPart(k, t, q) => thread_token(t) &*& [_](<[T]>.share)(k, t, s) &*& [q]lifetime_token(k) &*& 0 < q
+            ReadPart(f, vs) => [f]std::slice::elems_or_empty::<T>(p, n, vs) &*& 0 < f,
+            SharedPart(k, t, q) => thread_token(t) &*& [_](<[T]>.share)(k, t, ?s) &*& s as *T == p &*& s.len() == n &*& [q]lifetime_token(k) &*& 0 < q
         };
 
     @*/
@@ -2171,7 +2174,7 @@ mod slice {
     impl<T> std::ops::Index<std::ops::RangeFrom<usize>> for [T] {
 
         fn index<'a>(self: &'a [T], index: std::ops::RangeFrom<usize>) -> &'a [T];
-        //@ req std::slice::whole_slice::<T>(self, ?a);
+        //@ req std::slice::whole_slice::<T>(self as *T, self.len(), ?a);
         /*@
         ens index.start <= self.len() &*& result.len() == self.len() - index.start &*&
             match a {
@@ -2202,7 +2205,7 @@ mod slice {
     impl<T> std::ops::Index<std::ops::RangeTo<usize>> for [T] {
 
         fn index<'a>(self: &'a [T], index: std::ops::RangeTo<usize>) -> &'a [T];
-        //@ req std::slice::whole_slice::<T>(self, ?a);
+        //@ req std::slice::whole_slice::<T>(self as *T, self.len(), ?a);
         /*@
         ens index.end <= self.len() &*& result.len() == index.end &*&
             match a {

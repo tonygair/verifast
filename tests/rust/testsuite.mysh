@@ -683,6 +683,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code safety_proof_o
 verifast -allow_should_fail -allow_dead_code safety_proof_outcome_match_run2.rs
 verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dead_code slice_str_alive.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_alive_ptr_len.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code whole_slice_ptr_len.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_searcher_std_specs.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_chars_as_str.rs
 verifast -allow_should_fail -allow_dead_code own_mono_param_free_fields.rs
