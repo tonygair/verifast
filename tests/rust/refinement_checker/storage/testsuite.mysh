@@ -1,0 +1,14 @@
+begin_parallel
+  !refinement-checker --rustc-args "--edition 2021" after-block_orig.rs after-block_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" previous-iteration_orig.rs previous-iteration_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" reborn_orig.rs reborn_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" dropped_orig.rs dropped_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021" loop_orig.rs loop_verified.rs
+  refinement-checker --rustc-args "--edition 2021" block_orig.rs block_verified.rs
+  refinement-checker --rustc-args "--edition 2021" early_orig.rs early_verified.rs
+  refinement-checker --rustc-args "--edition 2021" moved_orig.rs moved_verified.rs
+  refinement-checker --rustc-args "--edition 2021" for_orig.rs for_verified.rs
+  !refinement-checker --rustc-args "--edition 2021" for_orig.rs for_verified_too_long.rs
+  refinement-checker --rustc-args "--edition 2021" temporary_orig.rs temporary_verified.rs
+  !refinement-checker --rustc-args "--edition 2021" temporary_orig.rs temporary_verified_too_long.rs
+end_parallel

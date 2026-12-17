@@ -981,7 +981,7 @@ and
     )
     ]; 
     (_, Kwd ";") 
-  ] -> [Inductive (l, i, tparams, cs)]
+  ] -> [Inductive (l, i, tparams, cs, GhostInductive)]
 | [ (l, Kwd "predicate"); 
     [%l result = parse_predicate_decl l Inductiveness_Inductive] 
   ] -> result
@@ -1118,7 +1118,7 @@ and
       let call g args = CallExpr (l, g, [], [], List.map (fun e -> LitPat e) args, Static) in
       [
         Func (l, Fixpoint, func_tparams, Some rt, gdef, (PureFuncTypeExpr (l, List.map (fun (tp, x) -> (tp, None)) ps @ [(rt, None)], None), g) :: ps, false, (None, None), None, false, body, false, []);
-        Inductive (l, iargs, tparams, [Ctor (l, iargs, List.map (fun (t, x) -> (x, t)) ps)]);
+        Inductive (l, iargs, tparams, [Ctor (l, iargs, List.map (fun (t, x) -> (x, t)) ps)], GhostInductive);
         Func (l, Fixpoint, func_tparams, Some rt, g_uncurry, (PureFuncTypeExpr (l, [iargsType, None; rt, None], None), g) :: ps, false, (None, None), None, false,
           Some ([ReturnStmt (l, Some (call g [call iargs (List.map (fun (t, x) -> Var (l, x)) ps)]))], l), false, []);
         Func (l, Fixpoint, func_tparams, Some rt, gdef_curried, [PureFuncTypeExpr (l, [iargsType, None; rt, None], None), g; iargsType, "__args"], false, (None, None), None, false,

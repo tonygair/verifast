@@ -8,6 +8,52 @@ open Verifast0
 let expr_of_lft_param_expr loc e = CallExpr (loc, "lft_of", [], [], [LitPat (Typeid (loc, TypeExpr e))], Static)
 let expr_of_lft_param loc x = expr_of_lft_param_expr loc (match x with "'static" -> ManifestTypeExpr (loc, StaticLifetime) | _ -> IdentTypeExpr (loc, None, x))
 
+(* While the translator parses the specs and ghost code of a fn in an impl block (not a trait fn), the impl's self
+   type: `Self` then denotes it, as in Rust. In a trait, `Self` stays a type parameter. *)
+let impl_self_type_expr : type_expr option ref = ref None
+
+(* While the translator parses the specs and ghost code of a fn with exactly one elided lifetime (`fn f(x: &T) -> S<'_>`),
+   VeriFast's name for it: `'_` then denotes it, as in the fn's signature. *)
+let elided_lifetime : string option ref = ref None
+
+(* A word that is a keyword only in ghost code, such as `pred`. In Rust it is an identifier, so a struct can have a field with that name. After a `.`, and
+   before the `:` in a struct expression, it can only be the name of a field. *)
+let is_ghost_word kwd =
+  List.mem kwd rust_ghost_keywords && not (List.mem kwd rust_keywords) && kwd <> "_" &&
+  String.for_all (function 'a'..'z' | 'A'..'Z' | '0'..'9' | '_' -> true | _ -> false) kwd
+
+(* Each closure has its own VeriFast type, `std_closure_<Id>`, where Id identifies the closure by its path (G230). Id is the type
+   `std_closure_id#<N>`, where N is the closure's number in this run of VeriFast.
+   SOUNDNESS (G277): another crate's closures have other numbers when that crate is verified. So a spec file must not be able to say anything
+   about the closure with a given number. Hence the `#`: no identifier contains one, so only `{closure i}` can give such a type, and that
+   can be used only in the fn that contains the closure. *)
+let closure_id_struct_name = "std_closure_id#"
+
+let closure_id_struct_decl = Struct (dummy_loc, closure_id_struct_name, ["N"], Either.Right (Either.Left true), [])
+
+let closure_ids : (string, int) Hashtbl.t = Hashtbl.create 10
+
+let closure_id def_path =
+  match Hashtbl.find_opt closure_ids def_path with
+    Some n -> n
+  | None ->
+    let n = Hashtbl.length closure_ids in
+    Hashtbl.add closure_ids def_path n;
+    n
+
+let closure_id_type_expr l def_path =
+  StructTypeExpr (l, Some closure_id_struct_name, None, [], [LiteralConstTypeExpr (l, Z.of_int (closure_id def_path))])
+
+(* While the translator parses the specs and ghost code of a fn: the fn's path. `{closure i}` then denotes the identity of the
+   i'th closure of the fn's body, which rustc calls `{closure#i}`. *)
+let enclosing_fn_path : string option ref = ref None
+
+let lifetime_name l a =
+  if a <> "_" then "'" ^ a else
+  match !elided_lifetime with
+    Some x -> x
+  | None -> raise (ParseException (l, "`'_` can be used only in a function that has exactly one elided lifetime"))
+
 let is_expr_with_block = function
   IfExpr (_, _, _, _) -> true
 | SwitchExpr (_, _, _, _) -> true
@@ -56,15 +102,15 @@ let rec parse_type = function%parser
 | [ (l, Ident "f32" ) ] -> ManifestTypeExpr (l, Float)
 | [ (l, Ident "f64" ) ] -> ManifestTypeExpr (l, Double)
 | [ (l, Ident "real" ) ] -> ManifestTypeExpr (l, RealType)
-| [ (l, Ident "str") ] -> ManifestTypeExpr (l, Str)
 | [ (l, Ident x); [%let l, x = parse_simple_path_rest l x];
     [%let t = function%parser
       [ parse_type_args as targs ] -> ConstructedTypeExpr (l, x, targs)
-    | [ ] -> IdentTypeExpr (l, None, x)
+    (* `str` is the type `str`, unless it starts a path (e.g. the module `str::pattern`). *)
+    | [ ] -> if x = "str" then ManifestTypeExpr (l, Str) else IdentTypeExpr (l, None, x)
     ]
   ] -> t
 | [ (l, PrimePrefixedIdent "static") ] -> ManifestTypeExpr (l, StaticLifetime)
-| [ (l, PrimePrefixedIdent a) ] -> IdentTypeExpr (l, None, "'" ^ a)
+| [ (l, PrimePrefixedIdent a) ] -> IdentTypeExpr (l, None, lifetime_name l a)
 | [ (l, Kwd "fix"); (_, Kwd "(");
     [%let ps = rep_comma (function%parser
        [ parse_type as tp;
@@ -91,16 +137,16 @@ let rec parse_type = function%parser
     (_, Kwd ")")
   ] -> PredTypeExpr (l, List.map snd ts, inputParamCount)
 | [ (l, Kwd "*");
-    [%let mutability = opt (function%parser [ (_, Kwd "const") ] -> () | [ (_, Kwd "mut") ] -> ()) ];
+    [%let is_const = function%parser [ (_, Kwd "const") ] -> true | [ (_, Kwd "mut") ] -> false | [ ] -> false ];
     [%let t = function%parser
        [ (lv, Kwd "_") ] -> PtrTypeExpr (l, ManifestTypeExpr (lv, Void))
-     | [ parse_type as t ] -> PtrTypeExpr (l, t)
+     | [ parse_type as t ] -> PtrTypeExpr (l, if is_const then ConstTypeExpr (l, t) else t)
     ]
   ] -> t
 | [ (l, Kwd "&");
     [%let lft = function%parser
        [ (_, PrimePrefixedIdent "static") ] -> ManifestTypeExpr (l, StaticLifetime)
-     | [ (_, PrimePrefixedIdent lft) ] -> IdentTypeExpr (l, None, "'" ^ lft)
+     | [ (_, PrimePrefixedIdent lft) ] -> IdentTypeExpr (l, None, lifetime_name l lft)
      | [ ] -> raise (ParseException (l, "Explicit lifetime required"))
     ];
     [%let mutability = function%parser [ (_, Kwd "mut") ] -> Mutable | [ ] -> Shared];
@@ -108,7 +154,11 @@ let rec parse_type = function%parser
   ] -> RustRefTypeExpr (l, lft, mutability, tp)
 | [ (l, Kwd "any") ] -> ManifestTypeExpr (l, AnyType)
 | [ (l, Kwd "!") ] -> ManifestTypeExpr (l, UnionType "std_empty_")
-| [ (l, Kwd "Self") ] -> IdentTypeExpr (l, None, "Self")
+| [ (l, Kwd "Self") ] ->
+  begin match !impl_self_type_expr with
+    Some te -> te
+  | None -> IdentTypeExpr (l, None, "Self")
+  end
 | [ (l, Kwd "(");
     [%let tp = function%parser
        [ (_, Kwd ")") ] -> StructTypeExpr (l, Some "std_tuple_0_", None, [], [])
@@ -134,6 +184,11 @@ let rec parse_type = function%parser
     (_, Kwd "]")
   ] -> tp
 | [ (l, Int (n, _, _, _, _)) ] -> LiteralConstTypeExpr (l, Z.of_big_int n)
+| [ (l, Kwd "{"); (_, Ident "closure"); (_, Int (n, _, _, _, _)); (_, Kwd "}") ] ->
+  begin match !enclosing_fn_path with
+    Some path -> closure_id_type_expr l (Printf.sprintf "%s::{closure#%s}" path (string_of_big_int n))
+  | None -> raise (ParseException (l, "A closure can be named only in the body of the function that contains it"))
+  end
 | [ (l, Kwd "<"); parse_type as t; (_, Kwd "as"); parse_type as trait; (_, Kwd ">"); (l, Kwd "::"); (_, Ident x) ] ->
   begin match trait with
     IdentTypeExpr (ltrait, None, trait_name) ->
@@ -282,6 +337,7 @@ let rec parse_expr_funcs allowStructExprs =
            ]
          ] -> e
        | [ (_, Int (i, dec, usuffix, lsuffix, _)); [%let e = parse_suffix (Select (l, e, string_of_big_int i)) ] ] -> e
+       | [ (_, Kwd f); [%let e = parse_suffix (Select (l, e, f)) ] ] when is_ghost_word f -> e
       ]
     ] -> e
   | [ (l, Kwd "("); [%let args = rep_comma parse_pat ]; (_, Kwd ")");
@@ -303,6 +359,7 @@ let rec parse_expr_funcs allowStructExprs =
   and parse_struct_expr_field = function%parser
     [ (lf, Ident f); [%let e = parse_struct_expr_field_rest lf f] ] -> e
   | [ (lf, Int (i, dec, usuffix, lsuffix, _)); [%let e = parse_struct_expr_field_rest lf (string_of_big_int i)] ] -> e
+  | [ (lf, Kwd f); (_, Kwd ":"); parse_expr as e ] when is_ghost_word f -> (Some (lf, f), e)
   and parse_struct_expr_fields = function%parser
     [ parse_struct_expr_field as e; parse_struct_expr_fields_rest as es ] -> e::es
   | [ ] -> []
@@ -347,7 +404,7 @@ let rec parse_expr_funcs allowStructExprs =
   | [ (l, CharToken c) ] -> IntLit (l, big_int_of_int (Char.code c), true, false, NoLSuffix)
   | [ (l, Kwd "typeid"); (_, Kwd "("); parse_type as t; (_, Kwd ")") ] -> Typeid (l, TypeExpr t)
   | [ (_, Kwd "<"); parse_type as t; (_, Kwd ">"); (l, Kwd "."); (_, Ident x) ] -> TypePredExpr (l, t, x)
-  | [ (l, PrimePrefixedIdent a) ] -> expr_of_lft_param l ("'" ^ a)
+  | [ (l, PrimePrefixedIdent a) ] -> expr_of_lft_param l (lifetime_name l a)
   | [ (l, Kwd "ens"); parse_expr as post;
       [%let unwind_post = function%parser [ (_, Kwd "on_unwind_ens"); parse_expr as a ] -> a | [ ] -> EmpAsn l ]
     ] ->
@@ -604,8 +661,19 @@ and parse_spec_clauses l k = function%parser
   if cs <> [] then raise (Stream.Error "The number, kind, or order of specification clauses is incorrect. Expected: nonghost_callers_only clause (optional), function type clause (optional), 'req', 'ens', and 'on_unwind_ens' clauses (optional), terminates clause (optional), safety_proof clause (optional), assume_correct clause (optional).");
   ((nonghost_callers_only, (ft, safetyProof), pre_post, terminates), assume_correct)
 and parse_stmt = function%parser
-  [ (Lexed (sp1, _), Kwd "/*@"); parse_stmt as s; (Lexed (_, sp2), Kwd "@*/") ] ->
-  PureStmt (Lexed (sp1, sp2), s)
+  [ (Lexed (sp1, _), Kwd "/*@");
+    [%let binder = opt (function%parser [ (_, Kwd "|"); (lx, Ident x); (_, Kwd "|") ] -> (lx, x))];
+    parse_stmt as s;
+    (Lexed (_, sp2), Kwd "@*/") ] ->
+  begin match binder with
+    None -> PureStmt (Lexed (sp1, sp2), s)
+  | Some (lx, x) ->
+    (* A ghost command `|x| S` after an expression (Part B of the Ch21 three-limits design): x is bound to the value of
+       the expression, in S only. The translator replaces the placeholder `#ghost_tail_value` with the place that the
+       ghost-tail tag assigns that value to, and refuses the binder on any other ghost command. *)
+    let l = Lexed (sp1, sp2) in
+    PureStmt (l, BlockStmt (l, [], [DeclStmt (lx, [lx, None, x, Some (CallExpr (lx, "#ghost_tail_value", [], [], [], Static)), (ref false, ref None)]); s], l, ref []))
+  end
 | [ (l, Kwd "inv"); parse_asn as p; (_, Kwd ";") ] -> InvariantStmt (l, p)
 | [ (l, Kwd "req"); parse_asn as req; (_, Kwd ";"); (_, Kwd "ens"); parse_asn as ens; (_, Kwd ";") ] -> SpecStmt (l, req, ens)
 | [ (l, Kwd "open");
@@ -808,7 +876,7 @@ and parse_ghost_decl = function%parser
      | [ parse_ctors_suffix as cs ] -> cs
     ];
     (_, Kwd ";")
-  ] -> [Inductive (l, i, tparams, cs)]
+  ] -> [Inductive (l, i, tparams, cs, GhostInductive)]
 | [ (l, Kwd "pred");
     [%let ds = function%parser
        [ parse_type_args as targs;
@@ -970,6 +1038,11 @@ let prefix_decl_name l prefix = function
 let decl_add_type_params l tparams = function
   Func (l, k, tparams', rt, g, ps, nonghost_callers_only, ft, co, terminates, body, isVirtual, overrides) ->
   Func (l, k, tparams @ tparams', rt, g, ps, nonghost_callers_only, ft, co, terminates, body, isVirtual, overrides)
+| FuncSpecializationDecl (l, g_generic, true, g_specialized, tparams', targs) ->
+  (* An `impl<T> for T = Type` block inside an inherent impl: the calls' generic arguments start with
+     the impl's parameters, which the specialization passes on unchanged. *)
+  let impl_targs = List.map (fun (x, _) -> IdentTypeExpr (l, None, x)) tparams in
+  FuncSpecializationDecl (l, g_generic, true, g_specialized, tparams @ tparams', impl_targs @ targs)
 | FuncSpecializationDecl (l, g_generic, g_generic_is_relative, g_specialized, tparams', targs) ->
   FuncSpecializationDecl (l, g_generic, g_generic_is_relative, g_specialized, tparams @ tparams', targs)
 | _ -> static_error l "Some of these kinds of items are not yet supported here" None
@@ -990,6 +1063,14 @@ let rec string_of_type_expr = function
   IdentTypeExpr (_, None, x) -> x
 | ConstructedTypeExpr (_, x, targs) -> Printf.sprintf "%s<%s>" x (String.concat ", " (List.map string_of_type_expr targs))
 | ManifestTypeExpr (_, tp) -> Verifast0.rust_string_of_type tp
+| SliceTypeExpr (_, tp) -> Printf.sprintf "[%s]" (string_of_type_expr tp)
+(* Lifetimes are left out: these names only distinguish the declarations (e.g. impl prefixes). *)
+| RustRefTypeExpr (_, _, Mutable, tp) -> Printf.sprintf "&mut %s" (string_of_type_expr tp)
+| RustRefTypeExpr (_, _, _, tp) -> Printf.sprintf "&%s" (string_of_type_expr tp)
+| StaticArrayTypeExpr (_, tp, LiteralConstTypeExpr (_, n)) -> Printf.sprintf "[%s; %s]" (string_of_type_expr tp) (Z.to_string n)
+| StaticArrayTypeExpr (_, tp, IdentTypeExpr (_, None, n)) -> Printf.sprintf "[%s; %s]" (string_of_type_expr tp) n
+(* A const generic argument, e.g. in `impl Iterator for std::array::IntoIter<usize, 2>` *)
+| LiteralConstTypeExpr (_, n) -> Z.to_string n
 | tp -> static_error (type_expr_loc tp) "This form of type is not supported here" None
 
 let own_pred_decls_for_enum l en ctors tparams =
@@ -1016,6 +1097,25 @@ let own_pred_decls_for_enum l en ctors tparams =
   in
   own_pred_decls @ [own_pred_def]
 
+(* A struct that a spec file declares gets an abstract <S>.own (`S_own`, declared but not defined) and nothing that makes one. The same
+   module can define it instead, as a program does for its own structs: `pred<Ts> <S<Ts>>.own(t, v) = ...;`. That definition then replaces
+   the abstract one (verifast1.ml turns it into the predicate constructor `S_own`). TRUSTED, as every spec is: the definition says what owning
+   an S means, and the contracts of S's functions in the spec must agree with it. *)
+let drop_abstract_own_of_defined_structs ds =
+  let defined = ds |> List.filter_map begin function
+      TypePredDef (_, _, (ConstructedTypeExpr (_, sn, _) | IdentTypeExpr (_, None, sn)), "own", Right _) -> Some sn
+    | _ -> None
+  end in
+  let declared = ds |> List.filter_map begin function Struct (_, sn, _, _, _) -> Some sn | _ -> None end in
+  let defined = List.filter (fun sn -> List.mem sn declared) defined in
+  if defined = [] then ds else
+  ds |> List.filter begin function
+      Func (_, Fixpoint, _, Some (PredTypeExpr _), g, [], _, _, None, _, None, _, _) -> not (List.exists (fun sn -> g = sn ^ "_own") defined)
+    | PredFamilyDecl (_, g, [], 0, _, None, _) -> not (List.exists (fun sn -> g = sn ^ "_own") defined)
+    | TypePredDef (_, _, StructTypeExpr (_, Some sn, _, _, _), "own", Left (_, g)) -> not (List.mem sn defined && g = sn ^ "_own")
+    | _ -> true
+  end
+
 let parse_decls parse_rsspec_file =
 let rec parse_impl_rest l tparams = function%parser
   [
@@ -1033,6 +1133,14 @@ let rec parse_impl_rest l tparams = function%parser
     | IdentTypeExpr (lx, None, x) -> (lx, x, [])
     | ManifestTypeExpr (lx, tp) -> (lx, Printf.sprintf "<impl %s>" (Verifast0.rust_string_of_type tp), [])
     | ConstructedTypeExpr (lx, x, targs) -> (lx, x, targs)
+    (* `impl<T> [T] { ... }`: rustc names its items `<impl [T]>::f` *)
+    | SliceTypeExpr (lx, elemTp) -> (lx, Printf.sprintf "<impl [%s]>" (string_of_type_expr elemTp), [])
+    (* `impl<T, N> [T; N] { ... }`: likewise *)
+    | StaticArrayTypeExpr (lx, _, _) -> (lx, Printf.sprintf "<impl %s>" (string_of_type_expr tp), [])
+    (* Approved by Tony with rules 2 to 4 (2026-12-07 23:26; confirmed 2026-12-11 04:31).
+       `impl<T> *mut [T] { ... }`, for the methods of raw slices: rustc names them `<impl *mut [T]>::f`, in the modules ptr::mut_ptr and ptr::const_ptr *)
+    | PtrTypeExpr (lx, SliceTypeExpr (_, elemTp)) -> (lx, Printf.sprintf "<impl *mut [%s]>" (string_of_type_expr elemTp), [])
+    | PtrTypeExpr (lx, ConstTypeExpr (_, SliceTypeExpr (_, elemTp))) -> (lx, Printf.sprintf "<impl *const [%s]>" (string_of_type_expr elemTp), [])
     | _ -> static_error (type_expr_loc tp) "This form of type is not supported here" None
   in
   let tpText =
@@ -1068,10 +1176,14 @@ and parse_decl = function%parser
        if tparams <> [x, {sized=true}] then raise (ParseException (l, "`impl<Ts> for T = Type` where Ts is not exactly T is not yet supported"));
        ds |> List.flatten |> List.concat_map begin function
            Func (l, k, tparams', rt, g, ps, nonghost_callers_only, ft, co, terminates, body, isVirtual, overrides) ->
-           if tparams' <> [x, {sized=true}] then raise (ParseException (l, "Inside an `impl<T> for T = Type` block, each function must have exactly one type parameter named T"));
+           (* Besides T, the function may have lifetime parameters; they stay parameters of the specialization. *)
+           let is_lifetime (y, _) = String.starts_with ~prefix:"'" y in
+           if List.filter (fun p -> not (is_lifetime p)) tparams' <> [x, {sized=true}] then raise (ParseException (l, "Inside an `impl<T> for T = Type` block, each function must have exactly one type parameter named T (besides lifetime parameters)"));
            let g_specialized = g ^ "::<" ^ string_of_type_expr tp ^ ">" in
-           [Func (l, k, [], rt, g_specialized, ps, nonghost_callers_only, ft, co, terminates, body, isVirtual, overrides);
-            FuncSpecializationDecl (l, g, true, g_specialized, [], [tp])]
+           let lft_params = List.filter is_lifetime tparams' in
+           let targs = tparams' |> List.map (fun ((y, _) as p) -> if is_lifetime p then IdentTypeExpr (l, None, y) else tp) in
+           [Func (l, k, lft_params, rt, g_specialized, ps, nonghost_callers_only, ft, co, terminates, body, isVirtual, overrides);
+            FuncSpecializationDecl (l, g, true, g_specialized, lft_params, targs)]
          | _ -> raise (ParseException (l, "Only function declarations are supported in this form of impl"))
          end
      | [ [%let ds = parse_impl_rest l tparams ] ] -> ds
@@ -1082,20 +1194,40 @@ and parse_decl = function%parser
     (_, Kwd "}")
   ] ->
   let prefix = x ^ "::" in
-  let ds = ds |> List.flatten |> List.map (prefix_decl_name l prefix) in
+  let ds = List.flatten ds in
+  (* Each associated type `type A;` is Sized, as in Rust, unless it is declared `type A: ?Sized;`. For the Sized ones, parse_decl also
+     returns the marker by which VeriFast knows it, as the MIR translator does for the crate's own traits (sized_assoc_types in
+     verifast1.ml). Markers do not get the trait's type parameters. *)
+  let sized_markers, ds =
+    ds |> List.partition begin function
+      Func (_, Fixpoint, [], Some (ManifestTypeExpr (_, Bool)), g, [], _, _, None, _, None, _, _) -> String.ends_with ~suffix:"_sized" g
+    | _ -> false
+    end
+  in
+  let sized_markers = List.map (prefix_decl_name l prefix) sized_markers in
+  let ds = List.map (prefix_decl_name l prefix) ds in
   let tparams = tparams_with_default_bounds_exprs tparams in
   let ds = List.map (decl_add_type_params l (("Self", {sized=false})::tparams)) ds in
-  ds
+  sized_markers @ ds
 | [ (l, Kwd "mod"); (lx, Ident x); (_, Kwd "{");
     [%let ds = rep parse_decl];
     (_, Kwd "}")
-  ] -> [ModuleDecl (l, x, [], List.flatten ds)]
+  ] -> [ModuleDecl (l, x, [], drop_abstract_own_of_defined_structs (List.flatten ds))]
 | [ (l, Ident "include"); (_, Kwd "!"); (_, Kwd "{"); (ls, String path); (_, Kwd "}") ] ->
   parse_rsspec_file ls path
 | [ (l, Kwd "type"); (lx, Ident x); parse_type_params as tparams;
     [%let ds = function%parser
        [ (_, Kwd "="); parse_type as tp; (_, Kwd ";") ] -> [TypedefDecl (l, tp, x, tparams)]
-     | [ (_, Kwd ";") ] -> [Func (l, Fixpoint, [], Some (PtrTypeExpr (l, ManifestTypeExpr (l, Void))), x ^ "_typeid", [], false, (None, None), None, false, None, false, [])]
+     (* An associated type of a trait. Its own parameters (`type A<'a>;`) are parameters of its typeid too. *)
+     | [ [%let sized = function%parser
+            [ (_, Kwd ":"); (_, Kwd "?"); (_, Ident "Sized") ] -> false
+          | [ ] -> true
+         ];
+         (_, Kwd ";")
+       ] ->
+       let typeid_decl = Func (l, Fixpoint, tparams_with_default_bounds_exprs tparams, Some (PtrTypeExpr (l, ManifestTypeExpr (l, Void))), x ^ "_typeid", [], false, (None, None), None, false, None, false, []) in
+       let sized_marker = Func (l, Fixpoint, [], Some (ManifestTypeExpr (l, Bool)), x ^ "_sized", [], false, (None, None), None, false, None, false, []) in
+       if sized then [typeid_decl; sized_marker] else [typeid_decl]
     ]
   ] -> ds
 | [ (l, Kwd "fn"); [%let d = parse_func_rest Regular] ] -> [d]
@@ -1157,7 +1289,7 @@ and parse_decl = function%parser
        ] -> ctor)];
     (_, Kwd "}")
   ] ->
-  [Inductive (l, en, tparams, ctors)] @ own_pred_decls_for_enum l en ctors tparams
+  [Inductive (l, en, tparams, ctors, RustEnum)] @ own_pred_decls_for_enum l en ctors tparams
 | [ parse_ghost_decl_block as ds ] -> ds
 in
 function%parser
@@ -1191,8 +1323,19 @@ let rec parse_use_tree prefix = function%parser
      | [ ] -> [Import (l, Ghost, String.concat "::" (List.rev prefix), Some x)]]
   ] -> imports
 
+(* `_` stands for the argument that the call has without the list (see translate_regular_fn_call). *)
+let parse_ghost_generic_arg = function%parser
+  [ (l, Kwd "_") ] -> InferredTypeExpr l
+| [ parse_type as t ] -> t
+
 let parse_ghost_generic_arg_list = function%parser
-  [ (_, Kwd "/*@"); (_, Kwd "::"); parse_type_args as targs; (_, Kwd "@*/") ] -> targs
+  [ (_, Kwd "/*@"); (_, Kwd "::"); (_, Kwd "<"); [%let targs = rep_comma parse_ghost_generic_arg]; parse_right_angle_bracket as dummy; (_, Kwd "@*/") ] -> targs
+
+(* `/*@ on_unwind { S } @*/` after a call (Part C of the Ch21 three-limits design): ghost steps on the path where the call
+   unwinds. It is a ghost statement like any other: a ghost block. *)
+let parse_on_unwind_ghost = function%parser
+  [ (Lexed (sp1, _), Kwd "/*@"); (_, Ident "on_unwind"); parse_block_stmt as s; (Lexed (_, sp2), Kwd "@*/") ] ->
+  PureStmt (Lexed (sp1, sp2), s)
 
 let parse_use_decl = function%parser
   [ (l, Kwd "use"); [%let imports = parse_use_tree []]; (_, Kwd ";") ] -> imports

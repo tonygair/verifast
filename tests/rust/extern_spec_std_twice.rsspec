@@ -1,0 +1,13 @@
+// Another spec for a fn that has one in std/lib.rsspec.
+mod num {
+
+    impl usize {
+
+        fn checked_sub(self: usize, other: usize) -> std::option::Option<usize>;
+        //@ req true;
+        //@ ens false;
+        //@ on_unwind_ens false;
+
+    }
+
+}

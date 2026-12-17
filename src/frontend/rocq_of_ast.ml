@@ -3,7 +3,7 @@ open Ast
 
 let rec of_type t =
   match unfold_inferred_type t with
-  | PtrType t -> App ("RawPtr", [of_type t])
+  | PtrType t -> App ("RawPtr", [of_type (strip_const_pointee t)])
   | Int (Signed, FixedWidthRank k) ->
     let size =
       match k with

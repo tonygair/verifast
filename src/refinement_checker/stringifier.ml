@@ -24,10 +24,10 @@ let string_of_place {local; projection; local_is_mutable} =
       iter (Printf.sprintf "%s.%s" inner (Stdint.Uint32.to_string index)) rest
     | BoxAsNonNull _::rest ->
       iter (Printf.sprintf "box_as_NonNull(%s)" inner) rest
-    | Index::rest ->
-      iter (Printf.sprintf "%s[?]" inner) rest
-    | ConstantIndex::rest ->
-      iter (Printf.sprintf "%s[constant ?]" inner) rest
+    | Index ({local={name}}: place_elem_index_data)::rest ->
+      iter (Printf.sprintf "%s[%s]" inner name) rest
+    | ConstantIndex {offset; from_end}::rest ->
+      iter (Printf.sprintf "%s[%s%s]" inner (if from_end then "-" else "") (Stdint.Uint64.to_string offset)) rest
     | Subslice::rest ->
       iter (Printf.sprintf "subslice(%s)" inner) rest
     | Downcast k::rest ->
@@ -63,8 +63,8 @@ let string_of_operand = function
   | Constant {const} -> string_of_mir_const const
   | RuntimeChecks _ -> "<RuntimeChecks>"
 
-let string_of_rvalue_ref_data {region; bor_kind; place} =
-  Printf.sprintf "&%s%s %s" (match bor_kind with Shared -> "" | Mut -> "mut ") region.id (string_of_place place)
+let string_of_rvalue_ref_data {region; bor_kind; place; is_two_phase} =
+  Printf.sprintf "&%s%s %s" (match bor_kind with Shared -> "" | Mut -> if is_two_phase then "two-phase mut " else "mut ") region.id (string_of_place place)
 
 let string_of_bin_op = function
   | Add -> "+"
@@ -84,6 +84,9 @@ let string_of_bin_op = function
   | Gt -> ">"
   | Ge -> ">="
   | Offset -> "offset"
+  | AddUnchecked -> "+unchecked"
+  | SubUnchecked -> "-unchecked"
+  | MulUnchecked -> "*unchecked"
 
 let string_of_aggregate_kind = function
   | Array ty -> Printf.sprintf "array(%s)" (string_of_ty ty)

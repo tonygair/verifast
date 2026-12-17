@@ -1,0 +1,13 @@
+// The spec of a fn that std/lib.rsspec does not have, with a type that it does have.
+mod num {
+
+    impl u16 {
+
+        fn checked_neg(self: u16) -> std::option::Option<u16>;
+        //@ req true;
+        //@ ens match result { Option::None => self != 0, Option::Some(r) => self == 0 &*& r == 0 };
+        //@ on_unwind_ens false;
+
+    }
+
+}

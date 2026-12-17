@@ -177,7 +177,7 @@ impl std::ops::Deref for RcU32 {
             //@ assert [_]exists::<std::ptr::NonNull<RcBoxU32>>(?nnp);
             //@ open_frac_borrow('a, Rc_frac_bc(self, nnp), _q_a);
             //@ open [?qp]Rc_frac_bc(self, nnp)();
-            let r = &self.ptr.as_ref().value;
+            let r = &(&*self.ptr.as_ptr()).value;
             //@ close [qp]Rc_frac_bc(self, nnp)();
             //@ close_frac_borrow(qp, Rc_frac_bc(self, nnp));
             //@ assert [_]exists::<real>(?frac) &*& [_]exists::<lifetime_t>(?dk);
@@ -206,7 +206,7 @@ impl Clone for RcU32 {
             //@ assert [_]exists::<std::ptr::NonNull<RcBoxU32>>(?nnp);
             //@ open_frac_borrow('a, Rc_frac_bc(self, nnp), _q_a/2);
             //@ open [?qp]Rc_frac_bc(self, nnp)();
-            let strong = self.ptr.as_ref().strong.get();
+            let strong = (&*self.ptr.as_ptr()).strong.get();
             //@ assert [_]exists::<lifetime_t>(?dk) &*& [_]exists::<usize>(?gid) &*& [?df]exists::<real>(?frac);
             //@ open_frac_borrow('a, ticket_(dk, gid, frac), _q_a/4);
             //@ open [?qp_t]ticket_(dk, gid, frac)();
@@ -244,7 +244,7 @@ impl Drop for RcU32 {
         unsafe {
             //@ open RcU32_full_borrow_content(_t, self)();
             //@ open RcU32_own(_t, ?rcU32);
-            let strong = self.ptr.as_ref().strong.get();
+            let strong = (&*self.ptr.as_ptr()).strong.get();
             //@ let nnp = rcU32.ptr;
             //@ assert [_]exists::<lifetime_t>(?dk) &*& [_]exists::<usize>(?gid);
             //@ let ptr = std::ptr::NonNull::as_ptr::<RcBoxU32>(nnp);

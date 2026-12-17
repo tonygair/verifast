@@ -7,8 +7,15 @@ let rec string_of_type_expr = function
 | StructTypeExpr (l, Some sn, None, [], targs) -> Printf.sprintf "%s%s" sn (string_of_type_targs targs)
 | ConstructedTypeExpr (l, tn, targs) -> Printf.sprintf "%s%s" tn (string_of_type_targs targs)
 | RustRefTypeExpr (l, lft, mut, tp) -> Printf.sprintf "&%s%s %s" (string_of_type_expr lft) (match mut with Mutable -> " mut" | Shared -> "") (string_of_type_expr tp)
+| PtrTypeExpr (l, ConstTypeExpr (_, tp)) -> Printf.sprintf "*const %s" (string_of_type_expr tp)
 | PtrTypeExpr (l, tp) -> Printf.sprintf "*%s" (string_of_type_expr tp)
 | SliceTypeExpr (l, tp) -> Printf.sprintf "[%s]" (string_of_type_expr tp)
+| StaticArrayTypeExpr (l, tp, LiteralConstTypeExpr (_, n)) -> Printf.sprintf "[%s; %s]" (string_of_type_expr tp) (Z.to_string n)
+| StaticArrayTypeExpr (l, tp, len) -> Printf.sprintf "[%s; %s]" (string_of_type_expr tp) (string_of_type_expr len)
+| ProjectionTypeExpr (l, tp, trait_name, trait_targs, assoc_name) ->
+    (* The `::` with which the translator marks a complete name is left out. *)
+    let trait_name = if String.starts_with ~prefix:"::" trait_name then String.sub trait_name 2 (String.length trait_name - 2) else trait_name in
+    Printf.sprintf "<%s as %s%s>::%s" (string_of_type_expr tp) trait_name (string_of_type_targs trait_targs) assoc_name
 | te -> failwith (Printf.sprintf "string_of_type_expr: %s" (Ocaml_expr_formatter.string_of_ocaml_expr true (Ocaml_expr_of_ast.of_type_expr te)))
 and string_of_type_targs = function
   [] -> ""

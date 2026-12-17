@@ -476,7 +476,7 @@ lem Vec_inv2<T, A>()
             mul_mono_l(isize::MAX / std::mem::size_of::<T>() + 1, len, std::mem::size_of::<T>());
             assert (isize::MAX / std::mem::size_of::<T>() + 1) * std::mem::size_of::<T>() <= len * std::mem::size_of::<T>();
             assert isize::MAX < (isize::MAX / std::mem::size_of::<T>() + 1) * std::mem::size_of::<T>();
-            mul_mono_l(std::mem::size_of::<T>(), stride, capacity);
+            mul_mono_l(std::mem::size_of::<T>(), stride, capacity - 1);
             assert capacity * std::mem::size_of::<T>() <= allocLayout.size();
             mul_mono_l(len, capacity, std::mem::size_of::<T>());
             assert len * std::mem::size_of::<T>() <= allocLayout.size();
@@ -512,6 +512,15 @@ pred<T, A> <Vec<T, A>>.own(t, v) =
     Vec(t, v, ?alloc_id, ?ptr, ?capacity, ?len) &*&
     array_at_lft(alloc_id.lft, ptr, len, ?elems) &*& foreach(elems, own(t)) &*&
     array_at_lft_(alloc_id.lft, ptr + len, capacity - len, _);
+
+lem Vec_share_upcast<T0, T1, A0, A1>(k: lifetime_t, t: thread_id_t, l: *Vec<T0, A0>)
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& [_]Vec_share::<T0, A0>(k, t, l) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true &*& is_subtype_of::<Vec<T0, A0>, Vec<T1, A1>>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& [_]Vec_share::<T1, A1>(k, t, l as *Vec<T1, A1>);
+{
+    // NOT PROVED (nor is Vec_own_mono below). It would take the variance of RawVec's share, so a lemma for the variance of
+    // std::alloc::Allocator_share.
+    assume(false);
+}
 
 lem Vec_own_mono<T0, T1, A0, A1>()
     req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& vec::Vec_own::<T0, A0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;
@@ -573,7 +582,7 @@ lem Vec_share__inv<T, A>()
             mul_mono_l(isize::MAX / std::mem::size_of::<T>() + 1, len, std::mem::size_of::<T>());
             assert (isize::MAX / std::mem::size_of::<T>() + 1) * std::mem::size_of::<T>() <= len * std::mem::size_of::<T>();
             assert isize::MAX < (isize::MAX / std::mem::size_of::<T>() + 1) * std::mem::size_of::<T>();
-            mul_mono_l(std::mem::size_of::<T>(), stride, capacity);
+            mul_mono_l(std::mem::size_of::<T>(), stride, capacity - 1);
             assert capacity * std::mem::size_of::<T>() <= allocLayout.size();
             mul_mono_l(len, capacity, std::mem::size_of::<T>());
             assert len * std::mem::size_of::<T>() <= allocLayout.size();
@@ -1727,6 +1736,10 @@ impl<T, A: Allocator> Vec<T, A> {
     @*/
     //@ ens Vec(t, result, alloc_id, ptr, ?capacity_, length) &*& capacity <= capacity_;
     {
+        #[rustc_no_mir_inline]
+        #[inline]
+        #[rustc_nounwind]
+        #[track_caller]
         const fn precondition_check(length: usize, capacity: usize) {
             if !(length <= capacity) {
                 let msg = concat!("unsafe precondition(s) violated: ", "Vec::from_raw_parts_in requires that length <= capacity",
@@ -1865,6 +1878,10 @@ impl<T, A: Allocator> Vec<T, A> {
     @*/
     //@ ens Vec(t, result, alloc_id, ptr.as_ptr(), ?capacity_, length) &*& capacity <= capacity_;
     {
+        #[rustc_no_mir_inline]
+        #[inline]
+        #[rustc_nounwind]
+        #[track_caller]
         const fn precondition_check(length: usize, capacity: usize) {
             if !(length <= capacity) {
                 let msg = concat!("unsafe precondition(s) violated: ", "Vec::from_parts_in requires that length <= capacity",
@@ -3188,6 +3205,10 @@ impl<T, A: Allocator> Vec<T, A> {
     //@ req *self |-> ?self0 &*& Vec(?t, self0, ?alloc_id, ?ptr, ?capacity, ?length) &*& new_len <= capacity;
     //@ ens *self |-> ?self1 &*& Vec(t, self1, alloc_id, ptr, capacity, new_len);
     {
+        #[rustc_no_mir_inline]
+        #[inline]
+        #[rustc_nounwind]
+        #[track_caller]
         const fn precondition_check(new_len: usize, capacity: usize) {
             if !(new_len <= capacity) {
                 let msg = concat!("unsafe precondition(s) violated: ", "Vec::set_len requires that new_len <= capacity()",
@@ -3251,6 +3272,7 @@ impl<T, A: Allocator> Vec<T, A> {
                     result == v
             } else {
                 [?f]array_at_lft_(alloc_id.lft, (ptr + length - 1) as *u8, std::mem::size_of::<T>(), ?bs) &*&
+                (ptr + length - 1) as usize % std::mem::align_of::<T>() == 0 &*&
                 ens *self |-> ?self1 &*& Vec(t, self1, alloc_id, ptr, capacity, length - 1) &*&
                     array_at_lft_(alloc_id.lft, (ptr + index) as *u8, std::mem::size_of::<T>(), bs) &*&
                     [f]array_at_lft_(alloc_id.lft, (ptr + length - 1) as *u8, std::mem::size_of::<T>(), bs) &*&
@@ -3289,6 +3311,11 @@ impl<T, A: Allocator> Vec<T, A> {
         if index < length {
             let vl = head(drop(length - 1 - index, drop(index, vs)));
             if index < length - 1 {
+                open Vec(_t, self1, alloc_id, ptr, capacity, length - 1);
+                raw_vec::RawVec_inv();
+                close Vec(_t, self1, alloc_id, ptr, capacity, length - 1);
+                mul_mono_l(0, index, std::mem::size_of::<T>());
+                mul_mono_l(0, length - 1, std::mem::size_of::<T>());
                 from_u8s__at_lft(ptr + index);
 
                 close points_to_at_lft(alloc_id.lft, ptr + index, vl);

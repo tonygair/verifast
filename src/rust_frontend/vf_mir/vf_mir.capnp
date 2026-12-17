@@ -173,6 +173,10 @@ struct ValTree {
 struct Value {
     ty @0: Ty;
     valTree @1: ValTree;
+    # True iff `ty` is an enum, `valTree` is a branch whose only child is a leaf holding a variant
+    # index, that variant has no fields, and its discriminant equals its index (e.g.
+    # `AtomicOrdering::Relaxed`). Only such enum values are accepted as const generic arguments.
+    fieldlessEnumIndex @2: Bool;
 }
 
 struct ConstKind {
@@ -258,6 +262,10 @@ struct VariantDef {
         ty @1: Ty;
         vis @2: Visibility;
         span @3: SpanData;
+        # rustc's `needs_drop` for the field type: false only if dropping the field runs no code, for every instance.
+        needsDrop @4: Bool;
+        # Whether the field type mentions an associated type (or another alias) that stands for a type in which an UnsafeCell occurs, or may occur.
+        aliasMayHaveUnsafeCell @5: Bool;
     }
 
     span @2: SpanData;
@@ -279,6 +287,18 @@ struct AdtDef {
     clauses @7: List(Clause);
     implementsDrop @8: Bool;
     isReprC @11: Bool;
+    # For an enum: true if rustc's layout stores the tag apart from every variant's fields (no niche),
+    # i.e. it is non-generic and its layout is `Multiple` with direct tag encoding, or it has a single variant.
+    tagApartFromFields @12: Bool;
+    # For a struct that rustc lays out by the plain repr(C) algorithm (repr(C), possibly with align(N); not packed):
+    # N, or 1 if there is no align(N). Otherwise 0.
+    cLayoutMinAlign @13: UInt64;
+    # Whether the alignment can be more than that of the fields: repr(align(N)) or repr(simd)
+    hasExplicitAlign @14: Bool;
+    isPacked @15: Bool;
+    implementsCopy @16: Bool; # Whether there is an impl of Copy for at least some instances
+    # The type has no type parameters, and there is no UnsafeCell in its own bytes.
+    isFreeze @17: Bool;
 }
 
 enum AliasTyKind {
@@ -303,10 +323,21 @@ struct TyKind {
         id @0: FnDefId;
         substs @1: List(GenericArg);
         lateBoundGenericParamCount @2: UInt16; # The generic args are only for the early-bound params.
+        # rustc's hash of this type, as for TypeId: of the fn and its type and const args, without lifetimes. It depends on the name of the crate.
+        typeHash @3: Text;
     }
 
     struct FnPtrTy {
-        output @0: Ty; # We only need the return type for now
+        output @0: Ty; # VeriFast only needs the return type for now
+        # The rest identifies the type; the refinement checker compares it.
+        erasedInputsAndOutput @1: List(Ty); # The input types and the output type, with all regions erased
+        header @2: Text; # Safety, ABI and whether it is variadic
+        # One item for each region that occurs in the signature, in order: which bound region it is, or "_" for a free one.
+        boundRegions @3: List(Text);
+        # For VeriFast's typeid of the type: the output type and then the input types, with their free regions. The region with number v of the
+        # d-th enclosing binder, counted from the region outwards, is called '<boundN>, with N = 65536 * d + v (see fn_ptrs.rs).
+        signature @4: List(Ty);
+        boundPlaces @5: Text; # Where in the signature the type's own regions occur, and which ones (see fn_ptrs.rs)
     }
 
     struct RawPtrTy {
@@ -321,8 +352,9 @@ struct TyKind {
     }
 
     struct DynamicTy {
-        isJustTrait @0: Bool; # True if this type is simply `dyn Trait`, false if it is `dyn Trait<Args> + Foo + 'a`
+        isJustTrait @0: Bool; # True if this type is simply `dyn Trait + 'a`, false if it is e.g. `dyn Trait<Args> + Foo + 'a`
         traitDefId @1: Text;
+        region @2: Region; # The 'a. If it is not written, rustc has filled it in.
     }
 
     struct ClosureTy {
@@ -418,11 +450,16 @@ struct Clause {
         projectionTerm @0: AliasTerm;
         term @1: Term; # G
     }
+    struct ConstArgHasType { # const N: T (the type of a const generic parameter)
+        param @0: TyConst; # N
+        ty @1: Ty; # T
+    }
     union {
         outlives @0: Outlives;
         trait @2: Trait;
         projection @3: Projection;
         ignored @1: Void; # A clause that we are ignoring for now
+        constArgHasType @4: ConstArgHasType;
     }
 }
 
@@ -451,12 +488,25 @@ struct PlaceElem {
         name @1: Option(Symbol);
         ty @2: Ty;
     }
+    # `P[i]` where P is a place of type `[T]` or `[T; N]` and i is a local of type usize.
+    struct IndexData {
+        local @0: LocalDeclId;
+        elemTy @1: Ty; # T
+    }
+    # `P[offset]` (fromEnd = false) or `P[len(P) - offset]` (fromEnd = true), with len(P) >= minLength.
+    # For arrays the exporter turns fromEnd into an offset from the start, so fromEnd only occurs for slices.
+    struct ConstantIndexData {
+        offset @0: UInt64;
+        minLength @1: UInt64;
+        fromEnd @2: Bool;
+        elemTy @3: Ty; # T
+    }
     union {
         deref @0: Void;
         field @1: FieldData;
         boxAsNonNull @7: Ty; # The MIR pattern `X.0: std::ptr::Unique<T>` when X is a Box<T>. The Ty is T. Always appears as part of an RValue::Cast(CastKind::BoxDerefTransmute, Operand::Copy(local.BoxAsNonNull)), which we encode as CastKind.transmute (https://github.com/rust-lang/rust/blob/18491d5be00eb3ed2f1ccee2ac5b792694f2a7a0/compiler/rustc_mir_transform/src/elaborate_box_derefs.rs#L71)
-        index @3: Void;
-        constantIndex @4: Void;
+        index @3: IndexData;
+        constantIndex @4: ConstantIndexData;
         subslice @5: Void;
         downcast @2: UInt32;
         opaqueCast @6: Void;
@@ -471,7 +521,15 @@ struct Place {
 }
 
 struct Allocation {
-    bytes @0: Data;
+    struct InnerPointer {
+        offset @0: UInt64; # Where the pointer is in the allocation. The bytes there hold its offset in the allocation it points to.
+        provenance @1: CtfeProvenance;
+    }
+
+    bytes @0: Data; # Uninitialized bytes are 0 here
+    initialized @1: Data; # For each byte, 1 if it is initialized and 0 if not
+    pointers @2: List(InnerPointer);
+    hasPartialPointers @3: Bool; # Some bytes are part of a pointer that is not in `pointers`
 }
 
 struct GlobalAlloc {
@@ -509,6 +567,7 @@ struct ConstValue {
         zeroSized @2: Void;
         slice @1: Data;
         indirect @3: Void; # TODO: Elaborate
+        indirectBytes @4: Data; # An indirect constant of statically known size, without pointers and with all bytes initialized: its bytes
     }
 }
 
@@ -590,7 +649,7 @@ struct CastKind {
     union {
         pointerExposeProvenance @0: Void;
         pointerWithExposedProvenance @1: Void;
-        pointerCoercion @2: Void; # TODO: Elaborate
+        pointerCoercion @2: Void; # All but unsizing. TODO: Elaborate
         intToInt @3: Void;
         floatToInt @4: Void;
         floatToFloat @5: Void;
@@ -599,6 +658,7 @@ struct CastKind {
         fnPtrToPtr @8: Void;
         transmute @9: Void;
         subtype @10: Void;
+        unsize @11: Text; # An unsizing coercion. The text names both types, for error messages only.
     }
 
 }
@@ -621,6 +681,8 @@ struct Rvalue {
     struct RawPtrData {
         mutability @0: Mutability;
         place @1: Place;
+        # The place is in an immutable variable with a `~mut` label, and that variable is not an UnsafeCell.
+        placeInLabelledImmutableLocal @2: Bool;
     }
 
     struct BinaryOpData {
@@ -643,6 +705,9 @@ struct Rvalue {
                 ge @14: Void;
                 gt @15: Void;
                 offset @16: Void;
+                addUnchecked @17: Void; # Overflow is undefined behavior
+                subUnchecked @18: Void;
+                mulUnchecked @19: Void;
             }
         }
         operator @0: BinOp;
@@ -675,12 +740,37 @@ struct Rvalue {
         place @2: Place;
         isImplicit @4: Bool;
         placeDoesNotNeedDrop @5: Bool;
+        # Shared: the last dereference on the way to the place, if any, is of a raw pointer. So the compiler does not guarantee that the place is there.
+        # Mut: one of the dereferences is of a raw pointer. So the compiler does not guarantee that there is no other reference to the place (G235).
+        placeThroughRawPtr @6: Bool;
+        placeInLabelledImmutableLocal @7: Bool; # See RawPtrData
+        # A slice is borrowed, and the only use of the reference is as the argument of `<[T]>::len` or `<[T]>::is_empty`, right after the borrow.
+        onlyForSliceLen @8: Bool;
+        # The place is a struct, array or tuple with an UnsafeCell in it, so ref_initialized does not show that all of its memory is there.
+        placeIsCellStruct @9: Bool;
+        isTwoPhase @10: Bool; # Only for Mut: the borrow of e.g. the receiver of a method call
+        # Only for a two-phase borrow: an ordinary `&mut` would do the same here. See two_phase.rs.
+        isSameAsOrdinary @11: Bool;
+        # Mut: the place is the empty array of `&mut []`, in rustc's own constant (see is_promoted_empty_array in the exporter).
+        placeIsPromotedEmptyArray @12: Bool;
     }
 
     struct CastData {
         kind @2: CastKind;
         operand @0: Operand;
         ty @1: Ty;
+        operandTy @3: Ty; # The type of the operand (e.g. `*const [T; N]` in an unsizing coercion to `*const [T]`)
+        # If this is a transmute: what must be checked for the result to be a valid value (G259).
+        transmuteValidity @4: TransmuteValidity;
+    }
+
+    struct TransmuteValidity {
+        union {
+            valid @0: Void; # Nothing; also if this is not a transmute
+            ifUnicodeScalarValue @1: Void; # The operand, a u32
+            ifNotNull @2: Void; # The operand, a raw pointer
+            unknown @3: Void; # VeriFast cannot check it
+        }
     }
 
     struct AggregateData {
@@ -758,12 +848,30 @@ struct TerminatorKind {
         # The span of the call, without the dot and receiver e.g. `foo(a, b)` in `x.foo(a, b)`
         callSpan @3: SpanData;
         ghostGenericArgList @4: Option(Annotation);
+        # The generic args of `func` with the lifetimes that are known, because of the trait bounds that the callee relies on; ghost
+        # code may choose the ones that are still erased. Empty if they are those of `func`.
+        realSubsts @7: List(GenericArg);
+        traitArgsUnknown @8: Bool; # A call of a trait fn for which those lifetimes could not be determined (see trait_args.rs)
+        boundsUnknown @9: Bool; # The same for the trait bounds of the callee and of the types in its generic args (see callee_bounds.rs)
+        # A call of `<[T; N]>::as_mut_slice` that can be replaced by a coercion of its argument. For the refinement checker. See array_to_slice.rs.
+        isArrayToSliceCoercion @10: Bool;
+        # An `on_unwind { .. }` ghost block written directly after the call (its range starts at the end of the call's span). Ghost
+        # steps on the path where the call unwinds, run before the unwind action. See preprocessor.rs, GhostRangeKind::OnUnwind.
+        onUnwindGhost @11: Option(Annotation);
     }
 
     struct DropData {
         place @0: Place;
         target @1: BasicBlockId;
         unwindAction @2: UnwindAction;
+        # Set if the place's type is a struct of this crate with a Drop impl and no field that needs drop:
+        # then dropping it is exactly a call of that impl's `drop` (a FnDef type).
+        hasLocalDropFn @3: Bool;
+        localDropFn @4: Ty;
+        # The type of the place with the lifetimes that are known, because of the trait bounds that its drop relies on. Not set if
+        # there are none.
+        realTy @5: Option(Ty);
+        boundsUnknown @6: Bool; # Those lifetimes could not be determined (see callee_bounds.rs)
     }
 
     struct AssertData {
@@ -866,11 +974,48 @@ struct Body {
     implBlockHirGenerics @14: Option(Hir.Generics);
     implBlockGenerics @23: List(GenericParamDef);
     implBlockClauses @19: List(Clause);
+    implSelfTy @26: Option(Ty); # The impl block's self type (`Self` in the fn's specs); nothing if not in an impl block
     hirGenerics @11: Hir.Generics;
     generics @20: List(GenericParamDef); # Has only the early-bound generic params
     clauses @17: List(Clause);
+    # The type parameters T (the impl block's and the fn's own) for which rustc guarantees `T: Freeze` at every
+    # instantiation: T is bounded by the Freeze lang item, or by a crate-private trait whose only impl is
+    # `impl<U: Freeze> Tr for U`. Computed from rustc's data, not from the traits' names.
+    # Empty for a fn that implements a trait fn of another crate, or one that has a default body.
+    freezeTparams @27: List(Text);
+    implementedTraitFn @28: Text; # The path of the trait fn that this fn of a trait impl implements; "" for other fns
     isTraitFn @12: Bool;
     isDropFn @13: Bool; # Implements std::ops::Drop::drop
+    isDerived @37: Bool; # In a trait impl that one of rustc's own derive macros made
+    # The type parameters whose lifetimes can be over when this fn runs: those of a drop fn's impl that are marked #[may_dangle], and those that
+    # can stand for a type that involves one in a fn that such a drop fn can reach. And, for a drop fn, if VeriFast cannot accept the impl's
+    # #[may_dangle] attributes, why not (else empty). See vf_mir_exporter/src/may_dangle.rs.
+    mayDangleTypeParams @29: List(Text);
+    mayDangleProblem @30: Text;
+    # A trait bound that the body relies on, for a type that VeriFast does not tell apart from one with other associated types.
+    # See vf_mir_exporter/src/merged_types.rs.
+    struct MergedTypesProblem {
+        message @0: Text;
+        span @1: SpanData;
+    }
+    mergedTypesProblem @31: Option(MergedTypesProblem);
+    # The const parameters of an integer type (the impl block's or trait's, and the fn's own). rustc guarantees that their values are within
+    # the limits of that type at every instantiation. Empty for a closure.
+    struct IntConstParam {
+        name @0: Text;
+        ty @1: Ty;
+    }
+    intConstParams @32: List(IntConstParam);
+    # For a closure: why the refinement checker must not inline its calls in the original program; "" if it may.
+    # See vf_mir_exporter/src/inlined.rs.
+    inliningProblem @33: Text;
+    # For a closure: why the verified crate must not have a named fn in its place; "" if it may. See vf_mir_exporter/src/named_closures.rs.
+    namedFnProblem @34: Text;
+    # The type parameters F with exactly one parameter of type F, if all that the body does with it, and with F, is to call it once, in one place.
+    onlyCalledTypeParams @35: List(Text);
+    # For a closure that Option::map is given: why the verified crate must not write out Option::map and call a named fn in place of the closure;
+    # "" if it may. See vf_mir_exporter/src/named_closures.rs.
+    mappedFnProblem @36: Text;
     visibility @22: Visibility;
 }
 
@@ -880,14 +1025,37 @@ struct Trait {
         nameSpan @6: SpanData;
         unsafety @4: Unsafety;
         lifetimeParams @7: List(Text);
+        # All generic parameters after `Self`, in the order of the generic arguments of a call: the trait's, the fn's own
+        # early-bound ones (type and const parameters, and some lifetimes), and the fn's late-bound lifetimes.
+        genericParams @9: List(Text);
+        sizedParams @10: List(Text); # Those that are Sized type parameters
         inputs @1: List(Ty);
         output @2: Ty;
         argNames @3: List(Text);
         contract @5: List(Annotation);
+        span @8: SpanData; # The whole declaration, from its first keyword to its `;`
+        isFromExpansion @11: Bool; # Whether the declaration, or the trait around it, comes from a macro
+    }
+
+    struct AssocType {
+        name @0: Text;
+        # The number of lifetime and type arguments, other than Self, of a projection
+        # <Self as Trait<..>>::AssocType<..> (the trait's and the associated type's own)
+        nbArgs @1: UInt32;
+        isSized @2: Bool; # Sized unless declared `?Sized` (true iff the item bounds include Sized)
     }
 
     name @0: Text;
     requiredFns @1: IndList(RequiredFn);
+    assocTypes @2: List(AssocType);
+    # The trait's declared visibility. Its items take it too, so if it is restricted, no other crate can
+    # name the trait, implement it, or call its fns (also not through a bound or a trait object: E0624).
+    visibility @3: Visibility;
+    # Whether the trait itself is declared `unsafe` (not whether a supertrait is).
+    isUnsafe @4: Bool;
+    # Whether the trait's own bounds on `Self` make rustc guarantee `Self: Freeze` for every type that implements it, by the
+    # same test as Body.freezeTparams. What only a supertrait's own bounds or an impl's bounds imply does not count.
+    selfIsFreeze @5: Bool;
 }
 
 struct TyAlias {
@@ -900,9 +1068,17 @@ struct TyAlias {
 struct TraitImplItem {
     name @0: Text;
     defId @1: Text;
+    # Whether this is a fn of a trait of another crate, where the trait is unsafe or the fn is. Then generic code can rely on more
+    # than the fn's type says, namely on the trait fn's contract in a .rsspec file, if it has one.
+    isExternalUnsafe @2: Bool;
 }
 
+# A trait impl of the local crate: each one whose self type is a struct, each other one of a trait of the local crate
+# (the impl's fns are checked against the contracts they inherit from the trait's, whatever the self type is), and each other
+# one with an item that isExternalUnsafe.
 struct TraitImpl {
+    # Whether the self type, with type aliases expanded, is a struct. If not, `selfTy` is only for messages, and `clauses` is empty.
+    selfTyIsStruct @9: Bool;
     span @3: SpanData;
     isUnsafe @4: Bool;
     isNegative @5: Bool;
@@ -912,6 +1088,30 @@ struct TraitImpl {
     generics @6: List(GenericParamDef);
     clauses @7: List(Clause);
     items @2: List(TraitImplItem);
+    # True only if, for every instance of the impl's header for which the trait is implemented, it is implemented by this
+    # impl, whatever its where-clauses are. Only then may a call of a trait fn be routed to it by matching the header (G141).
+    isOnlyCandidate @10: Bool;
+}
+
+# An associated type definition `type Name<'p..> = Ty;` in a trait impl of the local crate, for an associated type whose
+# own generic parameters (if any) are lifetimes. If the impl is generic (G75), no other impl can apply to its self type.
+struct ConcreteAssocType {
+    span @0: SpanData;
+    ofTrait @1: Text;
+    genArgs @2: List(GenericArg); # The self type, the trait's args, then the associated type's own lifetime params
+    name @3: Text;
+    ty @4: Ty;
+    params @5: List(Text); # The impl's params, then the associated type's own (lifetime) params; `genArgs` and `ty` may mention them
+
+    # Another impl of the trait in the local crate
+    struct OtherImpl {
+        genArgs @0: List(GenericArg); # The self type and the trait's args; may mention the other impl's params
+        # False only if rustc can show that the other impl, with its where-clauses, applies to no trait reference that
+        # VeriFast might not tell apart from an instance of this one (see vf_lookalikes in the exporter).
+        mightApply @1: Bool;
+    }
+    otherImpls @6: List(OtherImpl);
+    foreignImplMightApply @7: Bool; # The same for the impls of other crates: whether one of them might apply
 }
 
 struct Module {
@@ -920,6 +1120,42 @@ struct Module {
     bodySpan @1: SpanData;
     submodules @2: List(Module);
     ghostDeclBatches @3: List(Annotation);
+}
+
+# A fn or closure, or any other definition (an item, a const block, ...) inside one, at any depth. For the refinement checker.
+struct NestedItem {
+    itemPath @0: Text; # Its def path, as in Body.defPath
+    itemKind @1: Text; # The name of its rustc DefKind, e.g. "Static", or "ConstBlock"
+    enclosingFns @2: List(Text); # The def paths of the fns and closures that it is in, innermost first
+    # For a const block that does not come from a macro: the type and const params that are in scope, with the where-clauses, and
+    # the text of the block. Otherwise empty.
+    constBlockText @3: Text;
+    # For a fn: what its header and attributes say: the visibility, the ABI, whether it can be called as a method, the attributes
+    # other than doc comments, lint levels and cfg. For its types, see fnSignature.
+    # For a closure: "closure", followed by its attributes other than those and #[inline]. Otherwise empty.
+    fnHeader @4: Text;
+    # For a fn, closure, const or static with a body: its MIR, without source positions (see comparison_text.rs). Otherwise empty.
+    # A fn or closure can have this text but no Body, if rustc has already optimized its MIR. That goes for async blocks.
+    bodyText @5: Text;
+    # For a fn or closure: whether more depends on its text than its own MIR. Something else can come from an attribute macro that sees
+    # it, or it is in a struct, enum or union, so that a derive macro can see it.
+    textMatters @6: Bool;
+    # For a fn: whether this crate does more with it than call it by its name. Then its type can be the argument of a trait or generic fn.
+    usedAsValue @7: Bool;
+    # Its attributes, except for those that can matter only to code that uses it, or not at all. E.g. #[no_mangle], but not #[inline].
+    unusualAttributes @8: Text;
+    fnSignature @9: Text; # For a fn: its generic params, type and where-clauses (see comparison_text.rs). Otherwise empty.
+    # Whether it is a fn, not in a trait or impl, with the Rust ABI and without attributes other than doc comments, lint levels and cfg,
+    # that is not const, async or variadic. It can be unsafe, and have generic params.
+    isPlainFn @10: Bool;
+    # The same, but it can also be in an inherent impl, as a fn without `self`.
+    isPlainInherentFn @11: Bool;
+}
+
+# A const, static, array length, discriminant, ... that is not inside a fn or closure. For the refinement checker.
+struct ConstBody {
+    constPath @0: Text; # Its identity (see identity.rs)
+    constText @1: Text; # As NestedItem.bodyText
 }
 
 struct VfMir {
@@ -933,9 +1169,78 @@ struct VfMir {
     tyAliases @9: List(TyAlias);
     traits @5: IndList(Trait);
     traitImpls @3: List(TraitImpl);
+    concreteAssocTypes @10: List(ConcreteAssocType);
     bodies @1: List(Body);
     ghostDeclBatches @2: List(Annotation);
     modules @6: List(Module);
+    # Things that give an item that is not from the standard library a path that starts with `std::` or `core::`
+    stdLookalikes @11: List(SpanData);
+    explicitFreezeImpls @12: List(SpanData); # The positive impls of the Freeze lang item in this crate, for any type
+    # Items and uses of items with names that are reserved for the helpers that the preprocessor adds
+    reservedNames @13: List(SpanData);
+    # The first names of paths that can be those of other items than the items of the (only) crate with that name
+    rootNames @14: List(RootName);
+    # Changes by the preprocessor that do not have the meaning that VeriFast gives them, and macros that give other crates access to private items
+    rewriteErrors @15: List(RewriteError);
+    # Code that VeriFast does not verify, but that other code relies on
+    unverifiedCode @16: List(RewriteError);
+    # The structs and enums of this crate of which the initializer of a constant or static makes or changes a value by its fields
+    initializerAdts @17: List(InitializerAdt);
+    nestedItems @18: List(NestedItem);
+    readFiles @19: List(ReadFile);
+    constBodies @20: List(ConstBody);
+    # The paths of fns, closures, types, traits, associated types, consts and statics that occur above
+    writtenPaths @21: List(ItemPath);
+    # The items of this crate, also those that nothing uses, without closures, what is inside them, and generic parameters
+    items @22: List(ItemPath);
+    # The items of this crate where two type or const parameters have the same printed name. The identity is that name.
+    sameNameParams @23: List(ItemPath);
+    # What is linked with this crate: the other crates, in rustc's order, this crate's native libraries, and whether there is a global allocator
+    linked @24: List(Text);
+    constantStructs @25: List(ConstantStruct); # See constant_structs.rs
+    # The names that contain `__VeriFast_` and that this crate has after macro expansion, or that a `use m::*` can give it. For the refinement checker.
+    verifastNames @26: List(Text);
+    samePaths @27: List(RewriteError); # Different items with the same path. See same_paths.rs.
+}
+
+struct ConstantStruct {
+    name @0: Text;
+    span @1: SpanData;
+    isNeverOwned @2: Bool;
+}
+
+# A path with what it stands for. For the refinement checker.
+struct ItemPath {
+    path @0: Text; # As rustc prints it, or made unique. It can be that of more than one item.
+    identity @1: Text; # See identity.rs. In VfMir.items, this starts with the kind of item.
+    namespace @2: Text; # Only in VfMir.writtenPaths: rustc's namespace. E.g. a tuple struct and its constructor have the same path.
+}
+
+# A file that rustc read for this crate: the crate root, the file of a module, or a file that is included. For the refinement checker.
+struct ReadFile {
+    readPath @0: Text;
+    # If it was read as Rust code: the first byte of each token and the byte after it, as "start end start end ...". Whitespace and
+    # comments are left out, but doc comments are tokens, as they are for rustc. Otherwise empty. (Without tokens: a space.)
+    tokenBounds @1: Text;
+}
+
+struct RewriteError {
+    message @0: Text;
+    span @1: SpanData;
+}
+
+struct RootName {
+    name @0: Text;
+    span @1: SpanData;
+}
+
+struct InitializerAdt {
+    name @0: Text;
+    span @1: SpanData;
+    # Whether the type's own is false if none is written
+    ownIsFalseByDefault @2: Bool;
+    # Whether this is harmless if `<S>.own(t, s) = true` is written: it only makes a value, and the name is that of this type only
+    isFineIfOwnIsTrue @3: Bool;
 }
 #Todo @Nima: For Clarity write a struct fields on top and then inner type definitions
 #Todo @Nima: Use a uniform naming. def_path for Rust style definition paths and Name for their corresponding translated names.

@@ -15,7 +15,7 @@ type ty_interp = {
   pointee_fbc : (tid -> string (* l *) -> string (* suffix for bound variables *) -> (asn, string) result) option; (* None if this type is not a reference type *)
 }
 
-let simple_fbc loc fbc_name tid l = Ok (CallExpr (loc, fbc_name, [], [], [LitPat tid; LitPat l], Static))
+let simple_fbc ?(targs = []) loc fbc_name tid l = Ok (CallExpr (loc, fbc_name, targs, [],[LitPat tid; LitPat l], Static))
 
 module Aux = struct
   open Ast

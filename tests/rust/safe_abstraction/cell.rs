@@ -21,13 +21,28 @@ lem Cell_send<T>(t1: thread_id_t)
     close <Cell<T>>.own(t1, cell);
 }
 
+lem points_to_valid_ref_address<T>(p: *T)
+    req *p |-> ?v;
+    ens *p |-> v &*& is_valid_ref_address(p) == true;
+{
+    points_to_limits(p);
+    to_u8s_(p);
+    from_u8s_(p);
+}
+
 pred<T> <Cell<T>>.share(k, t, l) =
+  is_valid_ref_address(ref_origin(l)) == true &*& // For the references to the Cell
   [_]nonatomic_borrow(k, t, MaskNshrSingle(ref_origin(l)), <Cell<T>>.full_borrow_content(t, ref_origin(l)));
 
 lem Cell_share_full<T>(k: lifetime_t, t: thread_id_t, l: *Cell<T>)
   req atomic_mask(MaskTop) &*& full_borrow(k, <Cell<T>>.full_borrow_content(t, l)) &*& [?q]lifetime_token(k) &*& ref_origin(l) == l;
   ens atomic_mask(MaskTop) &*& [_](<Cell<T>>.share(k, t, l)) &*& [q]lifetime_token(k);
 {
+  open_full_borrow_m(q, k, <Cell<T>>.full_borrow_content(t, l));
+  open <Cell<T>>.full_borrow_content(t, l)();
+  points_to_valid_ref_address(l);
+  close <Cell<T>>.full_borrow_content(t, l)();
+  close_full_borrow_m(<Cell<T>>.full_borrow_content(t, l));
   full_borrow_into_nonatomic_borrow_m(k, t, MaskNshrSingle(ref_origin(l)), <Cell<T>>.full_borrow_content(t, l));
   close <Cell<T>>.share(k, t, l);
   leak <Cell<T>>.share(k, t, l);

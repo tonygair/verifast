@@ -119,6 +119,7 @@ class symbol (kind: symbol_kind) (name: string) =
   object (self)
     method kind = kind
     method name = name
+    method printed_name = name (* For messages only *)
     val mutable node: termnode option = None (* Used only for nullary symbols. Assumes this symbol is used with one context only. *)
     method node = node
     method set_node n = node <- Some n
@@ -141,9 +142,12 @@ class symbol (kind: symbol_kind) (name: string) =
       ctxt#register_popaction (fun () -> apply_listeners <- listeners)
     method as_poly = None
   end
-and poly_symbol (name: string) (poly: num * (termnode * num) list) =
+(* The printed form of a sum contains those of its terms, which can be sums again, so its size can be exponential in that of the sum. So it is made
+   only when it is printed. *)
+and poly_symbol (printed_name: string Lazy.t) (poly: num * (termnode * num) list) =
   object (self)
-    inherit symbol Uninterp name
+    inherit symbol Uninterp "{sum}"
+    method! printed_name = Lazy.force printed_name
     method! as_poly = Some poly
   end
 and termnode (ctxt: context) s initial_children =
@@ -446,11 +450,11 @@ and termnode (ctxt: context) s initial_children =
     method pprint =
       (if (ctxt#verbosity land 1) = 1 then "[" ^ string_of_int (Oo.id self) ^ "=" ^ string_of_int (Oo.id value) ^ "]" else "") ^
       begin
-      if initial_children = [] then symbol#name else
+      if initial_children = [] then symbol#printed_name else
         symbol#name ^ "(" ^ String.concat ", " (List.map (fun v -> v#pprint) initial_children) ^ ")"
       end
     method toString =
-      if children = [] then symbol#name else
+      if children = [] then symbol#printed_name else
         match (symbol#name, children) with
           (("&&"|"||"|"+"|"-"|"=="|"<==>"|"<"|"<="|"</"|"<=/"), [v1; v2]) ->
           "(" ^ v1#representativeString ^ " " ^ symbol#name ^ " " ^ v2#representativeString ^ ")"
@@ -1161,7 +1165,7 @@ and context () =
       | [(t, scale)] when sign_num n = 0 && scale =/ num_of_int 1 -> t
       | _ ->
         creating_termnode_of_poly <- true;
-        let s = "{" ^ self#pprint_poly (n, ts) ^ "}" in
+        let s = lazy ("{" ^ self#pprint_poly (n, ts) ^ "}") in
         let symb = new poly_symbol s (n, ts) in
         let tnode = new termnode (self :> context) symb [] in
         symb#set_node tnode;
@@ -1421,7 +1425,7 @@ and context () =
       | BoundVar i -> Printf.sprintf "bound.%i" i
       | Implies (t1, t2) -> self#pprint t1 ^ " ==> " ^ self#pprint t2
     
-    method pprint_sym (s : symbol) : string = s#name
+    method pprint_sym (s : symbol) : string = s#printed_name
     method pprint_sort (s : unit) : string = "()"
     
     method get_node s vs =

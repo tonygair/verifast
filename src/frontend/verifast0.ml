@@ -14,6 +14,11 @@ let string_of_env env = String.concat "; " (List.map (function (x, t) -> x ^ " =
 
 let is_lemma k = match k with Lemma(_) -> true | _ -> false
 
+(* Rust: how the MIR translator writes a fn item that is used as a value, e.g. `f as fn()`, as a Var expression: this prefix and the fn's absolute name. *)
+let rust_fn_item_prefix = "#fn "
+(* Rust: how the MIR translator writes the address of an instance of a generic fn: a call of this, with the fn item and an unknown value. *)
+let rust_fn_instance_address = "#fn_instance_address"
+
 let printff format = kfprintf (fun _ -> flush stdout) stdout format
 
 (** Internal pattern. Either a pattern from the source code, or a term pattern. A term pattern (TermPat t) matches a term t' if t and t' are definitely_equal. *)
@@ -93,7 +98,7 @@ let rec c_string_of_type t =
   | UnionType un -> "union " ^ un
   | PtrType t -> c_string_of_type t ^ " *"
   | FuncType ft -> ft
-  | InlineFuncType rt -> Printf.sprintf "unsafe fn(?) -> %s" (c_string_of_type rt)
+  | InlineFuncType (rt, _) -> Printf.sprintf "unsafe fn(?) -> %s" (c_string_of_type rt)
   | PredType (tparams, ts, inputParamCount, inductiveness) ->
     let tparamsText = if tparams = [] then "" else "<" ^ String.concat ", " tparams ^ ">" in
     let paramTypesText =
@@ -161,7 +166,7 @@ let rec java_string_of_type t =
   | UnionType un -> "union " ^ un
   | PtrType t -> java_string_of_type t ^ " *"
   | FuncType ft -> ft
-  | InlineFuncType rt -> Printf.sprintf "fn(?) -> %s" (java_string_of_type rt)
+  | InlineFuncType (rt, _) -> Printf.sprintf "fn(?) -> %s" (java_string_of_type rt)
   | PredType (tparams, ts, inputParamCount, inductiveness) ->
     let tparamsText = if tparams = [] then "" else "<" ^ String.concat ", " tparams ^ ">" in
     let paramTypesText =
@@ -230,9 +235,18 @@ let rec rust_string_of_type t =
   | UnionType un -> "union " ^ un
   | PtrType Void -> "*_"
   | PtrType t -> "*" ^ rust_string_of_type t
+  | ConstPointee t -> "const " ^ rust_string_of_type t (* below a PtrType *)
   | RustRefType (lft, kind, t) -> "&" ^ rust_string_of_type lft ^ (match kind with Mutable -> " mut " | Shared -> " ") ^ rust_string_of_type t
   | FuncType ft -> ft
-  | InlineFuncType rt -> Printf.sprintf "fn(?) -> %s" (rust_string_of_type rt)
+  | InlineFuncType (_, LiteralConstType header::output::inputs) ->
+    (* The header is the number that its bytes spell, after a 1 (see translate_fn_ptr_ty). *)
+    let rec text n acc =
+      if Big_int.le_big_int n Big_int.unit_big_int then acc else
+      let (n, c) = Big_int.quomod_big_int n (Big_int.big_int_of_int 256) in
+      text n (String.make 1 (Char.chr (Big_int.int_of_big_int c)) ^ acc)
+    in
+    Printf.sprintf "fn(%s) -> %s /* %s */" (String.concat ", " (List.map rust_string_of_type inputs)) (rust_string_of_type output) (text (Z.to_big_int header) "")
+  | InlineFuncType (rt, _) -> Printf.sprintf "fn(?) -> %s" (rust_string_of_type rt)
   | PredType (tparams, ts, inputParamCount, inductiveness) ->
     let tparamsText = if tparams = [] then "" else "<" ^ String.concat ", " tparams ^ ">" in
     let paramTypesText =
@@ -335,6 +349,10 @@ type _ vfparam =
 | Vfparam_skip_specless_fns: bool vfparam (* Skip verification of functions for which the user did not provide a precondition and postcondition. This is the default behavior for C, C++ and Java but not for Rust. *)
 | Vfparam_ignore_ref_creation: bool vfparam
 | Vfparam_ignore_unwind_paths: bool vfparam (* In Rust, ignore control flow paths due to stack unwinding after a panic. *)
+| Vfparam_wrapping_arithmetic: bool vfparam (* In Rust, +, -, *, negation and shifts on integers may overflow; the result is then some value of the type. *)
+| Vfparam_trusted_fns: string list vfparam (* In Rust, the paths of functions without an explicit spec that are not verified but can be called by their generated contracts. *)
+| Vfparam_track_raw_ref_mut: bool vfparam (* In Rust, a `&mut` made through a raw pointer gets the permission, until it is ended (trial for G235). *)
+| Vfparam_track_ref_mut: bool vfparam (* The same, and also for a `&mut` made from a `&mut` (second trial for G235). *)
 
 let cast_vfarg: type t1 t2. t1 vfparam -> t1 -> t2 vfparam -> t2 option = fun p0 a0 p ->
   (* if Obj.magic p0 = Obj.magic p then Some (Obj.magic a0) else None *)
@@ -358,6 +376,10 @@ let cast_vfarg: type t1 t2. t1 vfparam -> t1 -> t2 vfparam -> t2 option = fun p0
   | Vfparam_skip_specless_fns, Vfparam_skip_specless_fns -> Some a0
   | Vfparam_ignore_ref_creation, Vfparam_ignore_ref_creation -> Some a0
   | Vfparam_ignore_unwind_paths, Vfparam_ignore_unwind_paths -> Some a0
+  | Vfparam_wrapping_arithmetic, Vfparam_wrapping_arithmetic -> Some a0
+  | Vfparam_trusted_fns, Vfparam_trusted_fns -> Some a0
+  | Vfparam_track_raw_ref_mut, Vfparam_track_raw_ref_mut -> Some a0
+  | Vfparam_track_ref_mut, Vfparam_track_ref_mut -> Some a0
   | _ -> None
 
 type _ vfparam_info =
@@ -390,6 +412,10 @@ let vfparam_info_of: type a. a vfparam -> a vfparam_info = function
 | Vfparam_skip_specless_fns -> BoolParam
 | Vfparam_ignore_ref_creation -> BoolParam
 | Vfparam_ignore_unwind_paths -> BoolParam
+| Vfparam_wrapping_arithmetic -> BoolParam
+| Vfparam_trusted_fns -> string_list_param
+| Vfparam_track_raw_ref_mut -> BoolParam
+| Vfparam_track_ref_mut -> BoolParam
 
 let default_vfarg: type ta. ta vfparam -> ta = fun p ->
   match vfparam_info_of p with
@@ -423,6 +449,10 @@ let vfparams = [
   "skip_specless_fns", (Vfparam Vfparam_skip_specless_fns, "Skip verification of functions for which the user did not provide a precondition and postcondition. This is the default behavior for C, C++ and Java but not for Rust.");
   "ignore_ref_creation", (Vfparam Vfparam_ignore_ref_creation, "In Rust, treat &E or &mut E like &raw E. This is unsound!");
   "ignore_unwind_paths", (Vfparam Vfparam_ignore_unwind_paths, "In Rust, ignore control flow paths due to stack unwinding after a panic. This is sound only when compiling with -C panic=abort.");
+  "wrapping_arithmetic", (Vfparam Vfparam_wrapping_arithmetic, "In Rust, do not require a proof that +, -, *, negation and shifts on integers do not overflow. If they might, the result is some value of the type; the wrapped value that rustc defines is one, but a proof cannot rely on it. Only for builds without overflow checks or with -C panic=abort: otherwise an overflow unwinds, which is not verified. Therefore requires -ignore_unwind_paths. Unchecked operations, division and pointer arithmetic are not affected.");
+  "trust_fn", (Vfparam Vfparam_trusted_fns, "In Rust, with -skip_specless_fns: `-trust_fn path::of::function` (can be repeated) allows calls of this safe function, which has no explicit spec and is NOT VERIFIED, by the contract generated for its signature. That it satisfies this contract is trusted.");
+  "track_raw_ref_mut", (Vfparam Vfparam_track_raw_ref_mut, "In Rust, `&mut E`, where E is a single value (not a slice or str) reached through a raw pointer, needs the permission for E, which then belongs to the new reference until end_ref_mut. VeriFast calls end_ref_mut itself where a local variable that holds the reference and is only used in place goes out of scope. The same for `&mut *p`, where p is a raw pointer to a slice, but there the proof has to end the reference (end_slice_mut). A trial for G235: other ways to make a `&mut` are still not checked.");
+  "track_ref_mut", (Vfparam Vfparam_track_ref_mut, "In Rust: -track_raw_ref_mut, and the same for a single value reached through a `&mut`, unless that `&mut` has no other use. A second trial for G235: `&mut` of a local variable, a slice reached through a `&mut`, and raw pointers made from a `&mut` are still not checked.");
 ]
 
 type vfbinding = Vfbinding: 'a vfparam * 'a -> vfbinding

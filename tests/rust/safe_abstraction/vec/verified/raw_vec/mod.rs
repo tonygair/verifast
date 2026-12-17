@@ -192,6 +192,15 @@ lem RawVecInner_drop<A>()
     std::num::niche_types::close_UsizeNoHighBit_own(_t, _v.cap);
 }
 
+lem RawVecInner_share_upcast<A0, A1>(k: lifetime_t, t: thread_id_t, l: *RawVecInner<A0>)
+    req type_interp::<A0>() &*& type_interp::<A1>() &*& [_]RawVecInner_share::<A0>(k, t, l) &*& is_subtype_of::<A0, A1>() == true &*& is_subtype_of::<RawVecInner<A0>, RawVecInner<A1>>() == true;
+    ens type_interp::<A0>() &*& type_interp::<A1>() &*& [_]RawVecInner_share::<A1>(k, t, l as *RawVecInner<A1>);
+{
+    // NOT PROVED (nor is RawVecInner_own_mono below). It would take a lemma for the variance of std::alloc::Allocator_share, like
+    // std::alloc::Allocator_upcast for Allocator.
+    assume(false);
+}
+
 lem RawVecInner_own_mono<A0, A1>()
     req type_interp::<A0>() &*& type_interp::<A1>() &*& RawVecInner_own::<A0>(?t, ?v) &*& is_subtype_of::<A0, A1>() == true;
     ens type_interp::<A0>() &*& type_interp::<A1>() &*& RawVecInner_own::<A1>(t, RawVecInner::<A1> { ptr: upcast(v.ptr), cap: upcast(v.cap), alloc: upcast(v.alloc) });
@@ -212,7 +221,7 @@ lem_auto RawVecInner_inv<A: ?Sized>()
     req RawVecInner::<A>(?t, ?self_, ?elemLayout, ?alloc_id, ?ptr, ?capacity);
     ens RawVecInner::<A>(t, self_, elemLayout, alloc_id, ptr, capacity) &*&
         lifetime_inclusion(lft_of_type::<A>(), alloc_id.lft) == true &*&
-        ptr != 0 &*& ptr as usize % elemLayout.align() == 0 &*&
+        ptr != 0 &*& ptr as usize != 0 &*& ptr as usize % elemLayout.align() == 0 &*&
         elemLayout.repeat(capacity) != none &*&
         0 <= capacity &*& capacity <= usize::MAX;
 {
@@ -744,6 +753,15 @@ lem close_RawVec_full_borrow<T, A>(k: lifetime_t, t: thread_id_t, l: *RawVec<T, 
 
 pred<T, A> <RawVec<T, A>>.own(t, self_) = RawVec(t, self_, ?alloc_id, ?ptr, ?capacity) &*& array_at_lft_(alloc_id.lft, ptr, capacity, _);
 
+lem RawVec_share_upcast<T0, T1, A0, A1>(k: lifetime_t, t: thread_id_t, l: *RawVec<T0, A0>)
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& [_]RawVec_share::<T0, A0>(k, t, l) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true &*& is_subtype_of::<RawVec<T0, A0>, RawVec<T1, A1>>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& [_]RawVec_share::<T1, A1>(k, t, l as *RawVec<T1, A1>);
+{
+    // NOT PROVED (nor is RawVec_own_mono below). It would take the same as RawVecInner_share_upcast: a lemma for the variance of
+    // std::alloc::Allocator_share.
+    assume(false);
+}
+
 lem RawVec_own_mono<T0, T1, A0, A1>()
     req type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& RawVec_own::<T0, A0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<A0, A1>() == true;
     ens type_interp::<T0>() &*& type_interp::<T1>() &*& type_interp::<A0>() &*& type_interp::<A1>() &*& RawVec_own::<T1, A1>(t, RawVec::<T1, A1> { inner: upcast(v.inner) });
@@ -773,7 +791,7 @@ lem RawVec_inv<T, A>()
     req RawVec::<T, A>(?t, ?self_, ?alloc_id, ?ptr, ?capacity);
     ens RawVec::<T, A>(t, self_, alloc_id, ptr, capacity) &*&
         lifetime_inclusion(lft_of_type::<A>(), alloc_id.lft) == true &*&
-        ptr != 0 &*& ptr as usize % std::mem::align_of::<T>() == 0 &*&
+        ptr != 0 &*& ptr as usize != 0 &*& ptr as usize % std::mem::align_of::<T>() == 0 &*&
         0 <= capacity &*& capacity <= usize::MAX;
 {
     open RawVec(t, self_, alloc_id, ptr, capacity);
@@ -1363,8 +1381,7 @@ impl<T, A: Allocator> RawVec<T, A> {
                     assert Layout::new::<T>().repeat(capacity) == some(pair(?allocLayout, ?stride));
                     std::alloc::Layout_repeat_some(Layout::new::<T>(), capacity);
                     div_rem_nonneg(isize::MAX, std::mem::align_of::<T>());
-                    mul_mono_l(1, std::mem::size_of::<T>(), capacity);
-                    mul_mono_l(std::mem::size_of::<T>(), stride, capacity);
+                    mul_mono_l(1, stride, capacity - 1);
                     std::alloc::Layout_inv(allocLayout);
                 }
             }
@@ -1413,8 +1430,7 @@ impl<T, A: Allocator> RawVec<T, A> {
                 std::alloc::Layout_repeat_some(Layout::new::<T>(), capacity);
                 std::alloc::Layout_inv(allocLayout);
                 div_rem_nonneg(isize::MAX, std::mem::align_of::<T>());
-                mul_mono_l(1, std::mem::size_of::<T>(), capacity);
-                mul_mono_l(std::mem::size_of::<T>(), stride, capacity);
+                mul_mono_l(1, stride, capacity - 1);
             }
             @*/
             let capacity = new_cap::<T>(capacity);
@@ -1944,7 +1960,7 @@ const impl<A: [const] Allocator + [const] Destruct> RawVecInner<A> {
         //@ let layout_ = layout;
         //@ assert elemLayout.repeat(capacity) == some(pair(layout_, ?stride));
         //@ std::alloc::Layout_repeat_some(elemLayout, capacity);
-        //@ mul_mono_l(elemLayout.size(), stride, capacity);
+        //@ if capacity != 0 { mul_mono_l(elemLayout.size(), stride, capacity - 1); }
         // Don't allocate here because `Drop` will not deallocate when `capacity` is 0.
         if layout.size() == 0 {
             let elem_layout_alignment = elem_layout.alignment();
@@ -2491,6 +2507,8 @@ impl<A: Allocator> RawVecInner<A> {
         //@ open RawVecInner_share_(k, t, self, elem_layout, alloc_id, ptr, capacity);
         //@ open_frac_borrow(k, RawVecInner_frac_borrow_content(self, elem_layout, ptr, capacity), q);
         //@ open [?f]RawVecInner_frac_borrow_content::<A>(self, elem_layout, ptr, capacity)();
+        //@ assert [f](*self).ptr |-> ?u;
+        //@ std::ptr::NonNull_Sized_as_ptr(u);
         let r = self.ptr.cast();
         //@ close [f]RawVecInner_frac_borrow_content::<A>(self, elem_layout, ptr, capacity)();
         //@ close_frac_borrow(f, RawVecInner_frac_borrow_content(self, elem_layout, ptr, capacity));
@@ -2922,11 +2940,6 @@ impl<A: Allocator> RawVecInner<A> {
     ///   initially construct `self`
     /// - `elem_layout`'s size must be a multiple of its alignment
     /// - The sum of `len` and `additional` must be greater than the current capacity
-    /// # Safety
-    /// - `elem_layout` must be valid for `self`, i.e. it must be the same `elem_layout` used to
-    ///   initially construct `self`
-    /// - `elem_layout`'s size must be a multiple of its alignment
-    /// - The sum of `len` and `additional` must be greater than the current capacity
     unsafe fn grow_exact(
         &mut self,
         len: usize,
@@ -3020,10 +3033,6 @@ impl<A: Allocator> RawVecInner<A> {
         }
     }
 
-    /// # Safety
-    /// - `elem_layout` must be valid for `self`, i.e. it must be the same `elem_layout` used to
-    ///   initially construct `self`
-    /// - `elem_layout`'s size must be a multiple of its alignment
     /// # Safety
     /// - `elem_layout` must be valid for `self`, i.e. it must be the same `elem_layout` used to
     ///   initially construct `self`

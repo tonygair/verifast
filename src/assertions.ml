@@ -134,6 +134,23 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     if is_dummy_frac_term t1 || is_dummy_frac_term t2 then dummy_frac_terms := t::!dummy_frac_terms;
     t
   
+  (* Invariant: the fraction of every chunk in the symbolic heap is positive. That is, [f]p() means 0 < f and the body of p, scaled by f.
+     So producing a chunk may assume that its fraction is positive (assume_coef_positive), and each operation that makes a chunk with a
+     fraction that does not come from a chunk must first check it (coef_is_positive). This matters for predicates whose body costs nothing:
+     otherwise, any fraction of these, also a negative one, could be closed, put inside another predicate, and leaked. *)
+  let coef_is_positive coef =
+    coef == real_unit || coef == real_half || ctxt#query (ctxt#mk_real_lt real_zero coef)
+
+  let assume_coef_positive coef cont =
+    if coef == real_unit || coef == real_half then
+      cont ()
+    else
+      assume (ctxt#mk_real_lt real_zero coef) cont
+
+  let assert_coef_positive coef h env l =
+    if not (coef_is_positive coef) then
+      assert_false h env l (Printf.sprintf "The fraction of a chunk must be positive. (Cannot prove 0 < %s.)" (ctxt#pprint coef)) None
+
   let real_div l t1 t2 =
     if t2 == real_unit then t1 else static_error l "Real division not yet supported." None
   
@@ -146,6 +163,30 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     match (g1, g2) with
       ((g1, literal1), (g2, literal2)) -> if literal1 && literal2 then g1 == g2 else definitely_equal g1 g2
   
+  (* Rust: the types that have bytes, whatever is known about sizes *)
+  let always_has_bytes = function
+    Bool | Int _ | RustChar | Float | Double | LongDouble | PtrType _ | RustRefType _ | InlineFuncType _ -> true
+  | _ -> false
+
+  (* SOUNDNESS (G374, G379). Rust: "a value of type [t] has bytes". Raises a StaticError if the size of [t] cannot be written.
+     In ghost code, the length of an array type can be negative, and then so is the size that [sizeof_core] gives; with two such lengths, as in [[u8; K]; M], that
+     size is more than 0 again. So "the size is not 0" is not enough for an array: its length must be more than 0, and its elements must have bytes. *)
+  let rec mk_has_bytes l typeid_env t =
+    match unfold_inferred_type t with
+      t when always_has_bytes t -> ctxt#mk_true
+    | StaticArrayType (elemTp, n) -> ctxt#mk_and (mk_has_bytes l typeid_env elemTp) (ctxt#mk_lt int_zero_term (eval_const_type l typeid_env n))
+    | t -> ctxt#mk_not (ctxt#mk_eq (sizeof_core l typeid_env t) int_zero_term)
+
+  (* SOUNDNESS (G374). Rust: what holds for the full chunk of a field that has bytes (no other chunk for this field has the same address; the fractions add up to
+     at most 1) does not hold if the type [t] of the field has size 0. Several such places can have the same address, e.g. the elements of an array of structs
+     without bytes. So this gives [fact] if [t] is known to have bytes; otherwise "[t] has no bytes, or [fact]"; nothing if the size cannot be written.
+     The values of two chunks with the same address are the same even then: a type of size 0 has at most one value. *)
+  let mk_unless_zero_sized l typeid_env t fact =
+    if not is_rust || always_has_bytes (unfold_inferred_type t) then fact else
+    match mk_has_bytes l typeid_env t with
+      has_bytes -> if ctxt#query has_bytes then fact else ctxt#mk_or (ctxt#mk_not has_bytes) fact
+    | exception StaticError _ -> ctxt#mk_true
+
   let assume_field h0 typeid_env fparent tparams fname frange targs fghost tp kind tv tcoef cont =
     let ((_, (_, _, _, _, symb, _, _)), p__opt) = List.assoc (fparent, fname) field_pred_map in
     let tpenv = List.combine tparams targs in
@@ -189,7 +230,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         cont (chunk::h0)
       | Chunk (g, targs', tcoef', [tp'; tv'], _) as chunk::h when is_related_pred_symb g && List.for_all2 unify targs targs' ->
         if tcoef == real_unit || tcoef' == real_unit then
-          assume_neq (mk_ptr_address tp) (mk_ptr_address tp') (fun _ -> iter h)
+          assume (mk_unless_zero_sized dummy_loc typeid_env frange (ctxt#mk_not (ctxt#mk_eq (mk_ptr_address tp) (mk_ptr_address tp')))) (fun _ -> iter h)
         else if definitely_equal tp tp' then
         begin
           let cont coef = 
@@ -216,7 +257,9 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           else if is_dummy_frac_term tcoef' then
             cont tcoef
           else
-            let newcoef = (ctxt#mk_real_add tcoef tcoef') in (assume (ctxt#mk_real_le newcoef real_unit) $. fun () -> cont newcoef)
+            let newcoef = (ctxt#mk_real_add tcoef tcoef') in
+            assume (mk_unless_zero_sized dummy_loc typeid_env frange (ctxt#mk_real_le newcoef real_unit)) $. fun () ->
+            cont newcoef
         end
         else
           iter h
@@ -279,6 +322,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       iter h0
   
     let produce_chunk h g_symb targs coef inputParamCount ts size cont =
+    assume_coef_positive coef $. fun () ->
     if inputParamCount = None || coef == real_unit then
       cont (Chunk (g_symb, targs, coef, ts, size)::h)
     else
@@ -287,7 +331,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         match htodo with
           [] -> cont (Chunk (g_symb, targs, coef, ts, size)::h)
         | Chunk (g_symb', targs', coef', ts', size') as chunk::htodo ->
-          if predname_eq g_symb g_symb' && List.for_all2 unify targs targs' && for_all_take2 definitely_equal n ts ts' then
+          if predname_eq g_symb g_symb' && unify_chunk_targs (fst g_symb) targs targs' && for_all_take2 definitely_equal n ts ts' then
             let assume_all_eq ts ts' cont =
               let rec iter ts ts' =
                 match (ts, ts') with
@@ -300,19 +344,9 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             let h = if List.length hdone < List.length htodo then hdone @ htodo else htodo @ hdone in
             let coef =
               if coef == real_half && coef' == real_half then real_unit else
-              if is_dummy_frac_term coef then
-                if is_dummy_frac_term coef' then
-                  coef'
-                else begin
-                  ctxt#assert_term (ctxt#mk_lt real_zero coef);
-                  ctxt#mk_real_add coef coef'
-                end
-              else
-                if is_dummy_frac_term coef' then begin
-                  ctxt#assert_term (ctxt#mk_lt real_zero coef');
-                  ctxt#mk_real_add coef coef'
-                end else
-                  ctxt#mk_real_add coef coef'
+              if is_dummy_frac_term coef && is_dummy_frac_term coef' then coef' else
+              (* Both are known to be positive: see coef_is_positive. *)
+              ctxt#mk_real_add coef coef'
             in
             cont (Chunk (g_symb, targs, coef, ts, size)::h)
           else
@@ -410,6 +444,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let a = ev ea in
       let i = ev ei in
       evalpat false ghostenv env rhs tp tp $. fun ghostenv env t ->
+      assume_coef_positive coef $. fun () ->
       let slice = Chunk ((array_element_symb(), true), [instantiate_type tpenv tp], coef, [a; i; t], None) in
       cont (slice::h) ghostenv env
     | WPointsTo (l, WVar (lv, x, GlobalName), tp, kind, rhs) ->
@@ -778,7 +813,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | SrcPat DummyVarPat ->
         static_error l "Consuming a dummy variable pattern fraction is not yet supported" None
     in
-    if not (predname_eq g g' && List.for_all2 unify targs targs0) then cont None else
+    if not (predname_eq g g' && unify_chunk_targs (fst g) targs targs0) then cont None else
     let inputParamCount = match inputParamCount with None -> max_int | Some n -> n in
     match_pats h l ghostenv env env' inputParamCount 0 pats tps0 tps ts0 (fun () -> cont None) $. fun ghostenv env env' ->
     cont (match_coef ghostenv env $. fun chunk ghostenv env coef0 newChunks -> Some (chunk, coef0, ts0, size0, ghostenv, env, env', newChunks))
@@ -787,8 +822,8 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let rec iter h =
       match h with
         [] -> None
-      | Chunk ((g, true), targs', coef, [t0; v], _)::_ when g == f_symb && List.for_all2 unify targs targs' && definitely_equal t0 t -> Some v
-      | Chunk ((g, false), targs', coef, [t0; v], _):: _ when definitely_equal g f_symb && List.for_all2 unify targs targs' && definitely_equal t0 t -> Some v
+      | Chunk ((g, true), targs', coef, [t0; v], _)::_ when g == f_symb && unify_chunk_targs f_symb targs targs' && definitely_equal t0 t -> Some v
+      | Chunk ((g, false), targs', coef, [t0; v], _):: _ when definitely_equal g f_symb && unify_chunk_targs f_symb targs targs' && definitely_equal t0 t -> Some v
       | _::h -> iter h
     in
     iter h0
@@ -813,7 +848,34 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         assert_false h0 env l ("No matching points-to chunk: " ^ (ctxt#pprint f_symb) ^ targs ^ "(" ^ (ctxt#pprint t) ^ ", _)") None
     | Some v -> v
 
+  (* SOUNDNESS (G246). Rust: the value of the array of type `tp` at address `addr`, if the heap holds it as one chunk, initialized.
+     The value of an array is determined by its elements, never by its address: with the address as the value, different contents of the same memory
+     would be equal, and equal contents in different places different. *)
+  let try_read_rust_array h env l addr tp =
+    match tp with
+      StaticArrayType (elemTp, elemCount) ->
+      let array_of_elems elems = mk_app (array_of_elems_symb ()) [typeid_of_core l env elemTp; typeid_of_core l env elemCount; elems] in
+      begin match lookup_points_to_chunk_core h (generic_points_to_symb ()) [tp] addr with
+        Some _ as result -> result
+      | None ->
+        let count = eval_const_type l env elemCount in
+        if definitely_equal count int_zero_term then
+          Some (array_of_elems (mk_nil ())) (* It has no contents, so no memory is read. *)
+        else
+          let array_symb = array_symb () in
+          h |> head_flatmap_option begin function
+            Chunk ((g, true), [elemTp'], _, [addr'; count'; elems], _)
+              when g == array_symb && unify_place_types elemTp' elemTp && definitely_equal addr' addr && definitely_equal count' count ->
+            Some (array_of_elems elems)
+          | _ -> None
+          end
+      end
+    | _ -> None
+
   let rec deref_pointer h env l pointerTerm pointeeType =
+    match if dialect = Some Rust then try_read_rust_array h env l pointerTerm (unfold_inferred_type pointeeType) else None with
+      Some v -> v
+    | None ->
     match try_pointee_pred_symb pointeeType with
       None -> lookup_integer__chunk h env l pointeeType pointerTerm
     | Some predsym ->
@@ -927,7 +989,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           Chunk (g, [tp'], coef, [a'; n'; vs'], _)
             when
               predname_eq g (array_symb, true) &&
-              unify tp' tp &&
+              unify_place_types tp' tp &&
               definitely_equal a' a &&
               ctxt#query (ctxt#mk_and (ctxt#mk_le (ctxt#mk_intlit 0) i) (ctxt#mk_lt i n')) ->
             [mk_nth tp i vs']
@@ -1082,8 +1144,6 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     in
     Printf.sprintf "%s%s%s(%s)" coef predname targs (String.concat ", " (List.map string_of_pat0 pats))
 
-  let consume_chunk_recursion_depth = ref 0
-  
   (** consume_chunk_core attempts to consume a chunk matching the specified predicate assertion from the specified heap.
       If no matching chunk is found in the heap, automation rules are tried (e.g. auto-open and auto-close rules).
       Parameters:
@@ -1217,6 +1277,22 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let message =
           Printf.sprintf "No matching heap chunks: %s" (string_of_chunk_asn env g targs coef coefpat pats)
         in
+        let message =
+          (* Only a hint (G266): is there a chunk whose type arguments are the same but for `*const T` and `*mut T`? *)
+          let without_const t =
+            String.split_on_char '*' (string_of_type t)
+            |> List.map (fun s -> if String.starts_with ~prefix:"const " s then String.sub s 6 (String.length s - 6) else s)
+            |> String.concat "*"
+          in
+          let differs_in_const (Chunk ((g', _), targs', _, _, _)) =
+            g' == fst g && targs' <> [] && List.map string_of_type targs' <> List.map string_of_type targs && List.map without_const targs' = List.map without_const targs
+          in
+          match if dialect = Some Rust then List.find_opt differs_in_const h else None with
+            None -> message
+          | Some (Chunk (_, targs', _, _, _)) ->
+            Printf.sprintf "%s. There is one with type arguments <%s>, but `*const T` and `*mut T` are different types. In ghost code, `*T` means `*mut T`, and that is also what is inferred from a pointer value: write the type argument with `*const T` where the Rust code has it."
+              message (String.concat ", " (List.map string_of_type targs'))
+        in
         assert_false h env l message (Some "nomatchingheapchunks")
   (*      
       | [(h, ts, ghostenv, env)] -> cont h ts ghostenv env
@@ -1340,9 +1416,16 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           (fun chunk h coef _ ghostenv env env' -> check_dummy_coefpat l coefpat coef; cont [chunk] h ghostenv env env' None)
     in
     let pred_asn l coefpat g is_global_predref targs pats0 pats =
-      if g#name = PredFam "junk" && is_global_predref then
+      if g#name = PredFam "junk" && is_global_predref then begin
+        (* SOUNDNESS (G286). This takes the whole heap, whatever is in it, so no chunk shows that the fraction is positive. *)
+        begin match coefpat with
+          TermPat t -> assert_coef_positive (real_mul l coef t) h env l
+        | SrcPat (LitPat e) -> assert_coef_positive (real_mul l coef (ev e)) h env l
+        | SrcPat (DummyPat | DummyVarPat) -> () (* Some positive fraction *)
+        | SrcPat _ -> static_error l "The fraction of junk() cannot be bound to a variable here." None
+        end;
         cont h [] ghostenv env env' None
-      else
+      end else
       let targs' = instantiate_types tpenv targs in
       let (g_symb, chunk_targs, pats0, pats, types) =
         match is_global_predref, g#name with
@@ -2023,6 +2106,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                           | Some _ -> coef (* todo *)
                         in
                         let new_coef = wanted_coef |> Option.value ~default:new_coef in
+                        assert_coef_positive new_coef h env l;
                         with_context (Executing (h, env, outer_l, ("Auto-closing predicate with coefficient " ^ ctxt#pprint new_coef))) @@ fun () ->
                         consume_asn rules tpenv h typeid_env ghostenv env outer_wbody checkDummyFracs new_coef @@ fun _ h ghostenv env2 size_first ->
                           let outputParams = outer_formal_args |> drop @@ List.length outer_formal_input_args in
@@ -2076,6 +2160,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             in
             match can_apply_rule wanted_coef wanted_target_opt wanted_targs wanted_indices wanted_inputs path with
               None -> cont None
+            | Some _ when not (Option.fold ~none:true ~some:coef_is_positive wanted_coef) -> cont None
             | Some exec_rule -> exec_rule h (fun h _ -> cont (Some h))
           else
             cont None
@@ -2339,7 +2424,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           (_, tparams, Some (_, fmap, _), Some padding_predsymb, structTypeidFunc) ->
           let [structPointerTerm] = wanted_indices_and_input_ts in
           begin match fmap with
-            [(fn, (_, Real, ft, _, _))] ->
+            [(fn, (_, Real, ft, _, _))] when not (struct_has_explicit_align sn) ->
             let ((_, (_, _, _, _, symb, _, _)), Some (_, (_, _, _, _, symb_, _, _))) = List.assoc (sn, fn) field_pred_map in
             begin match extract
               begin function
@@ -2387,7 +2472,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           (_, tparams, Some (_, fmap, _), Some padding_predsymb, structTypeidFunc) ->
           let [structPointerTerm] = wanted_indices_and_input_ts in
           begin match fmap with
-            [(fn, (_, Real, ft, _, _))] ->
+            [(fn, (_, Real, ft, _, _))] when not (struct_has_explicit_align sn) ->
             let ((_, (_, _, _, _, symb, _, _)), _) = List.assoc (sn, fn) field_pred_map in
             begin match extract
               begin function
@@ -2542,17 +2627,18 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             let ghostenv = [] in
             let checkDummyFracs = true in
             let coef = match coefpat with TermPat f -> (real_mul dummy_loc coef f) | SrcPat (DummyPat) -> get_dummy_frac_term () | SrcPat (LitPat _) -> assert false; | SrcPat (VarPat(_, x)) -> real_unit  in
+            if not (coef_is_positive coef) then cont None else
             with_context PushSubcontext $. fun () ->
             with_context (Executing (h, env, l, "Auto-closing predicate")) $. fun () ->
             consume_asn rules tpenv h typeid_env ghostenv env wbody checkDummyFracs coef $. fun _ h ghostenv env size_first ->
             let outputArgs = List.map (fun (x, tp0) -> let tp = instantiate_type tpenv tp0 in (prover_convert_term (List.assoc x env) tp0 tp)) outputParams in
             with_context (Executing (h, [], l, "Producing auto-closed chunk")) $. fun () ->
             with_context PopSubcontext $. fun () ->
-            cont (Chunk (g, targs, coef, inputArgs @ outputArgs, None)::h)
+            cont (Some (Chunk (g, targs, coef, inputArgs @ outputArgs, None)::h))
           in
           let rule l h typeid_env targs terms_are_well_typed coef coefpat ts cont =
             (*let _ = print_endline "trying to close empty predicate" in*)
-            if terms_are_well_typed && match_func h targs ts then exec_func h typeid_env targs coef coefpat ts (fun h -> cont (Some h)) else cont None
+            if terms_are_well_typed && match_func h targs ts then exec_func h typeid_env targs coef coefpat ts cont else cont None
           in
           rule
         in
@@ -2650,6 +2736,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           | Some ((elem_tp', coef', elems'), h') ->
             let f1 = get_unique_var_symb "f" RealType in
             let f2 = get_unique_var_symb "f" RealType in
+            List.iter (fun f -> ctxt#assert_term (ctxt#mk_real_lt real_zero f)) [f1; f2];
             let c1 = Chunk ((array_slice_symb, true), [elem_tp], f1, [arr; istart; iend; elems'], None) in
             let c2 = Chunk ((array_slice_symb, true), [elem_tp'], f2, [arr; istart; iend; elems'], None) in
             with_context (Executing (h, [], l, "Auto-upcasting array slice (leaking a fraction)")) $. fun () ->

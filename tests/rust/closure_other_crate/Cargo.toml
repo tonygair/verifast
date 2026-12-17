@@ -1,0 +1,11 @@
+[package]
+name = "closure_other_crate"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+nested = { path = "nested" }
+foo = { path = "foo" }
+foo_old = { path = "foo_old", package = "foo" }
+lookalike = { path = "lookalike" }
+with_spec ={ path = "with_spec" }

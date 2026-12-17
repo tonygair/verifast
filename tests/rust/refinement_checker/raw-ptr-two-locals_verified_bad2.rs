@@ -1,0 +1,8 @@
+pub unsafe fn f(a: usize) -> usize {
+    let mut x = a; let mut y = a;
+    let p = &raw mut y; let q = &raw mut x;
+    unsafe { *p = 1; *q = 2; }
+    x
+}
+pub unsafe fn g(a: usize) -> *const usize { let mut x = a; &raw const x }
+fn main() {}

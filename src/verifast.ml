@@ -172,6 +172,28 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           assume_not_null lval_ref_params
         | _ -> cont ()
 
+  (* Rust: whether the heap holds an `array_<elemTp>(addr, count, _)` chunk (any fraction). *)
+  let heap_has_array_chunk h elemTp addr count =
+    let symb = array__symb () in
+    let count = eval_const_type dummy_loc [] count in
+    h |> List.exists begin function
+      Chunk ((g, true), [elemTp'], _, [addr'; count'; _], _) ->
+      g == symb && unify_place_types elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' count
+    | _ -> false
+    end
+
+  (* Rust: removes one chunk `array_<elemTp>(addr, 0, _)` (it covers no memory) from the heap, if there is one. *)
+  let remove_empty_array_chunk h elemTp addr =
+    let symb = array__symb () in
+    let rec iter = function
+      [] -> []
+    | (Chunk ((g, true), [elemTp'], _, [addr'; count'; _], _) as c)::h ->
+      if g == symb && unify_place_types elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' int_zero_term then h
+      else c::iter h
+    | c::h -> c::iter h
+    in
+    iter h
+
   let rec verify_stmt (pn,ilist) blocks_done lblenv tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env s tcont return_cont econt =
     let l = stmt_loc s in
     if not (is_transparent_stmt s) then begin !stats#stmtExec l; reportStmtExec l end;
@@ -188,7 +210,23 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           | Some addr ->
             let coefpat = if isConstVar then TermPat real_half else real_unit_pat in
             match List.assoc x tenv with
-              StaticArrayType (elemTp, elemCount) as t ->
+              RefType (StaticArrayType (elemTp, (LiteralConstType n as elemCount))) when dialect = Some Rust && not (heap_has_array_chunk h elemTp addr elemCount) ->
+              (* The local's `array_` chunk is not there whole: its elements were taken out of it one by one (an
+                 element write auto-opens it). Free the elements one by one instead, then the empty rest of the
+                 array if it is there; this consumes exactly what closing `array_` from these chunks would. *)
+              let n = Z.to_int n in
+              let rec free_elems h i =
+                if i >= n then begin
+                  let rest = mk_ptr_add_ closeBraceLoc env addr (ctxt#mk_intlit n) elemTp in
+                  let h = remove_empty_array_chunk h elemTp rest in
+                  free_locals_core h locals
+                end else
+                  let elem = mk_ptr_add_ closeBraceLoc env addr (ctxt#mk_intlit i) elemTp in
+                  consume_points_to_chunk_ rules h env [] [] [] closeBraceLoc elemTp real_unit coefpat elem RegularPointsTo dummypat true $. fun _ h _ _ _ _ _ ->
+                  free_elems h (i + 1)
+              in
+              free_elems h 0
+            | StaticArrayType (elemTp, elemCount) as t ->
               consume_c_object_core_core closeBraceLoc coefpat addr t h env true true $. fun _ h _ ->
               free_locals_core h locals
             | RefType t -> (* free locals of which the address is taken *)
@@ -217,6 +255,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | PureStmt _ :: rest -> check_block_declarations rest
       | DeclStmt _ :: rest -> check_block_declarations rest
       | ExprStmt (CallExpr (_, "#register_type_projection_equality", _, _, _, _)) :: rest -> check_block_declarations rest
+      | ExprStmt (CallExpr (_, "#register_concrete_type_projection_equality", _, _, _, _)) :: rest -> check_block_declarations rest
       | _ :: rest -> check_after_initial_declarations rest
     in
     check_breakpoint h env l;
@@ -236,6 +275,119 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     in
     let eval_h_pure h env e cont =
       eval_h_core true true h env e cont
+    in
+    (* Rust: the MIR temporaries (locals named `$_N`, which annotations cannot name) whose storage is in memory
+       and that a loop mentions. VeriFast ignores StorageLive/StorageDead, so such a temporary exists for the whole
+       function, including at the loop head; an invariant that cannot name it would frame it out, and the loop
+       could not write it (verifast#1044, #947). Instead, each of them is treated as if the loop invariant (or the
+       precondition and postcondition of a loop specification) contained `t |-?-> _`: its storage is consumed
+       wherever the invariant is consumed and produced again, with unknown contents, wherever it is produced. This
+       is sound for any choice of temporaries, since it only adds such conjuncts. *)
+    let loop_token_marker = InductiveType ("#lifetime_token", []) in
+    let rust_loop_temporaries h tenv env es ss asns =
+      (* Each temporary's storage is claimed with the fraction it has at the loop head: a temporary that MIR assigns
+         only once is a constant local, whose storage VeriFast holds at fraction 1/2 (G44: claiming the whole storage
+         failed there). A temporary without storage at the loop head is not claimed; by the argument above, any
+         choice is sound. *)
+      let storage_coef addr =
+        h |> List.find_map (function Chunk (_, _, coef, t0::_, _) when definitely_equal t0 addr -> Some coef | _ -> None)
+      in
+      (* G46: a named local whose storage is in memory, that the loop mentions but its invariant (or loop
+         specification) does not, and whose storage is uninitialized (`points_to_`) at the loop head, is claimed
+         likewise. Such a local is (re)initialized inside the loop before it is used, as a local declared in the
+         loop body is; it cannot be named at the loop head in Rust. Locals with a value at the loop head are left
+         framed out, so their value is kept, and locals the invariant mentions are left to the invariant. *)
+      let uninit_storage_coef addr =
+        let symb = generic_points_to__symb () in
+        h |> List.find_map (function Chunk ((g, true), _, coef, t0::_, _) when g == symb && definitely_equal t0 addr -> Some coef | _ -> None)
+      in
+      if dialect <> Some Rust then [] else
+      let mentioned = ref [] in
+      let named = ref [] in
+      let collect_vars acc e =
+        try
+          expr_iter
+            begin function
+              Var (_, x) | WVar (_, x, _) when String.length x > 0 && not (List.mem x !acc) -> acc := x::!acc
+            | _ -> ()
+            end
+            e
+        with _ -> ()
+      in
+      let in_asns = ref [] in
+      List.iter (collect_vars in_asns) asns;
+      let visit_expr e =
+        try
+          expr_iter
+            begin function
+              Var (_, x) | WVar (_, x, _) when String.length x > 0 && x.[0] = '$' && not (List.mem x !mentioned) ->
+              mentioned := x::!mentioned
+            | Var (_, x) | WVar (_, x, _) when String.length x > 0 && x.[0] <> '$' && not (List.mem x !named) && not (List.mem x !in_asns) ->
+              named := x::!named
+            | _ -> ()
+            end
+            e
+        with _ -> ()
+      in
+      let visit_stmt s =
+        match s with
+          ExprStmt e -> visit_expr e
+        | DeclStmt (_, ds) -> List.iter (fun (_, _, _, init, _) -> match init with None -> () | Some e -> visit_expr e) ds
+        | IfStmt (_, e, _, _) | SwitchStmt (_, e, _) | WhileStmt (_, e, _, _, _, _) | ReturnStmt (_, Some e) -> visit_expr e
+        | _ -> ()
+      in
+      List.iter visit_expr es;
+      List.iter (stmt_iter visit_stmt) ss;
+      (* The storage of an array temporary is left to the invariant, which can find its address with a pattern. *)
+      (List.rev !mentioned |> List.filter_map begin fun x ->
+        match try_assoc x tenv, try_assoc x env with
+          Some (RefType (StaticArrayType (_, _))), _ -> None
+        | Some (RefType t), Some addr ->
+          begin match storage_coef addr with Some coef -> Some (addr, t, coef) | None -> None end
+        | _ -> None
+      end) @
+      (List.rev !named |> List.filter_map begin fun x ->
+        match try_assoc x tenv, try_assoc x env with
+          Some (RefType t), Some addr ->
+          begin match uninit_storage_coef addr with Some coef -> Some (addr, t, coef) | None -> None end
+        | _ -> None
+      end) @
+      (* The fn body's function lifetime token, if the invariant does not mention the function lifetime: claimed at
+         its loop-head fraction, so that calls in the loop body can use it (e.g. for the erased lifetime of a reborrow
+         `&mut *self`; see verify_call). Sound for the same reason: it only adds `[f]lifetime_token(func_lft)`. *)
+      (match !function_lifetime with
+         Some (_, func_lft) when not (List.exists (fun (y, t) -> t == func_lft && List.mem y !in_asns) env) ->
+         let symb = get_pred_symb "lifetime_token" in
+         begin match h |> List.find_map (function Chunk ((g, true), _, coef, [k], _) when g == symb && definitely_equal k func_lft -> Some coef | _ -> None) with
+           Some coef -> [(func_lft, loop_token_marker, coef)]
+         | None -> []
+         end
+       | _ -> [])
+    in
+    let consume_loop_temporaries l h env temps cont =
+      let rec iter h temps =
+        match temps with
+          [] -> cont h
+        | (lft, t, coef)::temps when t == loop_token_marker ->
+          consume_chunk rules h env [] [] [] l (get_pred_symb "lifetime_token", true) [] real_unit (TermPat coef) (Some 1) [TermPat lft] $. fun _ h _ _ _ _ _ _ ->
+          iter h temps
+        | (addr, t, coef)::temps ->
+          consume_c_object_core_core l (TermPat coef) addr t h env true true $. fun _ h _ ->
+          iter h temps
+      in
+      iter h temps
+    in
+    let produce_loop_temporaries l h env temps cont =
+      let rec iter h temps =
+        match temps with
+          [] -> cont h
+        | (lft, t, coef)::temps when t == loop_token_marker ->
+          iter (Chunk ((get_pred_symb "lifetime_token", true), [], coef, [lft], None) :: h) temps
+        | (addr, t, coef)::temps ->
+          produce_c_object l coef addr t eval_h Uninitialized true true h env $. fun h _ ->
+          iter h temps
+      in
+      iter h temps
     in
     let ev e = eval env e in
     let cont = tcont sizemap tenv ghostenv in
@@ -299,6 +451,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 None -> static_error l "Incorrect number of function type type arguments." None
               | Some bs -> bs
             in
+            check_targ_kinds l tpenv;
             let rt = match rt with None -> None | Some rt -> Some (rt, instantiate_type tpenv rt) in
             let xmap = List.map (fun (x, tp0) -> let tp = instantiate_type tpenv tp0 in (x, tp, tp0)) xmap in
             let args =
@@ -551,6 +704,14 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         verify_stmt (pn,ilist) blocks_done lblenv tparams boxes false leminfo funcmap predinstmap sizemap tenv ghostenv h env s tcont return_cont econt
       else
         static_error l "Non-pure statements are not allowed here." None
+    | ExprStmt (CallExpr (l, "#static_error", [], [], [LitPat (StringLit (_, message))], Static)) when dialect = Some Rust ->
+      (* Emitted by the Rust frontend at the start of a body that cannot be verified soundly *)
+      static_error l message None
+    | ExprStmt (CallExpr (l, "#produce_const_param_limits", [param; tp], [], [], Static)) when dialect = Some Rust ->
+      (* Emitted by the Rust frontend at the start of a real fn's body, for a const parameter of an integer type *)
+      let param = check_pure_type (pn,ilist) tparams Real param in
+      let tp = check_pure_type (pn,ilist) tparams Real tp in
+      assume_is_of_type l (eval_const_type l env param) tp (fun () -> cont h env)
     | ExprStmt (CallExpr (l, ("assume"|"#assume" as g), [], [], [LitPat e], Static)) when dialect = Some Rust ->
       if not options.option_allow_assume && g = "assume" then static_error l "Specify -allow_assume on the command line to enable 'assume' statements." None;
       require_pure ();
@@ -559,15 +720,89 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       cont h env
     | ExprStmt (CallExpr (l, "#register_type_projection_equality", [ProjectionTypeExpr (_, IdentTypeExpr (_, _, x), traitName, traitArgs, assocTypeName); tp], [], [], Static)) when dialect = Some Rust ->
       let tp = check_pure_type (pn,ilist) tparams Real tp in
-      let traitArgs = List.map (check_pure_type (pn,ilist) tparams Real) traitArgs in
+      (* Placeholders in traitArgs stand for the clause's late-bound lifetimes (lifetime wildcards; see instantiate_type).
+         The typeid equality asserted below is then one instance (a fresh placeholder typeid per lifetime) of the clause,
+         which holds for all lifetimes. *)
+      let traitArgs_te = traitArgs in
+      let traitArgs = List.map (fun te -> check_pure_type_core typedefmap (pn,ilist) tparams te Real allow_inferred_types) traitArgs_te in
       ctxt#assert_term (ctxt#mk_eq (typeid_of_type_projection traitName (List.map (typeid_of_core l env) traitArgs) assocTypeName (List.assoc (x ^ "_typeid") env)) (typeid_of_core l env tp));
+      (* With late-bound lifetimes, also assert the typeid equality for all of them, so that e.g. the postcondition of a
+         call `f(x)` with `F: FnMut(&u8) -> bool`, `< <F as FnOnce<(&'x u8,)>>::Output>.own(t, r)`, is `<bool>.own(t, r)`.
+         `tp` does not mention the late-bound lifetimes: check_pure_type above rejects placeholders. *)
+      begin
+        let traitArgs' = List.map (fun te -> check_pure_type_core typedefmap (pn,ilist) tparams te Real allow_inferred_types) traitArgs_te in
+        let rec collect acc t =
+          match unfold_inferred_type t with
+            InferredType (obj, state) -> if List.exists (fun (_, state') -> state' == state) acc then acc else (obj, state)::acc
+          | t -> type_fold_open acc collect t
+        in
+        match List.fold_left collect [] traitArgs' with
+          [] -> ()
+        | placeholders ->
+          let tn = type_info_type_node in
+          let bound_lfts = List.mapi (fun i (obj, state) -> let x = Printf.sprintf "'#bound%d" i in resolve_inferred_type obj state (GhostTypeParam x); x) placeholders in
+          ctxt#begin_formal;
+          let env' = List.mapi (fun i x -> (x ^ "_typeid", ctxt#mk_bound i tn)) bound_lfts @ env in
+          let lhs = typeid_of_type_projection traitName (List.map (typeid_of_core l env') traitArgs') assocTypeName (List.assoc (x ^ "_typeid") env) in
+          let rhs = typeid_of_core l env tp in
+          ctxt#end_formal;
+          ctxt#assume_forall "type projection clause with late-bound lifetimes" [lhs] (List.map (fun _ -> tn) bound_lfts) (ctxt#mk_eq lhs rhs)
+      end;
       register_tparam_eq x ((traitName, traitArgs, assocTypeName), tp);
+      cont h env
+    | ExprStmt (CallExpr (l, "#register_concrete_type_projection_equality", ProjectionTypeExpr (_, te, traitName, traitArgs, assocTypeName)::tp::params, [], [], Static)) when dialect = Some Rust && params <> [] ->
+      (* The params of a generic impl (G75) and a generic associated type's own lifetime params (G61): the equality holds
+         for every instantiation of them. It is registered for type normalization only (its typeid equality would be a
+         quantified fact). *)
+      let params = params |> List.map (function IdentTypeExpr (_, None, x) -> x | _ -> static_error l "Parameter expected" None) in
+      begin match
+        try
+          let t = check_pure_type (pn,ilist) (params @ tparams) Real te in
+          let tp = check_pure_type (pn,ilist) (params @ tparams) Real tp in
+          let traitArgs = List.map (check_pure_type (pn,ilist) (params @ tparams) Real) traitArgs in
+          Some (t, tp, traitArgs)
+        with StaticError _ -> None
+      with
+        Some (t, tp, traitArgs) -> register_parametric_concrete_projection_eq t (traitName, traitArgs, assocTypeName) params tp
+      | None -> ()
+      end;
+      cont h env
+    | ExprStmt (CallExpr (l, "#register_concrete_type_projection_equality", [ProjectionTypeExpr (_, te, traitName, traitArgs, assocTypeName); tp], [], [], Static)) when dialect = Some Rust ->
+      (* Emitted by the Rust frontend for an associated type definition in a trait impl of the crate
+         (`impl Trait for T { type Assoc = U; }`, T concrete): `<T as Trait>::Assoc` is U. *)
+      (* If a type is not known to VeriFast (e.g. a struct of another crate without a spec), the
+         equality is not registered. *)
+      begin match
+        try
+          let t = check_pure_type (pn,ilist) tparams Real te in
+          let tp = check_pure_type (pn,ilist) tparams Real tp in
+          let traitArgs = List.map (check_pure_type (pn,ilist) tparams Real) traitArgs in
+          Some (t, tp, traitArgs)
+        with StaticError _ -> None
+      with
+        Some (t, tp, traitArgs) ->
+        ctxt#assert_term (ctxt#mk_eq (typeid_of_type_projection traitName (List.map (typeid_of_core l env) traitArgs) assocTypeName (typeid_of_core l env t)) (typeid_of_core l env tp));
+        register_concrete_projection_eq t (traitName, traitArgs, assocTypeName) tp
+      | None -> ()
+      end;
       cont h env
     | ExprStmt (CallExpr (l, "produce_limits", [], [], [LitPat (Var (lv, x) as e)], Static)) ->
       if not pure then static_error l "This function may be called only from a pure context." None;
       if List.mem x ghostenv then static_error l "The argument for this call must be a non-ghost variable." None;
       let (w, tp) = check_expr (pn,ilist) tparams tenv e in
       assume_is_of_type l (ev w) tp (fun () -> cont h env)
+    | ExprStmt (CallExpr (l, "produce_limits", [], [], [LitPat (CallExpr (_, "len", [], [], [LitPat (Var (lv, x) as e)], Instance) as elen)], Static)) when language = CLang && dialect = Some Rust ->
+      (* `produce_limits(x.len())`: the length in a slice or str (fat) pointer held by a program variable is a usize. As
+         for an integer variable, this holds only for program variables: a ghost pointer value can have any length. *)
+      if not pure then static_error l "This function may be called only from a pure context." None;
+      if List.mem x ghostenv then static_error l "The argument for this call must be the length of a non-ghost variable." None;
+      let (_, tp) = check_expr (pn,ilist) tparams tenv e in
+      begin match unfold_inferred_type_deep tp with
+        PtrType (Str|Slice _) | RustRefType (_, _, (Str|Slice _)) -> ()
+      | _ -> static_error lv "A variable of a slice or str pointer or reference type was expected." None
+      end;
+      let (wlen, tplen) = check_expr (pn,ilist) tparams tenv elen in
+      assume_is_of_type l (ev wlen) tplen (fun () -> cont h env)
     | ExprStmt (CallExpr (l, "produce_instanceof", [], [], [LitPat (Var (lv, x) as e)], Static)) when language = Java ->
       if not pure then static_error l "This function may be called only from a pure context." None;
       let (w, tp) = check_expr (pn,ilist) tparams tenv e in
@@ -655,7 +890,130 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       eval_h h env w $. fun h env pointerTerm ->
       with_context (Executing (h, env, l, "Consuming points_to chunk")) $. fun () ->
       consume_chunk rules h env ghostenv [] [] l (generic_points_to_symb (), true) [pointeeType] real_unit dummypat (Some 1) [TermPat pointerTerm; SrcPat DummyPat] $. fun _ h coef [_; value] _ _ _ _ ->
+      check_array_lengths l h env pointeeType;
       produce_c_object l coef pointerTerm pointeeType eval_h (Term value) false true h env cont
+    | ExprStmt (CallExpr (l, ("open_enum_variant" | "close_enum_variant" as cmd), targs, [], args, Static)) when dialect = Some Rust ->
+      (* PROTOTYPE (enum variant places).
+         open_enum_variant(p): [f]*p |-> V_i(x_0, .., x_n)  ~~>  [f]enum_variant::<E>(p, i) &*& [f]*E#variant_i_field_ptr_j(p) |-> x_j (each j)
+         close_enum_variant(p): the converse, for the variant i recorded in the enum_variant chunk.
+         Allowed only for non-generic enums for which the translator declared the field pointer functions,
+         i.e. whose rustc layout stores the tag apart from every variant's fields. Then the tag (and padding) is
+         owned by the abstract enum_variant chunk, which nothing else produces or consumes, so the variant
+         cannot change while the fields are split off, and typed writes to the fields cannot touch the tag. *)
+      require_pure ();
+      let e = match (targs, args) with ([], [LitPat e]) -> e | _ -> static_error l (cmd ^ " expects no type arguments and one argument.") None in
+      let (w, tp) = check_expr (pn,ilist) tparams tenv e in
+      let i = match tp with PtrType (InductiveType (i, [])) | RustRefType (_, _, InductiveType (i, [])) -> i | _ -> static_error l ("The argument of " ^ cmd ^ " must be a pointer to a non-generic enum.") None in
+      let (_, _, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in
+      let field_ptr_fun ci j = Printf.sprintf "%s#variant_%d_field_ptr_%d" i ci j in
+      if not (List.mem_assoc (i ^ "#tag_apart_from_fields") purefuncmap) then
+        static_error l (cmd ^ " is supported only for non-generic enums whose layout stores the tag apart from every variant's fields (rustc's direct tag encoding, no niche).") None;
+      let enum_variant_symb = get_pred_symb "enum_variant" in
+      let enum_tp = InductiveType (i, []) in
+      eval_h h env w $. fun h env p ->
+      let field_ptr ci j = mk_app (get_pure_func_symb (field_ptr_fun ci j)) [p] in
+      let rec iter ci ctormap =
+        match ctormap with
+          [] -> success ()
+        | (_, (_, (_, _, _, pts, ctorsymb)))::ctormap ->
+          branch (fun () -> cont_variant ci pts ctorsymb) (fun () -> iter (ci + 1) ctormap)
+      and cont_variant ci pts ctorsymb =
+        if cmd = "open_enum_variant" then
+          with_context (Executing (h, env, l, "Consuming points_to chunk")) $. fun () ->
+          consume_points_to_chunk rules h env ghostenv env [] l enum_tp real_unit dummypat p RegularPointsTo dummypat $. fun _ h coef v _ _ _ ->
+          let args = pts |> List.map (fun (x, pt) -> get_unique_var_symb (x ^ "_") pt) in
+          assume (ctxt#mk_eq v (mk_app ctorsymb args)) $. fun () ->
+          produce_chunk h (enum_variant_symb, true) [enum_tp] coef None [p; ctxt#mk_intlit ci] None $. fun h ->
+          let rec produce_fields h j fields =
+            match fields with
+              [] -> cont h env
+            | ((_, pt), x)::fields ->
+              produce_points_to_chunk l h pt coef (field_ptr ci j) x $. fun h ->
+              produce_fields h (j + 1) fields
+          in
+          produce_fields h 0 (List.combine pts args)
+        else
+          with_context (Executing (h, env, l, "Consuming enum_variant chunk")) $. fun () ->
+          consume_chunk rules h env ghostenv env [] l (enum_variant_symb, true) [enum_tp] real_unit dummypat None [TermPat p; SrcPat DummyPat] $. fun _ h coef [_; k] _ _ _ _ ->
+          assume (ctxt#mk_eq k (ctxt#mk_intlit ci)) $. fun () ->
+          let rec consume_fields h j pts vs =
+            match pts with
+              [] ->
+              produce_points_to_chunk l h enum_tp coef p (mk_app ctorsymb (List.rev vs)) $. fun h ->
+              cont h env
+            | (_, pt)::pts ->
+              consume_points_to_chunk rules h env ghostenv env [] l pt real_unit (TermPat coef) (field_ptr ci j) RegularPointsTo dummypat $. fun _ h _ v _ _ _ ->
+              consume_fields h (j + 1) pts (v::vs)
+          in
+          consume_fields h 0 pts []
+      in
+      iter 0 ctormap
+    | ExprStmt (CallExpr (l, ("open_enum_variant_shared" | "close_enum_variant_shared" as cmd), targs, [], args, Static)) when dialect = Some Rust ->
+      (* Read-only access to the fields of an enum's variant in place (`match *e { E::A(ref x) => .. }`).
+         open_enum_variant_shared(p):
+           [f]*p |-> V_i(x_0, .., x_n)  ~~>
+           [f/2]*p |-> V_i(x_0, .., x_n) &*& [f/2]enum_variant_shared::<E>(p, i) &*& [f/2]*E#variant_i_field_ptr_j(p) |-> x_j (each j)
+         close_enum_variant_shared(p): [c]enum_variant_shared::<E>(p, i) and the field chunks, at fraction c, become [c]*p |-> V_i(..).
+         Allowed for every non-generic enum, also if the layout stores the tag in a niche of a field. Each field of the
+         active variant is stored at a fixed offset, and holds a valid value of its type. The field chunks plus the
+         remaining chunk for *p never add up to more than the original fraction for the field's bytes. So full (write)
+         permission for a field is possible only if all of *p was there at the start and the part kept in *p |-> .. is
+         split as well, with open_enum_variant. Then nothing is left of *p |-> .., so no chunk still claims the old
+         value. As long as any part of *p |-> .. is left, the fields and the variant cannot change. *)
+      require_pure ();
+      let e = match (targs, args) with ([], [LitPat e]) -> e | _ -> static_error l (cmd ^ " expects no type arguments and one argument.") None in
+      let (w, tp) = check_expr (pn,ilist) tparams tenv e in
+      let i = match tp with PtrType (InductiveType (i, [])) | RustRefType (_, _, InductiveType (i, [])) -> i | _ -> static_error l ("The argument of " ^ cmd ^ " must be a pointer to a non-generic enum.") None in
+      let (_, _, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in
+      let field_ptr_fun ci j = Printf.sprintf "%s#variant_%d_field_ptr_%d" i ci j in
+      ctormap |> List.iteri begin fun ci (_, (_, (_, _, _, pts, _))) ->
+        pts |> List.iteri begin fun j _ ->
+          if not (List.mem_assoc (field_ptr_fun ci j) purefuncmap) then
+            static_error l (cmd ^ " is supported only for non-generic Rust enums.") None
+        end
+      end;
+      let token_symb = get_pred_symb "enum_variant_shared" in
+      let enum_tp = InductiveType (i, []) in
+      eval_h h env w $. fun h env p ->
+      let field_ptr ci j = mk_app (get_pure_func_symb (field_ptr_fun ci j)) [p] in
+      let rec iter ci ctormap =
+        match ctormap with
+          [] -> success ()
+        | (_, (_, (_, _, _, pts, ctorsymb)))::ctormap ->
+          branch (fun () -> cont_variant ci pts ctorsymb) (fun () -> iter (ci + 1) ctormap)
+      and cont_variant ci pts ctorsymb =
+        if cmd = "open_enum_variant_shared" then
+          with_context (Executing (h, env, l, "Consuming points_to chunk")) $. fun () ->
+          consume_points_to_chunk rules h env ghostenv env [] l enum_tp real_unit dummypat p RegularPointsTo dummypat $. fun _ h coef v _ _ _ ->
+          let half = real_mul l real_half coef in
+          let args = pts |> List.map (fun (x, pt) -> get_unique_var_symb (x ^ "_") pt) in
+          assume (ctxt#mk_eq v (mk_app ctorsymb args)) $. fun () ->
+          produce_points_to_chunk l h enum_tp half p v $. fun h ->
+          produce_chunk h (token_symb, true) [enum_tp] half None [p; ctxt#mk_intlit ci] None $. fun h ->
+          let rec produce_fields h j fields =
+            match fields with
+              [] -> cont h env
+            | ((_, pt), x)::fields ->
+              produce_points_to_chunk l h pt half (field_ptr ci j) x $. fun h ->
+              produce_fields h (j + 1) fields
+          in
+          produce_fields h 0 (List.combine pts args)
+        else
+          with_context (Executing (h, env, l, "Consuming enum_variant_shared chunk")) $. fun () ->
+          consume_chunk rules h env ghostenv env [] l (token_symb, true) [enum_tp] real_unit dummypat None [TermPat p; SrcPat DummyPat] $. fun _ h coef [_; k] _ _ _ _ ->
+          assume (ctxt#mk_eq k (ctxt#mk_intlit ci)) $. fun () ->
+          let rec consume_fields h j pts vs =
+            match pts with
+              [] ->
+              produce_points_to_chunk l h enum_tp coef p (mk_app ctorsymb (List.rev vs)) $. fun h ->
+              cont h env
+            | (_, pt)::pts ->
+              consume_points_to_chunk rules h env ghostenv env [] l pt real_unit (TermPat coef) (field_ptr ci j) RegularPointsTo dummypat $. fun _ h _ v _ _ _ ->
+              consume_fields h (j + 1) pts (v::vs)
+          in
+          consume_fields h 0 pts []
+      in
+      iter 0 ctormap
     | ExprStmt (CallExpr (l, "open_points_to_", targs, [], args, Static)) when language = CLang ->
       require_pure();
       let e = match (targs, args) with ([], [LitPat e]) -> e | _ -> static_error l "open_points_to_ expects no type argument and one argument." None in
@@ -664,6 +1022,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       eval_h h env w $. fun h env pointerTerm ->
       with_context (Executing (h, env, l, "Consuming points_to_ chunk")) $. fun () ->
       consume_chunk rules h env ghostenv [] [] l (generic_points_to__symb (), true) [pointeeType] real_unit dummypat (Some 1) [TermPat pointerTerm; SrcPat DummyPat] $. fun _ h coef _ _ _ _ _ ->
+      check_array_lengths l h env pointeeType;
       produce_c_object l coef pointerTerm pointeeType eval_h Uninitialized false true h env cont
     | ExprStmt (CallExpr (l, "close_points_to", targs, [], args, Static)) when language = CLang ->
       require_pure();
@@ -673,6 +1032,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | ([], [LitPat e_p; LitPat e_coef]) ->
           let w_coef = check_expr_t (pn,ilist) tparams tenv e_coef RealType in
           eval_h h env w_coef $. fun h env coefTerm ->
+          assert_coef_positive coefTerm h env l; (* An object without fields costs nothing. *)
           cont h env e_p (TermPat coefTerm) coefTerm
         | _ -> static_error l "close_points_to expects no type argument and one argument." None
       end $. fun h env e coefpat coef ->
@@ -680,6 +1040,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let pointeeType = match tp with PtrType tp | RustRefType (_, _, tp) -> tp | _ -> static_error l "The argument of close_points_to must be a pointer." None in
       eval_h h env w $. fun h env pointerTerm ->
       with_context (Executing (h, env, l, "Consuming object")) $. fun () ->
+      check_alignment l h env pointerTerm pointeeType;
       consume_c_object_core_core l coefpat pointerTerm pointeeType h env true false $. fun _ h (Some value) ->
       cont (Chunk ((generic_points_to_symb (), true), [pointeeType], coef, [pointerTerm; value], None)::h) env
     | ExprStmt (CallExpr (l, "open_malloc_block", targs, [], args, Static)) when language = CLang ->
@@ -721,6 +1082,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       cont h env
     | ExprStmt (CallExpr (l, ("close_struct" | "close_struct_zero" as name), targs, [], args, Static)) when language = CLang ->
       require_pure ();
+      if dialect = Some Rust && name = "close_struct_zero" then static_error l "close_struct_zero is not supported in Rust. Use close_struct instead." None;
       let e = match (targs, args) with ([], [LitPat e]) -> e | _ -> static_error l "close_struct expects no type arguments and one argument." None in
       let (w, tp) = check_expr (pn,ilist) tparams tenv e in
       let sn, targs = match tp with PtrType (StructType (sn, targs)) -> sn, targs | _ -> static_error l "The argument of close_struct must be of type pointer-to-struct." None in
@@ -729,6 +1091,9 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       begin fun cont ->
       match dialect with
         Some Rust ->
+        (* Soundness: as in from_u8s_. The field chunks, and the points_to chunks in them, imply that the fields are aligned. *)
+        assert_term (mk_is_aligned l env pointerTerm (StructType (sn, targs))) h env l "The address of the struct must be aligned" None;
+        assert_term (ctxt#mk_or (ctxt#mk_not (ctxt#mk_eq (struct_size l env sn targs) int_zero_term)) (mk_is_valid_address pointerTerm)) h env l "The address of a struct that may have no bytes must be within its limits, and not null" None;
         with_context (Executing (h, env, l, "Consuming u8 array")) $. fun () ->
         consume_chunk rules h env ghostenv [] [] l ((if name = "close_struct" then array__symb () else array_symb ()), true) [u8Type] real_unit dummypat (Some 2) [TermPat pointerTerm; TermPat (struct_size l env sn targs); SrcPat DummyPat] $. fun _ h coef [_; _; elems] _ _ _ _ ->
         if not (definitely_equal coef real_unit) then assert_false h env l "Closing a struct requires full permission to the u8 array." None;
@@ -741,10 +1106,12 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end $. fun h elems ->
       let init =
         match name with
+        (* Rust: nothing is said about the fields. `of_u8s_` gives none if any field is uninitialized, so it doesn't say what the other fields are. *)
+        | "close_struct" when dialect = Some Rust -> Uninitialized
         | "close_struct" ->
           begin match List.assoc sn structmap with
-          | _, _, Some (_, fields_map, _), _, _ -> 
-            let of_bytes_symb = get_pure_func_symb (match dialect with Some Rust -> "of_u8s_" | _ -> "of_chars_") in
+          | _, _, Some (_, fields_map, _), _, _ ->
+            let of_bytes_symb = get_pure_func_symb "of_chars_" in
             let terms = [typeid_of_core l env (StructType (sn, targs)); elems] in
             MaybeUninitTerm (mk_app of_bytes_symb terms)
           | _ -> Uninitialized
@@ -754,6 +1121,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           if not (ctxt#query cond) then assert_false h env l ("Could not prove condition " ^ ctxt#pprint cond) None;
           Default
       in
+      check_array_lengths l h env (StructType (sn, targs));
       produce_c_object l real_unit pointerTerm (StructType (sn, targs)) eval_h init false true h env $. fun h env ->
       cont h env
     | ExprStmt (CallExpr (l, "open_struct", targs, [], args, Static)) when language = CLang ->
@@ -762,12 +1130,19 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let (w, tp) = check_expr (pn,ilist) tparams tenv e in
       let sn, targs = match tp with PtrType (StructType (sn, targs)) -> sn, targs | _ -> static_error l "The argument of open_struct must be of type pointer-to-struct." None in
       eval_h h env w $. fun h env pointerTerm ->
+      (* SOUNDNESS (G396). In Rust, a struct can have no bytes. Then maybe nothing is consumed, or only an empty array chunk, at any address. But the u8 array says that the address
+         is within its limits. *)
+      check_alignment l h env pointerTerm (StructType (sn, targs));
       consume_c_object_core_core l real_unit_pat pointerTerm (StructType (sn, targs)) h env true true @@ fun _ h (Some struct_value) ->
       assume_has_type l env pointerTerm (StructType (sn, targs)) @@ fun () ->
-      let bytes_of_struct_term = 
-        let bytes_of_symb = get_pure_func_symb (match dialect with Some Rust -> "u8s__of" | _ -> "chars__of") in
-        let terms = [typeid_of_core l env (StructType (sn, targs)); struct_value] in
-        mk_app bytes_of_symb terms 
+      let bytes_of_struct_term =
+        match dialect with
+          Some Rust ->
+          (* SOUNDNESS (G389). Nothing is said about the bytes: fields can be uninitialized here, and then the bytes are not those of a value of the struct type. *)
+          get_unique_var_symb "bytes" (list_type (option_type u8Type))
+        | _ ->
+          let terms = [typeid_of_core l env (StructType (sn, targs)); struct_value] in
+          mk_app (get_pure_func_symb "chars__of") terms
       in
       let length_symb = get_pure_func_symb "length" in
       let size = struct_size l env sn targs in
@@ -1026,7 +1401,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             rocq_print_local_addr_taken true;
             begin let Some block = !blockPtr in if not (List.mem_assoc x !block) then block := (x, is_const_var)::!block end;
             let addr_name = x ^ "_addr" in 
-            let addr = get_unique_var_symb_non_ghost addr_name (PtrType Void) in
+            let addr = get_unique_var_symb_non_ghost addr_name (PtrType t) in
             match e, dialect with
             | Some (CallExpr _ as e), Some Cxx ->
               let w = check_expr_t (pn, ilist) tparams tenv e t in
@@ -1058,7 +1433,9 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           in
           match t with
             StaticArrayType (elemTp, elemCount) ->
-            produce_object t
+            (* Rust: the variable stands for a place in memory, so that using it as a value reads the array's contents. (A ghost variable or a parameter
+               of type StaticArrayType holds an array value.) In C, it decays to its address. *)
+            produce_object (if is_rust then RefType t else t)
           | StructType (sn, targs) when
               !address_taken ||
               language = CLang && dialect = Some Cxx ||
@@ -1161,7 +1538,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let tcont _ _ _ h env = tcont sizemap tenv ghostenv h (List.filter (fun (x, _) -> List.mem_assoc x tenv) env) in
       begin match unfold_inferred_type tp with
         InductiveType (i, targs) ->
-        let (tn, targs, Some (_, itparams, ctormap, _, _, _, _, _, _)) = (i, targs, try_assoc' Ghost (pn,ilist) i inductivemap) in
+        (* SOUNDNESS: i is a full name. Looking it up relative to the current module found another type there, if it had the same name, and that type's constructors. *)
+        let (tn, targs, Some (_, itparams, ctormap, _, _, _, _, _, _)) = (i, targs, try_assoc i inductivemap) in
         let (Some tpenv) = zip itparams targs in
         let (cs, cdef) =
           let rec iter cs cdef = function
@@ -1370,6 +1748,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                   None -> static_error l (Printf.sprintf "Predicate expects %d type arguments." (List.length predinst_tparams)) None
                 | Some bs -> (targs, bs)
               in
+              check_targ_kinds l tpenv;
               let ps = List.map (fun (x, t) -> (x, t, instantiate_type tpenv t)) ps in
               let inputParamCount = match inputParamCount with None -> None | Some n -> Some (List.length fns + n) in
               Some (targs, tpenv, (g_symb, true), List.map (fun fn -> TermPat (index_term fn)) fns, List.length fns, ps, predenv, p, inputParamCount)
@@ -1404,6 +1783,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 Some bs -> bs
               | None -> static_error l "Incorrect number of type arguments" None
             in
+            check_targ_kinds l tpenv;
             let bs0 =
               match zip pats0 ps1 with
                 None -> static_error l "Incorrect number of predicate constructor arguments." None
@@ -1531,6 +1911,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               None -> static_error l "Incorrect number of type arguments." None
             | Some bs -> bs
           in
+          check_targ_kinds l tpenv;
           if arity <> 0 then static_error l "Predicate families are not supported in split_fraction statements." None;
           (targs, (g_symb, true), instantiate_types tpenv pts, inputParamCount)
       in
@@ -1548,12 +1929,14 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       consume_chunk rules h env ghostenv env [] l g_symb targs real_unit dummypat inputParamCount (srcpats wpats) (fun _ h coef ts chunk_size ghostenv env [] ->
         let coef1 = ctxt#mk_real_mul splitcoef coef in
         let coef2 = ctxt#mk_real_mul (ctxt#mk_real_sub real_unit splitcoef) coef in
+        assume_coef_positive coef1 $. fun () ->
+        assume_coef_positive coef2 $. fun () ->
         let h = Chunk (g_symb, targs, coef1, ts, None)::Chunk (g_symb, targs, coef2, ts, None)::h in
         tcont sizemap tenv' ghostenv h env
       )
     | MergeFractionsStmt (l, a) ->
       let (a, _, _) = check_asn_core (pn,ilist) tparams tenv a in
-      let (g_symb, inputParamCount, targs, pats, is_field) =
+      let (g_symb, inputParamCount, targs, pats, field_type_opt) =
         match a with
           WPredAsn (_, p, is_global, targs, pats0, pats) ->
           if not is_global then static_error l "Local predicates are not yet supported here." None;
@@ -1573,7 +1956,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               None -> static_error l "Not a precise predicate." None
             | Some n -> n
           in
-          ((g_symb, true), inputParamCount, targs, pats, false)
+          ((g_symb, true), inputParamCount, targs, pats, None)
         | WPointsTo (_, WRead (_, e, fparent, tparams, fname, frange, targs, fstatic, fvalue, fghost), _, kind, rhs) ->
           let (p, (_, _, _, _, symb, _, _)), _ = List.assoc (fparent, fname) field_pred_map in
           let pats, inputParamCount =
@@ -1582,7 +1965,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             else
               [LitPat e; rhs], 1
           in
-          ((symb, true), inputParamCount, targs, pats, true)
+          ((symb, true), inputParamCount, targs, pats, Some (instantiate_type (List.combine tparams targs) frange))
         | _ -> static_error l "Only predicate assertions and field-points-to assertions are supported here at this time." None
       in
       let (inpats, outpats) = take_drop inputParamCount pats in
@@ -1599,16 +1982,17 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               match totalCoef with
                 None -> cont (get_dummy_frac_term ())
               | Some coef ->
-                if is_field then
-                  assume (ctxt#mk_real_le coef real_unit) $. fun () ->
+                match field_type_opt with
+                  Some t ->
+                  assume (mk_unless_zero_sized l env t (ctxt#mk_real_le coef real_unit)) $. fun () ->
                   cont coef
-                else
+                | None ->
                   cont coef
             end $. fun coef ->
             cont (Chunk (g_symb, targs, coef, inargs @ outargs, None)::hdone) env
           end
         | Chunk (g_symb1, targs1, coef1, ts1, _) as c::htodo ->
-          if predname_eq g_symb g_symb1 && List.for_all2 unify targs targs1 then
+          if predname_eq g_symb g_symb1 && unify_chunk_targs (fst g_symb) targs targs1 then
             let (inargs1, outargs1) = take_drop inputParamCount ts1 in
             if List.for_all2 definitely_equal inargs inargs1 then
               match outargs with
@@ -1720,6 +2104,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 None -> static_error l "Incorrect number of type arguments." None
               | Some bs -> bs
             in
+            check_targ_kinds l tpenv;
             let ts0 = match language, dialect with
               Java, _ -> List.map (fun cn -> List.assoc cn classterms) fns
             | CLang, Some Rust -> List.map term_of_pred_index fns
@@ -1756,6 +2141,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                   Some tpenv -> tpenv
                 | None -> static_error l "Incorrect number of type arguments" None
               in
+              check_targ_kinds l tpenv;
               let bs0 =
                 match zip pats0 ps1 with
                   None -> static_error l "Incorrect number of predicate constructor arguments." None
@@ -1800,6 +2186,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           wcoef, ev wcoef
         | _ -> static_error l "Coefficient in close statement must be expression." None
       in
+      assert_coef_positive coef h env l;
       if options.option_emit_rocq && rocq_writer.buf <> None then begin
         Rocq_writer.rocq_print_application rocq_writer "Close" @@ fun () ->
         Rocq_writer.rocq_print_argument rocq_writer begin fun () ->
@@ -1995,10 +2382,13 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let break h env = cont h (List.filter (fun (x, _) -> List.mem_assoc x tenv) env) in
       let lblenv = (break_label (), fun blocks_done sizemap tenv ghostenv h env -> break h env)::lblenv in
       let xs = expr_assigned_variables e @ block_assigned_variables ss @ block_assigned_variables final_ss in
+      let temps = rust_loop_temporaries h tenv env [e] (ss @ final_ss) [p] in
       let e = check_condition (pn,ilist) tparams tenv e in
-      let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs in
+      (* In Rust, a local array that the loop assigns as a whole also gets a new address at the loop head. *)
+      let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType (StaticArrayType (_, _))) when is_rust -> true | Some (RefType _) -> false | _ -> true) xs in
       let (p, tenv') = check_asn (pn,ilist) tparams tenv p in
       let dec = (match dec with None -> None | Some(e) -> Some(check_expr_t_pure tenv' e intt)) in
+      consume_loop_temporaries l h env temps $. fun h ->
       consume_asn rules [] h env ghostenv env p true real_unit $. fun _ h _ _ _ ->
       let lblenv =
         List.map
@@ -2011,6 +2401,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let bs = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) (List.filter (fun x -> List.mem_assoc x env) xs) in
       let env = bs @ env in
       produce_asn env [] [] ghostenv env p real_unit None None $. fun h' ghostenv' env' ->
+      produce_loop_temporaries l h' env' temps $. fun h' ->
       begin fun cont ->
         match dec with
           None -> cont None
@@ -2045,6 +2436,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           econt
       end $. fun h' env ->
       let env = List.filter (fun (x, _) -> List.mem_assoc x tenv) env in
+      consume_loop_temporaries endBodyLoc h' env temps $. fun h' ->
       consume_asn rules [] h' env ghostenv env p true real_unit $. fun _ h''' _ env''' _ ->
       begin fun cont ->
       match (t_dec, dec) with
@@ -2074,8 +2466,9 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | _ -> (ss, ref [])
       in
       let xs = (expr_assigned_variables e) @ (block_assigned_variables ss)  @ block_assigned_variables final_ss in
+      let temps = rust_loop_temporaries h tenv env [e] (ss @ final_ss) [pre; post] in
       let e = check_condition (pn,ilist) tparams tenv e in
-      let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType _) -> false | _ -> true) xs in
+      let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType (StaticArrayType (_, _))) when is_rust -> true | Some (RefType _) -> false | _ -> true) xs in
       let (pre, tenv') = check_asn (pn,ilist) tparams tenv pre in
       let old_xs_tenv = List.map (fun x -> ("old_" ^ x, List.assoc x tenv)) xs in
       let tenv'' = old_xs_tenv @ tenv' in
@@ -2083,11 +2476,13 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let dec = match dec with None -> None | Some e -> Some (check_expr_t_pure tenv' e intt) in
       let ghostenv' = ghostenv in
       let env' = env in
+      consume_loop_temporaries l h env temps $. fun h ->
       consume_asn rules [] h env ghostenv env pre true real_unit $. fun _ h ghostenv env _ ->
       let bs = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) (List.filter (fun x -> List.mem_assoc x env') xs) in
       let old_xs_env = List.map (fun (x, t) -> ("old_" ^ x, t)) bs in
       let env' = bs @ env' in
       produce_asn env [] [] ghostenv' env' pre real_unit None None $. fun h' ghostenv' env' ->
+      produce_loop_temporaries l h' env' temps $. fun h' ->
       begin fun cont ->
         match dec with
           None -> cont None
@@ -2098,6 +2493,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let env' = old_xs_env @ env' in
       let ghostenv' = List.map (fun (x, _) -> x) old_xs_env @ ghostenv' in
       let check_post h' env' =
+        consume_loop_temporaries endBodyLoc h' env' temps $. fun h' ->
         consume_asn rules [] h' env ghostenv' env' post true real_unit $. fun _ h' _ _ _ ->
         check_leaks h' env' endBodyLoc "Loop leaks heap chunks"
       in
@@ -2130,6 +2526,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         in
         let ghostenv = List.map (fun (x, _) -> x) old_xs_tenv @ ghostenv in
         produce_asn env [] h ghostenv env post real_unit None None $. fun h ghostenv env ->
+        produce_loop_temporaries l h env temps $. fun h ->
         cont tenv''' ghostenv h env
       in
       let lblenv = List.map (fun (lbl, cont) -> (lbl, fun blocks_done sizemap ttenv _ h' env' -> free_locals endBodyLoc h' ttenv env' !locals_to_free (fun h' _ -> exit_loop h' env' (cont blocks_done sizemap)))) lblenv in
@@ -2160,6 +2557,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end $. fun h' tenv''' env' ->
       begin match recursiveCallLoc with Some l -> reportStmtExec l | None -> () end;
       let env'' = List.filter (fun (x, _) -> List.mem_assoc x tenv) env' in
+      consume_loop_temporaries endBodyLoc h' env'' temps $. fun h' ->
       consume_asn rules [] h' env ghostenv env'' pre true real_unit $. fun _ h' ghostenv'' env'' _ ->
       execute_branch begin fun () -> match (t_dec, dec) with
         (None, None) -> success()
@@ -2192,6 +2590,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           env'')
       in
       produce_asn env [] h' ghostenv'' env'' post real_unit None None $. fun h' _ _ ->
+      produce_loop_temporaries endBodyLoc h' env'' temps $. fun h' ->
       let env' = bs' @ env' in
       if not pure then
         List.iter (function PureStmt _ -> () | s -> static_error (stmt_loc s) "Only pure statements are allowed after the recursive call." None) ss_after;
@@ -2546,12 +2945,15 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 (lems, ((p, i), (l, predinst_tparams, xs, body))::predinsts, localpreds, localpredinsts, typedecls)
               end
             | Func (l, Lemma(auto, trigger), tparams_with_bounds, rt, fn, xs, nonghost_callers_only, (functype_opt, None), contract_opt, terminates, Some body, is_virtual, overrides) ->
+              (* SOUNDNESS (G368): it is proved under the assumptions of this path, but create_auto_lemma's tables are for the whole program. *)
+              if auto then static_error l "An autolemma cannot be declared inside a function body. Declare it outside the function, or call a lemma that is not an autolemma." None;
               if List.mem_assoc fn funcmap || List.mem_assoc fn lems then static_error l "Duplicate function name." None;
               if List.mem_assoc fn tenv then static_error l "Local lemma name hides existing local variable name." None;
               let fterm = get_unique_var_symb fn (PtrType Void) in
               ((fn, (auto, trigger, fterm, l, tparams_with_bounds, rt, xs, nonghost_callers_only, functype_opt, contract_opt, terminates, body))::lems, predinsts, localpreds, localpredinsts, typedecls)
             | TypeWithTypeidDecl (l, tn, e) ->
-              if List.mem tn tparams || List.mem_assoc tn typedecls then static_error l "Duplicate type parameter name" None;
+              if find_tparam (List.map fst typedecls @ tparams) tn <> None then static_error l "Duplicate type parameter name" None;
+              let tn = unique_name_of_lifetime_decl decl tn in
               let w = check_expr_t_pure tenv e voidPtrType in
               let typeid_term = eval_non_pure true h env w in
               (lems, predinsts, localpreds, localpredinsts, (tn, (l, typeid_term))::typedecls)
@@ -2561,7 +2963,25 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           ds
       in
       let tparams = List.map fst typedecls @ tparams in
-      let env = List.map (fun (tn, (l, typeid_term)) -> tn ^ "_typeid", typeid_term) typedecls @ env in
+      let typeid_env = List.map (fun (tn, (l, typeid_term)) -> tn ^ "_typeid", typeid_term) typedecls in
+      let rec type_mentions_typedecl_type b tp =
+        match unfold_inferred_type tp with
+          GhostTypeParam x when List.mem_assoc x typedecls -> true
+        | tp -> type_fold_open b type_mentions_typedecl_type tp
+      in
+      (* SOUNDNESS (G320): no chunk from outside the block of a `let_lft 'k` may have a type argument that mentions 'k. Chunks that do are dropped, both when
+         the block begins (they are from an earlier execution of it) and when it ends. See inferred_type_lifetimes. *)
+      let without_typedecl_types h =
+        if typedecls = [] then h else begin
+          let h = h |> List.filter (fun (Chunk (_, targs, _, _, _)) -> not @@ List.fold_left type_mentions_typedecl_type false targs) in
+          let names = List.filter (fun x -> not (List.mem_assoc x typeid_env)) !lifetime_decls_in_scope in
+          h |> List.iter (fun (Chunk (_, targs, _, _, _)) -> List.iter (restrict_inferred_types names) targs);
+          h
+        end
+      in
+      let h = without_typedecl_types h in
+      with_lifetime_decls_on_path l typeid_env @@ fun () ->
+      let env = typeid_env @ env in
       let tenv = List.map (fun (tn, (l, typeid_term)) -> tn ^ "_typeid", voidPtrType) typedecls @ tenv in
       let (lems, predinsts, localpreds, localpredinsts) = (List.rev lems, List.rev predinsts, List.rev localpreds, List.rev localpredinsts) in
       let funcnameterms' =
@@ -2575,6 +2995,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let env = List.map (fun (p, (l, ts, inputParamCount, ptype, psymb)) -> (p, psymb)) localpreds @ env in
       let ghostenv = List.map fst localpreds @ ghostenv in
       let tenv = List.map (fun (p, (l, ts, inputParamCount, ptype, psymb)) -> (p, ptype)) localpreds @ tenv in
+      let check_bodies check = if predinsts = [] && localpredinsts = [] then check () else with_restricted_inferred_types tenv check in
+      let (predinstmap', localpredinsts) = check_bodies @@ fun () ->
       let predinstmap' =
         List.map
           begin fun ((p, (li, i)), (l, predinst_tparams, xs, body)) ->
@@ -2589,12 +3011,40 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             check_predinst0 [] 0 ts psymb inputParamCount (pn, ilist) tparams tenv env l p [] [] xs body
           end
       in
+      (predinstmap', localpredinsts)
+      in
+      (* SOUNDNESS (G361). The type of a variable that is declared outside a local lemma can still be unknown. It cannot become a type that mentions a type
+         parameter of the lemma: another local lemma would take that for its own type parameter of the same name. What is inferred is never undone, so it
+         is enough to look after each lemma. Nor can it become a type that mentions the function lifetime of the lemma (G356): that is another lifetime in
+         each call of the lemma. *)
+      let outer_vars_of_unknown_type =
+        let rec has_unknown b tp =
+          match unfold_inferred_type tp with
+            InferredType (_, _) -> true
+          | tp -> type_fold_open b has_unknown tp
+        in
+        if lems = [] then [] else List.filter (fun (x, tp) -> has_unknown false tp) tenv
+      in
+      let check_outer_vars l tparams' =
+        let rec mentions_tparam b tp =
+          match unfold_inferred_type tp with
+            GhostTypeParam x | RealTypeParam x | BoundedGhostTypeParam (x, _) when List.mem_assoc x tparams' -> true
+          | tp -> type_fold_open b mentions_tparam tp
+        in
+        outer_vars_of_unknown_type |> List.iter begin fun (x, tp) ->
+          if mentions_tparam false tp then
+            static_error l (Printf.sprintf "The type of variable '%s', which is declared outside this lemma, cannot mention a type parameter of the lemma. Inferred type: %s. Write the type arguments where the lemma uses the variable, or make its type known before the lemma." x (string_of_type tp)) None;
+          if mentions_function_lifetime_out_of_scope tp then
+            static_error l (Printf.sprintf "The type of variable '%s', which is declared outside this lemma, cannot mention the function lifetime of the lemma. Inferred type: %s. Write the type arguments where the lemma uses the variable, or make its type known before the lemma." x (string_of_type tp)) None
+        end
+      in
       let funcmap' =
         List.map
           begin fun (fn, (auto, trigger, fterm, l, tparams', rt, xs, nonghost_callers_only, functype_opt, contract_opt, terminates, body)) ->
             let (rt, xmap, const_params, functype_opt, pre, pre_tenv, post) =
               check_func_header pn ilist tparams tenv env l (Lemma(auto, trigger)) tparams' rt fn (Some fterm) xs nonghost_callers_only functype_opt contract_opt terminates (Some body)
             in
+            check_outer_vars l tparams';
             (fn, FuncInfo (env, fterm, l, Lemma(auto, trigger), tparams', rt, xmap, nonghost_callers_only, pre, pre_tenv, post, terminates, (functype_opt, (None, None)), Some (Some (const_params, body)), false, []))
           end
           lems
@@ -2605,6 +3055,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         List.fold_left
           begin fun lems0 (fn, FuncInfo (funenv, fterm, l, k, tparams', rt, xmap, nonghost_callers_only, pre, pre_tenv, post, terminates, functype_opt, Some (Some (const_params, (ss, closeBraceLoc))), _, _)) ->
             let gs', lems' = verify_func pn ilist [] lems0 boxes predinstmap funcmap tparams funenv l k tparams' rt fn xmap const_params nonghost_callers_only pre pre_tenv post terminates ss closeBraceLoc in
+            check_outer_vars l tparams';
             lems'
           end
           lems0
@@ -2642,20 +3093,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           in
           consume_lifetime_tokens [] h typedecls
       end @@ fun h consumed_lifetime_token_chunks ->
-      let rec type_mentions_typedecl_type b tp =
-        match unfold_inferred_type tp with
-          GhostTypeParam x when List.mem_assoc x typedecls -> true
-        | tp -> type_fold_open b type_mentions_typedecl_type tp
-      in
       let produce_consumed_lifetime_token_chunks h cont =
-        let h =
-          if typedecls <> [] then
-            h |> List.filter (fun (Chunk (_, targs, _, _, _)) -> not @@ List.fold_left type_mentions_typedecl_type false targs)
-          else
-            h
-        in
+        let h = without_typedecl_types h in
         let rec iter h = function
-          [] -> cont h
+          [] -> after_lifetime_decls typeid_env (fun () -> cont h)
         | Chunk (symb, targs, coef, ts, size)::chunks ->
           produce_chunk h symb targs coef (Some 1) ts size $. fun h ->
           iter h chunks
@@ -2932,6 +3373,28 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                       [(x, v)]
                 end
                 env
+            in
+            (* In Rust, a local that is first assigned inside the loop, before the invariant (e.g. a variable bound
+               by the pattern of a `while let` or `for` loop), is not yet in env at the start of the block. rustc only
+               accepts MIR in which every local is initialized before it is used, so at the invariant such a local
+               holds some value that the invariant does not constrain; give it a fresh symbol. *)
+            let env =
+              if dialect <> Some Rust then env else
+              let missing =
+                assigned_vars |> List.filter begin fun x ->
+                  not (List.mem_assoc x env) &&
+                  match try_assoc x tenv with
+                    None | Some (RefType _) -> false
+                  | Some _ -> true
+                end
+              in
+              List.fold_left
+                begin fun env x ->
+                  if List.mem_assoc x env then env else
+                  (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))::env
+                end
+                env
+                missing
             in
             produce_asn env [] [] ghostenv env inv real_unit None None (fun h ghostenv env ->
               let blocks_done = block::blocks_done in
@@ -3315,7 +3778,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     in
     let tparam_typeid_tenv = tparam_typeid_env |> List.map (fun (x, t) -> (x, voidPtrType)) in
     let pre_tenv = tparam_typeid_tenv @ pre_tenv in
-    let env = env @ tparam_typeid_env in
+    (* `env` has the variables of the block that a local lemma is declared in. None of them may be taken for a typeid (see also check_tparam_names). *)
+    let env = tparam_typeid_env @ env in
     let penv, heapy_ps, varargsLastParam = compute_heapy_params l k ps const_params pre_tenv ss in
     let sizemap, indinfo = compute_size_info penv ss in
     let prolog, ss = partition_ss k ss in
@@ -3331,6 +3795,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         (false, RealFuncInfo (gs, g, terminates), g::gs, lems, [])
     in
     let env = [(current_thread_name, get_unique_var_symb current_thread_name current_thread_type)] @ penv @ env in
+    (* One name for all paths, as for `let_lft` declarations: the types of locals are shared by the paths. *)
+    let func_lft_type_name = unique_function_lifetime_name () in
     let _ =
       check_focus l closeBraceLoc $. fun () ->
       check_should_fail () $. fun () ->
@@ -3356,6 +3822,12 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             let lifetime_inclusion_func_symb = get_pure_func_symb "lifetime_inclusion" in
             let lft_of_typeid_func_symb = get_pure_func_symb "lft_of" in
             let lft_of_type_func_symb = get_pure_func_symb "lft_of_type" in
+            (* The lifetimes in a type parameter marked #[may_dangle] can be over when this fn (a drop fn, or one that a drop fn can reach) runs. *)
+            let may_dangle =
+              !rust_may_dangle_type_params |> flatmap (fun (fn, params) ->
+                if g = fn || String.ends_with ~suffix:("::" ^ fn) g then List.map (fun x -> x ^ "_typeid") params else [])
+            in
+            let tparam_typeid_env = List.filter (fun (x, _) -> not (List.mem x may_dangle)) tparam_typeid_env in
             let rec iter tparam_typeid_env cont =
               match tparam_typeid_env with
                 [] -> cont ()
@@ -3369,7 +3841,9 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 assume (mk_app lifetime_inclusion_func_symb [func_lft; lft_term]) @@ fun () ->
                 iter tparam_typeid_env cont
             in
-            iter tparam_typeid_env @@ fun () ->
+            (* SOUNDNESS (G239): a lemma can be called when one of its lifetimes is over: through a lemma function pointer chunk that was produced while it
+               was alive. So only a real function can assume that its lifetimes outlive it. A lemma that needs this must require a lifetime token. *)
+            iter (if is_lemma k then [] else tparam_typeid_env) @@ fun () ->
             let lifetime_token_pred_symb = get_pred_symb "lifetime_token" in
             let h =
               Chunk ((lifetime_token_pred_symb, true), [], real_unit, [func_lft], None) :: h
@@ -3395,6 +3869,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               consume_chunk rules h env [] [] [] l (lifetime_token_pred_symb, true) [] real_unit real_unit_pat (Some 1) [TermPat func_lft] $. fun _ h _ _ _ _ _ _ ->
               cont h
             in
+            with_function_lifetime l func_lft_type_name func_lft (mk_app (get_pure_func_symb "typeid_of_lft") [func_lft]) @@ fun () ->
             cont h tenv env ghostenv consume_func_lft_token
           end else
             cont h tenv env ghostenv (fun h cont -> cont h)
@@ -3960,7 +4435,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let FuncInfo ([], fterm, _, k, tparams', rt, ps, nonghost_callers_only, pre, pre_tenv, post, terminates, functype_opt, body, virt, overrides) = List.assoc g funcmap in
       if body = None && dialect = Some Rust && not (Filename.check_suffix g_file_name ".rsspec") then
         static_error l "A lemma function outside a .rsspec file must have a body. To assume a lemma, use the body '{ assume(false); }'." None;
-      if auto && (Filename.check_suffix g_file_name ".c" || is_import_spec || is_rust || language = CLang && Filename.chop_extension (Filename.basename g_file_name) <> Filename.chop_extension (Filename.basename program_path)) then begin
+      (* SOUNDNESS (G370): in Rust, if the body follows, the autolemma is registered only after its proof (by verify_func). Otherwise its own proof could use it. *)
+      if auto && not (is_rust && body <> None) && (Filename.check_suffix g_file_name ".c" || is_import_spec || is_rust || language = CLang && Filename.chop_extension (Filename.basename g_file_name) <> Filename.chop_extension (Filename.basename program_path)) then begin
         register_prototype_used l g (Some fterm);
         create_auto_lemma l (pn,ilist) g trigger pre post ps pre_tenv tparams'
       end;
@@ -3987,6 +4463,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       record_fun_timing l g begin fun () ->
       let FuncInfo ([], fterm, l, k, tparams', rt, ps, nonghost_callers_only, pre, pre_tenv, post, terminates, (_, (prototype_opt, prototypeImplementationProof_opt)), Some (Some (const_params, (ss, closeBraceLoc))), is_virtual, overrides) = List.assoc g funcmap in
       push_tparam_bounds_table ();
+      (* An expected failure (should_fail) of the prototype check ends the verification of this function, not that of the file. *)
+      let prototype_check_failed_as_expected = ref false in
       begin match prototype_opt, prototypeImplementationProof_opt with
         None, None -> ()
       | Some (k0, tparams0_with_bounds, rt0, ps0, nonghost_callers_only0, fenv, pre0, pre_tenv0, post0, terminates0), _ ->
@@ -4056,15 +4534,24 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             prolog, lproof_end
         in
         Rocq_writer.rocq_suppress_output rocq_writer begin fun () ->
-          check_func_header_compat_core l lproof_end ("Function '" ^ g ^ "'") "Function prototype implementation check" fenv
+          (* G43: a Rust Drop::drop impl may have an explicit spec whose postcondition gives more than the generated
+             contract (e.g. memory the drop wrote through a raw pointer); see check_func_header_compat_core. *)
+          let allow_post_leaks =
+            dialect = Some Rust &&
+            (String.ends_with ~suffix:" as std::ops::Drop>::drop" g || String.ends_with ~suffix:" as core::ops::Drop>::drop" g)
+          in
+          prototype_check_failed_as_expected := check_should_fail true $. fun () ->
+          check_func_header_compat_core ~allow_post_leaks l lproof_end ("Function '" ^ g ^ "'") "Function prototype implementation check" fenv
             (k, tparams', rt, ps, nonghost_callers_only, pre, post, [], terminates)
             (k0, tparams0_with_bounds, rt0, ps0, nonghost_callers_only0, [], fenv, pre0, post0, [], terminates0)
-            prolog
+            prolog;
+          false
         end
       end;
       pop_tparam_bounds_table ();
       let tparams = [] in
       let env = [] in
+      if !prototype_check_failed_as_expected then (if is_lemma k then (gs, g::lems) else (g::gs, lems)) else
       verify_func pn ilist gs lems boxes predinstmap funcmap tparams env l k tparams' rt g ps const_params nonghost_callers_only pre pre_tenv post terminates ss closeBraceLoc
       end in
       verify_funcs (pn, ilist) boxes gs' lems' ds
@@ -4365,6 +4852,10 @@ Qed.
             let allow_ignore_ref_creation = allow_ignore_ref_creation
             let ignore_ref_creation = Vfbindings.get Vfparam_ignore_ref_creation vfbindings
             let ignore_unwind_paths = Vfbindings.get Vfparam_ignore_unwind_paths vfbindings
+            let wrapping_arithmetic = Vfbindings.get Vfparam_wrapping_arithmetic vfbindings
+            let trusted_fns = Vfbindings.get Vfparam_trusted_fns vfbindings
+            let track_ref_mut = Vfbindings.get Vfparam_track_ref_mut vfbindings
+            let track_raw_ref_mut = track_ref_mut || Vfbindings.get Vfparam_track_raw_ref_mut vfbindings
             let rocq_writer = rocq_writer
           end
         )
@@ -4376,6 +4867,10 @@ Qed.
       end
     in
     check_should_fail ([], [], [], [], [], []) $. fun () ->
+    (* The option gives each pointer the null provenance. In Rust, its limits are just address 0 (see null_pointer_provenance_max_addr in
+       prelude_core.rsspec), so each pointer that is not null would give a contradiction. *)
+    if is_rust && assume_no_provenance then
+      static_error (Lexed (file_loc path)) "Command-line option -assume_no_provenance is not supported for Rust" None;
     let (linker_info, _) = check_file path false true programDir headers ds dbg_info in
     linker_info
     in

@@ -39,6 +39,16 @@ pred<T> <Rc<T>>.own(t, rc) =
     pointer_within_limits(&(*ptr).strong) == true &*&
     pointer_within_limits(&(*ptr).value) == true;
 
+lem Rc_share_upcast<T0, T1>(k: lifetime_t, t: thread_id_t, l: *Rc<T0>)
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& [_]Rc_share::<T0>(k, t, l) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<Rc<T0>, Rc<T1>>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& [_]Rc_share::<T1>(k, t, l as *Rc<T1>);
+{
+    // NOT PROVED (nor is Rc_own_mono below). Rc_share is not covariant as written: the contents of its na_inv mention <T>, and the
+    // contents of an invariant cannot be changed to a supertype. It would take an invariant at some subtype of T, as in RustBelt
+    // (rc_persist in theories/typing/lib/rc/rc.v).
+    assume(false);
+}
+
 lem Rc_own_mono<T0, T1>()
     req type_interp::<T0>() &*& type_interp::<T1>() &*& Rc_own::<T0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true;
     ens type_interp::<T0>() &*& type_interp::<T1>() &*& Rc_own::<T1>(t, Rc::<T1> { ptr: upcast(v.ptr) });
@@ -190,7 +200,7 @@ impl<T> std::ops::Deref for Rc<T> {
             //@ assert [_]exists::<std::ptr::NonNull<RcBox<T>>>(?nnp);
             //@ open_frac_borrow('a, Rc_frac_bc(self, nnp), _q_a);
             //@ open [?qp]Rc_frac_bc::<T>(self, nnp)();
-            let r = &self.ptr.as_ref().value;
+            let r = &(&*self.ptr.as_ptr()).value;
             //@ close [qp]Rc_frac_bc::<T>(self, nnp)();
             //@ close_frac_borrow(qp, Rc_frac_bc(self, nnp));
             //@ assert [_]exists::<real>(?frac) &*& [_]exists::<lifetime_t>(?dk);
@@ -225,7 +235,7 @@ impl<T> Clone for Rc<T> {
             //@ assert [_]exists::<std::ptr::NonNull<RcBox<T>>>(?nnp);
             //@ open_frac_borrow('a, Rc_frac_bc(self, nnp), _q_a/2);
             //@ open [?qp]Rc_frac_bc::<T>(self, nnp)();
-            let strong = self.ptr.as_ref().strong.get();
+            let strong = (&*self.ptr.as_ptr()).strong.get();
             //@ assert [_]exists::<lifetime_t>(?dk) &*& [_]exists::<usize>(?gid) &*& [?df]exists::<real>(?frac);
             //@ open_frac_borrow('a, ticket_(dk, gid, frac), _q_a/4);
             //@ open [?qp_t]ticket_(dk, gid, frac)();

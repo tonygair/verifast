@@ -31,6 +31,16 @@ pred<T> <Arc<T>>.own(t, arc) = [_]std::ptr::NonNull_own(default_tid, arc.ptr) &*
     [_](<T>.share)(dk, default_tid, &(*ptr).data) &*&
     pointer_within_limits(&(*ptr).strong) == true &*& pointer_within_limits(&(*ptr).data) == true &*& is_Send(typeid(T)) == true;
 
+lem Arc_share_upcast<T0, T1>(k: lifetime_t, t: thread_id_t, l: *Arc<T0>)
+    req type_interp::<T0>() &*& type_interp::<T1>() &*& [_]Arc_share::<T0>(k, t, l) &*& is_subtype_of::<T0, T1>() == true &*& is_subtype_of::<Arc<T0>, Arc<T1>>() == true;
+    ens type_interp::<T0>() &*& type_interp::<T1>() &*& [_]Arc_share::<T1>(k, t, l as *Arc<T1>);
+{
+    // NOT PROVED (nor is Arc_own_mono below). Arc_share is not covariant as written: the contents of its atomic_space mention <T>,
+    // and the contents of an invariant cannot be changed to a supertype. It would take an invariant at some subtype of T, as RustBelt
+    // has for Rc (rc_persist in theories/typing/lib/rc/rc.v).
+    assume(false);
+}
+
 lem Arc_own_mono<T0, T1>()
     req type_interp::<T0>() &*& type_interp::<T1>() &*& Arc_own::<T0>(?t, ?v) &*& is_subtype_of::<T0, T1>() == true;
     ens type_interp::<T0>() &*& type_interp::<T1>() &*& Arc_own::<T1>(t, Arc::<T1> { ptr: upcast(v.ptr) });
@@ -244,7 +254,7 @@ impl<T: Sync + Send> Arc<T> {
             //@ assert [_]exists::<std::ptr::NonNull<ArcInner<T>>>(?nnp);
             //@ open_frac_borrow('a, Arc_frac_bc(this, nnp), _q_a/2);
             //@ open [?qnnp]Arc_frac_bc::<T>(this, nnp)();
-            let ret = Self::strong_count_inner(this.ptr.as_ref());
+            let ret = Self::strong_count_inner(&*this.ptr.as_ptr());
             //@ close [qnnp]Arc_frac_bc::<T>(this, nnp)();
             //@ close_frac_borrow(qnnp, Arc_frac_bc(this, nnp));
             ret
@@ -307,7 +317,7 @@ impl<T: Sync + Send> std::ops::Deref for Arc<T> {
             //@ assert [_]exists::<std::ptr::NonNull<ArcInner<T>>>(?nnp) &*& [_]exists::<real>(?frac) &*& [_]exists::<lifetime_t>(?dk);
             //@ open_frac_borrow('a, Arc_frac_bc(self, nnp), _q_a);
             //@ open [?qnnp]Arc_frac_bc::<T>(self, nnp)();
-            let ret = &self.ptr.as_ref().data;
+            let ret = &(&*self.ptr.as_ptr()).data;
             //@ close [qnnp]Arc_frac_bc::<T>(self, nnp)();
             //@ close_frac_borrow(qnnp, Arc_frac_bc(self, nnp));
             //@ frac_borrow_lft_incl('a, frac, dk);
@@ -326,7 +336,7 @@ impl<T: Sync + Send> Clone for Arc<T> {
         //@ assert [_]exists::<std::ptr::NonNull<ArcInner<T>>>(?nnp);
         //@ open_frac_borrow('a, Arc_frac_bc(self, nnp), _q_a/2);
         //@ open [?qnnp]Arc_frac_bc::<T>(self, nnp)();
-        unsafe { Self::clone_inner(self.ptr.as_ref()) };
+        unsafe { Self::clone_inner((&*self.ptr.as_ptr())) };
         let ret = Self { ptr: self.ptr };
         //@ close [qnnp]Arc_frac_bc::<T>(self, nnp)();
         //@ close_frac_borrow(qnnp, Arc_frac_bc(self, nnp));
@@ -359,6 +369,7 @@ impl<T: Sync + Send> Drop for Arc<T> {
         //@ open Arc_full_borrow_content::<T>(_t, self)();
         //@ open Arc_own::<T>(_t, ?arc);
         //@ assert [_]exists::<lifetime_t>(?dk) &*& [_]exists::<isize>(?gid) &*& [_]exists::<*ArcInner<T>>(?ptr);
+        //@ std::ptr::NonNull_Sized_as_ptr(arc.ptr);
         //@ let sp = &(*ptr).strong;
         unsafe {
             {
@@ -397,7 +408,7 @@ impl<T: Sync + Send> Drop for Arc<T> {
             };
             @*/
             //@ close Pre();
-            let sco = self.ptr.as_ref().strong.fetch_sub(1, Ordering::SeqCst);
+            let sco = (&*self.ptr.as_ptr()).strong.fetch_sub(1, Ordering::SeqCst);
             //@ open Post(sco);
             //@ std::ptr::open_NonNull_own::<ArcInner<T>>(default_tid, arc.ptr);
             //@ std::ptr::close_NonNull_own::<ArcInner<T>>()(_t, arc.ptr);

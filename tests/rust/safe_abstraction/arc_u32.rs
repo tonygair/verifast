@@ -231,7 +231,7 @@ impl ArcU32 {
             //@ assert [_]exists::<std::ptr::NonNull<ArcInnerU32>>(?nnp);
             //@ open_frac_borrow('a, Arc_frac_bc(this, nnp), _q_a/2);
             //@ open [?qnnp]Arc_frac_bc(this, nnp)();
-            let ret = Self::strong_count_inner(this.ptr.as_ref());
+            let ret = Self::strong_count_inner(&*this.ptr.as_ptr());
             //@ close [qnnp]Arc_frac_bc(this, nnp)();
             //@ close_frac_borrow(qnnp, Arc_frac_bc(this, nnp));
             ret
@@ -294,7 +294,7 @@ impl std::ops::Deref for ArcU32 {
             //@ assert [_]exists::<std::ptr::NonNull<ArcInnerU32>>(?nnp) &*& [_]exists::<real>(?frac) &*& [_]exists::<lifetime_t>(?dk);
             //@ open_frac_borrow('a, Arc_frac_bc(self, nnp), _q_a);
             //@ open [?qnnp]Arc_frac_bc(self, nnp)();
-            let ret = &self.ptr.as_ref().data;
+            let ret = &(&*self.ptr.as_ptr()).data;
             //@ close [qnnp]Arc_frac_bc(self, nnp)();
             //@ close_frac_borrow(qnnp, Arc_frac_bc(self, nnp));
             //@ frac_borrow_lft_incl('a, frac, dk);
@@ -312,7 +312,7 @@ impl Clone for ArcU32 {
         //@ assert [_]exists::<std::ptr::NonNull<ArcInnerU32>>(?nnp);
         //@ open_frac_borrow('a, Arc_frac_bc(self, nnp), _q_a/2);
         //@ open [?qnnp]Arc_frac_bc(self, nnp)();
-        unsafe { Self::clone_inner(self.ptr.as_ref()) };
+        unsafe { Self::clone_inner((&*self.ptr.as_ptr())) };
         let ret = Self { ptr: self.ptr };
         //@ close [qnnp]Arc_frac_bc(self, nnp)();
         //@ close_frac_borrow(qnnp, Arc_frac_bc(self, nnp));
@@ -380,7 +380,7 @@ impl Drop for ArcU32 {
             };
             @*/
             //@ close Pre();
-            let sco = self.ptr.as_ref().strong.fetch_sub(1, Ordering::SeqCst);
+            let sco = (&*self.ptr.as_ptr()).strong.fetch_sub(1, Ordering::SeqCst);
             //@ open Post(sco);
             //@ std::ptr::open_NonNull_own::<ArcInnerU32>(default_tid, arcU32.ptr);
             //@ std::ptr::close_NonNull_own::<ArcInnerU32>(_t, arcU32.ptr);

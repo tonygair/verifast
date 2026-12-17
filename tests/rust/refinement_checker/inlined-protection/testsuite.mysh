@@ -1,0 +1,37 @@
+begin_parallel
+  refinement-checker --rustc-args "--edition 2021" ok_orig.rs ok_verified.rs
+  !refinement-checker --rustc-args "--edition 2021" raw_orig.rs raw_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" cell_orig.rs cell_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" entry_orig.rs entry_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" branch_orig.rs branch_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" part_orig.rs part_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" loop_orig.rs loop_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" unread_orig.rs unread_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" capture_orig.rs capture_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" field_orig.rs field_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" unknown_orig.rs unknown_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" drop_orig.rs drop_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" drop-unwrap_orig.rs drop-unwrap_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" drop-result-map_orig.rs drop-result-map_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" drop-map-err_orig.rs drop-map-err_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021" into_orig.rs into_verified.rs
+  !refinement-checker --rustc-args "--edition 2021" into-write_orig.rs into-write_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" given-one_orig.rs given-one_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" given-cell_orig.rs given-cell_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" given-changed_orig.rs given-changed_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" tail-call_orig.rs tail-call_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" panic_orig.rs panic_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021" zst_orig.rs zst_verified.rs
+  !refinement-checker --rustc-args "--edition 2021" other-variant_orig.rs other-variant_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" other-variant-map-err_orig.rs other-variant-map-err_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" other-variant-unwrap_orig.rs other-variant-unwrap_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" other-call_orig.rs other-call_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" panic-hook_orig.rs panic-hook_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" panic-in-core_orig.rs panic-in-core_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" union_orig.rs union_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" self-not-unpin_orig.rs self-not-unpin_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" as-mut_orig.rs as-mut_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" as-mut-local_orig.rs as-mut-local_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" into-inner_orig.rs into-inner_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021" same-std-calls_orig.rs same-std-calls_verified.rs
+end_parallel

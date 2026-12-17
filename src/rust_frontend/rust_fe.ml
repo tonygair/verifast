@@ -8,6 +8,10 @@ module type RUST_FE_ARGS = sig
   val allow_ignore_ref_creation : bool
   val ignore_ref_creation : bool
   val ignore_unwind_paths : bool
+  val wrapping_arithmetic : bool
+  val trusted_fns : string list
+  val track_raw_ref_mut : bool
+  val track_ref_mut : bool
   val rocq_writer : Rocq_writer.rocq_writer
 end
 
@@ -44,11 +48,11 @@ module Make (Args : RUST_FE_ARGS) = struct
     let find_tchain_path tchain_name tchain_path =
       try
         let rustc_cmd = "rustc" in
-        let rustc_args = "+" ^ tchain_name ^ " --print " in
         let rustc_args =
-          rustc_args
+          "--print "
           ^ match tchain_path with Root -> "sysroot" | Lib -> "target-libdir"
         in
+        Unix.putenv "RUSTUP_TOOLCHAIN" tchain_name;
         let current_env = Unix.environment () in
         let* tchain_path =
           SysUtil.run_command rustc_cmd rustc_args current_env
@@ -225,6 +229,9 @@ module Make (Args : RUST_FE_ARGS) = struct
 
   let parse_rs_file (rustc_args : string list) (extern_specs : string list) (rs_file_path : string) =
     Perf.init_windows_error_mode ();
+    (* The MIR is that of a build without overflow checks, so it has no unwind edge at an operation that overflows. *)
+    if Args.wrapping_arithmetic && not Args.ignore_unwind_paths then
+      raise (Parser.CompilationError "-wrapping_arithmetic requires -ignore_unwind_paths: in a build with overflow checks, an overflow panics, and the unwinding from there is not verified");
     match get_vf_mir_rd rustc_args rs_file_path with
     | Ok vf_mir_rd ->
       let targetTriple = VfMirRd.VfMir.target_triple_get vf_mir_rd in
@@ -233,7 +240,10 @@ module Make (Args : RUST_FE_ARGS) = struct
       let data_model_name = Ast.string_of_data_model data_model in
       if pointerWidth <> 8 * (1 lsl data_model.ptr_width) then
         raise (Parser.CompilationError (Printf.sprintf "C target %s does not match rustc target %s; specify a matching C target using the -target command-line option" data_model_name targetTriple));
-      (!Stats.stats)#set_success_qualifier (Printf.sprintf "target: %s (%s)" targetTriple data_model_name);
+      (* This changes what a successful run claims, so it is part of the success message. *)
+      let arithmetic = if Args.wrapping_arithmetic then "; -wrapping_arithmetic: overflow of + - * << >> and negation is allowed, not excluded; for builds without overflow checks or with panic=abort" else "" in
+      let trusted = match List.length (List.sort_uniq compare Args.trusted_fns) with 0 -> "" | n -> Printf.sprintf "; %d functions NOT VERIFIED (-trust_fn)" n in
+      (!Stats.stats)#set_success_qualifier (Printf.sprintf "target: %s (%s)%s%s" targetTriple data_model_name arithmetic trusted);
       VfMirTr.translate_vf_mir extern_specs vf_mir_rd
     | Error einfo ->
         let gen_emsg = "Rust frontend failed to generate VF MIR: " in

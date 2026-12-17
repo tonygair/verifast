@@ -191,7 +191,11 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     check_breakpoint [] env l;
     major_success ()
   
-  let check_func_header_compat_core l l' msg0 msg env00 (k, tparams_with_bounds, rt, xmap, nonghost_callers_only, pre, post, epost, terminates) (k0, tparams0_with_bounds, rt0, xmap0, nonghost_callers_only0, tpenv0, cenv0, pre0, post0, epost0, terminates0) prolog =
+  (* allow_post_leaks: chunks left after consuming post0 from post are dropped instead of reported. Used only for a
+     Rust Drop::drop impl with an explicit spec (see verifast.ml): its precondition must still follow from the
+     generated contract (so generic drop sites, which hold only the value's ownership, can run it), and extra
+     postcondition chunks are usable at the crate's own drop sites and simply lost elsewhere, which is sound. *)
+  let check_func_header_compat_core ?(allow_post_leaks = false) l l' msg0 msg env00 (k, tparams_with_bounds, rt, xmap, nonghost_callers_only, pre, post, epost, terminates) (k0, tparams0_with_bounds, rt0, xmap0, nonghost_callers_only0, tpenv0, cenv0, pre0, post0, epost0, terminates0) prolog =
     let msg1 = msg in
     let msg = msg ^ ": " in
     if k <> k0 then 
@@ -204,19 +208,27 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | Some bs ->
         bs |> List.map @@ fun ((x, {sized}), (x0, {sized=sized0})) ->
           if sized && not sized0 then static_error l (msg ^ Printf.sprintf "Implementation Sized bound on type parameter %s not satisfied." x) None;
+          if is_lifetime_param x <> is_lifetime_param x0 then static_error l (msg ^ Printf.sprintf "Of type parameters %s and %s, one is a lifetime and the other is not." x x0) None;
           (x, if sized then BoundedGhostTypeParam (x, {sized; eqs=[]}) else GhostTypeParam x0)
+    in
+    (* The prototype's types with concrete projections normalized (G61: e.g. `<char as Pattern>::Searcher<'a>` in a
+       trait fn's prototype instantiated for an impl, against the impl's normalized `CharSearcher<'a>`), as the
+       implementation's are by instantiate_type. *)
+    let normalize0 t =
+      if dialect <> Some Rust then t else
+      instantiate_type (("#normalize", Void) :: List.map (fun (x0, _) -> (x0, GhostTypeParam x0)) tparams0_with_bounds) t
     in
     begin
       match (rt, rt0) with
         (None, None) -> ()
-      | (Some rt, Some rt0) -> expect_type_core l (msg ^ "Return types: ") None (instantiate_type tpenv rt) rt0
+      | (Some rt, Some rt0) -> expect_type_core l (msg ^ "Return types: ") None (instantiate_type tpenv rt) (normalize0 rt0)
       | _ -> static_error l (msg ^ "Return types do not match.") None
     end;
     begin
       (if (List.length xmap) > (List.length xmap0) then static_error l (msg ^ "Implementation has more parameters than prototype.") None);
       List.iter 
         (fun ((x, t), (x0, t0)) ->
-           expect_type_core l (msg ^ "Parameter '" ^ x ^ "': ") None t0 (instantiate_type tpenv t);
+           expect_type_core l (msg ^ "Parameter '" ^ x ^ "': ") None (normalize0 t0) (instantiate_type tpenv t);
         )
         (zip2 xmap xmap0)
     end;
@@ -256,6 +268,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           produce_asn tparam_typeid_env tpenv h [] env post real_unit None None (fun h _ _ ->
             epilog h result @@ fun h ->
             consume_asn rules tpenv0 h tparam_typeid_env [] env0 post0 true real_unit (fun _ h _ env0 _ ->
+              if allow_post_leaks then major_success () else
               check_leaks h env0 l (msg ^ "Implementation leaks heap chunks")
             )
           )
@@ -314,6 +327,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     if terminates && k <> Regular then static_error l "Terminates clause not allowed here." None;
     let tparams = List.map fst tparams_with_bounds in
     check_tparams l tparams0 tparams;
+    check_tparam_names l tenv0 tparams;
     let tparam_typeid_tenv = tparams |> flatmap @@ fun x ->
       if tparam_carries_typeid x then
         let paramName = x ^ "_typeid" in
@@ -330,9 +344,42 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       Some (ss, closeBraceLoc) ->
       let rec iter = function
         ExprStmt (CallExpr (_, "#register_type_projection_equality", [ProjectionTypeExpr (_, IdentTypeExpr (_, None, x), traitName, traitArgs, assocTypeName); rhs], _, _, _))::ss ->
-        let traitArgs = List.map (check_pure_type (pn,ilist) tparams1 Ghost) traitArgs in
+        (* Placeholders in traitArgs stand for the clause's late-bound lifetimes (lifetime wildcards; see instantiate_type). *)
+        let traitArgs = List.map (fun te -> check_pure_type_core typedefmap (pn,ilist) tparams1 te Ghost allow_inferred_types) traitArgs in
         let rhs = check_pure_type (pn,ilist) tparams1 Ghost rhs in
         register_tparam_eq x ((traitName, traitArgs, assocTypeName), rhs);
+        iter ss
+      | ExprStmt (CallExpr (_, "#register_concrete_type_projection_equality", ProjectionTypeExpr (_, te, traitName, traitArgs, assocTypeName)::rhs::params, _, _, _))::ss ->
+        (* If a type is not known to VeriFast (e.g. a struct of another crate without a spec), the
+           equality is not registered. *)
+        (* params: the params of a generic impl (G75), then a generic associated type's own lifetime params (G61). *)
+        let params = params |> List.map (function IdentTypeExpr (_, None, x) -> x | _ -> failwith "register_concrete_type_projection_equality: param expected") in
+        begin try
+          let t = check_pure_type (pn,ilist) (params @ tparams1) Ghost te in
+          let traitArgs = List.map (check_pure_type (pn,ilist) (params @ tparams1) Ghost) traitArgs in
+          let rhs = check_pure_type (pn,ilist) (params @ tparams1) Ghost rhs in
+          if params = [] then
+            register_concrete_projection_eq t (traitName, traitArgs, assocTypeName) rhs
+          else begin
+            let already = List.mem (t, traitName, traitArgs, assocTypeName) !asserted_parametric_projection_typeid_eqs in
+            register_parametric_concrete_projection_eq t (traitName, traitArgs, assocTypeName) params rhs;
+            if not already then begin
+            asserted_parametric_projection_typeid_eqs := (t, traitName, traitArgs, assocTypeName) :: !asserted_parametric_projection_typeid_eqs;
+            (* Its typeid equality, for every instantiation of the params:
+               forall 'p... typeid(<T as Trait<Args>>::Assoc<'p..>) == typeid(U). Asserted once, globally (a fact about
+               the crate's impls), so that e.g. an inherited contract's `<Self::Assoc<'a>>.own` with Self = T matches the
+               impl's `<U>.own`. *)
+            let tn = type_info_type_node in
+            ctxt#begin_formal;
+            let env' = List.mapi (fun k p -> (p ^ "_typeid", ctxt#mk_bound k tn)) params in
+            let lhs = typeid_of_type_projection traitName (List.map (typeid_of_core l env') traitArgs) assocTypeName (typeid_of_core l env' t) in
+            let rhs_typeid = typeid_of_core l env' rhs in
+            ctxt#end_formal;
+            ctxt#assume_forall "concrete projection of a generic associated type" [lhs] (List.map (fun _ -> tn) params) (ctxt#mk_eq lhs rhs_typeid)
+            end
+          end
+        with StaticError _ -> ()
+        end;
         iter ss
       | ss -> ()
       in
@@ -346,6 +393,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           [] -> List.rev xm, const_params
         | (te, x)::xs ->
           if String.empty <> x && List.mem_assoc x xm then static_error l ("Duplicate parameter name '" ^ x ^ "'") None;
+          check_param_name l tparams1 x;
           if List.mem_assoc x tenv0 then static_error l ("Parameter '" ^ x ^ "' hides existing variable '" ^ x ^ "'.") None;
           let is_const_param = match te with ConstTypeExpr _ -> true | _ -> false in
           let t = check_pure_type (pn,ilist) tparams1 Ghost te in
@@ -408,6 +456,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               if sized then
                 if not (sizedness_of_type tp = Some true) then
                   static_error l ("Type argument for type parameter '" ^ x ^ "' must be a sized type.") None;
+              check_targ_kind l x tp;
               (x, tp)
             end in
             let ftargenv =
@@ -497,6 +546,17 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | Func (l, k, tparams_with_bounds, rt, fn, xs, nonghost_callers_only, (functype_opt, prototypeImplementationProof_opt), contract_opt, terminates, body, is_virtual, overrides)::ds when k <> Fixpoint ->
         let tparams = List.map fst tparams_with_bounds in
         let fn = full_name pn fn in
+        (* SOUNDNESS (G248). The MIR translator adds uses of functions of the spec files, such as create_ref for `&x`, to the code of fn bodies. A function of the
+           program with the same name would count as the implementation of the prototype, and its contract would be used instead of the trusted one, though
+           the code does not call it. In C, the same thing is how a module implements the functions of its header. *)
+        if is_rust && filepath = path then begin
+          match try_assoc fn funcmap0 with
+            Some (FuncInfo (_, _, l0, _, _, _, _, _, _, _, _, _, _, _, _, _)) ->
+            static_error l (Printf.sprintf "Function %s is declared in a spec file, at %s, so it cannot be declared or defined here." fn (string_of_loc l0)) None
+          | None ->
+            if List.mem fn rust_translator_pure_funcs then
+              static_error l (Printf.sprintf "The name %s is reserved: VeriFast uses its own function %s in the code of function bodies." fn fn) None
+        end;
         let fterm = List.assoc fn funcnameterms in
         if body <> None then
           ctxt#assert_term (ctxt#mk_eq (ctxt#mk_app func_rank [fterm]) (ctxt#mk_reallit !func_counter));
@@ -1644,10 +1704,13 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | LabelStmt _ | GotoStmt _ | NoopStmt _ | Break _ | Continue _ | Throw _ | TryFinally _ | TryCatch _ -> []
     | _ -> []
   
+  (* The field predicates, each with its type parameters and the type of the field *)
   let nonempty_pred_symbs =
-    field_pred_map |> flatmap begin function
-      (_, ((_, (_, _, _, _, symb, _, _)), None)) -> [symb]
-    | (_, ((_, (_, _, _, _, symb, _, _)), Some (_, (_, _, _, _, symb_, _, _)))) -> [symb; symb_]
+    field_pred_map |> flatmap begin fun (_, ((_, (_, tparams, _, ts, symb, _, _)), p__opt)) ->
+      let field = (tparams, List.nth ts (List.length ts - 1)) in
+      match p__opt with
+        None -> [(symb, field)]
+      | Some (_, (_, _, _, _, symb_, _, _)) -> [(symb, field); (symb_, field)]
     end
   
   let eval_non_pure_cps ev is_ghost_expr ((h, env) as state) env e cont =
@@ -1676,11 +1739,127 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     Bool | Int _ | Float | Double | LongDouble | PtrType _ | RustRefType _ -> true
   | _ -> false
 
+  (* Rust, soundness: each value in memory is at an aligned address, even if it has no bytes. Mostly this follows from the
+     chunks for the value: there is a points_to chunk only at an aligned address. But
+     - an array in memory is held as an array chunk, which says nothing about its address if the array is empty;
+     - the alignment of a struct with repr(align(N)) does not follow from its fields. (Nor does its size, so for such a struct
+       the padding chunk always counts.)
+     So where such chunks are turned into a value, or a value is written, `check_alignment` checks the address. Conversely, where
+     `produce_c_object` makes the chunks for a value or variable of such a type, the address is aligned. *)
+  let struct_real_fields sn targs =
+    match try_assoc sn structmap with
+      Some (_, tparams, Some (_, fields, _), _, _) ->
+      let tpenv = List.combine tparams targs in
+      fields |> flatmap (fun (f, (_, gh, t, _, _)) -> if gh = Real then [(f, instantiate_type tpenv t)] else [])
+    | _ -> [] (* Its value is held as a points_to chunk. *)
+
+  (* Rust: a struct is at least as large as each of its fields, whatever its layout. *)
+  let rec type_has_nonzero_size l env tp =
+    match unfold_inferred_type tp with
+      RustChar -> true
+    | StaticArrayType (elemTp, n) -> type_has_nonzero_size l env elemTp && ctxt#query (ctxt#mk_lt int_zero_term (eval_const_type l env n))
+    | StructType (sn, targs) as tp ->
+      List.exists (fun (_, t) -> type_has_nonzero_size l env t) (struct_real_fields sn targs) || ctxt#query (ctxt#mk_lt int_zero_term (sizeof_core l env tp))
+    | tp -> type_definitely_has_nonzero_size tp || ctxt#query (ctxt#mk_lt int_zero_term (sizeof_core l env tp))
+
+  (* Whether this is full permission for a field that has bytes. If a lemma keeps such a chunk when it calls itself, there is less memory for the call, so the
+     recursion ends.
+     SOUNDNESS (G379): in Rust, a field can have size 0. A chunk for such a field can be made from nothing, as often as one likes, so it does not count. The size
+     must be known not to be 0: if it cannot be written, the chunk does not count either. For arrays, see [mk_has_bytes]. *)
+  let is_full_chunk_with_bytes l env = function
+    Chunk ((p, true), targs, coef, _, _) when coef == real_unit ->
+    let has_bytes t = ctxt#query (mk_has_bytes l env t) || type_has_nonzero_size l env t in
+    begin match try_assq p nonempty_pred_symbs with
+      None -> false
+    | Some (tparams, t) -> not is_rust || (try has_bytes (instantiate_type (List.combine tparams targs) t) with StaticError _ -> false)
+    end
+  | _ -> false
+
+  (* Whether the chunks for a value of type [tp] do not imply that its address is aligned *)
+  let rec alignment_is_open l env tp =
+    match unfold_inferred_type tp with
+      StaticArrayType ((Bool | Int (_, FixedWidthRank 0)), _) -> false (* Alignment 1 *)
+    | StaticArrayType (_, n) -> not (ctxt#query (ctxt#mk_lt int_zero_term (eval_const_type l env n)))
+    | StructType (sn, targs) ->
+      struct_has_explicit_align sn || List.exists (fun (_, t) -> alignment_is_open l env t) (struct_real_fields sn targs)
+    | _ -> false
+
+  let mk_is_aligned l env addr tp =
+    let tp = match unfold_inferred_type tp with StaticArrayType (elemTp, _) -> elemTp | tp -> tp in
+    ctxt#mk_eq (ctxt#mk_mod (mk_ptr_address addr) (alignof_core l env tp)) int_zero_term
+
+  (* In the same way, a points_to chunk implies that the address is not null and within its limits (points_to_limits), even if the value
+     has no bytes. But for a struct without fields there are no other chunks at all, and there can be an empty array chunk at address 0.
+     [address_is_open l env tp] says whether that can be so for a value of type [tp] (G253). *)
+  let rec address_is_open l env tp =
+    match unfold_inferred_type tp with
+      StaticArrayType (_, n) -> not (ctxt#query (ctxt#mk_lt int_zero_term (eval_const_type l env n)))
+    | StructType (sn, targs) when not (struct_has_explicit_align sn) ->
+      begin match try_assoc sn structmap with
+        Some (_, _, Some _, _, _) ->
+        begin match struct_real_fields sn targs with
+          [] -> true
+        | [(_, t)] -> address_is_open l env t
+        | _ -> false (* There is a padding chunk. *)
+        end
+      | _ -> false
+      end
+    | _ -> false
+
+  let mk_is_valid_address addr =
+    ctxt#mk_and (mk_pointer_within_limits addr) (ctxt#mk_not (ctxt#mk_eq (mk_ptr_address addr) int_zero_term))
+
+  (* [only_alignment]: for `*p = []`, which writes no bytes and from which nothing follows about p. Rust allows that at null too, if p is aligned. *)
+  let rec check_alignment ?(only_alignment=false) l h env addr tp =
+    let has_points_to_chunk () = (* There is such a chunk only at an aligned address that is not null. *)
+      h |> List.exists begin function
+        Chunk ((g, true), [tp'], _, [addr'; _], _) ->
+        (g == generic_points_to_symb () || g == generic_points_to__symb ()) && unify_place_types tp tp' && definitely_equal addr' addr
+      | _ -> false
+      end
+    in
+    if dialect = Some Rust && not only_alignment && address_is_open l env tp && not (has_points_to_chunk ()) then
+      assert_term (mk_is_valid_address addr) h env l "The address of a value that may have no bytes must be within its limits, and not null" None;
+    if dialect = Some Rust && alignment_is_open l env tp && not (has_points_to_chunk ()) then
+      let is_aligned = mk_is_aligned l env addr tp in
+      match unfold_inferred_type tp with
+        StructType (sn, targs) when not (struct_has_explicit_align sn) ->
+        if not (ctxt#query is_aligned) then
+          struct_real_fields sn targs |> List.iter (fun (f, t) -> check_alignment l h env (field_address l env addr sn targs f) t)
+      | StructType _ ->
+        assert_term is_aligned h env l "The address of a struct with repr(align) must be aligned" None
+      | _ ->
+        assert_term is_aligned h env l "The address of an array that may be empty must be aligned" None
+
+  (* SOUNDNESS (G305). Ghost code can mention `[T; N]`, or a struct with such a field, for a negative N: a const argument of another type can be
+     negative, and a lemma's type parameter has no const type. If the size of T is 0, so is that of the array, and then `from_u8s_` can make a chunk of
+     such a type. [produce_c_object] would make an array chunk with N elements of it, and `false` follows. So ghost commands that lay out an object whose
+     type they chose themselves call this first. (The types of real variables and places were checked by rustc.) *)
+  let rec check_array_lengths l h env tp =
+    if dialect = Some Rust then
+      match unfold_inferred_type tp with
+        StaticArrayType (_, n) ->
+        assert_term (ctxt#mk_le int_zero_term (eval_const_type l env n)) h env l "The length of an array must not be negative" None
+      | StructType (sn, targs) -> struct_real_fields sn targs |> List.iter (fun (_, t) -> check_array_lengths l h env t)
+      | _ -> ()
+
   (** Used to produce malloc'ed, global, local, or nested C variables/objects.
     * If [tp] is a struct type, [producePaddingChunk] says whether the padding chunk for the outermost struct should be produced.
     * (A padding chunk is always produced for nested structs.)
     *)
   let rec produce_c_object l coef addr tp eval_h init allowGhostFields producePaddingChunk h env cont =
+    begin fun cont ->
+      if dialect = Some Rust && alignment_is_open l env tp then
+        assume (mk_is_aligned l env addr tp) cont
+      else
+        cont ()
+    end $. fun () ->
+    begin fun cont ->
+      if dialect = Some Rust && address_is_open l env tp then
+        assume (mk_is_valid_address addr) cont
+      else
+        cont ()
+    end $. fun () ->
     let produce_char_array_chunk h env addr length =
       let pred_symb, elem_type = if init = Default then chars_pred_symb (), charType else chars__pred_symb (), option_type charType in
       let elems = get_unique_var_symb "elems" (list_type elem_type) in
@@ -1794,6 +1973,10 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         produce_array_chunk h env false elemTp addr elems elemCountTerm
       | _, MaybeUninitTerm term ->
         produce_array_chunk h env true elemTp addr term elemCountTerm
+      | _, Term value when dialect = Some Rust ->
+        (* A Rust array value (e.g. a struct field's, in open_points_to): its elements are `Array_elems(value)`. *)
+        let elems = mk_app (array_elems_symb ()) [typeid_of_core l env elemTp; typeid_of_core l env elemCount; value] in
+        produce_array_chunk h env false elemTp addr elems elemCountTerm
       | _ ->
         let elems = get_unique_var_symb "elems" (list_type (if init = Uninitialized then option_type elemTp else elemTp)) in
         begin fun cont ->
@@ -1819,7 +2002,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | _ -> produce_points_to ()
       end @@ fun (tparams, fields, padding_predsymb_opt) ->
       let tpenv = List.combine tparams targs in
-      let producePaddingChunk = match language, dialect, fields with CLang, Some Rust, ([]|[_]) -> false | _ -> producePaddingChunk in
+      let producePaddingChunk = match language, dialect, fields with CLang, Some Rust, ([]|[_]) when not (struct_has_explicit_align sn) -> false | _ -> producePaddingChunk in
       let field_values_of_struct_as_value v =
         let (_, csym, getters, _, _) = List.assoc sn struct_accessor_map in
         if getters = [] then ctxt#assert_term (ctxt#mk_eq v (ctxt#mk_app csym []));
@@ -1931,8 +2114,24 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       begin match dialect with
         Some Rust ->
         let pats = [TermPat addr; TermPat (elemCountTerm); dummypat] in
+        let array_symb_ = array_symb () in
+        let has_init_chunk =
+          h |> List.exists begin function
+            Chunk ((g, true), [elemTp'], _, [addr'; count'; _], _) ->
+            g == array_symb_ && unify_place_types elemTp elemTp' && definitely_equal addr' addr && definitely_equal count' elemCountTerm
+          | _ -> false
+          end
+        in
+        if consumeUninitChunk && has_init_chunk then
+          (* An initialized array is also a possibly-uninitialized one (`array_to_array_`), as `points_to` is a
+             `points_to_`: consume it, e.g. when freeing a struct local whose array field was assigned. *)
+          consume_chunk rules h typeid_env [] [] [] l (array_symb_, true) [elemTp] real_unit coefpat (Some 2) pats $. fun chunk h _ _ _ _ _ _ ->
+          cont [chunk] h (Some (get_unique_var_symb "elems" (list_type (option_type elemTp))))
+        else
         consume_chunk rules h typeid_env [] [] [] l ((if consumeUninitChunk then array__symb () else array_symb ()), true) [elemTp] real_unit coefpat (Some 2) pats $. fun chunk h _ [_; _; elems] _ _ _ _ ->
-        cont [chunk] h (Some elems)
+        (* The array value with these elements (`Array_of_elems`), not the list itself. *)
+        let value = if consumeUninitChunk then elems else mk_app (array_of_elems_symb ()) [typeid_of_core l typeid_env elemTp; typeid_of_core l typeid_env elemCount; elems] in
+        cont [chunk] h (Some value)
       | _ ->
       match try_pointee_pred_symb0 elemTp with
         Some (_, _, _, arrayPredSymb, _, _, _, _, _, _, _, uninitArrayPredSymb) ->
@@ -1960,7 +2159,12 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | _ -> consume_points_to_chunk ()
       end @@ fun tparams fields padding_predsymb_opt ->
       let tpenv = List.combine tparams targs in
-      let consumePaddingChunk = match language, dialect, fields with CLang, Some Rust, ([]|[_]) -> false | _ -> consumePaddingChunk in
+      let consumePaddingChunk =
+        match language, dialect, fields with
+          CLang, Some Rust, _ when struct_has_explicit_align sn -> consumePaddingChunk || not consumeUninitChunk
+        | CLang, Some Rust, ([]|[_]) -> false
+        | _ -> consumePaddingChunk
+      in
       begin fun cont ->
         match consumePaddingChunk, padding_predsymb_opt with
           true, Some padding_predsymb ->
@@ -2005,6 +2209,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       consume_points_to_chunk ()
   
   let consume_c_object_core l coefpat addr tp h env consumePaddingChunk cont =
+    check_alignment l h env addr tp;
     consume_c_object_core_core l coefpat addr tp h env consumePaddingChunk false cont
 
   let consume_c_object l addr tp h env consumePaddingChunk cont =
@@ -2168,16 +2373,152 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         None -> static_error l "Incorrect number of type arguments." None
       | Some tpenv -> tpenv
     in
-    let tpenv = tpenv_with_bounds |> List.map @@ fun ((tp, {sized}), ta) -> (tp, ta) in
-    if dialect = Some Rust then
-      List.iter begin fun (x, tp) ->
-        if String.starts_with ~prefix:"'" x then begin
-          if not (is_lifetime tp || unify tp StaticLifetime) then
-            static_error l (Printf.sprintf "Type argument for type parameter %s must be a lifetime variable" x) None
-        end else
-          if is_lifetime tp then
-             static_error l (Printf.sprintf "Type argument for type parameter %s must not be a lifetime variable" x) None
-      end tpenv;
+    let own_tpenv = tpenv_with_bounds |> List.map @@ fun ((tp, {sized}), ta) -> (tp, ta) in
+    check_targ_kinds l own_tpenv;
+    let tpenv = add_outer_tparams funenv tparams own_tpenv in
+    (* Checked after the arguments: a lifetime argument that MIR erased is an inferred type, which the
+       argument types may resolve (e.g. `self: &mut S<'a>` for a callee on `S<'x>`); only one they leave
+       unresolved defaults to 'static. *)
+    let check_rust_type_args h =
+      (* A lifetime argument that is still unresolved (e.g. the erased lifetime of a reborrow `&mut *self`, or a
+         trait's lifetime parameter at a call through a trait bound) is instantiated with a lifetime of the caller
+         whose token the caller holds, if there is one, and with 'static otherwise. The callee is verified for every
+         lifetime that outlives the call (see hold_function_lifetime), and the caller must still supply the whole
+         precondition at this instantiation, so any such choice is sound; this one makes the callee's lifetime token requirement satisfiable from the caller's token. Only the
+         caller's own (in-scope) lifetime parameters are candidates. *)
+      (* Distinct callee lifetime parameters get distinct lifetimes where possible, since a callee's contract claims
+         each token with its own fraction pattern. After the caller's lifetime parameters, the caller's function
+         lifetime (whose token every Rust fn body holds in full) is a candidate, as a lifetime type whose typeid is
+         `typeid_of_lft(func_lft)`, as `let_lft` does. *)
+      (* Rust only: other dialects' preludes do not declare lifetime_token (the C runtime build failed here). *)
+      if dialect <> Some Rust then [] else
+      let lifetime_token_symb = get_pred_symb "lifetime_token" in
+      let holds k =
+        h |> List.exists begin function
+          Chunk ((g, true), _, _, [k'], _) -> g == lifetime_token_symb && definitely_equal k' k
+        | _ -> false
+        end
+      in
+      let used = ref [] in
+      let extra_env = ref [] in
+      (* Whether the callee's type parameter x may occur in type t (conservatively true for forms not handled). *)
+      let rec occurs x t =
+        match unfold_inferred_type t with
+          GhostTypeParam y | RealTypeParam y | BoundedGhostTypeParam (y, _) -> x = y
+        | StructType (_, ts) | InductiveType (_, ts) -> List.exists (occurs x) ts
+        | RustRefType (lft, _, t) -> occurs x lft || occurs x t
+        | PtrType t | ConstPointee t | Slice t -> occurs x t
+        | StaticArrayType (t, n) -> occurs x t || occurs x n
+        | Bool | Int _ | RustChar | Float | Double | LongDouble | Str | Void | StaticLifetime | LiteralConstType _ | InferredType _ -> false
+        | _ -> true
+      in
+      let held_lifetime x =
+        let lft_of_symb = get_pure_func_symb "lft_of" in
+        let from_params =
+          tparams |> List.find_opt begin fun c ->
+            String.starts_with ~prefix:"'" c && c <> "'static" && not (List.mem c !used) && List.mem_assoc (c ^ "_typeid") env &&
+            holds (mk_app lft_of_symb [List.assoc (c ^ "_typeid") env])
+          end
+        in
+        match from_params with
+          Some c -> Some c
+        | None ->
+          (* The function lifetime is not a type of the caller, so it is used only for a lifetime parameter that does
+             not occur in the result type, through which it could escape the call, nor inside the pointee type of a
+             parameter (e.g. 'y in `other: &'b &'y [u8]`): there it is part of the type of a chunk the callee requires
+             from the caller's memory, whose type the caller never wrote with the function lifetime (G57). The lifetime
+             of a reference parameter itself (e.g. of `&mut self`) is not part of its pointee's type. *)
+          let occurs_in_pointee t =
+            match unfold_inferred_type t with
+              RustRefType (_, _, t0) | PtrType t0 -> occurs x t0
+            | _ -> occurs x t
+          in
+          let occurs_in_signature =
+            (match tr with Some t -> occurs x t | None -> false) ||
+            List.exists (fun (_, t) -> occurs_in_pointee t) ps
+          in
+          match !function_lifetime with
+            Some (func_lft_name, func_lft) when not occurs_in_signature && not (List.mem func_lft_name !used) && holds func_lft ->
+            extra_env := (func_lft_name ^ "_typeid", mk_app (get_pure_func_symb "typeid_of_lft") [func_lft]) :: !extra_env;
+            Some func_lft_name
+          | _ -> None
+      in
+      (* Soundness: a trait fn's lifetime parameters (those after Self) may include the trait's own parameters. The
+         impl that runs at a call through the trait is the one for the actual trait argument, and it is checked against
+         the trait fn's contract only at that argument. The translator passes it, unless the trait is
+         implemented for every lifetime, so that any choice is sound (G242; see trait_args.rs in the exporter); then it is
+         'static here if the argument types do not determine it. Elided lifetimes ('__N) are always the fn's own, since a trait's generic
+         parameters cannot be elided, and are chosen as above. Non-trait callees are verified for every lifetime. *)
+      let callee_is_trait_fn = match callee_tparams_with_bounds with ("Self", _)::_ -> true | _ -> false in
+      let may_choose x = not callee_is_trait_fn || String.starts_with ~prefix:"'__" x in
+      if dialect = Some Rust then begin
+        (* Lifetimes already determined by the argument types are taken. *)
+        own_tpenv |> List.iter (fun (x, tp) -> match unfold_inferred_type tp with GhostTypeParam c when String.starts_with ~prefix:"'" x -> used := c :: !used | _ -> ());
+        List.iter begin fun (x, tp) ->
+          if String.starts_with ~prefix:"'" x then begin
+            begin match unfold_inferred_type tp with
+              InferredType _ ->
+              begin match (if may_choose x then held_lifetime x else None) with
+                Some c -> used := c :: !used; ignore (unify tp (GhostTypeParam c))
+              | None -> ()
+              end
+            | _ -> ()
+            end;
+            if not (is_lifetime (unfold_inferred_type tp) || unify tp StaticLifetime) then
+              static_error l (Printf.sprintf "Type argument for type parameter %s must be a lifetime variable" x) None
+          end else
+            if is_lifetime (unfold_inferred_type tp) then
+               static_error l (Printf.sprintf "Type argument for type parameter %s must not be a lifetime variable" x) None
+        end own_tpenv
+      end;
+      !extra_env
+    in
+    (* Kept by Tony 2026-12-11 07:13, though no test reaches it: it only ever refuses.
+       SOUNDNESS (G412): the body of a Rust function may assume that the lifetimes in its type arguments outlive the call. For the caller's
+       parameters this holds because the caller may assume it too, and for a `let_lft` lifetime because its block holds back a part of the token. The
+       caller has the whole token of its function lifetime, so hold back half of what it has during the call: then the callee cannot end it. That is
+       not needed if the type arguments are fully known and do not mention the lifetime. An inferred type can still become one that does. If
+       there is nothing to hold back, the type arguments may not mention it, now or later.
+       There is no exception for a token with a dummy fraction: such a fraction does not show that a part of this token was leaked. It can come from
+       another chunk that was.
+       Not for a lemma, which may not assume this. *)
+    let hold_function_lifetime h =
+      match !function_lifetime with
+        Some (func_lft_name, func_lft) when dialect = Some Rust && not pure ->
+        let names = List.filter (fun x -> x <> func_lft_name ^ "_typeid") !lifetime_decls_in_scope in
+        let rec is_known t =
+          match unfold_inferred_type t with
+            InferredType _ -> false
+          | t -> type_fold_open true (fun b t -> b && is_known t) t
+        in
+        if List.for_all (fun (_, tp) -> is_known tp && mentions_only_lifetimes names tp) own_tpenv then h, (fun h cont -> cont h) else
+        let symb = (get_pred_symb "lifetime_token", true) in
+        let is_token = function Chunk ((g, true), _, _, [k], _) -> g == fst symb && definitely_equal k func_lft | _ -> false in
+        begin match List.filter is_token h with
+          [] ->
+          own_tpenv |> List.iter begin fun (x, tp) ->
+            if not (mentions_only_lifetimes names tp) then
+              assert_false h env l (Printf.sprintf "The type argument for %s mentions the function lifetime, but no part of its token is available, so it might not outlive the call" x) None;
+            restrict_inferred_types names tp
+          end;
+          h, (fun h cont -> cont h)
+        | (Chunk (_, targs, coef, ts, size) as token)::_ ->
+          let half = real_mul l real_half coef in
+          let give_back h cont =
+            (* Usually the callee gives back what it got. Then put back the original fraction, rather than a sum. *)
+            let rec iter hdone = function
+              Chunk (_, _, coef', _, _) as chunk::htodo when is_token chunk && definitely_equal coef' half ->
+              cont (List.rev_append hdone (Chunk (symb, targs, coef, ts, size)::htodo))
+            | chunk::htodo -> iter (chunk::hdone) htodo
+            | [] -> produce_chunk h symb targs half (Some 1) ts size cont
+            in
+            iter [] h
+          in
+          (* The token keeps its place: a precondition with `lifetime_token(?k)` takes the first one. *)
+          List.map (fun chunk -> if chunk == token then Chunk (symb, targs, half, ts, size) else chunk) h, give_back
+        end
+      | _ -> h, (fun h cont -> cont h)
+    in
     let ys: string list = List.map (function (p, t) -> p) ps in
     begin fun cont ->
       let rec iter h env ts pats ps =
@@ -2218,7 +2559,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           let tp = instantiate_type tpenv tp0 in
           eval_h h env (SrcPat (LitPat (box (check_expr_t (pn,ilist) tparams tenv e tp) tp tp0))) $. fun h env t ->
           begin fun cont ->
-            match ref_init_loc_opt with 
+            match ref_init_loc_opt with
             | Some ref_init_loc -> 
               assert_term (ctxt#mk_not @@ ctxt#mk_eq t @@ null_pointer_term ()) h env ref_init_loc "A reference must be initialized to refer to a valid object." None;
               cont ()
@@ -2231,8 +2572,10 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       in
       iter h env [] pats ps
     end $. fun h env ts ->
-    let targ_typeid_env = typeid_env_of_tpenv l env tpenv in
+    let extra_typeid_env = check_rust_type_args h in
+    let targ_typeid_env = typeid_env_of_tpenv l (extra_typeid_env @ env) own_tpenv in
     let funenv = funenv @ targ_typeid_env in
+    let h, give_back_function_lifetime = hold_function_lifetime h in
     let Some env' = zip ys ts in
     begin fun cont ->
       match dialect, try_assoc "this" ps with
@@ -2331,13 +2674,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 ()
               else 
                   if g = Some g0 then
-                    let rec nonempty h =
-                      match h with
-                        [] -> false
-                      | Chunk ((p, true), _, coef, ts, _)::_ when List.memq p nonempty_pred_symbs && coef == real_unit -> true
-                      | _::h -> nonempty h
-                    in
-                    if nonempty h then
+                    if List.exists (is_full_chunk_with_bytes l env) h then
                       ()
                     else (
                       let recursive_check_fail msg =
@@ -2399,6 +2736,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         in
         execute_branch begin fun () ->
           produce_asn env tpenv h ghostenv' env'' post real_unit None None $. fun h _ _ ->
+          give_back_function_lifetime h $. fun h ->
           with_context PopSubcontext $. fun () ->
           cont h env r
         end;
@@ -2408,6 +2746,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           epost |> List.iter begin fun (tp, post) ->
             execute_branch $. fun () ->
             produce_asn env tpenv h ghostenv' env' post real_unit None None $. fun h _ _ ->
+            give_back_function_lifetime h $. fun h ->
             with_context PopSubcontext $. fun () ->
             let e = get_unique_var_symb_ "excep" tp false in
             econt l h env tp e
@@ -2603,6 +2942,99 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         cont h env (LValues.Deref (l, target, pointeeType))
       | _ -> static_error (expr_loc lhs) "Cannot assign to this expression." None
     in
+    (* Rust: a local array is aligned for its own type, also where the address of the array is a new symbol (at a loop head). At another type, its address is
+       checked like any other. *)
+    let check_array_alignment ?(only_alignment=false) l h env addr tp =
+      let is_local_of_type_tp =
+        env |> List.exists begin fun (x, t) ->
+          t == addr &&
+          match try_assoc x tenv with
+            Some (RefType (StaticArrayType (_, _) as tp')) -> tp' = unfold_inferred_type tp
+          | _ -> false
+        end
+      in
+      if not is_local_of_type_tp then check_alignment ~only_alignment l h env addr tp
+    in
+    (* SOUNDNESS (G246). Rust: reads an array in memory as a value (see try_read_rust_array). Every use of an array place (a local, a field, a dereference) as
+       a value is a WDeref and comes here, whatever the value is used for: an assignment to any kind of place, an argument of a call or constructor, a result,
+       ghost code. If the array is not in the heap as one chunk, its element chunks are auto-closed into one to get the value. The heap itself is left in its
+       original layout, so that the array can be used and freed the same way as before. *)
+    let read_rust_array l h env addr tp cont =
+      check_array_alignment l h env addr tp;
+      match try_read_rust_array h env l addr tp with
+        Some value -> cont value
+      | None ->
+        consume_c_object_core_core l dummypat addr tp h env false false $. fun _ _ (Some value) ->
+        cont value
+    in
+    (* Rust: a read of a simple scalar (an integer or a bool) through a shared reference, without its points_to chunk. This is the step
+       `open_frac_borrow`, read, `close_frac_borrow` (as `init_ref_readonly_points_to_shared` does by hand), done here because real code that reads
+       through a shared reference cannot always hold ghost code, for example in a closure.
+       SOUNDNESS: it is taken only where the heap holds
+       - the share of `*target` for some k and t: `[_]T_share(k, t, target)` or `[_]frac_borrow(k, T_full_borrow_content(t, target))`
+         (the first is defined as the second in general.rsspec, and T_full_borrow_content(t, l)() is `*l |-> ?_`);
+       - a part of `lifetime_token(k)`, so k is alive and `open_frac_borrow` would give a part of `*target |-> v`; and
+       - `thread_token(t)`. A share of these types does not depend on t (see u32_sync), so this asks for more than the rule needs.
+       Nothing in the heap changes: the borrow is opened and closed in the same step, and nothing is written. The value is a new symbol within the
+       bounds of T, as the value in `*target |-> v` would be: a second read gives another symbol, which loses only completeness.
+       Only for these types: their full_borrow_content holds no other chunk, and every value of them is valid. Not for char (its full_borrow_content
+       has char_own), raw pointers, references, structs, arrays or an UnsafeCell. Not in ghost code: open_frac_borrow is nonghost_callers_only.
+       Not if the heap holds a points_to or points_to_ chunk for `*target` of this type: then the read is as before. *)
+    let try_read_through_share h env l target tp =
+      if dialect <> Some Rust || pure then None else
+      let name_opt =
+        match unfold_inferred_type tp with
+          Bool -> Some "bool"
+        | Int (signedness, FixedWidthRank k) when 0 <= k && k <= 4 -> Some ((if signedness = Signed then "i" else "u") ^ string_of_int (8 lsl k))
+        | Int (signedness, PtrRank) -> Some (if signedness = Signed then "isize" else "usize")
+        | _ -> None
+      in
+      match name_opt with
+        None -> None
+      | Some name ->
+      let has_points_to =
+        h |> List.exists begin function
+          Chunk ((g, true), [tp'], _, [addr'; _], _) ->
+          (g == generic_points_to_symb () || g == generic_points_to__symb ()) && unify_place_types tp tp' && definitely_equal addr' target
+        | _ -> false
+        end
+      in
+      if has_points_to then None else
+      match try_assoc (name ^ "_full_borrow_content") predctormap with
+        Some (PredCtorInfo (_, [], [_; _], [], _, _, fbc_symb)) ->
+        begin try
+          let share_symb = get_pred_symb (name ^ "_share") in
+          let frac_borrow_symb = get_pred_symb "frac_borrow" in
+          let lifetime_token_symb = get_pred_symb "lifetime_token" in
+          let thread_token_symb = get_pred_symb "thread_token" in
+          let args_of symb arity =
+            h |> flatmap begin function
+              Chunk ((g, true), [], _, args, _) when g == symb && List.length args = arity -> [args]
+            | _ -> []
+            end
+          in
+          let lifetimes = args_of lifetime_token_symb 1 |> List.map List.hd in
+          let threads = args_of thread_token_symb 1 |> List.map List.hd in
+          let is_share k t =
+            h |> List.exists begin function
+              Chunk ((g, true), [], _, [k'; t'; l'], _) when g == share_symb ->
+              definitely_equal k' k && definitely_equal t' t && definitely_equal l' target
+            | Chunk ((g, false), [], _, [k'; t'; l'], _) when definitely_equal g share_symb ->
+              definitely_equal k' k && definitely_equal t' t && definitely_equal l' target
+            | Chunk ((g, true), [], _, [k'; p], _) when g == frac_borrow_symb ->
+              definitely_equal k' k && definitely_equal p (mk_app fbc_symb [t; target])
+            | _ -> false
+            end
+          in
+          if lifetimes |> List.exists (fun k -> threads |> List.exists (fun t -> is_share k t)) then begin
+            check_alignment l h env target tp;
+            Some (get_unique_var_symb_non_ghost ("shared_read_" ^ name) tp)
+          end else
+            None
+        with NoSuchPredicate _ -> None
+        end
+      | _ -> None
+    in
     let rec read_lvalue h env lvalue cont =
       match lvalue with
         LValues.Var (l, x, scope) ->
@@ -2626,8 +3058,17 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | LValues.ArrayElement (l, arr, elem_tp, i) when language = CLang ->
         cont h env (read_c_array h env l arr i elem_tp)
       | LValues.Deref (l, target, pointeeType) ->
-        consume_c_object_core l dummypat target pointeeType h env false $. fun chunks h (Some value) ->
-        cont (chunks @ h) env value
+        begin match unfold_inferred_type pointeeType with
+          StaticArrayType (_, _) as tp when dialect = Some Rust ->
+          read_rust_array l h env target tp $. fun value ->
+          cont h env value
+        | _ ->
+          match try_read_through_share h env l target pointeeType with
+            Some value -> cont h env value
+          | None ->
+          consume_c_object_core l dummypat target pointeeType h env false $. fun chunks h (Some value) ->
+          cont (chunks @ h) env value
+        end
     in
     let rec write_lvalue h env lvalue assignment_kind value cont =
       match lvalue with
@@ -2635,6 +3076,20 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         check_assign l x;
         let (tpx, symb) = vartp l x in
         update_local_or_global h env tpx x symb value cont
+      | LValues.Field (l, Some target, fparent, tparams, fname, tp, targs, _, Real, _, _)
+          when dialect = Some Rust && (match instantiate_type (List.combine tparams targs) tp with StaticArrayType (_, _) -> true | _ -> false) ->
+        (* Rust: an array field of a struct in memory is held as the array chunk at the field's address
+           (as produce_c_object and open_points_to lay it out), not as a field chunk. Writing the field
+           replaces that array chunk, like a write through a pointer to the field. *)
+        has_heap_effects();
+        if pure then static_error l "Cannot write in a pure context" None;
+        let tp = instantiate_type (List.combine tparams targs) tp in
+        let addr = field_address l env target fparent targs fname in
+        let coefpat, coef = match assignment_kind with Mutation -> real_unit_pat, real_unit | Initialization -> TermPat real_half, real_half in
+        check_alignment l h env addr tp;
+        consume_c_object_core_core l coefpat addr tp h env true true $. fun _ h _ ->
+        produce_c_object l coef addr tp eval_h (Term value) false true h env $. fun h env ->
+        cont h env
       | LValues.Field (l, target, fparent, tparams, fname, tp, targs, fvalue, fghost, f_symb, f_symb__opt) ->
         has_heap_effects();
         if pure && fghost = Real then static_error l "Cannot write in a pure context" None;
@@ -2753,6 +3208,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         has_heap_effects();
         if pure then static_error l "Cannot write in a pure context." None;
         let coefpat, coef = match assignment_kind with Mutation -> real_unit_pat, real_unit | Initialization -> TermPat real_half, real_half in
+        check_array_alignment l h env target pointeeType;
         consume_c_object_core_core l coefpat target pointeeType h env true true $. fun _ h _ ->
         produce_c_object l coef target pointeeType eval_h (Term value) false true h env $. fun h env ->
         cont h env
@@ -2836,6 +3292,9 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       assert (match args with [IntLit (_, n, _, _, _); _] -> eq_big_int n unit_big_int | _ -> true); (* Has to be true or the previous case would have matched. *)
       if pure then static_error l "Cannot call a non-pure function from a pure context." None;
       let t = type_of_expr es in
+      (* SOUNDNESS (G324). This rule stands for Rust's `alloc(Layout::new::<T>()) as *mut T`. As the spec of std::alloc::alloc says, the size must not be 0. *)
+      if is_rust && not (type_has_nonzero_size l env t) then
+        assert_term (ctxt#mk_lt int_zero_term (sizeof_core l env t)) h env l "The size of the allocated type must not be zero" None;
       let resultType = PtrType t in
       let result = get_unique_var_symb_non_ghost (match xo with None -> (match t with StructType (tn, _) -> tn | _ -> "address") | Some x -> x) resultType in
       let cont h = cont h env result in
@@ -2878,6 +3337,46 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end
     | WFunCall (l, "#verifast_call_with_closure_genargs", [], [], Static) ->
       assert_false h env l "Function calls that pass closures are not yet supported" None
+    | WFunCall (l, "#rust_write_empty_array", [], [w], Static) ->
+      (* `P = []` or `P = [x; 0]`: no bytes are written, so no chunks are needed and none are made. P only has to be aligned (G225). *)
+      begin match w with
+        WDeref (_, w_addr, (StaticArrayType (_, _) as tp)) ->
+        eval_h h env w_addr $. fun h env addr ->
+        check_array_alignment ~only_alignment:true l h env addr tp;
+        cont h env (get_unique_var_symb "empty_array" tp)
+      | _ -> eval_h h env w cont
+      end
+    | WFunCall (l, "#verifast_unchecked_transmute", [], [], Static) ->
+      assert_false h env l "This transmute is not supported: VeriFast cannot check that the result is a valid value of its type, or does not know which value it is" None
+    | WFunCall (l, "#verifast_unsupported_unsizing", [], [StringLit (_, types)], Static) ->
+      assert_false h env l (Printf.sprintf "The unsizing coercion from %s is not supported: VeriFast does not know the length or vtable of the result" types) None
+    | WFunCall (l, "#verifast_call_with_unknown_trait_args", [], [], Static) ->
+      assert_false h env l "This call of a trait fn is not supported: VeriFast cannot determine the lifetimes in the generic arguments of the trait, and the contract of the trait fn is known to hold only for the real ones" None
+    | WFunCall (l, "#verifast_call_with_unknown_bounds", [], [], Static) ->
+      assert_false h env l "This call or drop is not supported: VeriFast cannot determine the lifetimes for which the trait bounds of the callee, or of the types in its generic arguments, hold, and the callee is verified only for those" None
+    | WFunCall (l, "#inductive_discriminant_at", [InductiveType (i, targs) as t], w_addr::w::discrExprs, Static) ->
+      (* PROTOTYPE (enum variant places): if the enum's fields are split off (an enum_variant chunk for its
+         address is present), read the variant from that chunk, which owns the tag; otherwise read the value. *)
+      eval_h h env w_addr $. fun h env a ->
+      let enum_variant_symb = get_pred_symb "enum_variant" in
+      (* SOUNDNESS (G418): the chunk must be for the enum type that is read. Through a cast, the same address can be read as another enum. *)
+      let variant_chunk =
+        h |> List.find_opt (function Chunk ((g, true), [t'], _, a'::_, _) -> g == enum_variant_symb && unfold_inferred_type_deep t' = unfold_inferred_type_deep t && definitely_equal a' a | _ -> false)
+      in
+      begin match variant_chunk with
+        None -> eval_h h env (WFunCall (l, "#inductive_discriminant", [t], w::discrExprs, Static)) cont
+      | Some (Chunk (_, _, _, [_; k], _)) ->
+        let (_, _, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in
+        let rec iter ctor_index ctormap =
+          let _::ctormap = ctormap in
+          let verify_case () =
+            assume (ctxt#mk_eq k (ctxt#mk_intlit ctor_index)) $. fun () ->
+            cont h env (eval None [] (List.nth discrExprs ctor_index))
+          in
+          if ctormap = [] then verify_case () else branch verify_case (fun () -> iter (ctor_index + 1) ctormap)
+        in
+        iter 0 ctormap
+      end
     | WFunCall (l, "#inductive_discriminant", [InductiveType (i, targs)], w::discrExprs, Static) ->
       eval_h h env w $. fun h env v ->
       let (_, inductive_tparams, ctormap, _, _, _, _, _, _) = List.assoc i inductivemap in
@@ -3202,8 +3701,11 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       eval_h h env e $. fun h env t ->
       let tpenv = List.combine tparams targs in
       let frange = instantiate_type tpenv frange in
-      begin match frange with
-        StaticArrayType (elemTp, elemCount) ->
+      begin match if is_rust then unfold_inferred_type frange else frange with
+        StaticArrayType (_, _) as tp when is_rust ->
+        (* The typechecker makes this a WDeref, unless it did not know the type arguments yet. *)
+        read_lvalue h env (LValues.Deref (l, field_address l env t fparent targs fname, tp)) cont
+      | StaticArrayType (elemTp, elemCount) ->
         cont h env (field_address l env t fparent targs fname)
       | _ ->
       let (_, (_, _, _, _, f_symb, _, _)), _ = List.assoc (fparent, fname) field_pred_map in
@@ -3295,6 +3797,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         match (lhs, rhs) with
           (WVar (_, _, _), (WFunCall (_, _, _, _, _)|WFunPtrCall (_, _, _, _))) -> false (* Is this OK when the variable is a global? *)
         | (WVar (_, _, LocalVar), _) -> false
+        | (WDeref (_, WVar (_, _, LocalVar), StaticArrayType (_, _)), _) when is_rust -> false
         | (WRead (l, WVar (_, _, LocalVar), fparent, tparams, fname, tp, targs, false, fvalue, fghost), WFunCall (_, _, _, _, _)) -> false
         | (WDeref (l, WVar (_, _, LocalVar), _), (WFunCall (_, _, _, _, _)|WFunPtrCall (_, _, _, _))) -> false
         | _ -> true

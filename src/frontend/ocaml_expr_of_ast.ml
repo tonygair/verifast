@@ -78,9 +78,11 @@ let rec of_type = function
 | StaticLifetime -> c "StaticLifetime"
 | Str -> c "Str"
 | Slice t -> C ("Slice", [of_type t])
+| ConstPointee t -> C ("ConstPointee", [of_type t])
 and of_inferred_type_state = function
   Unconstrained -> c "Unconstrained"
 | ContainsAnyConstraint b -> C ("ContainsAnyConstraint", [B b])
+| PlainConstraint b -> C ("PlainConstraint", [B b])
 | EqConstraint t -> C ("EqConstraint", [of_type t])
 
 let of_prover_type = function
@@ -964,12 +966,13 @@ and of_decl = function
     S un;
     of_option (of_list of_field) fds
   ])
-| Inductive (l, i, tparams, ctors) ->
+| Inductive (l, i, tparams, ctors, origin) ->
   C ("Inductive", [
     of_loc l;
     S i;
     of_list s tparams;
-    of_list of_ctor ctors
+    of_list of_ctor ctors;
+    (match origin with GhostInductive -> c "GhostInductive" | RustEnum -> c "RustEnum")
   ])
 | AbstractTypeDecl (l, x) -> C ("AbstractTypeDecl", [of_loc l; S x])
 | PredFamilyDecl (l, p, tparams, nbIndices, paramTypes, inputParamCount, inductiveness) ->
@@ -1170,6 +1173,8 @@ and of_ctor = function
 and of_struct_attr = function
   Packed -> c "Packed"
 | ReprC -> c "ReprC"
+| RustReprCLayout minAlign -> C ("RustReprCLayout", [I minAlign])
+| RustExplicitAlign -> c "RustExplicitAlign"
 and of_constant_value = function
   IntConst n -> C ("IntConst", [BigInt n])
 | BoolConst b -> C ("BoolConst", [B b])

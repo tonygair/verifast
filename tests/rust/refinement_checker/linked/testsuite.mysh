@@ -1,0 +1,20 @@
+# G334: a crate that only one of the two crates is linked with. alloc7 and dep have a global allocator.
+rustc --edition 2021 --crate-type rlib --crate-name alloc7 -o liballoc7.rlib alloc7.rs
+rustc --edition 2021 --crate-type rlib --crate-name dep -o libdep.rlib dep.rs
+rustc --edition 2021 --crate-type rlib --crate-name one -o libone.rlib one.rs
+rustc --edition 2021 --crate-type rlib --crate-name two -o libtwo.rlib two.rs
+# The same crate in another file
+rustc --edition 2021 --crate-type rlib --crate-name one -o libone_copy.rlib one.rs
+begin_parallel
+  refinement-checker --rustc-args "--edition 2021 --extern one=libone.rlib --extern two=libtwo.rlib" ok_orig.rs ok_verified.rs
+  !refinement-checker --rustc-args "--edition 2021 --extern one=libone.rlib --extern two=libtwo.rlib" order_orig.rs order_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021 --extern one=libone.rlib --extern two=libone_copy.rlib" file_orig.rs file_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021 --extern alloc7=liballoc7.rlib" use_orig.rs use_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021 --extern alloc7=liballoc7.rlib" use-in-closure_orig.rs use-in-closure_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021 --extern alloc7=liballoc7.rlib" type_orig.rs type_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021 --extern alloc7=liballoc7.rlib" length_orig.rs length_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021 --extern dep=libdep.rlib" result_orig.rs result_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021 --extern alloc7=liballoc7.rlib" extern-in-length_orig.rs extern-in-length_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021 --extern alloc7=liballoc7.rlib" extern-in-closure_orig.rs extern-in-closure_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021 --extern alloc7=liballoc7.rlib" extern-in-wrapper_orig.rs extern-in-wrapper_verified_bad.rs
+end_parallel

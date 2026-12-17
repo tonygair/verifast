@@ -1,0 +1,3 @@
+pub fn f(o: Option<u8>, d: Result<u8, u8>, x: u8) -> Result<u8, u8> {
+    o.map_or(d, Err)
+}

@@ -2,6 +2,10 @@ open Big_int
 open Num
 open Util
 
+(** Set by the Rust frontend: for each drop fn of an impl with type parameters marked #[may_dangle], and each fn that such a drop fn can
+    reach, its name (without the path of its module) and the parameters that are marked or can stand for a type that involves a marked one. Their lifetimes can be over when the fn runs, so it is verified without assuming that they are alive. *)
+let rust_may_dangle_type_params: (string * string list) list ref = ref []
+
 (* Region: Locations *)
 
 (** Base path, relative path, line (1-based), column (1-based) *)
@@ -158,7 +162,10 @@ type type_ = (* ?type_ *)
   | PtrType of type_
   | RustRefType of type_ (*lifetime*) * rust_ref_kind * type_
   | FuncType of string   (* The name of a typedef whose body is a C function type. *)
-  | InlineFuncType of type_ (* InlineFuncType rt denotes Rust type 'unsafe fn(...) -> rt'. *)
+  | InlineFuncType of type_ * type_ list
+    (* InlineFuncType (rt, signature) denotes a Rust fn pointer type with return type rt (wrapped in fn_outcome, unless unwind paths are ignored). The
+       signature is what tells the type apart from others: a number for the header (safety, ABI, variadic) and the places of the type's own lifetimes, the output type and the input types. It is
+       empty for the fn pointers of a ghost `fn_type`, which have no Rust type. *)
   | InductiveType of string * type_ list
   | PredType of string list * type_ list * int option * inductiveness (* if None, not necessarily precise; if Some n, precise with n input parameters *)
   | PureFuncType of type_ * type_  (* Curried *)
@@ -184,9 +191,14 @@ type type_ = (* ?type_ *)
   | ProjectionType of type_ * string (* trait name *) * type_ list (* trait generic args *) * string (* associated type name *) (* In Rust: <T as X<GArgs>>::Y *)
   | Slice of type_  (* Rust slice type [T] *)
   | Str (* Rust's `str` type *)
+  | ConstPointee of type_
+    (* Not a type of its own: it occurs only directly below PtrType. `PtrType (ConstPointee t)` is Rust's `*const t`; `PtrType t` is `*mut t`, which ghost
+       code can also write as `*t`. The two are different types, for which a trait can have different impls, so they have different typeids (G266).
+       An InferredType is never resolved to a ConstPointee. *)
 and inferred_type_state =
     Unconstrained
   | ContainsAnyConstraint of bool (* allow the type to contain 'any' in positive positions *)
+  | PlainConstraint of bool (* the same, and the type must also be plain (see is_plain_targ in verifast1.ml) *)
   | EqConstraint of type_
 and tparam_bounds = {
   sized: bool; (* Is this type parameter constrained to be Sized? *)
@@ -203,6 +215,19 @@ let rec unfold_inferred_type t =
     end
   | _ -> t
 
+(** The pointee type, given the argument of a PtrType. *)
+let strip_const_pointee t =
+  match t with
+    ConstPointee t -> t
+  | _ -> t
+
+(** Replaces `*const` by `*mut` at the head of the type and directly below raw pointers, but not inside structs, enums, references, arrays or slices.
+    The resulting type has the same layout and the same values: Rust promises this for raw pointers, but e.g. not for `S<*const T>` and `S<*mut T>`. *)
+let rec forget_raw_ptr_constness t =
+  match unfold_inferred_type t with
+    PtrType t -> PtrType (forget_raw_ptr_constness (strip_const_pointee t))
+  | t -> t
+
 (** Checks whether `t2` is an instance of `t1`, treating the type parameters of `t2` as opaque.
     Returns `Some subs` where `subs` associates each type parameter of `t1` with the type that, when substituted for that parameter, yields `t2`.
     Returns `None` if no such substitution is found. *)
@@ -210,7 +235,9 @@ let is_instance (l: loc) (t1: type_) (t2: type_) =
   let open Ocaml_aux.ListAux in
   let rec iter substs t1 t2 =
     match t1, t2 with
-      Bool, Bool -> Some substs
+      ConstPointee t1, ConstPointee t2 -> iter substs t1 t2
+    | ConstPointee _, _ | _, ConstPointee _ -> None (* A type parameter does not stand for a ConstPointee. *)
+    | Bool, Bool -> Some substs
     | Void, Void -> Some substs
     | Int _, Int _ -> if t1 = t2 then Some substs else None
     | RustChar, RustChar -> Some substs
@@ -223,7 +250,8 @@ let is_instance (l: loc) (t1: type_) (t2: type_) =
     | PtrType t1, PtrType t2 -> iter substs t1 t2
     | RustRefType (lft1, ref_kind1, t1), RustRefType (lft2, ref_kind2, t2) -> if ref_kind1 = ref_kind2 then fold_left2_opt iter substs [lft1; t1] [lft2; t2] else None
     | FuncType ftn1, FuncType ftn2 -> if ftn1 = ftn2 then Some substs else None
-    | InlineFuncType t1, InlineFuncType t2 -> iter substs t1 t2
+    | InlineFuncType (t1, sig1), InlineFuncType (t2, sig2) ->
+      if List.length sig1 = List.length sig2 then fold_left2_opt iter substs (t1::sig1) (t2::sig2) else None
     | InductiveType (n1, targs1), InductiveType (n2, targs2) -> if n1 = n2 then fold_left2_opt iter substs targs1 targs2 else None
     | PredType (tparams1, param_ts1, preciseness1, inductiveness1), PredType (tparams2, param_ts2, preciseness2, inductiveness2) ->
       if preciseness1 = preciseness2 && inductiveness1 = inductiveness2 then fold_left2_opt iter substs param_ts1 param_ts2 else None
@@ -252,6 +280,51 @@ let is_instance (l: loc) (t1: type_) (t2: type_) =
     | _ -> None
   in iter [] t1 t2
 
+(** Checks whether there may be a type that is an instance of both `t1` and `t2`, whose type parameters are different ones, even if they have the same name.
+    If in doubt, returns `true`. *)
+let types_have_common_instance (t1: type_) (t2: type_) =
+  (* The type parameters are identified by their name and by whether they are in `t1` or in `t2`. *)
+  let substs: ((bool * string) * (bool * type_)) list ref = ref [] in
+  let rec resolve (side, t) =
+    let t = unfold_inferred_type t in
+    match t with
+      RealTypeParam x | GhostTypeParam x | BoundedGhostTypeParam (x, _) ->
+      begin match List.assoc_opt (side, x) !substs with
+        Some st -> resolve st
+      | None -> (side, t)
+      end
+    | _ -> (side, t)
+  in
+  let rec unify fuel st1 st2 =
+    (* Without a check that a type parameter does not occur in the type it is replaced with, this may not terminate. *)
+    fuel = 0 ||
+    let (s1, t1), (s2, t2) = resolve st1, resolve st2 in
+    let unify_all ts1 ts2 = List.length ts1 = List.length ts2 && List.for_all2 (fun t1 t2 -> unify (fuel - 1) (s1, t1) (s2, t2)) ts1 ts2 in
+    match t1, t2 with
+      (RealTypeParam x1 | GhostTypeParam x1 | BoundedGhostTypeParam (x1, _)), (RealTypeParam x2 | GhostTypeParam x2 | BoundedGhostTypeParam (x2, _)) when s1 = s2 && x1 = x2 -> true
+    | (RealTypeParam x1 | GhostTypeParam x1 | BoundedGhostTypeParam (x1, _)), _ -> substs := ((s1, x1), (s2, t2))::!substs; true
+    | _, (RealTypeParam x2 | GhostTypeParam x2 | BoundedGhostTypeParam (x2, _)) -> substs := ((s2, x2), (s1, t1))::!substs; true
+    | (InferredType _ | InferredRealType _ | ProjectionType _), _ | _, (InferredType _ | InferredRealType _ | ProjectionType _) -> true (* It can be any type. *)
+    | StructType (sn1, targs1), StructType (sn2, targs2) -> sn1 = sn2 && unify_all targs1 targs2
+    | InductiveType (i1, targs1), InductiveType (i2, targs2) -> i1 = i2 && unify_all targs1 targs2
+    | PtrType t1, PtrType t2 ->
+      begin match unfold_inferred_type t1, unfold_inferred_type t2 with
+        Void, _ | _, Void -> true (* `*_` *)
+      | ConstPointee t1, ConstPointee t2 -> unify_all [t1] [t2]
+      | ConstPointee _, _ | _, ConstPointee _ -> false (* `*const T` and `*mut T` have different typeids. A type parameter is never a ConstPointee. *)
+      | t1, t2 -> unify_all [t1] [t2]
+      end
+    | RustRefType (_, kind1, t1), RustRefType (_, kind2, t2) -> kind1 = kind2 && unify_all [t1] [t2] (* Any two lifetimes can be equal. *)
+    | InlineFuncType _, (InlineFuncType _ | PtrType _) | PtrType _, InlineFuncType _ -> true (* Fn pointer types with different signatures have different typeids, but that is not worked out here. *)
+    | StaticArrayType (t1, n1), StaticArrayType (t2, n2) -> unify_all [t1; n1] [t2; n2]
+    | Slice t1, Slice t2 -> unify_all [t1] [t2]
+    | (Bool | Void | Int _ | RustChar | Float | Double | LongDouble | RealType | Str | UnionType _ | FuncType _ | StructType _ | InductiveType _ | PtrType _ | RustRefType _ | InlineFuncType _ | StaticArrayType _ | Slice _ | LiteralConstType _ | AbstractType _ | StaticLifetime),
+      (Bool | Void | Int _ | RustChar | Float | Double | LongDouble | RealType | Str | UnionType _ | FuncType _ | StructType _ | InductiveType _ | PtrType _ | RustRefType _ | InlineFuncType _ | StaticArrayType _ | Slice _ | LiteralConstType _ | AbstractType _ | StaticLifetime) ->
+      t1 = t2
+    | _ -> true
+  in
+  unify 100 (false, t1) (true, t2)
+
 let type_fold_open state f = function
   Bool | Void | Int (_, _) | RustChar | RealType | Float | Double | LongDouble | Str -> state
 | StructType (sn, targs) -> List.fold_left f state targs
@@ -259,7 +332,7 @@ let type_fold_open state f = function
 | PtrType tp -> f state tp
 | RustRefType (lft, _, tp) -> f (f state lft) tp
 | FuncType _ -> state
-| InlineFuncType tp -> f state tp
+| InlineFuncType (tp, signature) -> List.fold_left f (f state tp) signature
 | InductiveType (i, targs) -> List.fold_left f state targs
 | PredType (tparams, targs, _, _) -> List.fold_left f state targs
 | PureFuncType (tp1, tp2) -> f (f state tp1) tp2
@@ -273,22 +346,21 @@ let type_fold_open state f = function
 | BoundedGhostTypeParam (tp, {eqs}) -> List.fold_left (fun state (_, tp) -> f state tp) state eqs
 | ProjectionType (tp, _, targs, _) -> List.fold_left f (f state tp) targs
 | Slice tp -> f state tp
+| ConstPointee tp -> f state tp
 
 let is_ptr_type tp =
   match tp with
     PtrType _ -> true
   | _ -> false
 
-let inferred_type_constraint_le c1 c2 =
-  match c1, c2 with
-    _, Unconstrained -> true
-  | Unconstrained, _ -> false
-  | _, ContainsAnyConstraint true -> true
-  | ContainsAnyConstraint true, _ -> false
-  | ContainsAnyConstraint false, ContainsAnyConstraint false -> true
-
 let inferred_type_constraint_meet c1 c2 =
-  if inferred_type_constraint_le c1 c2 then c1 else c2
+  match c1, c2 with
+    Unconstrained, c | c, Unconstrained -> c
+  | ContainsAnyConstraint b1, ContainsAnyConstraint b2 -> ContainsAnyConstraint (b1 && b2)
+  | (ContainsAnyConstraint b1 | PlainConstraint b1), (ContainsAnyConstraint b2 | PlainConstraint b2) -> PlainConstraint (b1 && b2)
+
+(* Whether c1 implies c2. *)
+let inferred_type_constraint_le c1 c2 = inferred_type_constraint_meet c1 c2 = c1
 
 type integer_limits = {max_unsigned_big_int: big_int; min_signed_big_int: big_int; max_signed_big_int: big_int}
 
@@ -415,6 +487,8 @@ type type_expr = (* ?type_expr *)
   | ConstTypeExpr of loc * type_expr
   | ProjectionTypeExpr of loc * type_expr * string (* trait name *) * type_expr list (* trait generic args *) * string (* associated type name *) (* In Rust: <T as X<GArgs>>::Y *)
   | InferredTypeExpr of loc (* A placeholder `_` to be filled by the typechecker. *)
+  | GhostGenericArgTypeExpr of loc * type_expr * type_expr (* A generic argument of a call in Rust code, and the one given for it in ghost code; the latter is used, but it may differ in its lifetimes only. *)
+  | TiedLifetimeTypeExpr of loc * string (* Like InferredTypeExpr, but those with the same name in the generic arguments of one call are the same lifetime. *)
   | SliceTypeExpr of loc * type_expr  (* Rust slice type [T] *)
 and
   tparam_bounds_expr = {
@@ -424,6 +498,7 @@ and
   operator =  (* ?operator *)
   | Add | Sub | PtrDiff | Le | Ge | Lt | Gt | Eq | Neq | And | Or | Xor | Not | Mul | Div | Mod | BitNot | BitAnd | BitXor | BitOr | ShiftLeft | ShiftRight
   | MinValue of type_ | MaxValue of type_
+  | Unchecked of operator (* Add, Sub or Mul on integers, where overflow is undefined behavior: -disable_overflow_check does not apply. In Rust: BinOp::AddUnchecked etc. *)
 and
   expr = (* ?expr *)
     True of loc
@@ -946,7 +1021,8 @@ and
       loc *
       string *
       string list * (*tparams*)
-      ctor list
+      ctor list *
+      inductive_origin
   | AbstractTypeDecl of loc * string
   | Class of
       loc *
@@ -1120,6 +1196,12 @@ and
   struct_attr =
   | Packed
   | ReprC
+  | RustReprCLayout of int (* Rust: laid out by the plain repr(C) algorithm (not packed). The argument is the N of align(N), or 1. *)
+  | RustExplicitAlign (* Rust: has repr(align(N)), so its alignment and size need not follow from its fields *)
+and
+  inductive_origin =
+  | GhostInductive (* An `inductive` declaration: a mathematical datatype, without a memory layout *)
+  | RustEnum (* A Rust `enum`, translated from MIR or declared in an .rsspec file: it has a size *)
 and constant_value = (* ?constant_value *)
   IntConst of big_int
 | BoolConst of bool
@@ -1160,6 +1242,8 @@ let type_expr_loc t =
   | ConstTypeExpr (l, te) -> l
   | ProjectionTypeExpr (l, te, _, _, _) -> l
   | InferredTypeExpr l -> l
+  | GhostGenericArgTypeExpr (l, _, _) -> l
+  | TiedLifetimeTypeExpr (l, _) -> l
   | SliceTypeExpr (l, te) -> l
 
 let string_of_func_kind f=
@@ -1320,6 +1404,8 @@ let type_expr_fold_open f state te =
   | ConstTypeExpr (l, tp) -> f state tp
   | ProjectionTypeExpr (l, tp, traitName, traitGenericArgs, assocTypeName) -> List.fold_left f (f state tp) traitGenericArgs
   | SliceTypeExpr (l, tp) -> f state tp
+  | InferredTypeExpr _ | TiedLifetimeTypeExpr _ -> state
+  | GhostGenericArgTypeExpr (l, real_tp, ghost_tp) -> f (f state real_tp) ghost_tp
 
 let stmt_fold_open f state s =
   match s with
@@ -1388,7 +1474,9 @@ let expr_fold_open iter state e =
   and iterpat state pat =
     match pat with
       LitPat e -> iter state e
-    | _ -> state
+    | CtorPat (l, g, pats) -> iterpats state pats
+    | WCtorPat (l, i, targs, g, ts0, ts, pats, e_opt) -> iterpats state pats
+    | VarPat _ | DummyPat | DummyVarPat -> state
   and iterpatopt state patopt =
     match patopt with
       None -> state
@@ -1494,7 +1582,7 @@ let expr_fold_open iter state e =
   | ExprAsn (l, e) -> iter state e
   | MatchAsn (l, e, pat) -> iterpat (iter state e) pat
   | WMatchAsn (l, e, pat, tp) -> iterpat (iter state e) pat
-  | LetTypeAsn (l, x, t, p) -> state
+  | LetTypeAsn (l, x, t, p) -> iter state p
   | TypePredExpr (l, t, x) -> state
   | WTypePredExpr (l, t, x) -> state
   | Sep (l, p1, p2) -> iter (iter state p1) p2
@@ -1502,7 +1590,7 @@ let expr_fold_open iter state e =
   | WSwitchAsn (l, e, i, sacs) ->
     let rec iter' state = function
       [] -> state
-    | WSwitchAsnClause (l, _, _, _, _, a)::sacs -> iter' (iter state e) sacs
+    | WSwitchAsnClause (l, _, _, _, _, a)::sacs -> iter' (iter state a) sacs
     in
     iter' (iter state e) sacs
   | EmpAsn l -> state

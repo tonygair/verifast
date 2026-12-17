@@ -1,8 +1,36 @@
 begin_parallel
   !refinement-checker missing_func_orig.rs missing_func_verified.rs
   refinement-checker basic_orig.rs basic_verified.rs
+  refinement-checker three-limits-ghost_orig.rs three-limits-ghost_verified.rs
+  refinement-checker closures-in-specialized-impls_orig.rs closures-in-specialized-impls_verified.rs
+  !refinement-checker closures-in-specialized-impls_orig.rs closures-in-specialized-impls_verified_bad.rs
+  refinement-checker closure-in-specced-fn_orig.rs closure-in-specced-fn_verified.rs
+  !refinement-checker closure-in-specced-fn_orig.rs closure-in-specced-fn_verified_bad.rs
+  refinement-checker enum-const-arg_orig.rs enum-const-arg_verified.rs
+  !refinement-checker enum-const-arg_orig.rs enum-const-arg_verified_bad.rs
+  !refinement-checker enum-index-bytes_orig.rs enum-index-bytes_verified_bad.rs
+  refinement-checker enum-index-fieldless_orig.rs enum-index-fieldless_verified.rs
+  !refinement-checker enum-index-fieldless_orig.rs enum-index-fieldless_verified_bad.rs
+  refinement-checker const-param-clause_orig.rs const-param-clause_verified.rs
+  !refinement-checker const-param-clause_orig.rs const-param-clause_verified_bad.rs
   !refinement-checker basic_orig.rs basic_verified_bad1.rs
   !refinement-checker basic_orig.rs basic_verified_bad2.rs
+  refinement-checker nonnull-deref_orig.rs nonnull-deref_verified.rs
+  !refinement-checker nonnull-deref_orig.rs nonnull-deref_verified_bad1.rs
+  !refinement-checker nonnull-deref_orig.rs nonnull-deref_verified_bad2.rs
+  refinement-checker ref-in-aggregate_orig.rs ref-in-aggregate_verified.rs
+  !refinement-checker ref-in-aggregate_orig.rs ref-in-aggregate_verified_bad.rs
+  refinement-checker projection_orig.rs projection_verified.rs
+  !refinement-checker projection_orig.rs projection_verified_bad.rs
+  refinement-checker const-param-value_orig.rs const-param-value_verified.rs
+  !refinement-checker const-param-value_orig.rs const-param-value_verified_bad.rs
+  !refinement-checker const-param-value_orig.rs const-param-value_verified_bad2.rs
+  refinement-checker unchecked-binop_orig.rs unchecked-binop_verified.rs
+  !refinement-checker unchecked-binop_orig.rs unchecked-binop_verified_bad.rs
+  refinement-checker raw-ptr-field_orig.rs raw-ptr-field_verified.rs
+  !refinement-checker raw-ptr-field_orig.rs raw-ptr-field_verified_bad1.rs
+  !refinement-checker raw-ptr-field_orig.rs raw-ptr-field_verified_bad2.rs
+  !refinement-checker raw-ptr-field_orig.rs raw-ptr-field_verified_bad3.rs
   refinement-checker loop_orig.rs loop_verified.rs
   !refinement-checker loop_orig.rs loop_verified_bad.rs
   refinement-checker identical_orig.rs identical_verified.rs
@@ -17,6 +45,32 @@ begin_parallel
   refinement-checker enums_orig.rs enums_verified.rs
   !refinement-checker enums_orig.rs enums_verified_bad.rs
   !refinement-checker unsafety_orig.rs unsafety_verified_bad.rs
+  refinement-checker private_trait_unsafety_orig.rs private_trait_unsafety_verified.rs
+  !refinement-checker private_trait_unsafety_orig.rs private_trait_unsafety_verified_bad.rs
+  refinement-checker private_trait_leaked_orig.rs private_trait_leaked_verified.rs
+  refinement-checker crate_trait_unsafety_orig.rs crate_trait_unsafety_verified.rs
+  !refinement-checker pub_trait_unsafety_orig.rs pub_trait_unsafety_verified_bad.rs
+  !refinement-checker hidden_pub_trait_unsafety_orig.rs hidden_pub_trait_unsafety_verified_bad.rs
+  refinement-checker private_trait_forms_orig.rs private_trait_forms_verified.rs
+  !refinement-checker private_trait_macro_args_orig.rs private_trait_macro_args_verified_bad.rs
+  !refinement-checker private_trait_macro_field_orig.rs private_trait_macro_field_verified_bad.rs
+  !refinement-checker private_trait_macro_two_orig.rs private_trait_macro_two_verified_bad.rs
+  !refinement-checker private_trait_macro_two_pub_first_orig.rs private_trait_macro_two_pub_first_verified_bad.rs
+  !refinement-checker private_trait_two_modules_orig/lib.rs private_trait_two_modules_verified_bad/lib.rs
+  !refinement-checker macro-private-and-pub-fn_orig.rs macro-private-and-pub-fn_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" macro_rules_name_trait_orig.rs macro_rules_name_trait_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" macro_rules_name_fn_orig.rs macro_rules_name_fn_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021" macro_rules_name_ok_orig.rs macro_rules_name_ok_verified.rs
+  !refinement-checker --rustc-args "--edition 2021 --crate-type lib" macro-keyword-variable_orig.rs macro-keyword-variable_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021 --crate-type lib" macro-concat-name_orig.rs macro-concat-name_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021 --crate-type lib" macro-repeated-name_orig.rs macro-repeated-name_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021 --crate-type lib" macro-keyword-variable-ok_orig.rs macro-keyword-variable-ok_verified.rs
+  !refinement-checker --rustc-args "--edition 2018 --crate-type lib" lexer-cr-string_orig.rs lexer-cr-string_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2015 --crate-type lib" lexer-cr-string_orig.rs lexer-cr-string_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021 --crate-type lib" lexer-cr-string-ok_orig.rs lexer-cr-string-ok_verified.rs
+  !refinement-checker --rustc-args "--edition 2021 --crate-type lib" lexer-guarded-string_orig.rs lexer-guarded-string_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021 --crate-type lib" lexer-hash-ok_orig.rs lexer-hash-ok_verified.rs
+  !refinement-checker --rustc-args "--edition 2021 --crate-type lib" lexer-frontmatter_orig.rs lexer-frontmatter_verified_bad.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified0.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified.rs
   refinement-checker wrapper_fns_orig.rs wrapper_fns_verified2.rs
@@ -42,4 +96,309 @@ begin_parallel
   refinement-checker result-map_orig.rs result-map_verified.rs
   refinement-checker result-map_err_orig.rs result-map_err_verified.rs
   refinement-checker override-local-mut_orig.rs override-local-mut_verified.rs
+  refinement-checker index_orig.rs index_verified.rs
+  !refinement-checker index_orig.rs index_verified_bad1.rs
+  !refinement-checker index_orig.rs index_verified_bad2.rs
+  !refinement-checker index_orig.rs index_verified_bad3.rs
+  refinement-checker types_orig.rs types_verified.rs
+  !refinement-checker type-closure_orig.rs type-closure_verified_bad.rs
+  !refinement-checker type-dyn_orig.rs type-dyn_verified_bad.rs
+  !refinement-checker type-layout_orig.rs type-layout_verified_bad.rs
+  !refinement-checker type-transmute_orig.rs type-transmute_verified_bad.rs
+  !refinement-checker type-output_orig.rs type-output_verified_bad.rs
+  !refinement-checker type-cast-kind_orig.rs type-cast-kind_verified_bad.rs
+  refinement-checker unsize-param_orig.rs unsize-param_verified.rs
+  !refinement-checker unsize-target_orig.rs unsize-target_verified_bad.rs
+  !refinement-checker type-raw-mut_orig.rs type-raw-mut_verified_bad.rs
+  !refinement-checker type-fn-ptr_orig.rs type-fn-ptr_verified_bad.rs
+  !refinement-checker type-drop_orig.rs type-drop_verified_bad.rs
+  !refinement-checker type-const-ref_orig.rs type-const-ref_verified_bad.rs
+  !refinement-checker type-enum-args_orig.rs type-enum-args_verified_bad.rs
+  !refinement-checker type-nested_orig.rs type-nested_verified_bad.rs
+  !refinement-checker type-nested-impl_orig.rs type-nested-impl_verified_bad.rs
+  refinement-checker specialized_orig.rs specialized_verified.rs
+  !refinement-checker specialized_orig.rs specialized-body_verified_bad.rs
+  !refinement-checker specialized_orig.rs specialized-other-fn_verified_bad.rs
+  !refinement-checker specialized_orig.rs specialized-arg_verified_bad.rs
+  !refinement-checker specialized-public_orig.rs specialized-public_verified_bad.rs
+  refinement-checker specialized-type_orig.rs specialized-type_verified.rs
+  !refinement-checker specialized-type_orig.rs specialized-type_verified_bad.rs
+  !refinement-checker specialized-drop_orig.rs specialized-drop_verified_bad.rs
+  refinement-checker specialized-abi_orig.rs specialized-abi_verified.rs
+  !refinement-checker specialized-abi_orig.rs specialized-abi_verified_bad.rs
+  !refinement-checker specialized-abi_orig.rs specialized-inner-attribute_verified_bad.rs
+  !refinement-checker specialized-hides-glob_orig.rs specialized-hides-glob_verified_bad.rs
+  !refinement-checker specialized-track-caller_orig.rs specialized-track-caller_verified_bad.rs
+  !refinement-checker specialized-trait_orig.rs specialized-trait_verified_bad.rs
+  !refinement-checker specialized-foreign_orig.rs specialized-foreign_verified_bad.rs
+  !refinement-checker specialized-static_orig.rs specialized-static_verified_bad.rs
+  !refinement-checker specialized-no-mangle_orig.rs specialized-no-mangle_verified_bad.rs
+  refinement-checker unneeded-mut_orig.rs unneeded-mut_verified.rs
+  !refinement-checker unneeded-mut_orig.rs needed-mut-assign_verified_bad.rs
+  refinement-checker nested-text_orig.rs nested-text_verified.rs
+  !refinement-checker nested-text_orig.rs nested-text-inner_verified_bad.rs
+  !refinement-checker nested-text_orig.rs nested-text-outer_verified_bad.rs
+  !refinement-checker nested-text_orig.rs nested-text-decl_verified_bad.rs
+  !refinement-checker nested-text-include_orig/main.rs nested-text-include_verified_bad/main.rs
+  refinement-checker nested-text-drops_orig.rs nested-text-drops_verified.rs
+  !refinement-checker nested-text-drops_orig.rs nested-text-drops-copy_verified_bad.rs
+  !refinement-checker nested-text-drops_orig.rs nested-text-drops-wrapper_verified_bad.rs
+  !refinement-checker nested-text-freed_orig.rs nested-text-freed_verified_bad.rs
+  !refinement-checker nested-text-block_orig.rs nested-text-block_verified_bad.rs
+  !refinement-checker nested-text-static_orig.rs nested-text-static_verified_bad.rs
+  !refinement-checker nested-text-macro_orig.rs nested-text-macro_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021" async-static_orig.rs async-static_verified.rs
+  !refinement-checker --rustc-args "--edition 2021" async-static_orig.rs async-static_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" async-static_orig.rs async-fn_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" async-closure_orig.rs async-closure_verified_bad.rs
+  !refinement-checker alloc-names_orig.rs alloc-names_verified_bad.rs
+  refinement-checker --verbose 0 alloc-names_orig.rs alloc-names_verified_bad.rs | grep "{alloc: &u8}.*E::alloc2"
+  refinement-checker raw-ptr_orig.rs raw-ptr_verified.rs
+  !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad1.rs
+  !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad2.rs
+  !refinement-checker raw-ptr_orig.rs raw-ptr_verified_bad3.rs
+  refinement-checker raw-ptr-local_orig.rs raw-ptr-local_verified.rs
+  !refinement-checker raw-ptr-local_orig.rs raw-ptr-local_verified_bad1.rs
+  !refinement-checker raw-ptr-local_orig.rs raw-ptr-local_verified_bad2.rs
+  !refinement-checker raw-ptr-local_orig.rs raw-ptr-local_verified_bad3.rs
+  refinement-checker array-len-const_orig.rs array-len-const_verified.rs
+  !refinement-checker array-len-const_orig.rs array-len-const_verified_bad.rs
+  refinement-checker closure-generics_orig.rs closure-generics_verified.rs
+  !refinement-checker closure-generics_orig.rs closure-generics_verified_bad1.rs
+  !refinement-checker closure-generics_orig.rs closure-generics_verified_bad2.rs
+  !refinement-checker closure-lifetime-impls_orig.rs closure-lifetime-impls_verified.rs
+  !refinement-checker closure-lifetime-impls_orig.rs closure-lifetime-impls_verified_bad.rs
+  !refinement-checker wrapper-lifetime-impls_orig.rs wrapper-lifetime-impls_verified.rs
+  !refinement-checker wrapper-lifetime-impls_orig.rs wrapper-lifetime-impls_verified_bad.rs
+  refinement-checker closure-param-names_orig.rs closure-param-names_verified.rs
+  refinement-checker closure-param-names_orig.rs closure-param-names_verified2.rs
+  !refinement-checker closure-param-types_orig.rs closure-param-types_verified_bad.rs
+  !refinement-checker closure-param-consts_orig.rs closure-param-consts_verified_bad.rs
+  !refinement-checker closure-param-wrapper_orig.rs closure-param-wrapper_verified_bad.rs
+  refinement-checker projection-type_orig.rs projection-type_verified.rs
+  !refinement-checker projection-type-size_orig.rs projection-type-size_verified_bad.rs
+  refinement-checker raw-ptr-two-locals_orig.rs raw-ptr-two-locals_verified.rs
+  !refinement-checker raw-ptr-two-locals_orig.rs raw-ptr-two-locals_verified_bad1.rs
+  !refinement-checker raw-ptr-two-locals_orig.rs raw-ptr-two-locals_verified_bad2.rs
+  !refinement-checker raw-ptr-two-locals_orig.rs raw-ptr-two-locals_verified_bad3.rs
+  !refinement-checker raw-ptr-two-locals_orig.rs raw-ptr-two-locals_verified_bad4.rs
+  refinement-checker const-param-order_orig.rs const-param-order_verified.rs
+  !refinement-checker const-param-order_orig.rs const-param-order_verified_bad1.rs
+  !refinement-checker const-param-order_orig.rs const-param-order_verified_bad2.rs
+  refinement-checker array-len-other_orig.rs array-len-other_verified.rs
+  !refinement-checker array-len-other_orig.rs array-len-other_verified_bad.rs
+  refinement-checker closure-generics2_orig.rs closure-generics2_verified.rs
+  !refinement-checker closure-generics2_orig.rs closure-generics2_verified_bad1.rs
+  !refinement-checker closure-generics2_orig.rs closure-generics2_verified_bad2.rs
+  !refinement-checker closure-generics2_orig.rs closure-generics2_verified_bad3.rs
+  !refinement-checker closure-generics2_orig.rs closure-generics2_verified_bad4.rs
+  refinement-checker closure-instance_orig.rs closure-instance_verified.rs
+  !refinement-checker closure-instance_orig.rs closure-instance_verified_bad.rs
+  refinement-checker projection-args_orig.rs projection-args_verified.rs
+  !refinement-checker projection-args_orig.rs projection-args_verified_bad1.rs
+  !refinement-checker projection-args_orig.rs projection-args_verified_bad2.rs
+  !refinement-checker projection-args_orig.rs projection-args_verified_bad3.rs
+  !refinement-checker projection-trait_orig.rs projection-trait_verified_bad1.rs
+  !refinement-checker projection-trait_orig.rs projection-trait_verified_bad2.rs
+  refinement-checker refs-in-aggregate_orig.rs refs-in-aggregate_verified.rs
+  !refinement-checker refs-in-aggregate_orig.rs refs-in-aggregate_verified_bad1.rs
+  !refinement-checker refs-in-aggregate_orig.rs refs-in-aggregate_verified_bad2.rs
+  !refinement-checker refs-in-aggregate_orig.rs refs-in-aggregate_verified_bad3.rs
+  refinement-checker nonnull-mutability_orig.rs nonnull-mutability_verified.rs
+  !refinement-checker nonnull-mutability_orig.rs nonnull-mutability_verified_bad1.rs
+  !refinement-checker nonnull-mutability_orig.rs nonnull-mutability_verified_bad2.rs
+  !refinement-checker nonnull-mutability_orig.rs nonnull-mutability_verified_bad3.rs
+  !refinement-checker variant-ref-write_orig.rs variant-ref-write_verified_bad.rs
+  refinement-checker type-raw-layout_orig.rs type-raw-layout_verified.rs
+  !refinement-checker type-raw-layout_orig.rs type-raw-layout_verified_bad.rs
+  refinement-checker type-closure-generic_orig.rs type-closure-generic_verified.rs
+  !refinement-checker type-closure-generic_orig.rs type-closure-generic_verified_bad.rs
+  refinement-checker type-transmute-ref_orig.rs type-transmute-ref_verified.rs
+  !refinement-checker type-transmute-ref_orig.rs type-transmute-ref_verified_bad.rs
+  refinement-checker const-pointers_orig.rs const-pointers_verified.rs
+  !refinement-checker const-ref-ref_orig.rs const-ref-ref_verified_bad.rs
+  !refinement-checker const-strs_orig.rs const-strs_verified_bad.rs
+  !refinement-checker const-deep_orig.rs const-deep_verified_bad.rs
+  !refinement-checker const-fn-table_orig.rs const-fn-table_verified_bad.rs
+  !refinement-checker const-dyn-table_orig.rs const-dyn-table_verified_bad.rs
+  !refinement-checker const-uninit_orig.rs const-uninit_verified_bad.rs
+  refinement-checker match-guard_orig.rs match-guard_verified.rs
+  !refinement-checker match-guard2_orig.rs match-guard2_verified_bad.rs
+  !refinement-checker match-guard3_orig.rs match-guard3_verified_bad.rs
+  !refinement-checker match-guard-raw_orig.rs match-guard-raw_verified_bad.rs
+  !refinement-checker match-guard-before_orig.rs match-guard-before_verified_bad.rs
+  !refinement-checker match-guard-part_orig.rs match-guard-part_verified_bad.rs
+  refinement-checker match-ref-arg_orig.rs match-ref-arg_verified.rs
+  refinement-checker nested-fn_orig.rs nested-fn_verified.rs
+  refinement-checker nested-impl-elsewhere_orig.rs nested-impl-elsewhere_verified.rs
+  !refinement-checker nested-static_orig.rs nested-static_verified_bad.rs
+  !refinement-checker nested-static-in-closure_orig.rs nested-static-in-closure_verified_bad.rs
+  !refinement-checker nested-static-in-const-block_orig.rs nested-static-in-const-block_verified_bad.rs
+  !refinement-checker nested-static-same-path_orig.rs nested-static-same-path_verified_bad.rs
+  !refinement-checker nested-mod_orig.rs nested-mod_verified_bad.rs
+  !refinement-checker nested-fn-uses-const_orig.rs nested-fn-uses-const_verified_bad.rs
+  !refinement-checker nested-fn-in-fn-uses-const_orig.rs nested-fn-in-fn-uses-const_verified_bad.rs
+  !refinement-checker nested-fn-closure-uses-const_orig.rs nested-fn-closure-uses-const_verified_bad.rs
+  !refinement-checker nested-fn-same-path_orig.rs nested-fn-same-path_verified_bad.rs
+  !refinement-checker nested-fn-uses-use_orig.rs nested-fn-uses-use_verified_bad.rs
+  !refinement-checker nested-fn-uses-alias_orig.rs nested-fn-uses-alias_verified_bad.rs
+  !refinement-checker nested-macro_orig.rs nested-macro_verified_bad.rs
+  !refinement-checker nested-macro-export_orig.rs nested-macro-export_verified_bad.rs
+  !refinement-checker nested-impl-const_orig.rs nested-impl-const_verified_bad.rs
+  !refinement-checker nested-impl-in-dropped-fn_orig.rs nested-impl-in-dropped-fn_verified_bad.rs
+  !refinement-checker nested-impl-in-wrapper_orig.rs nested-impl-in-wrapper_verified_bad.rs
+  !refinement-checker nested-const-block-generic_orig.rs nested-const-block-generic_verified_bad.rs
+  !refinement-checker nested-extern_orig.rs nested-extern_verified_bad.rs
+  refinement-checker nested-const-block_orig.rs nested-const-block_verified.rs
+  refinement-checker nested-fn-panic_orig.rs nested-fn-panic_verified.rs
+  !refinement-checker nested-const-block-shadow_orig.rs nested-const-block-shadow_verified_bad.rs
+  !refinement-checker nested-const-block-params_orig.rs nested-const-block-params_verified_bad.rs
+  !refinement-checker nested-const-block-swap_orig.rs nested-const-block-swap_verified_bad.rs
+  !refinement-checker nested-fn-scope_orig.rs nested-fn-scope_verified_bad.rs
+  refinement-checker static-closure_orig.rs static-closure_verified.rs
+  !refinement-checker promoted-generic_orig.rs promoted-generic_verified_bad.rs
+  !refinement-checker promoted-two_orig.rs promoted-two_verified_bad.rs
+  !refinement-checker promoted-in-array_orig.rs promoted-in-array_verified_bad.rs
+  refinement-checker text_orig.rs text_verified.rs
+  !refinement-checker text-string_orig.rs text-string_verified_bad.rs
+  !refinement-checker text-code-after-slashes_orig.rs text-code-after-slashes_verified_bad.rs
+  !refinement-checker text-spaces-in-string_orig.rs text-spaces-in-string_verified_bad.rs
+  !refinement-checker text-doc-comment_orig.rs text-doc-comment_verified_bad.rs
+  !refinement-checker text-non-ascii_orig.rs text-non-ascii_verified_bad.rs
+  refinement-checker headers_orig.rs headers_verified.rs
+  !refinement-checker header-track-caller_orig.rs header-track-caller_verified_bad.rs
+  !refinement-checker header-export-name_orig.rs header-export-name_verified_bad.rs
+  !refinement-checker header-inner-attribute_orig.rs header-inner-attribute_verified_bad.rs
+  !refinement-checker header-visibility_orig.rs header-visibility_verified_bad.rs
+  !refinement-checker header-abi_orig.rs header-abi_verified_bad.rs
+  !refinement-checker header-receiver_orig.rs header-receiver_verified_bad.rs
+  refinement-checker headers2_orig.rs headers2_verified.rs
+  !refinement-checker header-closure-track-caller_orig.rs header-closure-track-caller_verified_bad.rs
+  !refinement-checker header-intrinsic_orig.rs header-intrinsic_verified_bad.rs
+  !refinement-checker header-dyn-lifetime_orig.rs header-dyn-lifetime_verified_bad.rs
+  !refinement-checker header-dyn-lifetime-arg_orig.rs header-dyn-lifetime-arg_verified_bad.rs
+  !refinement-checker header-opaque-bound_orig.rs header-opaque-bound_verified_bad.rs
+  !refinement-checker header-opaque-bound-nested_orig.rs header-opaque-bound-nested_verified_bad.rs
+  !refinement-checker macro-exported_orig.rs macro-exported_verified_bad.rs
+  !refinement-checker macro-decl_orig.rs macro-decl_verified_bad.rs
+  refinement-checker --rustc-args "--edition 2021" lifetimes_orig.rs lifetimes_verified.rs
+  !refinement-checker lifetime-outlives_orig.rs lifetime-outlives_verified_bad.rs
+  !refinement-checker lifetime-for_orig.rs lifetime-for_verified_bad.rs
+  !refinement-checker lifetime-for-fnmut_orig.rs lifetime-for-fnmut_verified_bad.rs
+  !refinement-checker lifetime-fn-ptr_orig.rs lifetime-fn-ptr_verified_bad.rs
+  !refinement-checker lifetime-fn-ptr-bound_orig.rs lifetime-fn-ptr-bound_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" lifetime-nested-use_orig.rs lifetime-nested-use_verified_bad.rs
+  !refinement-checker lifetime-elided-name_orig.rs lifetime-elided-name_verified_bad.rs
+  refinement-checker same-text_orig.rs same-text_verified.rs
+  !refinement-checker unsafe-changes-method_orig.rs unsafe-changes-method_verified_bad.rs
+  !refinement-checker safe-changes-method_orig.rs safe-changes-method_verified_bad.rs
+  !refinement-checker unsafe-changes-impl_orig.rs unsafe-changes-impl_verified_bad.rs
+  !refinement-checker trait-unsafe-changes-method_orig.rs trait-unsafe-changes-method_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" closure-changes-const_orig.rs closure-changes-const_verified_bad.rs
+  !refinement-checker --rustc-args "--edition 2021" closure-changes-discriminant_orig.rs closure-changes-discriminant_verified_bad.rs
+  !refinement-checker closure-in-macro_orig.rs closure-in-macro_verified_bad.rs
+  !refinement-checker type-in-macro_orig.rs type-in-macro_verified_bad.rs
+  refinement-checker attribute-macro_orig.rs attribute-macro_verified.rs
+  !refinement-checker attribute-macro-measures_orig.rs attribute-macro-measures_verified_bad.rs
+  !refinement-checker nested-fn-attributes_orig.rs nested-fn-attributes_verified.rs
+  !refinement-checker nested-fn-attributes_orig.rs nested-fn-attributes_verified_bad.rs
+  !refinement-checker nested-no-mangle_orig.rs nested-no-mangle_verified_bad.rs
+  !refinement-checker wrapper-export-name_orig.rs wrapper-export-name_verified_bad.rs
+  !refinement-checker wrapper-abi_orig.rs wrapper-abi_verified_bad.rs
+  !refinement-checker wrapper-in-trait_orig.rs wrapper-in-trait_verified_bad.rs
+  !refinement-checker fn-in-other-impl_orig.rs fn-in-other-impl_verified_bad.rs
+  !refinement-checker wrapper-takes-attribute_orig.rs wrapper-takes-attribute_verified_bad.rs
+  !refinement-checker wrapper-takes-must-use_orig.rs wrapper-takes-must-use_verified_bad.rs
+  !refinement-checker wrapper-shadows-glob_orig.rs wrapper-shadows-glob_verified_bad.rs
+  !refinement-checker macro-args-stringify_orig.rs macro-args-stringify_verified_bad.rs
+  !refinement-checker macro-args-hidden-item_orig.rs macro-args-hidden-item_verified_bad.rs
+  !refinement-checker nested-type-named-as-other_orig.rs nested-type-named-as-other_verified_bad.rs
+  refinement-checker include_orig/lib.rs include_verified/lib.rs
+  !refinement-checker include_orig/lib.rs include_verified_bad/lib.rs
+  refinement-checker promoted-empty_orig.rs promoted-empty_verified.rs
+  refinement-checker promoted-empty-const_orig.rs promoted-empty-const_verified.rs
+  !refinement-checker promoted-len1_orig.rs promoted-len1_verified_bad.rs
+  !refinement-checker promoted-empty-elem_orig.rs promoted-empty-elem_verified_bad.rs
+  !refinement-checker promoted-empty-addr_orig.rs promoted-empty-addr_verified_bad.rs
+  !refinement-checker nested-static-in-static-closure_orig.rs nested-static-in-static-closure_verified_bad.rs
+  !refinement-checker nested-impl-in-static-closure_orig.rs nested-impl-in-static-closure_verified_bad.rs
+  !refinement-checker nested-fn-in-const-closure_orig.rs nested-fn-in-const-closure_verified_bad.rs
+  !refinement-checker nested-fn-VF_orig.rs nested-fn-VF_verified_bad.rs
+  !refinement-checker nested-alias-named-as-fn_orig.rs nested-alias-named-as-fn_verified_bad.rs
+  !refinement-checker impl-trait-params_orig.rs impl-trait-params_verified_bad.rs
+  !refinement-checker specialized-impl-trait-params_orig.rs specialized-impl-trait-params_verified_bad.rs
+  !refinement-checker specialized-hides-concat_orig.rs specialized-hides-concat_verified_bad.rs
+  !refinement-checker wrapper-hides-concat_orig.rs wrapper-hides-concat_verified_bad.rs
+  !refinement-checker specialized-nested-no-mangle_orig.rs specialized-nested-no-mangle_verified_bad.rs
+  !refinement-checker wrapper-nested-no-mangle_orig.rs wrapper-nested-no-mangle_verified_bad.rs
+  !refinement-checker header-closure_orig.rs header-closure_verified_bad.rs
+  !refinement-checker same-path-types_orig.rs same-path-types_verified_bad.rs
+  !refinement-checker same-path-traits_orig.rs same-path-traits_verified_bad.rs
+  !refinement-checker same-path-statics_orig.rs same-path-statics_verified_bad.rs
+  !refinement-checker same-path-assoc-types_orig.rs same-path-assoc-types_verified_bad.rs
+  !refinement-checker identity-fn-or-trait_orig.rs identity-fn-or-trait_verified_bad.rs
+  !refinement-checker identity-fn-or-module_orig.rs identity-fn-or-module_verified_bad.rs
+  !refinement-checker identity-statics_orig.rs identity-statics_verified_bad.rs
+  !refinement-checker identity-types_orig.rs identity-types_verified_bad.rs
+  refinement-checker identity-unnamed_orig.rs identity-unnamed_verified.rs
+  refinement-checker identity-annotation_orig.rs identity-annotation_verified.rs
+  !refinement-checker identity-annotation_orig.rs identity-annotation_verified_bad.rs
+  refinement-checker identity-use_orig.rs identity-use_verified.rs
+  !refinement-checker identity-use_orig.rs identity-use_verified_bad.rs
+  !refinement-checker identity-params_orig.rs identity-params_verified_bad.rs
+  refinement-checker identity-impl-args_orig.rs identity-impl-args_verified.rs
+  !refinement-checker identity-impl-args-swapped_orig.rs identity-impl-args-swapped_verified_bad.rs
+  !refinement-checker identity-variants_orig.rs identity-variants_verified_bad.rs
+  refinement-checker shared-reborrow_orig.rs shared-reborrow_verified.rs
+  !refinement-checker shared-reborrow-other_orig.rs shared-reborrow-other_verified_bad.rs
+  !refinement-checker shared-reborrow-bigger_orig.rs shared-reborrow-bigger_verified_bad.rs
+  !refinement-checker shared-reborrow-mut_orig.rs shared-reborrow-mut_verified_bad.rs
+  !refinement-checker shared-reborrow-dead_orig.rs shared-reborrow-dead_verified_bad.rs
+  !refinement-checker shared-reborrow-twice_orig.rs shared-reborrow-twice_verified_bad.rs
+  refinement-checker inline-const-arg_orig.rs inline-const-arg_verified.rs
+  !refinement-checker inline-const-arg_orig.rs inline-const-arg_verified_bad1.rs
+  !refinement-checker inline-const-arg_orig.rs inline-const-arg_verified_bad2.rs
+  refinement-checker byte-string_orig.rs byte-string_verified.rs
+  !refinement-checker byte-string_orig.rs byte-string_verified_bad1.rs
+  !refinement-checker byte-string_orig.rs byte-string_verified_bad2.rs
+  refinement-checker indirect-const_orig.rs indirect-const_verified.rs
+  !refinement-checker indirect-const_orig.rs indirect-const_verified_bad1.rs
 end_parallel
+begin_sequential
+  cd crate-versions
+    call testsuite.mysh
+  cd ..
+  cd hidden-names
+    call testsuite.mysh
+  cd ..
+  cd specialized-output
+    call testsuite.mysh
+  cd ..
+  cd specialized-slice
+    call testsuite.mysh
+  cd ..
+  cd array-to-slice
+    call testsuite.mysh
+  cd ..
+  cd closure-fns
+    call testsuite.mysh
+  cd ..
+  cd mapped-closure-fns
+    call testsuite.mysh
+  cd ..
+  cd option-map-or
+    call testsuite.mysh
+  cd ..
+  cd linked
+    call testsuite.mysh
+  cd ..
+  cd inlined-protection
+    call testsuite.mysh
+  cd ..
+  cd storage
+    call testsuite.mysh
+  cd ..
+  cd two-phase
+    call testsuite.mysh
+  cd ..
+end_sequential

@@ -82,7 +82,14 @@ ens p[..char_len_utf8(c)] |-> char_utf8(c) &*& (p + char_len_utf8(c))[..4 - char
 @*/
 {
     //@ div_rem_nonneg(p as usize, 1);
+    //@ open array(p, 4, _);
+    //@ points_to_limits(p);
+    //@ close array(p, 4, _);
     let s = c.encode_utf8(std::slice::from_raw_parts_mut(p, 4));
+    //@ let n = char_len_utf8(c);
+    //@ slice_mut_ends_split(s as *u8, p, 4, n);
+    //@ end_slice_mut(s as *u8, p, n);
+    //@ end_slice_mut(s as *u8 + n, p + n, 4 - n);
     s.len()
 }
 
@@ -93,9 +100,15 @@ unsafe fn copy_first_char(s: &str, p: *mut u8)
 {
     let c = s.chars().next().unwrap_unchecked();
     let n = c.len_utf8();
+    //@ open array(p, 4, _);
+    //@ points_to_limits(p);
+    //@ close array(p, 4, _);
     //@ array_split(p, n);
     //@ div_rem_nonneg(p as usize, 1);
     c.encode_utf8(std::slice::from_raw_parts_mut(p, n));
+    //@ assert slice_mut_ends::<u8>(?q, p, n);
+    //@ open array(q + n, 0, _);
+    //@ end_slice_mut(q, p, n);
 }
 
 unsafe fn str_from_bytes<'a>(v: &'a [u8]) -> &'a str
@@ -138,7 +151,13 @@ unsafe fn round_trip_d7ff(s: &str, p: *mut u8)
 {
     let c = s.chars().next().unwrap_unchecked();
     //@ div_rem_nonneg(p as usize, 1);
+    //@ open array(p, 4, _);
+    //@ points_to_limits(p);
+    //@ close array(p, 4, _);
     let r = c.encode_utf8(std::slice::from_raw_parts_mut(p, 4));
+    //@ slice_mut_ends_split(r as *u8, p, 4, 3);
+    //@ end_slice_mut(r as *u8, p, 3);
+    //@ end_slice_mut(r as *u8 + 3, p + 3, 1);
     //@ assert is_valid_utf8(char_utf8(c)) == true;
 }
 

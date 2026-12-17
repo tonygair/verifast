@@ -37,6 +37,13 @@ pred ref_padding_end_token<T>(p: *T; x: *T, frac: real);
 pred ref_initialized<T>(p: *T;);
 pred ref_padding_initialized<T>(p: *T;);
 
+// SOUNDNESS (G258). A reference is never null or misaligned. Mostly, this follows from the memory that is needed to make ref_initialized(p). But
+// the lemma close_ref_initialized_S, for a struct S, does not ask for the memory of the fields that are an UnsafeCell. If S has such fields, the
+// lemma asks for this.
+fix is_valid_ref_address<T>(p: *T) -> bool {
+    p as usize != 0 && p as usize % std::mem::align_of::<T>() == 0 && pointer_within_limits(p)
+}
+
 pred_ctor ref_initialized_<T>(p: *T)(;) = ref_initialized(p);
 pred_ctor ref_padding_initialized_<T>(p: *T)(;) = ref_padding_initialized(p);
 
@@ -82,6 +89,21 @@ lem reborrow_ref_<T>(x: *T); // Creating a shared reference from a shared refere
     req [?f]ref_initialized(x);
     ens [f]ref_initialized(x) &*& ref_precreated_token(x, x);
 
+// TRUSTED (G96). A shared reference to an array covers its elements, as one to a struct covers its fields
+// (open_ref_initialized_S): `&r[i]` derived from `r: &[T; N]` is the same pointer, offset. A part of the array's permission
+// is exchanged for the same fraction of the element's, and only both the element's and the token give it back. So as long as
+// anything is left of the element's permission, the reference to the array cannot be ended. It gives no access (that needs the
+// element's points-to chunk at `p`), and it cannot end a reference to the element (that needs its ref_readonly_end_token).
+pred ref_Array_elem_token<T, N>(p: *[T; N], i: usize, f: real);
+
+lem open_ref_initialized_Array_elem<T, N>(p: *[T; N], i: usize, coef: real);
+    req [?f]ref_initialized::<[T; N]>(p) &*& 0 <= i &*& i < int_of_const(typeid(N)) &*& 0 < coef &*& coef < 1;
+    ens [f*(1-coef)]ref_initialized::<[T; N]>(p) &*& [f*coef]ref_initialized::<T>(p as *T + i) &*& ref_Array_elem_token::<T, N>(p, i, f*coef);
+
+lem close_ref_initialized_Array_elem<T, N>(p: *[T; N], i: usize);
+    req ref_Array_elem_token::<T, N>(p, i, ?f) &*& [f]ref_initialized::<T>(p as *T + i);
+    ens [f]ref_initialized::<[T; N]>(p);
+
 @*/
 
 fn create_ref<T>(x: *T) -> *T;
@@ -94,14 +116,101 @@ fn reborrow_ref<T>(x: *T) -> *T;
 //@ ens [f]ref_initialized(x) &*& result == x;
 //@ on_unwind_ens false;
 
+// A shared borrow of an UnsafeCell that is reached through a reference (`&self.v`) or is a local variable (or part of one). The compiler guarantees that it is there.
 fn create_ref_UnsafeCell(x: *_) -> *_;
 //@ req true;
 //@ ens ref_origin(result) == ref_origin(x);
 //@ on_unwind_ens false;
 
+// SOUNDNESS (G233). One that is reached through a raw pointer (`&*p`, `&(*p).v`). The caller has to show that the memory is there, with a fraction of it.
+fn create_ref_UnsafeCell_raw<T>(x: *T) -> *T;
+//@ req [?f](*x |-?-> ?v);
+//@ ens [f](*x |-?-> v) &*& ref_origin(result) == ref_origin(x);
+//@ on_unwind_ens false;
+
+// SOUNDNESS (G258). The same for a struct, array or tuple with an UnsafeCell in it. This is create_ref with one more condition: ref_initialized(p) does not
+// show that the memory is there, because close_ref_initialized_S does not ask for the memory of the UnsafeCell.
+fn create_ref_cell_struct_raw<T>(x: *T) -> *T;
+//@ req ref_precreated_token(x, ?p) &*& [?f]ref_initialized(p) &*& [?g](*x |-?-> ?v);
+//@ ens [f]ref_initialized(p) &*& [g](*x |-?-> v) &*& result == p &*& ref_origin(result) == ref_origin(x);
+//@ on_unwind_ens false;
+
+/*@
+// SOUNDNESS (G249, G323). A shared slice that is made from anything but a shared slice is a new pointer, set up beforehand, as for a single value
+// (see precreate_ref). Each element has its own ref_init_perm, so init_ref_readonly, init_ref_share and the other lemmas for a single value set it up.
+
+pred slice_ref_init_perm<T>(p: *T, x: *T, n: i32) =
+    ref_origin(p) == ref_origin(x) &*&
+    if n <= 0 { true } else { ref_init_perm::<T>(p, x) &*& slice_ref_init_perm::<T>(p + 1, x + 1, n - 1) };
+
+pred slice_ref_initialized<T>(p: *T, n: i32;) =
+    if n <= 0 { true } else { ref_initialized::<T>(p) &*& slice_ref_initialized::<T>(p + 1, n - 1) };
+
+pred slice_ref_precreated_token<T>(x: *T, n: usize, p: *T);
+
+lem precreate_slice_ref<T>(x: *T, n: usize) -> *T;
+    req true;
+    ens slice_ref_precreated_token(x, n, result) &*& slice_ref_init_perm(result, x, n) &*&
+        (result as pointer).address == (x as pointer).address &*& ref_origin(result) == ref_origin(x);
+@*/
+
 fn create_slice_ref<T>(x: &'static [T]) -> &'static [T];
-//@ req true; // TODO
-//@ ens result == x;
+//@ req slice_ref_precreated_token(x as *T, x.len(), ?p) &*& [?f]slice_ref_initialized::<T>(p, x.len()) &*& slice_ptr_valid::<T>(x as *T, x.len()) == true;
+//@ ens [f]slice_ref_initialized::<T>(p, x.len()) &*& result as *T == p &*& result.len() == x.len();
+//@ on_unwind_ens false;
+
+// For `x.len()` and `x.is_empty()`, where x is a raw pointer or a `&mut` to a slice. Rust makes a shared slice for the call, often at a place where a
+// proof cannot have ghost code. VeriFast uses this fn only if that call is the only use of the new slice (see is_only_for_slice_len in the MIR exporter).
+// So it needs no setup, and the proof gets no pointer to read through. The elements have to be there.
+fn create_slice_ref_for_len<T>(x: &'static [T]) -> &'static [T];
+//@ req [?f](x as *T)[..x.len()] |-> ?vs &*& slice_ptr_valid::<T>(x as *T, x.len()) == true;
+//@ ens [f](x as *T)[..x.len()] |-> vs &*& result.len() == x.len();
+//@ on_unwind_ens false;
+
+/*@
+// For a mutable slice p that is made from x (G235; see slice::from_raw_parts_mut): the right to end it. Each element has its own
+// ref_mut_end_token, so end_ref_mut ends one element. Defined, not trusted.
+pred slice_mut_ends<T>(p: *T, x: *T, n: i32) =
+    pointer_within_limits(x) == true &*&
+    if n <= 0 { true } else { ref_mut_end_token::<T>(p, x) &*& slice_mut_ends::<T>(p + 1, x + 1, n - 1) };
+
+// Proved: the slice ends as a whole, and x has the elements again.
+lem end_slice_mut<T>(p: *T, x: *T, n: i32)
+    req slice_mut_ends::<T>(p, x, n) &*& array::<T>(p, n, ?vs) &*& 0 <= n;
+    ens array::<T>(x, n, vs);
+{
+    open slice_mut_ends::<T>(p, x, n);
+    open array::<T>(p, n, vs);
+    if n > 0 {
+        end_ref_mut::<T>(p);
+        end_slice_mut::<T>(p + 1, x + 1, n - 1);
+    }
+    close array::<T>(x, n, vs);
+}
+
+// Proved: the right to end it can be split, as the elements can (array_split).
+lem slice_mut_ends_split<T>(p: *T, x: *T, n: i32, i: i32)
+    req slice_mut_ends::<T>(p, x, n) &*& 0 <= i &*& i <= n;
+    ens slice_mut_ends::<T>(p, x, i) &*& slice_mut_ends::<T>(p + i, x + i, n - i);
+{
+    open slice_mut_ends::<T>(p, x, n);
+    if i == 0 {
+        close slice_mut_ends::<T>(p, x, n);
+    } else {
+        slice_mut_ends_split::<T>(p + 1, x + 1, n - 1, i - 1);
+    }
+    close slice_mut_ends::<T>(p, x, i);
+}
+@*/
+
+// TRUSTED, approved by Tony 2026-12-07 23:26 (G235). `&mut *x`, where x is a raw slice pointer: slice::from_raw_parts_mut's contract, for x's address and length.
+// Only used with -track_raw_ref_mut or -track_ref_mut.
+fn create_slice_ref_mut<T>(x: &'static [T]) -> &'static [T];
+//@ req (x as *T)[..x.len()] |-> ?vs &*& slice_ptr_valid::<T>(x as *T, x.len()) == true;
+/*@
+ens (result as *T)[..x.len()] |-> vs &*& result.len() == x.len() &*& slice_mut_ends::<T>(result as *T, x as *T, x.len()) &*&
+    (result as *T as pointer).address == (x as *T as pointer).address;
+@*/
 //@ on_unwind_ens false;
 
 fn reborrow_slice_ref<T>(x: &'static [T]) -> &'static [T];
@@ -109,9 +218,11 @@ fn reborrow_slice_ref<T>(x: &'static [T]) -> &'static [T];
 //@ ens result == x;
 //@ on_unwind_ens false;
 
+// SOUNDNESS (G249). The bytes have to be there, and be valid UTF-8. An empty string has no bytes to show that its address is not null.
+// The postcondition says nothing about the new pointer, so a proof cannot read through it. str::from_utf8_unchecked on a slice does not have this limit.
 fn create_str_ref(x: &'static str) -> &'static str;
-//@ req true; // TODO
-//@ ens result == x;
+//@ req [?f](x as *u8)[..x.len()] |-> ?bs &*& (0 < x.len() || x as *u8 as usize != 0) &*& is_valid_utf8(bs) == true;
+//@ ens [f](x as *u8)[..x.len()] |-> bs &*& result.len() == x.len();
 //@ on_unwind_ens false;
 
 fn reborrow_str_ref(x: &'static str) -> &'static str;

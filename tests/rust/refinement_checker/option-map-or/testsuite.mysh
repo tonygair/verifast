@@ -1,0 +1,14 @@
+refinement-checker nonzero_orig.rs nonzero_verified.rs
+!refinement-checker nonzero_orig.rs nonzero_verified_bad.rs
+refinement-checker values_orig.rs values_verified.rs
+refinement-checker values_orig.rs values_orig.rs
+!refinement-checker values_orig.rs values_verified_bad1.rs
+!refinement-checker values_orig.rs values_verified_bad2.rs
+!refinement-checker values_orig.rs values_verified_bad3.rs
+!refinement-checker values_orig.rs values_verified_bad4.rs
+!refinement-checker reference_orig.rs reference_verified_bad.rs
+!refinement-checker drop_orig.rs drop_verified_bad.rs
+!refinement-checker generic_orig.rs generic_verified_bad.rs
+!refinement-checker other-fn_orig.rs other-fn_verified_bad.rs
+!refinement-checker ok_orig.rs ok_verified_bad.rs
+!refinement-checker closure_orig.rs closure_verified_bad.rs
