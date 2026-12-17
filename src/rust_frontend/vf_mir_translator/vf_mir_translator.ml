@@ -2373,7 +2373,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           match s with
           | Ast.ExprStmt e | Ast.Assert (_, e) | Ast.Leak (_, e) | Ast.InvariantStmt (_, e) | Ast.MergeFractionsStmt (_, e)
           | Ast.ReturnStmt (_, Some e) | Ast.IfStmt (_, e, _, _) -> expr e
-          | Ast.SpecStmt (_, req, ens) -> expr req; expr ens
+          | Ast.SpecStmt (_, req, ens, unwind_post) -> expr req; expr ens; Option.iter expr unwind_post
           | Ast.DeclStmt (_, ds) ->
             ds |> List.iter (fun (lx, _, x, init, _) -> Option.iter expr init; bound := (lx, x) :: !bound)
           | Ast.Open (_, target, _, _, ps0, ps, coef) | Ast.Close (_, target, _, _, ps0, ps, coef) ->
@@ -2385,7 +2385,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             expr e; Option.iter expr decr;
             begin match spec with
             | Some (Ast.LoopInv p) -> expr p
-            | Some (Ast.LoopSpec (pre, post)) -> expr pre; expr post
+            | Some (Ast.LoopSpec (pre, post, unwind_post)) -> expr pre; expr post; Option.iter expr unwind_post
             | None -> ()
             end
           | Ast.ProduceLemmaFunctionPointerChunkStmt (_, e_opt, ft_opt, _) ->
@@ -5320,7 +5320,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              | Ast.BlockStmt
                  ( Ast.Lexed (startPos, _),
                    [],
-                   [PureStmt (_, SpecStmt (_, _, _)) as stmt],
+                   [PureStmt (_, SpecStmt (_, _, _, _)) as stmt],
                    Ast.Lexed (_, endPos),
                    _ )
                ::stmts
@@ -5718,7 +5718,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                           None,
                           stmts @ children_stmts,
                           [] ) )
-                | Ast.PureStmt (lp, Ast.SpecStmt (lspec, req, ens)) :: stmts ->
+                | Ast.PureStmt (lp, Ast.SpecStmt (lspec, req, ens, unwind_post)) :: stmts ->
                     let children_stmts =
                       translate_basic_blocks_to_stmts children
                         [
@@ -5764,7 +5764,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       Ast.WhileStmt
                         ( loc,
                           True loc,
-                          Some (LoopSpec (req, ens)),
+                          Some (LoopSpec (req, ens, unwind_post)),
                           None,
                           move_recursive_call_to_end stmts,
                           [] ) )

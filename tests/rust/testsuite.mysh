@@ -606,6 +606,17 @@ verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail on_unwind_self
 !verifast -ignore_unwind_paths -allow_dead_code on_unwind_in_lemma.rs
 !verifast -allow_dead_code on_unwind_in_safety_proof.rs
 !verifast -ignore_unwind_paths -allow_dead_code on_unwind_in_safety_proof.rs
+verifast -allow_dead_code -allow_should_fail g1_min.rs
+verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail g1_min.rs
+verifast -allow_dead_code -allow_should_fail g1_unwind_loops.rs
+verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail g1_unwind_loops.rs
+verifast -allow_dead_code -allow_should_fail g1_unwind_loops_refused.rs
+!verifast -allow_dead_code g1_unwind_on_inv.rs
+!verifast -ignore_unwind_paths -allow_dead_code g1_unwind_on_inv.rs
+!verifast -allow_dead_code g1_unwind_body_ghost.rs
+!verifast -ignore_unwind_paths -allow_dead_code g1_unwind_body_ghost.rs
+!verifast -allow_dead_code g1_unwind_ghost_loop.rs
+!verifast -ignore_unwind_paths -allow_dead_code g1_unwind_ghost_loop.rs
 verifast -allow_dead_code -allow_should_fail loop_inv_binding.rs
 verifast -allow_should_fail type_pred_defs_for_imported_structs.rs
 verifast -allow_should_fail duplicate_type_pred_defs.rs

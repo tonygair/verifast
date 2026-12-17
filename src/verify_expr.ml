@@ -1604,7 +1604,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         (match e2 with None -> () | Some(e2) -> expr_mark_addr_taken e2 locals);
         (match loopspecopt with 
           Some(LoopInv(a)) -> ass_mark_addr_taken a locals;
-        | Some(LoopSpec(a1, a2)) -> ass_mark_addr_taken a1 locals; ass_mark_addr_taken a2 locals;
+        | Some(LoopSpec(a1, a2, a3)) -> ass_mark_addr_taken a1 locals; ass_mark_addr_taken a2 locals; Option.iter (fun a3 -> ass_mark_addr_taken a3 locals) a3;
         | None -> ()
         );
         stmts_mark_addr_taken ss locals pure $. fun locals ->

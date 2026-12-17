@@ -2452,9 +2452,13 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         cont h'''
       end $. fun h''' ->
       check_leaks h''' env endBodyLoc "Loop leaks heap chunks"
-    | WhileStmt (l, e, Some (LoopSpec (pre, post)), dec, ss, final_ss) ->
+    | WhileStmt (l, e, Some (LoopSpec (pre, post, unwind_post)), dec, ss, final_ss) ->
       if not pure then begin
         match ss with PureStmt (lp, _)::_ -> static_error lp "Pure statement not allowed here." None | _ -> ()
+      end;
+      begin match unwind_post with
+        Some u when pure -> static_error (asn_loc u) "An on_unwind_ens clause is not allowed on a loop in ghost code: no panic can leave it." None
+      | _ -> ()
       end;
       if pure && (match dec with None -> true | _ -> false) then static_error l "Loops without a measure are not supported in a pure context." None;
       if dec = None && should_terminate leminfo then static_error l "'decreases' clause required." None;
@@ -2474,11 +2478,39 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let old_xs_tenv = List.map (fun x -> ("old_" ^ x, List.assoc x tenv)) xs in
       let tenv'' = old_xs_tenv @ tenv' in
       let (post, tenv''') = check_asn (pn,ilist) tparams tenv'' post in
+      (* G1, Approved 2026-12-17 (prototype). `on_unwind_ens U`: what holds for what this piece owns if a panic leaves it (a
+         `return unwinding()` out of the body). U is type-checked as `post` (it may name `old_x`), and is used only when unwind
+         paths are checked. It is checked as a function's on_unwind_ens is around a recursive call: (1) a panic in this pass of the
+         body consumes U, then the leak check; (2) at the back edge, a branch produces U for a later pass that panics and consumes U
+         for this pass, then the leak check; (3) here, at the loop, a branch produces U on the frame and goes on as the panic would
+         without the spec, through the enclosing return_cont. Like `pre` and `post`, U is taken together with the loop temporaries. *)
+      let unwind_post = match unwind_post with None -> None | Some u -> Some (fst (check_asn (pn,ilist) tparams tenv'' u)) in
+      let unwind_paths_checked = dialect = Some Rust && not (Vfbindings.get Vfparam_ignore_unwind_paths vfbindings) in
+      let unwinding_term = mk_app (get_pure_func_symb "unwinding") [] in
       let dec = match dec with None -> None | Some e -> Some (check_expr_t_pure tenv' e intt) in
       let ghostenv' = ghostenv in
       let env' = env in
       consume_loop_temporaries l h env temps $. fun h ->
       consume_asn rules [] h env ghostenv env pre true real_unit $. fun _ h ghostenv env _ ->
+      (* G1 step 3: the piece is left by a panic. The loop's variables are fresh, `old_x` are their values on entry. *)
+      begin match unwind_post with
+        Some u when unwind_paths_checked ->
+        execute_branch begin fun () ->
+          let env_u =
+            flatmap
+              begin fun (x, t) ->
+                if List.mem x xs then [(x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv)); ("old_" ^ x, t)] else [(x, t)]
+              end
+              env
+          in
+          let ghostenv_u = List.map (fun (x, _) -> x) old_xs_tenv @ ghostenv in
+          with_context (Executing (h, env_u, asn_loc u, "Producing the loop's on_unwind_ens clause (path after a panic)")) $. fun () ->
+          produce_asn env_u [] h ghostenv_u env_u u real_unit None None $. fun h _ env_u ->
+          produce_loop_temporaries l h env_u temps $. fun h ->
+          return_cont h tenv (List.filter (fun (x, _) -> List.mem_assoc x tenv) env_u) (Some unwinding_term)
+        end
+      | _ -> ()
+      end;
       let bs = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) (List.filter (fun x -> List.mem_assoc x env') xs) in
       let old_xs_env = List.map (fun (x, t) -> ("old_" ^ x, t)) bs in
       let env' = bs @ env' in
@@ -2496,6 +2528,13 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let check_post h' env' =
         consume_loop_temporaries endBodyLoc h' env' temps $. fun h' ->
         consume_asn rules [] h' env ghostenv' env' post true real_unit $. fun _ h' _ _ _ ->
+        check_leaks h' env' endBodyLoc "Loop leaks heap chunks"
+      in
+      (* G1: this pass is left by a panic; `env'` has this pass's `old_x` and the loop's variables as they are at the panic. *)
+      let check_unwind_post u h' env' =
+        consume_loop_temporaries endBodyLoc h' env' temps $. fun h' ->
+        with_context (Executing (h', env', asn_loc u, "Consuming the loop's on_unwind_ens clause (path after a panic)")) $. fun () ->
+        consume_asn rules [] h' env ghostenv' env' u true real_unit $. fun _ h' _ _ _ ->
         check_leaks h' env' endBodyLoc "Loop leaks heap chunks"
       in
       let (ss_before, recursiveCallLoc, ss_after) =
@@ -2542,7 +2581,15 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         cont tenv''' ghostenv h env
       in
       let lblenv = List.map (fun (lbl, cont) -> (lbl, fun blocks_done sizemap ttenv _ h' env' -> free_locals endBodyLoc h' ttenv env' !locals_to_free (fun h' _ -> exit_loop h' env' (cont blocks_done sizemap)))) lblenv in
-      let return_cont h' tenv env retval = assert_false h' [] l "Returning out of a requires-ensures loop is not yet supported." None in
+      let return_cont h' tenv env retval =
+        match unwind_post, retval with
+          Some u, Some r when unwind_paths_checked && ctxt#query (ctxt#mk_eq r unwinding_term) ->
+          (* G1 step 1: a panic in this pass of the body (`return unwinding()`). *)
+          free_locals endBodyLoc h' tenv env !locals_to_free $. fun h' _ ->
+          check_unwind_post u h' env
+        | _ ->
+          assert_false h' [] l "Returning out of a requires-ensures loop is not yet supported." None
+      in
       with_context (Executing (h', env', l, "Evaluating loop condition")) $. fun () ->
       eval_h_nonpure h' env' e $. fun h' env' v ->
       begin fun cont ->
@@ -2580,6 +2627,23 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let dec_check2 = ctxt#mk_le (ctxt#mk_intlit 0) t_dec in
         assert_term dec_check2 h' env'' (expr_loc dec) "Cannot prove that the loop measure remains non-negative." None;
         success()
+      end;
+      (* G1 step 2: a later pass is left by a panic. Its U is produced (its `old_x` = the values here, the loop's variables
+         fresh); then this pass is left by that panic too, with U for this pass. Statements after a recursive_call() do not run. *)
+      begin match unwind_post with
+        Some u when unwind_paths_checked ->
+        execute_branch begin fun () ->
+          let bs_u = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) xs in
+          let env_u =
+            flatmap (fun (x, t) -> if List.mem x xs then [("old_" ^ x, t)] else []) env''
+            @ List.map (fun (x, t) -> if List.mem x xs then (x, List.assoc x bs_u) else (x, t)) env''
+          in
+          with_context (Executing (h', env_u, asn_loc u, "Producing the loop's on_unwind_ens clause for a later iteration (path after a panic)")) $. fun () ->
+          produce_asn env [] h' ghostenv'' env_u u real_unit None None $. fun h' _ _ ->
+          produce_loop_temporaries endBodyLoc h' env_u temps $. fun h' ->
+          check_unwind_post u h' (bs_u @ env')
+        end
+      | _ -> ()
       end;
       let bs' = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) xs in
       let env'' =
@@ -3161,7 +3225,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | Some cont -> cont blocks_done sizemap tenv ghostenv h env
       end
     | SuperConstructorCall(l, es) -> static_error l "super must be first statement of constructor." None
-    | SpecStmt (l, _, _) -> static_error l "Loop specification statements cannot appear in this position." None
+    | SpecStmt (l, _, _, _) -> static_error l "Loop specification statements cannot appear in this position." None
   and
     verify_cont (pn,ilist) blocks_done lblenv tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env ss cont return_cont econt =
     match ss with

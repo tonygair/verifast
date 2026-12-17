@@ -2096,7 +2096,7 @@ and
           parse_asn as post; 
           (_, Kwd ";"); 
           (_, Kwd "@*/") 
-        ] -> LoopSpec (pre, post)
+        ] -> LoopSpec (pre, post, None)
       end
       ]
       ] -> inv

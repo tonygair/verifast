@@ -914,7 +914,7 @@ and of_stmt = function
   C ("SuperConstructorCall", [of_loc l; of_list of_expr es])
 and of_loop_spec = function
   LoopInv a -> C ("LoopInv", [of_expr a])
-| LoopSpec (pre, post) -> C ("LoopSpec", [of_expr pre; of_expr post])
+| LoopSpec (pre, post, unwind_post) -> C ("LoopSpec", [of_expr pre; of_expr post; of_option of_expr unwind_post])
 and of_switch_stmt_clause = function
   SwitchStmtClause (l, e, ss) ->
   C ("SwitchStmtClause", [of_loc l; of_expr e; of_list of_stmt ss])

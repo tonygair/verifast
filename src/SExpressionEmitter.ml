@@ -1127,9 +1127,13 @@ and sexpr_of_loop_spec (spec : loop_spec) : sexpression =
   match spec with
     | LoopInv asn     -> List [ Symbol "loop-invariant"
                                ; sexpr_of_pred asn ]
-    | LoopSpec (p, q)  -> List [ Symbol "loop-spec"
+    | LoopSpec (p, q, None) -> List [ Symbol "loop-spec"
                                ; sexpr_of_pred p
                                ; sexpr_of_pred q ]
+    | LoopSpec (p, q, Some u) -> List [ Symbol "loop-spec"
+                               ; sexpr_of_pred p
+                               ; sexpr_of_pred q
+                               ; sexpr_of_pred u ]
 
 and sexpr_of_instance_pred (pred : instance_pred_decl) : sexpression =
   match pred with

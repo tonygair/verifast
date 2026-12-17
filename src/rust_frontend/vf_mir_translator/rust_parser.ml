@@ -671,6 +671,14 @@ and parse_spec_clauses l k = function%parser
   in
   if cs <> [] then raise (Stream.Error "The number, kind, or order of specification clauses is incorrect. Expected: nonghost_callers_only clause (optional), function type clause (optional), 'req', 'ens', and 'on_unwind_ens' clauses (optional), terminates clause (optional), safety_proof clause (optional), assume_correct clause (optional).");
   ((nonghost_callers_only, (ft, safetyProof), pre_post, terminates), assume_correct)
+(* G1, Approved 2026-12-17 (prototype). The optional third clause of a loop or block spec, after `ens`: `on_unwind_ens U;`, what holds for
+   what the piece owns if a panic leaves it (see the req/ens WhileStmt case in verifast.ml). *)
+and parse_loop_on_unwind_ens = function%parser
+  [ (_, Kwd "on_unwind_ens"); parse_asn as u; (_, Kwd ";") ] -> u
+(* G1: an `inv` loop has one frame and uses the function's own on_unwind_ens; the clause is refused there. *)
+and parse_on_unwind_ens_on_inv = function%parser
+  [ (l, Kwd "on_unwind_ens") ] ->
+  raise (ParseException (l, "An on_unwind_ens clause is allowed only after the req and ens clauses of a loop or block specification, not after an inv clause."))
 and parse_stmt = function%parser
   [ (Lexed (sp1, _), Kwd "/*@");
     [%let binder = opt (function%parser [ (_, Kwd "|"); (lx, Ident x); (_, Kwd "|") ] -> (lx, x))];
@@ -687,8 +695,9 @@ and parse_stmt = function%parser
     let l = Lexed (sp1, sp2) in
     PureStmt (l, BlockStmt (l, [], [DeclStmt (lx, [lx, None, x, Some (CallExpr (lx, "#ghost_tail_value", [], [], [], Static)), (ref false, ref None)]); s], l, ref []))
   end
-| [ (l, Kwd "inv"); parse_asn as p; (_, Kwd ";") ] -> InvariantStmt (l, p)
-| [ (l, Kwd "req"); parse_asn as req; (_, Kwd ";"); (_, Kwd "ens"); parse_asn as ens; (_, Kwd ";") ] -> SpecStmt (l, req, ens)
+| [ (l, Kwd "inv"); parse_asn as p; (_, Kwd ";"); [%let no_unwind_post = opt parse_on_unwind_ens_on_inv] ] -> ignore no_unwind_post; InvariantStmt (l, p)
+| [ (l, Kwd "req"); parse_asn as req; (_, Kwd ";"); (_, Kwd "ens"); parse_asn as ens; (_, Kwd ";");
+    [%let unwind_post = opt parse_loop_on_unwind_ens] ] -> SpecStmt (l, req, ens, unwind_post)
 | [ (l, Kwd "open");
     [%let coef = opt parse_coef];
     [%let (target, g, targs, es1, es2) = parse_pred_asn];
@@ -713,8 +722,9 @@ and parse_stmt = function%parser
     [%let spec = function%parser
       [ (linv, Kwd "inv"); parse_asn as inv; (_, Kwd ";") ] -> LoopInv inv
     | [ (lpre, Kwd "req"); parse_asn as pre; (_, Kwd ";");
-        (lpost, Kwd "ens"); parse_asn as post; (_, Kwd ";")
-      ] -> LoopSpec (pre, post)
+        (lpost, Kwd "ens"); parse_asn as post; (_, Kwd ";");
+        [%let unwind_post = opt parse_loop_on_unwind_ens]
+      ] -> LoopSpec (pre, post, unwind_post)
     ];
     (ldecr, Kwd "decreases"); parse_expr as decr; (_, Kwd ";");
     parse_block_stmt as s

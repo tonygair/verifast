@@ -974,7 +974,8 @@ and
   | SpecStmt of
       loc *
       asn * (* requires clause*)
-      asn (* ensures clause *)
+      asn * (* ensures clause *)
+      asn option (* G1: on_unwind_ens clause (Rust only) *)
   | ProduceLemmaFunctionPointerChunkStmt of
       loc *
       expr option *
@@ -1009,7 +1010,7 @@ and
 and
   loop_spec = (* ?loop_spec *)
   | LoopInv of asn
-  | LoopSpec of asn * asn
+  | LoopSpec of asn * asn * asn option (* requires, ensures, G1: on_unwind_ens (Rust only; None elsewhere) *)
 and
   switch_stmt_clause = (* ?switch_stmt_clause *)
   | SwitchStmtClause of loc * expr * stmt list
@@ -1416,7 +1417,7 @@ let stmt_loc s =
   | GotoStmt (l, _) -> l
   | NoopStmt l -> l
   | InvariantStmt (l, _) -> l
-  | SpecStmt (l, _, _) -> l
+  | SpecStmt (l, _, _, _) -> l
   | ProduceLemmaFunctionPointerChunkStmt (l, _, _, _) -> l
   | DuplicateLemmaFunctionPointerChunkStmt (l, _) -> l
   | ProduceFunctionPointerChunkStmt (l, ftn, fpe, targs, args, params, openBraceLoc, ss, closeBraceLoc) -> l

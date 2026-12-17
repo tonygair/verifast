@@ -192,7 +192,7 @@ let parse_loop_invar loc anns lookup =
         Parser.opt
           begin function%parser
           | [ (_, Lexer.Kwd "requires"); [%l pre = JavaParser.parse_asn]; (_, Lexer.Kwd ";");
-              (_, Lexer.Kwd "ensures"); [%l post = JavaParser.parse_asn]; (_, Lexer.Kwd ";") ] -> VF.LoopSpec (pre, post)
+              (_, Lexer.Kwd "ensures"); [%l post = JavaParser.parse_asn]; (_, Lexer.Kwd ";") ] -> VF.LoopSpec (pre, post, None)
           | [ (_, Lexer.Kwd "invariant"); [%l p = JavaParser.parse_asn]; (_, Lexer.Kwd ";"); ] -> VF.LoopInv p
           end];
       [%l dec = Parser.opt (function%parser [ (_, Lexer.Kwd "decreases"); [%l decr = JavaParser.parse_expr]; (_, Lexer.Kwd ";"); ] -> decr)]
