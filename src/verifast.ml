@@ -2486,7 +2486,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          without the spec, through the enclosing return_cont. Like `pre` and `post`, U is taken together with the loop temporaries. *)
       let unwind_post = match unwind_post with None -> None | Some u -> Some (fst (check_asn (pn,ilist) tparams tenv'' u)) in
       let unwind_paths_checked = dialect = Some Rust && not (Vfbindings.get Vfparam_ignore_unwind_paths vfbindings) in
-      let unwinding_term = mk_app (get_pure_func_symb "unwinding") [] in
+      (* Only used in Rust: C and Java have no `unwinding`. *)
+      let unwinding_term () = mk_app (get_pure_func_symb "unwinding") [] in
       let dec = match dec with None -> None | Some e -> Some (check_expr_t_pure tenv' e intt) in
       let ghostenv' = ghostenv in
       let env' = env in
@@ -2507,7 +2508,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           with_context (Executing (h, env_u, asn_loc u, "Producing the loop's on_unwind_ens clause (path after a panic)")) $. fun () ->
           produce_asn env_u [] h ghostenv_u env_u u real_unit None None $. fun h _ env_u ->
           produce_loop_temporaries l h env_u temps $. fun h ->
-          return_cont h tenv (List.filter (fun (x, _) -> List.mem_assoc x tenv) env_u) (Some unwinding_term)
+          return_cont h tenv (List.filter (fun (x, _) -> List.mem_assoc x tenv) env_u) (Some (unwinding_term ()))
         end
       | _ -> ()
       end;
@@ -2583,7 +2584,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let lblenv = List.map (fun (lbl, cont) -> (lbl, fun blocks_done sizemap ttenv _ h' env' -> free_locals endBodyLoc h' ttenv env' !locals_to_free (fun h' _ -> exit_loop h' env' (cont blocks_done sizemap)))) lblenv in
       let return_cont h' tenv env retval =
         match unwind_post, retval with
-          Some u, Some r when unwind_paths_checked && ctxt#query (ctxt#mk_eq r unwinding_term) ->
+          Some u, Some r when unwind_paths_checked && ctxt#query (ctxt#mk_eq r (unwinding_term ())) ->
           (* G1 step 1: a panic in this pass of the body (`return unwinding()`). *)
           free_locals endBodyLoc h' tenv env !locals_to_free $. fun h' _ ->
           check_unwind_post u h' env
