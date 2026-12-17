@@ -1949,6 +1949,17 @@ mod slice {
         //@ ens result.as_slice() == self;
         //@ on_unwind_ens false;
 
+        // TRUSTED (Ch20). "Returns `true` if the slice contains an element with the given value." (`T: PartialEq`.)
+        // SOUNDNESS: `contains` is a safe function, and this is only the safety contract of a safe function with two shared
+        // references: each argument is shared at a lifetime `k` that is alive for the call, and the caller gets its lifetime
+        // token back. Nothing is said about the result. It may panic, because it calls `T::eq`, which is user code for a
+        // general `T`; so the unwind postcondition is the same as the normal one, not `false`. (The two references have
+        // lifetimes of their own, as in std; the contract asks for both shares at one lifetime `k`.)
+        fn contains<'a, 'b>(self: &'a [T], x: &'b T) -> bool;
+        //@ req thread_token(?t) &*& [_](<[T]>.share(?k, t, self)) &*& [_](<T>.share(k, t, x)) &*& [?q]lifetime_token(k);
+        //@ ens thread_token(t) &*& [q]lifetime_token(k);
+        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
+
     }
 
     // Range indexing (`&s[..end]`, `&s[start..]`, `&s[start..end]`) panics unless the range is within
