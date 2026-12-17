@@ -655,6 +655,7 @@ mod ptr {
     fn without_provenance_mut<T>(addr: usize) -> *mut T;
     //@ req true;
     //@ ens result == addr as *T;
+    //@ on_unwind_ens false;
     
     fn slice_from_raw_parts_mut<T>(data: *T, len: usize) -> *[T];
     //@ req true;
@@ -847,6 +848,7 @@ mod ptr {
         fn cast<U>(self: NonNull<T>) -> NonNull<U>;
         //@ req true;
         //@ ens result == NonNull::new(self.as_ptr() as *U);
+        //@ on_unwind_ens false;
         
     }
     
@@ -954,7 +956,7 @@ mod ptr {
             ens mid <= self.len() &*& result.0 as *T == self as *T &*& result.0.len() == mid &*&
                 result.1 as *T == self as *T + mid &*& result.1.len() == self.len() - mid;
             @*/
-            //@ on_unwind_ens true;
+            //@ on_unwind_ens self.len() < mid;
 
             // Only for the specialization below, for a Range<usize>.
             unsafe fn get_unchecked_mut<I>(self: *mut [T], index: I) -> *mut T;
@@ -1071,7 +1073,7 @@ mod slice {
             };
         @*/
         /*@
-        on_unwind_ens
+        on_unwind_ens self.len() < index.start &*&
             match a {
                 ReadPart(f, vs) => [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs),
                 SharedPart(k, t, q) => thread_token(t) &*& [q]lifetime_token(k)
@@ -1099,7 +1101,7 @@ mod slice {
             };
         @*/
         /*@
-        on_unwind_ens
+        on_unwind_ens self.len() < index.end &*&
             match a {
                 ReadPart(f, vs) => [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs),
                 SharedPart(k, t, q) => thread_token(t) &*& [q]lifetime_token(k)
