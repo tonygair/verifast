@@ -986,36 +986,31 @@ struct Body {
     implementedTraitFn @28: Text; # The path of the trait fn that this fn of a trait impl implements; "" for other fns
     isTraitFn @12: Bool;
     isDropFn @13: Bool; # Implements std::ops::Drop::drop
-    isDerived @37: Bool; # In a trait impl that one of rustc's own derive macros made
-    # The type parameters whose lifetimes can be over when this fn runs: those of a drop fn's impl that are marked #[may_dangle], and those that
-    # can stand for a type that involves one in a fn that such a drop fn can reach. And, for a drop fn, if VeriFast cannot accept the impl's
-    # #[may_dangle] attributes, why not (else empty). See vf_mir_exporter/src/may_dangle.rs.
-    mayDangleTypeParams @29: List(Text);
-    mayDangleProblem @30: Text;
+    isDerived @35: Bool; # In a trait impl that one of rustc's own derive macros made
     # A trait bound that the body relies on, for a type that VeriFast does not tell apart from one with other associated types.
     # See vf_mir_exporter/src/merged_types.rs.
     struct MergedTypesProblem {
         message @0: Text;
         span @1: SpanData;
     }
-    mergedTypesProblem @31: Option(MergedTypesProblem);
+    mergedTypesProblem @29: Option(MergedTypesProblem);
     # The const parameters of an integer type (the impl block's or trait's, and the fn's own). rustc guarantees that their values are within
     # the limits of that type at every instantiation. Empty for a closure.
     struct IntConstParam {
         name @0: Text;
         ty @1: Ty;
     }
-    intConstParams @32: List(IntConstParam);
+    intConstParams @30: List(IntConstParam);
     # For a closure: why the refinement checker must not inline its calls in the original program; "" if it may.
     # See vf_mir_exporter/src/inlined.rs.
-    inliningProblem @33: Text;
+    inliningProblem @31: Text;
     # For a closure: why the verified crate must not have a named fn in its place; "" if it may. See vf_mir_exporter/src/named_closures.rs.
-    namedFnProblem @34: Text;
+    namedFnProblem @32: Text;
     # The type parameters F with exactly one parameter of type F, if all that the body does with it, and with F, is to call it once, in one place.
-    onlyCalledTypeParams @35: List(Text);
+    onlyCalledTypeParams @33: List(Text);
     # For a closure that Option::map is given: why the verified crate must not write out Option::map and call a named fn in place of the closure;
     # "" if it may. See vf_mir_exporter/src/named_closures.rs.
-    mappedFnProblem @36: Text;
+    mappedFnProblem @34: Text;
     visibility @22: Visibility;
 }
 

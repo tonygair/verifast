@@ -50,13 +50,11 @@ mod callee_bounds;
 mod clause_lifetimes;
 mod comparison_text;
 mod constant_structs;
-mod exposed_macros;
 mod fn_ptrs;
 mod hir_utils;
 mod identity;
 mod inlined;
 mod named_closures;
-mod may_dangle;
 mod merged_types;
 mod preprocessor;
 mod rewrite_check;
@@ -477,8 +475,6 @@ impl rustc_driver::Callbacks for CompilerCalls {
         };
         tcx.hir_visit_all_item_likes_in_crate(&mut visitor);
 
-        may_dangle::analyze(tcx, visitor.bodies.iter().map(|(def_id, _)| *def_id));
-
         let mut bodies = Vec::new();
         // Those that rustc has already optimized, such as async blocks. They are not exported, except as a text for the refinement checker.
         let mut stolen_bodies = Vec::new();
@@ -519,7 +515,6 @@ impl rustc_driver::Callbacks for CompilerCalls {
         let mut vf_mir_capnp_builder = vf_mir_builder::VfMirCapnpBuilder::new(tcx);
         vf_mir_capnp_builder.set_reserved_names(helpers.reserved_names(tcx, &bodies));
         let mut errors = helpers.rewrite_errors(tcx);
-        errors.extend(exposed_macros::exposed_macros(tcx));
         // Part C: each `on_unwind { .. }` belongs to the one call whose span ends where the range's preceding token ends. If no
         // call or more than one call ends there, it is an ordinary error here (reported before any body is verified), and the
         // range is attached to no call (see encode_fn_call_data and encode_body).
@@ -2709,9 +2704,6 @@ use rustc_span::RemapPathScopeComponents;
             let only_called_params = crate::named_closures::only_called_type_params(tcx, def_id, body);
             body_cpn.fill_only_called_type_params(only_called_params.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter());
 
-            let may_dangle_params = crate::may_dangle::type_params(tcx, def_id);
-            body_cpn.fill_may_dangle_type_params(may_dangle_params.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter());
-
             let kind = tcx.def_kind(def_id);
             let is_closure = match kind {
                 hir::def::DefKind::Fn | hir::def::DefKind::AssocFn => {
@@ -2727,9 +2719,6 @@ use rustc_span::RemapPathScopeComponents;
                                     if let Some(drop_did) = tcx.lang_items().drop_trait() {
                                         if trait_did == drop_did {
                                             body_cpn.set_is_drop_fn(true);
-                                            if let Some(problem) = crate::may_dangle::problem(def_id) {
-                                                body_cpn.set_may_dangle_problem(&problem);
-                                            }
                                         }
                                     }
                                 }
