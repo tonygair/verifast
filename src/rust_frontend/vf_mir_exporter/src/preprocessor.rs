@@ -387,7 +387,7 @@ enum StmtStart {
 const STMT_SCOPE_REFUSED: &str = "A statement-scoped let_lft is not supported before this statement: VeriFast cannot tell from the tokens where it ends (an item, a macro call with braces, a statement with an attribute, or a const block). Supported are a statement that ends at `;`, and an if, match, loop, while, for or block statement. Or put the let_lft first in a block of its own";
 const STMT_SCOPE_EMPTY: &str = "A statement-scoped let_lft must be followed by the statement that it is for (here the block ends first)";
 const STMT_SCOPE_AFTER_EXPRESSION: &str = "A let_lft is not supported here: it is not at the start of a statement, but follows an expression that ends with `}` (such as a struct literal or a closure). Put it before the statement";
-const ON_UNWIND_LINE_FORM: &str = "on_unwind must be written as a block comment directly after the call's closing parenthesis: f(..) /*@ on_unwind { .. } @*/";
+const ON_UNWIND_LINE_FORM: &str = "on_unwind must be written as a block comment directly after the call's closing parenthesis: f(..) /*@ on_unwind { .. } @*/ (or, for the call on the next line, as //@ on_unwind { .. } on a line of its own)";
 
 /// Classifies the statement that starts at the beginning of `rest` (see `StmtStart`).
 fn classify_stmt_start(rest: &str) -> StmtStart {
@@ -970,8 +970,15 @@ pub fn preprocess(
                                         if let_lft_after_expression {
                                             helper_text.add_error(cs.pos.byte_pos, 3, STMT_SCOPE_AFTER_EXPRESSION);
                                         }
+                                        // Merged release 2026-12-17: `//@ on_unwind { S }` on a line of its own is T5's form (S is for
+                                        // the site on the next line; see the translator's State.on_unwind_blocks). After code on the
+                                        // same line, or just after a `)`, it would read as if it were for the call before it, so it
+                                        // stays refused there.
                                         if in_fn_body && is_on_unwind_contents(rest) {
-                                            helper_text.add_error(cs.pos.byte_pos, 3, ON_UNWIND_LINE_FORM);
+                                            let line_before = input[..cs.src_pos as usize - 3].rsplit('\n').next().unwrap_or("");
+                                            if !line_before.trim_ascii().is_empty() || last_token_char == Some(')') {
+                                                helper_text.add_error(cs.pos.byte_pos, 3, ON_UNWIND_LINE_FORM);
+                                            }
                                         }
                                         let mut contents = String::new();
                                         output.push_str("//@");
@@ -1166,8 +1173,14 @@ pub fn preprocess(
                                         // `f(..) /*@ on_unwind { S } @*/`: ghost steps on the path where the call just before
                                         // unwinds (Part C). Like ghost generic args, it is attached to a call by the exporter and
                                         // gets no tag: to rustc it is a comment.
+                                        // Merged release 2026-12-17: a `/*@ on_unwind { S } @*/` that starts its line and does not
+                                        // follow a `)` is the line form instead (T5: S is for the site on the next line; it may span
+                                        // lines). After a `)` it is for the call just before, even on the next line (Part C); after
+                                        // other code on its line it stays the call form, so it is refused as not directly after a call.
+                                        let starts_line = input[..cs.src_pos as usize - 3].rsplit('\n').next().unwrap_or("").trim_ascii().is_empty();
                                         is_on_unwind = ghost_range.in_fn_body
-                                            && is_on_unwind_contents(&input[cs.src_pos as usize..]);
+                                            && is_on_unwind_contents(&input[cs.src_pos as usize..])
+                                            && !(starts_line && last_token_char != Some(')'));
                                         if ghost_range.in_fn_body
                                             && !matches!(cs.peek(), Some(':' | '~'))
                                             && !is_on_unwind

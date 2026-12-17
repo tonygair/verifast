@@ -535,7 +535,7 @@ impl rustc_driver::Callbacks for CompilerCalls {
                 .count();
             let message = match calls_ending_here {
                 1 => continue,
-                0 => "on_unwind is not directly after a call: write it right after the call's closing parenthesis",
+                0 => "on_unwind is not directly after a call: write it right after the call's closing parenthesis (or, for the call on the next line, as //@ on_unwind { .. } on a line of its own)",
                 _ => "on_unwind is not supported here: more than one call ends at this point (for example an overloaded operator, a `?`, or a `for` loop), so which call it is for is not clear. Put the call in a statement of its own, such as `let r = f(..) /*@ on_unwind { .. } @*/;`",
             };
             gr.on_unwind_refused = true;
@@ -3081,7 +3081,7 @@ use rustc_span::RemapPathScopeComponents;
             for annot in &ghost_stmts {
                 if annot.kind == GhostRangeKind::OnUnwind && !annot.on_unwind_refused {
                     panic!(
-                        "on_unwind is not directly after a call, at line {}: write it right after the call's closing parenthesis",
+                        "on_unwind is not directly after a call, at line {}: write it right after the call's closing parenthesis (or, for the call on the next line, as //@ on_unwind {{ .. }} on a line of its own)",
                         annot.start_pos().line
                     );
                 }

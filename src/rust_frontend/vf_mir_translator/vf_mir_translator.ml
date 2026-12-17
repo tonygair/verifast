@@ -3658,6 +3658,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             Ast.static_error (Ast.stmt_loc s)
               "on_unwind is not supported with -ignore_unwind_paths: no unwind path is checked, so these ghost steps would not be checked at all. Verify without -ignore_unwind_paths"
               None
+        | Some s when on_unwind_stmts <> [] ->
+            (* Merged release 2026-12-17: one call, two on_unwind blocks (one directly after it, one on the line before it). Both
+               would run, in an order the text does not show; refuse. *)
+            Ast.static_error (Ast.stmt_loc s)
+              "This call also has a //@ on_unwind { .. } block on the line before it. Write one on_unwind block for a call."
+              None
         | Some s ->
             let id = Printf.sprintf "u%d" (List.length !State.on_unwind_bblocks) in
             let bb : Mir.basic_block =

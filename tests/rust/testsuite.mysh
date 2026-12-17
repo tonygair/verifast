@@ -324,6 +324,7 @@ verifast -allow_should_fail -allow_dead_code on_unwind_ghost.rs
 [ "$(verifast -allow_dead_code on_unwind_ghost_overloaded.rs 2>&1 | grep -o 'more than one call ends at this point' | head -n 1)" = $'more than one call ends at this point' ]
 [ "$(verifast -allow_dead_code on_unwind_ghost_try.rs 2>&1 | grep -o 'more than one call ends at this point' | head -n 1)" = $'more than one call ends at this point' ]
 [ "$(verifast -allow_dead_code on_unwind_ghost_line_form.rs 2>&1 | grep -o 'on_unwind must be written as a block comment directly after' | head -n 1)" = $'on_unwind must be written as a block comment directly after' ]
+[ "$(verifast -allow_dead_code on_unwind_both_forms.rs 2>&1 | grep -o 'This call also has a //@ on_unwind' | head -n 1)" = $'This call also has a //@ on_unwind' ]
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code local_lemma_outer_types.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code local_auto_lemma.rs
 verifast -allow_should_fail auto_lemma_prototype.rs
@@ -596,8 +597,8 @@ verifast -allow_dead_code -allow_should_fail on_unwind_two_sites.rs
 verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail on_unwind_two_sites.rs
 verifast -allow_dead_code -allow_should_fail on_unwind_self_evaluated.rs
 verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail on_unwind_self_evaluated.rs
-verifast -allow_dead_code -allow_should_fail on_unwind_two_blocks.rs
-verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail on_unwind_two_blocks.rs
+[ "$(verifast -allow_dead_code on_unwind_two_blocks.rs 2>&1 | grep -o 'on_unwind is not directly after a call' | head -n 1)" = $'on_unwind is not directly after a call' ]
+[ "$(verifast -ignore_unwind_paths -allow_dead_code on_unwind_two_blocks.rs 2>&1 | grep -o 'on_unwind is not directly after a call' | head -n 1)" = $'on_unwind is not directly after a call' ]
 !verifast -allow_dead_code on_unwind_nested.rs
 !verifast -ignore_unwind_paths -allow_dead_code on_unwind_nested.rs
 !verifast -allow_dead_code on_unwind_in_lemma.rs
