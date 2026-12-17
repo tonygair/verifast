@@ -340,6 +340,7 @@ verifast -ignore_unwind_paths -allow_dead_code max_slice_len_unwind.rs
 verifast -allow_should_fail -allow_dead_code array_mut_ref_param.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_mut_ref_param.rs
 verifast -allow_should_fail -allow_dead_code immutable_local_ref_arg.rs
+verifast -allow_should_fail -allow_dead_code slice_contains.rs
 cd closure_other_crate
   cargo verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code
   cd with_spec
