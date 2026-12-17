@@ -91,9 +91,9 @@ unsafe fn empty<'a>(s: &'a [u8]) -> bool
 //@ req [?q]lifetime_token('a) &*& [_](<[u8]>.share)('a, ?t, s);
 //@ ens [q]lifetime_token('a) &*& result == (s.len() == 0);
 {
-    //@ close std::slice::slice_alive::<u8>(s, std::slice::SliceShared('a, t, q));
+    //@ close std::slice::slice_alive::<u8>(s as *u8, s.len(), std::slice::SliceShared('a, t, q));
     let r = s.is_empty();
-    //@ open std::slice::slice_alive::<u8>(s, _);
+    //@ open std::slice::slice_alive::<u8>(s as *u8, s.len(), _);
     r
 }
 

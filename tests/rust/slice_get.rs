@@ -83,9 +83,9 @@ fn iter_len<'a>(s: &'a [u8]) -> usize
 //@ ens [q]lifetime_token('a) &*& result == s.len();
 //@ on_unwind_ens [q]lifetime_token('a);
 {
-    //@ close std::slice::slice_alive::<u8>(s, std::slice::SliceShared('a, t, q));
+    //@ close std::slice::slice_alive::<u8>(s as *u8, s.len(), std::slice::SliceShared('a, t, q));
     let _it = s.iter();
-    //@ open std::slice::slice_alive::<u8>(s, _);
+    //@ open std::slice::slice_alive::<u8>(s as *u8, s.len(), _);
     s.len()
 }
 

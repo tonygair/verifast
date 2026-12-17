@@ -25,17 +25,17 @@ lem return_elems_or_empty<T>(p: *T, n: i32)
 // The same, as the evidence that the slice is alive (std::slice::slice_alive).
 lem lend_slice_alive<T>(l: *[T])
     req [?f](l as *T)[..l.len()] |-> ?vs;
-    ens [f/2](l as *T)[..l.len()] |-> vs &*& std::slice::slice_alive::<T>(l, std::slice::SliceRead(f/2, vs));
+    ens [f/2](l as *T)[..l.len()] |-> vs &*& std::slice::slice_alive::<T>(l as *T, l.len(), std::slice::SliceRead(f/2, vs));
 {
     lend_elems_or_empty(l as *T, l.len());
-    close std::slice::slice_alive::<T>(l, std::slice::SliceRead(f/2, vs));
+    close std::slice::slice_alive::<T>(l as *T, l.len(), std::slice::SliceRead(f/2, vs));
 }
 
 lem return_slice_alive<T>(l: *[T])
-    req std::slice::slice_alive::<T>(l, std::slice::SliceRead(?f, ?vs)) &*& [?g](l as *T)[..l.len()] |-> vs;
+    req std::slice::slice_alive::<T>(l as *T, l.len(), std::slice::SliceRead(?f, ?vs)) &*& [?g](l as *T)[..l.len()] |-> vs;
     ens [f + g](l as *T)[..l.len()] |-> vs;
 {
-    open std::slice::slice_alive::<T>(l, std::slice::SliceRead(f, vs));
+    open std::slice::slice_alive::<T>(l as *T, l.len(), std::slice::SliceRead(f, vs));
     return_elems_or_empty(l as *T, l.len());
 }
 @*/
@@ -232,9 +232,9 @@ unsafe fn advance_shared<'a, T>(xs: &'a [T])
 //@ req [?q]lifetime_token('a) &*& [_](<[T]>.share)('a, ?t, xs);
 //@ ens [q]lifetime_token('a);
 {
-    //@ close std::slice::slice_alive::<T>(xs, std::slice::SliceShared('a, t, q));
+    //@ close std::slice::slice_alive::<T>(xs as *T, xs.len(), std::slice::SliceShared('a, t, q));
     let mut it = xs.iter();
-    //@ open std::slice::slice_alive::<T>(xs, _);
+    //@ open std::slice::slice_alive::<T>(xs as *T, xs.len(), _);
     //@ close std::slice::elems_alive::<T>(xs as *T, xs.len(), std::slice::OwnerAccess('a, t, q)); //~should_fail
     let _r = it.advance_by(1);
 }
@@ -252,9 +252,9 @@ unsafe fn iter_is_not_owned<'a, T>(xs: &'a [T])
 //@ req [?q]lifetime_token('a) &*& [_](<[T]>.share)('a, ?t, xs);
 //@ ens [q]lifetime_token('a);
 {
-    //@ close std::slice::slice_alive::<T>(xs, std::slice::SliceShared('a, t, q));
+    //@ close std::slice::slice_alive::<T>(xs as *T, xs.len(), std::slice::SliceShared('a, t, q));
     let it = xs.iter();
-    //@ open std::slice::slice_alive::<T>(xs, _);
+    //@ open std::slice::slice_alive::<T>(xs as *T, xs.len(), _);
     //@ std::slice::lend_iter_elems::<'a, T>(it); //~should_fail
 }
 

@@ -27,17 +27,17 @@ lem return_elems_or_empty<T>(p: *T, n: i32)
 
 lem lend_slice_alive<T>(l: *[T])
     req [?f](l as *T)[..l.len()] |-> ?vs;
-    ens [f/2](l as *T)[..l.len()] |-> vs &*& std::slice::slice_alive::<T>(l, std::slice::SliceRead(f/2, vs));
+    ens [f/2](l as *T)[..l.len()] |-> vs &*& std::slice::slice_alive::<T>(l as *T, l.len(), std::slice::SliceRead(f/2, vs));
 {
     lend_elems_or_empty(l as *T, l.len());
-    close std::slice::slice_alive::<T>(l, std::slice::SliceRead(f/2, vs));
+    close std::slice::slice_alive::<T>(l as *T, l.len(), std::slice::SliceRead(f/2, vs));
 }
 
 lem return_slice_alive<T>(l: *[T])
-    req std::slice::slice_alive::<T>(l, std::slice::SliceRead(?f, ?vs)) &*& [?g](l as *T)[..l.len()] |-> vs;
+    req std::slice::slice_alive::<T>(l as *T, l.len(), std::slice::SliceRead(?f, ?vs)) &*& [?g](l as *T)[..l.len()] |-> vs;
     ens [f + g](l as *T)[..l.len()] |-> vs;
 {
-    open std::slice::slice_alive::<T>(l, std::slice::SliceRead(f, vs));
+    open std::slice::slice_alive::<T>(l as *T, l.len(), std::slice::SliceRead(f, vs));
     return_elems_or_empty(l as *T, l.len());
 }
 @*/

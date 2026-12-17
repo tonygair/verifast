@@ -32,17 +32,17 @@ lem return_elems_or_empty<T>(p: *T, n: i32)
 
 lem lend_slice_alive<T>(l: *[T])
     req [?f](l as *T)[..l.len()] |-> ?vs;
-    ens [f/2](l as *T)[..l.len()] |-> vs &*& std::slice::slice_alive::<T>(l, std::slice::SliceRead(f/2, vs));
+    ens [f/2](l as *T)[..l.len()] |-> vs &*& std::slice::slice_alive::<T>(l as *T, l.len(), std::slice::SliceRead(f/2, vs));
 {
     lend_elems_or_empty(l as *T, l.len());
-    close std::slice::slice_alive::<T>(l, std::slice::SliceRead(f/2, vs));
+    close std::slice::slice_alive::<T>(l as *T, l.len(), std::slice::SliceRead(f/2, vs));
 }
 
 lem return_slice_alive<T>(l: *[T])
-    req std::slice::slice_alive::<T>(l, std::slice::SliceRead(?f, ?vs)) &*& [?g](l as *T)[..l.len()] |-> vs;
+    req std::slice::slice_alive::<T>(l as *T, l.len(), std::slice::SliceRead(?f, ?vs)) &*& [?g](l as *T)[..l.len()] |-> vs;
     ens [f + g](l as *T)[..l.len()] |-> vs;
 {
-    open std::slice::slice_alive::<T>(l, std::slice::SliceRead(f, vs));
+    open std::slice::slice_alive::<T>(l as *T, l.len(), std::slice::SliceRead(f, vs));
     return_elems_or_empty(l as *T, l.len());
 }
 @*/
@@ -71,8 +71,8 @@ unsafe fn fold_shared<'a>(bytes: &'a [u8]) -> u64
 {
     //@ close_closure_own::<{closure 0}>(t);
     //@ close u64_own(t, 0);
-    //@ close std::slice::slice_alive::<u8>(bytes, std::slice::SliceShared('a, t, q));
-    bytes.iter/*@::<u8, 'a>@*/() /*@ |it| { open std::slice::slice_alive::<u8>(bytes, _); std::slice::iter_own_from_share::<'a, u8>(it); } @*/
+    //@ close std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), std::slice::SliceShared('a, t, q));
+    bytes.iter/*@::<u8, 'a>@*/() /*@ |it| { open std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), _); std::slice::iter_own_from_share::<'a, u8>(it); } @*/
         .fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, &b| (1 << (b & 0x3f)) | a)
 }
 
@@ -81,9 +81,9 @@ unsafe fn before_semi<'a>(bytes: &'a [u8])
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<[u8]>.share)('a, t, bytes);
 //@ ens thread_token(t) &*& [q]lifetime_token('a);
 {
-    //@ close std::slice::slice_alive::<u8>(bytes, std::slice::SliceShared('a, t, q));
+    //@ close std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), std::slice::SliceShared('a, t, q));
     let it = bytes.iter/*@::<u8, 'a>@*/() /*@ |i| std::slice::iter_own_from_share::<'a, u8>(i); @*/;
-    //@ open std::slice::slice_alive::<u8>(bytes, _);
+    //@ open std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), _);
     take_iter/*@::<'a>@*/(it);
 }
 
@@ -92,9 +92,9 @@ unsafe fn binder_is_value<'a>(bytes: &'a [u8])
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<[u8]>.share)('a, t, bytes);
 //@ ens thread_token(t) &*& [q]lifetime_token('a);
 {
-    //@ close std::slice::slice_alive::<u8>(bytes, std::slice::SliceShared('a, t, q));
+    //@ close std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), std::slice::SliceShared('a, t, q));
     let it = bytes.iter/*@::<u8, 'a>@*/() /*@ |i| assert i.as_slice() == bytes; @*/;
-    //@ open std::slice::slice_alive::<u8>(bytes, _);
+    //@ open std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), _);
     //@ assert it.as_slice() == bytes;
     //@ std::slice::iter_own_from_share::<'a, u8>(it);
     take_iter/*@::<'a>@*/(it);
@@ -165,9 +165,9 @@ unsafe fn attack9<'a>(xs: &'a [u8], ys: &'a [u8]) -> u64
 {
     //@ close_closure_own::<{closure 0}>(t);
     //@ close u64_own(t, 0);
-    //@ close std::slice::slice_alive::<u8>(xs, std::slice::SliceShared('a, t, q));
+    //@ close std::slice::slice_alive::<u8>(xs as *u8, xs.len(), std::slice::SliceShared('a, t, q));
     let _a = xs.iter/*@::<u8, 'a>@*/() /*@ |it| std::slice::iter_own_from_share::<'a, u8>(it); @*/;
-    //@ open std::slice::slice_alive::<u8>(xs, _);
+    //@ open std::slice::slice_alive::<u8>(xs as *u8, xs.len(), _);
     //@ lend_slice_alive(ys);
     ys.iter/*@::<u8, 'a>@*/().fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, &b| (1 << (b & 0x3f)) | a) //~should_fail
 }
@@ -177,9 +177,9 @@ unsafe fn attack11<'a>(bytes: &'a [u8])
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<[u8]>.share)('a, t, bytes);
 //@ ens thread_token(t) &*& [q]lifetime_token('a);
 {
-    //@ close std::slice::slice_alive::<u8>(bytes, std::slice::SliceShared('a, t, q));
+    //@ close std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), std::slice::SliceShared('a, t, q));
     let it = bytes.iter/*@::<u8, 'a>@*/() /*@ |i| assert true; @*/;
-    //@ open std::slice::slice_alive::<u8>(bytes, _);
+    //@ open std::slice::slice_alive::<u8>(bytes as *u8, bytes.len(), _);
     //@ std::slice::iter_own_from_share::<'a, u8>(i); //~should_fail
     take_iter/*@::<'a>@*/(it);
 }
@@ -190,7 +190,7 @@ unsafe fn attack12a<'a>(bytes: &'a [u8], other: &'a [u8])
 //@ ens thread_token(t) &*& [q]lifetime_token('a);
 {
     let mut b = bytes;
-    //@ close std::slice::slice_alive::<u8>(b, std::slice::SliceShared('a, t, q));
+    //@ close std::slice::slice_alive::<u8>(b as *u8, b.len(), std::slice::SliceShared('a, t, q));
     let it = b.iter/*@::<u8, 'a>@*/() /*@ |i| b = other; @*/; //~should_fail
     nop();
 }
@@ -202,9 +202,9 @@ unsafe fn attack12b<'a>(xs: &'a [u8], ys: &'a [u8])
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<[u8]>.share)('a, t, ys) &*& [?f](xs as *u8)[..xs.len()] |-> ?vs;
 //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [f](xs as *u8)[..xs.len()] |-> vs;
 {
-    //@ close std::slice::slice_alive::<u8>(ys, std::slice::SliceShared('a, t, q));
+    //@ close std::slice::slice_alive::<u8>(ys as *u8, ys.len(), std::slice::SliceShared('a, t, q));
     let other = ys.iter/*@::<u8, 'a>@*/();
-    //@ open std::slice::slice_alive::<u8>(ys, _);
+    //@ open std::slice::slice_alive::<u8>(ys as *u8, ys.len(), _);
     //@ lend_slice_alive(xs);
     let it = xs.iter/*@::<u8, 'a>@*/() /*@ |i| { i = other; std::slice::iter_own_from_share::<'a, u8>(i); } @*/;
     //@ return_slice_alive(xs);
@@ -239,10 +239,10 @@ unsafe fn attack3_binder(xs: &[u8])
     //@ close slice_share::<u8>()(k, t, xs);
     //@ leak slice_share::<u8>()(k, t, xs);
     //@ close std::slice::elems_or_empty::<u8>(xs as *u8, 0, nil);
-    //@ close std::slice::slice_alive::<u8>(xs, std::slice::SliceRead(1, nil));
+    //@ close std::slice::slice_alive::<u8>(xs as *u8, xs.len(), std::slice::SliceRead(1, nil));
     //@ let_lft 'k = k;
     let it = xs.iter/*@::<u8, 'k>@*/() /*@ |i| std::slice::iter_own_from_share::<'k, u8>(i); @*/;
-    //@ open std::slice::slice_alive::<u8>(xs, _);
+    //@ open std::slice::slice_alive::<u8>(xs as *u8, xs.len(), _);
     //@ open std::slice::elems_or_empty::<u8>(xs as *u8, 0, nil);
     take_iter(it); //~should_fail
     //@ end_lifetime(k);
@@ -261,9 +261,9 @@ unsafe fn scope_binder_ok(xs: &[u8])
     //@ let_lft 'k = k;
     {
         //@ close std::slice::elems_or_empty::<u8>(xs as *u8, 0, nil);
-        //@ close std::slice::slice_alive::<u8>(xs, std::slice::SliceRead(1, nil));
+        //@ close std::slice::slice_alive::<u8>(xs as *u8, xs.len(), std::slice::SliceRead(1, nil));
         let it = xs.iter/*@::<u8, 'k>@*/() /*@ |i| std::slice::iter_own_from_share::<'k, u8>(i); @*/;
-        //@ open std::slice::slice_alive::<u8>(xs, _);
+        //@ open std::slice::slice_alive::<u8>(xs as *u8, xs.len(), _);
         //@ open std::slice::elems_or_empty::<u8>(xs as *u8, 0, nil);
         take_iter/*@::<'k>@*/(it);
     }

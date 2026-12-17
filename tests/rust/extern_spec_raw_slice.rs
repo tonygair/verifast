@@ -24,9 +24,9 @@ fn empty_slice<'a, T>(s: &'a [T]) -> bool
 //@ ens [q]lifetime_token('a) &*& result == (s.len() == 0);
 //@ on_unwind_ens false;
 {
-    //@ close std::slice::slice_alive::<T>(s, std::slice::SliceShared('a, t, q));
+    //@ close std::slice::slice_alive::<T>(s as *T, s.len(), std::slice::SliceShared('a, t, q));
     let r = s.is_empty();
-    //@ open std::slice::slice_alive::<T>(s, _);
+    //@ open std::slice::slice_alive::<T>(s as *T, s.len(), _);
     r
 }
 
