@@ -611,6 +611,7 @@ verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail g1_min.rs
 verifast -allow_dead_code -allow_should_fail g1_unwind_loops.rs
 verifast -ignore_unwind_paths -allow_dead_code -allow_should_fail g1_unwind_loops.rs
 verifast -allow_dead_code -allow_should_fail g1_unwind_loops_refused.rs
+verifast -allow_dead_code -allow_should_fail g1_unwind_old_shadow.rs
 !verifast -allow_dead_code g1_unwind_on_inv.rs
 !verifast -ignore_unwind_paths -allow_dead_code g1_unwind_on_inv.rs
 !verifast -allow_dead_code g1_unwind_body_ghost.rs

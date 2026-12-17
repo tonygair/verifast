@@ -2497,12 +2497,15 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       begin match unwind_post with
         Some u when unwind_paths_checked ->
         execute_branch begin fun () ->
+          (* The old_x bindings go at the front (as on the normal exit, G426): an earlier binding named old_x (a ghost local,
+             a ?old_x pattern in the loop's req, or an enclosing loop's own old_x) must not hide them. *)
           let env_u =
-            flatmap
-              begin fun (x, t) ->
-                if List.mem x xs then [(x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv)); ("old_" ^ x, t)] else [(x, t)]
-              end
-              env
+            flatmap (fun (x, t) -> if List.mem x xs then [("old_" ^ x, t)] else []) env
+            @ List.map
+                begin fun (x, t) ->
+                  if List.mem x xs then (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv)) else (x, t)
+                end
+                env
           in
           let ghostenv_u = List.map (fun (x, _) -> x) old_xs_tenv @ ghostenv in
           with_context (Executing (h, env_u, asn_loc u, "Producing the loop's on_unwind_ens clause (path after a panic)")) $. fun () ->
