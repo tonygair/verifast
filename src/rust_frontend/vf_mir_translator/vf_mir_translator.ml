@@ -360,8 +360,6 @@ module type VF_MIR_TRANSLATOR_ARGS = sig
   val allow_ignore_ref_creation : bool
   val ignore_ref_creation : bool
   val ignore_unwind_paths : bool
-  val wrapping_arithmetic : bool
-  val trusted_fns : string list
   val rocq_writer : Rocq_writer.rocq_writer
 end
 
@@ -4391,8 +4389,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                        match operator with
                        | Ast.Sub ->
                            (* `0 - expr`, with 0 of the operand's type (see verifast1.ml) *)
-                           let e = Ast.CallExpr (loc, "#rust_neg", [], [], [ LitPat expr ], Static) in
-                           if TranslatorArgs.wrapping_arithmetic then TruncatingExpr (loc, e) else e
+                           Ast.CallExpr (loc, "#rust_neg", [], [], [ LitPat expr ], Static)
                        | _ -> Ast.Operation (loc, operator, [ expr ]) ))
               in
               match rvalue_binder_stmts with
@@ -4454,10 +4451,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                           to be less than the bit width (rustc checks this
                           as overflow; MIR's Shl/Shr would mask it). *)
                        | Ast.ShiftLeft -> Ast.TruncatingExpr (loc, e)
-                       (* -wrapping_arithmetic: MIR's Add, Sub, Mul, Shl and Shr wrap around (or mask the shift
-                          amount). A build with overflow checks panics instead: see -ignore_unwind_paths in rust_fe.ml. The Unchecked
-                          operators are UB on overflow and keep their checks. *)
-                       | Ast.Add | Sub | Mul | ShiftRight when TranslatorArgs.wrapping_arithmetic -> Ast.TruncatingExpr (loc, e)
                        | _ -> e ))
               in
               match rvalue_binder_stmts with
@@ -6121,9 +6114,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let output = rename false output in
     (inputs, output, !names)
 
-  (* If `sig_only`, the function's declaration has no body: it is declared, with its generated contract, but not
-     verified (see -trust_fn). *)
-  let translate_body ?(sig_only = false) (body_tr_defs_ctx : body_tr_defs_ctx) (body_cpn : BodyRd.t)
+  let translate_body (body_tr_defs_ctx : body_tr_defs_ctx) (body_cpn : BodyRd.t)
       =
     let open BodyRd in
     let var_id_trs_map_ref = ref [] in
@@ -6473,8 +6464,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         in
         let contract, assume_false = contract in
         let* body =
-          if sig_only then Ok (mk_fn_decl contract None)
-          else if assume_false then
+          if assume_false then
             Ok
               (mk_fn_decl contract
                  (Some
@@ -6626,10 +6616,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       else newly_verified @ iter (List.map BodyRd.def_path_get newly_verified @ verified_paths) rest
     in
     iter (List.map BodyRd.def_path_get fn_bodies_cpn) (List.filter is_supported closure_bodies_cpn)
-
-  (* The structs of this crate that got a placeholder: without public fields and without a user-defined .own (.own = false) or .share
-     (.share = shareable_place, or false if it implements Copy). These are not the interpretation of the struct. See -trust_fn. *)
-  let placeholder_structs : string list ref = ref []
 
   let translate_visibility (vis : D.visibility) =
     match vis with
@@ -8377,10 +8363,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                  (let inputParamCount, body =
                     if has_public_fields || others_can_make_it then
                       (None, default_struct_own def_loc fds_no_zst "t" "v")
-                    else begin
-                      placeholder_structs := name :: !placeholder_structs;
-                      (Some 2, False def_loc)
-                    end
+                    else (Some 2, False def_loc)
                   in
                   Ast.TypePredDef
                     ( def_loc,
@@ -8405,10 +8388,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                    let place_asn = shareable_place_asn def_loc in
                    if has_public_fields || others_can_make_it then
                      (None, Ast.Sep (def_loc, place_asn, default_struct_share def_loc fds_no_zst "k" "t" "v"))
-                   else begin
-                     placeholder_structs := name :: !placeholder_structs;
-                     (Some 3, if implements_copy then False def_loc else place_asn)
-                   end
+                   else (Some 3, if implements_copy then False def_loc else place_asn)
                  in
                  Ast.TypePredDef
                    ( def_loc,
@@ -10403,26 +10383,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           | Ok true when List.mem name skipped_specless_body_names -> Some name
           | _ -> None)
       in
-      (* -trust_fn: the fns that the user names, one by one, are not verified, but they can be called by the contract that is
-         generated for their signature. TRUSTED: that they satisfy it is the user's claim. *)
-      let trusted_bodies_cpn =
-        Args.trusted_fns |> List.sort_uniq compare |> List.map @@ fun name ->
-          let fail msg = raise (Parser.CompilationError (Printf.sprintf "-trust_fn %s: %s" name msg)) in
-          if not Args.skip_specless_fns then fail "requires -skip_specless_fns; otherwise the function is verified";
-          match List.filter (fun body_cpn -> TrName.translate_def_path (BodyRd.def_path_get body_cpn) = name) bodies_cpn with
-          | [ body_cpn ] ->
-              if not (Capnp.Array.is_empty (ContractRd.annotations_get (BodyRd.contract_get body_cpn))) then
-                fail "the function has an explicit spec, so it is verified";
-              if BodyRd.is_trait_fn_get body_cpn || BodyRd.is_drop_fn_get body_cpn then
-                fail "not supported for default methods of traits and for drop";
-              begin match translate_unsafety (BodyRd.unsafety_get body_cpn) with
-              | Ok false -> ()
-              | _ -> fail "only a safe function has a generated contract"
-              end;
-              body_cpn
-          | [] -> fail "there is no such function in this crate"
-          | _ -> fail "there are several such functions in this crate"
-      in
       let bodies_cpn =
         if Args.skip_specless_fns then
           List.filter
@@ -10622,34 +10582,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         ListAux.split3 bodies_tr_res
       in
       let body_sigs = List.filter_map Fun.id body_sig_opts in
-      (* A trusted fn satisfies its contract if the predicates in it are the interpretations of the types. With a placeholder it can give
-         the caller `false`, or the caller can claim to share anything. The struct need not be in the signature: it can be a type argument,
-         or be in a field or in another struct's .own. So no fn is trusted if there is any placeholder in the crate. *)
-      if trusted_bodies_cpn <> [] && !placeholder_structs <> [] then
-        raise (Parser.CompilationError (Printf.sprintf "-trust_fn requires definitions of .own and .share for every struct of the crate without public fields. Missing for: %s"
-          (String.concat ", " (List.sort_uniq compare !placeholder_structs))));
-      let* trusted_sigs =
-        trusted_bodies_cpn |> ListAux.try_map @@ fun body_cpn ->
-          Rocq_writer.rocq_suppress_output Args.rocq_writer @@ fun () ->
-          let* impl_self_te =
-            match OptionRd.get (BodyRd.impl_self_ty_get body_cpn) with
-            | Nothing -> Ok None
-            | Something ty_cpn ->
-                let* loc = translate_span_data (BodyRd.fn_sig_span_get body_cpn) in
-                let* ty_info = translate_ty (VfMirRd.of_pointer ty_cpn) loc in
-                Ok (Some ty_info.Mir.vf_ty)
-          in
-          Rust_parser.impl_self_type_expr := impl_self_te;
-          let* _, decl, _ =
-            Fun.protect
-              ~finally:(fun () -> Rust_parser.impl_self_type_expr := None)
-              (fun () -> translate_body ~sig_only:true body_tr_defs_ctx body_cpn)
-          in
-          Ok decl
-      in
-      if trusted_bodies_cpn <> [] then
-        Printf.printf "NOT VERIFIED: %d functions, trusted to satisfy their generated contracts (-trust_fn):\n%s\n%!" (List.length trusted_bodies_cpn)
-          (String.concat "\n" (List.map (fun body_cpn -> "  " ^ TrName.translate_def_path (BodyRd.def_path_get body_cpn)) trusted_bodies_cpn));
       (* `vfide` relies on the similarity of the order of function declarations
          over several calls to `verifast` hence we are sorting them since `rustc` does not keep that order the same.
       *)
@@ -10710,12 +10642,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let inherited_names =
         trait_impl_prototypes |> List.filter_map (function Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _) -> Some g | _ -> None)
       in
-      (* The user's claim for a trusted fn is that it satisfies its generated contract. If its trait fn has a contract, callers rely on
-         that one, which can say more. So such a fn is refused. *)
-      trusted_bodies_cpn |> List.iter (fun body_cpn ->
-        let name = TrName.translate_def_path (BodyRd.def_path_get body_cpn) in
-        if List.mem name inherited_names || List.mem name skipped_without_prototype then
-          raise (Parser.CompilationError (Printf.sprintf "-trust_fn %s: the function implements a trait function that has a contract, and callers rely on that contract, not on the generated one" name)));
       (* A safe default method with an explicit spec. Its body is checked against the spec, but safe code, possibly in another crate,
          can override it, and is only known to satisfy the generated contract. So, as for a required fn (see
          translate_trait_required_fn), the explicit spec must follow from the generated contract (G155); if the trait is unsafe, only
@@ -10805,7 +10731,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                         Some ([ Ast.ReturnStmt (l, Some call) ], l), virt, overrides) )
           | body_sig -> body_sig)
       in
-      let trusted_sigs = AstAux.sort_decls_lexically trusted_sigs in
       (* Under -skip_specless_fns, an impl fn without an explicit spec is skipped like any specless fn, also when the
          trait fn has an explicit spec (whose declaration stays, for default bodies and generic code). Such impls are
          not checked against the inherited contract, so they are reported, for a check that none of them matters. *)
@@ -10891,7 +10816,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         @ ghost_decls
         @ List.map
             (modularize_fn_decl module_imports_map)
-            (body_sigs @ trusted_sigs @ default_fn_checks @ body_decls)
+            (body_sigs @ default_fn_checks @ body_decls)
       in
       Ok
         ( headers,
