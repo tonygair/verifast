@@ -93,62 +93,6 @@ mod ops {
 
     }
 
-    // TRUSTED (G99). `start..=end`. The fields are private, and std does not fix what they are once the range is exhausted. So the specs
-    // only say which values are still to come: `first`, `first + 1`, ..., `past - 1`.
-    struct RangeInclusive<Idx>;
-
-    /*@
-
-    fix RangeInclusive::of<Idx>(start: Idx, end: Idx) -> RangeInclusive<Idx>;
-    fix RangeInclusive_first(r: RangeInclusive<usize>) -> i32;
-    fix RangeInclusive_past(r: RangeInclusive<usize>) -> i32;
-
-    lem_auto(RangeInclusive_first(RangeInclusive::of::<usize>(start, end))) RangeInclusive_first_of(start: usize, end: usize);
-        req true;
-        ens RangeInclusive_first(RangeInclusive::of::<usize>(start, end)) == start;
-
-    lem_auto(RangeInclusive_past(RangeInclusive::of::<usize>(start, end))) RangeInclusive_past_of(start: usize, end: usize);
-        req true;
-        ens RangeInclusive_past(RangeInclusive::of::<usize>(start, end)) == end + 1;
-
-    @*/
-
-    impl<Idx> RangeInclusive<Idx> {
-
-        // Only for usize, the one type for which the specs say what the range is.
-        fn new(start: Idx, end: Idx) -> RangeInclusive<Idx>;
-        //@ req typeid(Idx) == typeid(usize);
-        //@ ens result == RangeInclusive::of::<Idx>(start, end);
-        //@ on_unwind_ens false;
-
-    }
-
-    impl std::iter::IntoIterator for std::ops::RangeInclusive<usize> {
-
-        fn into_iter(self: RangeInclusive<usize>) -> RangeInclusive<usize>;
-        //@ req true;
-        //@ ens result == self;
-        //@ on_unwind_ens false;
-
-    }
-
-    impl std::iter::Iterator for std::ops::RangeInclusive<usize> {
-
-        fn next<'a>(self: &'a mut RangeInclusive<usize>) -> std::option::Option<usize>;
-        //@ req *self |-> ?self0;
-        /*@
-        ens *self |-> ?self1 &*&
-            if RangeInclusive_first(self0) < RangeInclusive_past(self0) {
-                RangeInclusive_first(self1) == RangeInclusive_first(self0) + 1 &*& RangeInclusive_past(self1) == RangeInclusive_past(self0) &*&
-                result == std::option::Option::Some(RangeInclusive_first(self0))
-            } else {
-                self1 == self0 &*& result == std::option::Option::None
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-    }
-
     struct RangeTo<Idx> {
         end: Idx,
     }
@@ -881,167 +825,22 @@ mod ptr {
 
     }
 
-    mod mut_ptr {
-
-        // TRUSTED, approved by Tony 2026-12-07 23:26 (Ch18). Proved for copies of core's bodies (library/core/src/ptr/mut_ptr.rs). The results are raw pointers: no access
-        // comes with them. As with `add`, nothing here asks that the memory is still allocated (G377).
-        impl<T> *mut [T] {
-
-            fn is_empty(self: *mut [T]) -> bool;
-            //@ req true;
-            //@ ens result == (self.len() == 0);
-            //@ on_unwind_ens false;
-
-            unsafe fn split_at_mut_unchecked(self: *mut [T], mid: usize) -> (*mut [T], *mut [T]);
-            //@ req mid <= self.len() &*& mid * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(self as *T + mid) == true;
-            /*@
-            ens result.0 as *T == self as *T &*& result.0.len() == mid &*&
-                result.1 as *T == self as *T + mid &*& result.1.len() == self.len() - mid;
-            @*/
-            //@ on_unwind_ens false;
-
-            // Panics if mid is past the end.
-            unsafe fn split_at_mut(self: *mut [T], mid: usize) -> (*mut [T], *mut [T]);
-            //@ req mid * std::mem::size_of::<T>() <= isize::MAX &*& pointer_within_limits(self as *T + mid) == true;
-            /*@
-            ens mid <= self.len() &*& result.0 as *T == self as *T &*& result.0.len() == mid &*&
-                result.1 as *T == self as *T + mid &*& result.1.len() == self.len() - mid;
-            @*/
-            //@ on_unwind_ens true;
-
-            // Only for the specialization below, for a Range<usize>. For a usize, the MIR translator uses slice_get_unchecked_usize, and it refuses the
-            // other index types.
-            unsafe fn get_unchecked_mut<I>(self: *mut [T], index: I) -> *mut T;
-            //@ req false;
-            //@ ens true;
-            //@ on_unwind_ens false;
-
-            // TRUSTED, approved by Tony 2026-12-07 23:30 (Ch18). std docs: "Calling this method with an out-of-bounds index or when `self` is not dereferenceable is undefined
-            // behavior even if the resulting pointer is not used." SOUNDNESS: so the caller must have the full permission for the whole slice. It gets
-            // exactly that permission back, and the result gives no new access. The conditions are those of Ch4's contract for the method of `&mut [T]`.
-            // Proved for a copy of core's body.
-            impl<I> for I = std::ops::Range<usize> {
-
-                unsafe fn get_unchecked_mut<I>(self: *mut [T], index: std::ops::Range<usize>) -> *mut [T];
-                /*@
-                req (self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*&
-                    0 <= index.start &*& index.start <= index.end &*& index.end <= self.len();
-                @*/
-                /*@
-                ens (self as *T)[..self.len()] |-> vs &*&
-                    result as *T == self as *T + index.start &*& result.len() == index.end - index.start;
-                @*/
-                //@ on_unwind_ens false;
-
-            }
-
-        }
-
-    }
-
-}
-
-mod array {
-
-    // TRUSTED (G97). "Returns a mutable slice containing the entire array. Equivalent to `&mut s[..]`." The body is `self`: an unsizing
-    // coercion, which VeriFast translates to the same function. SOUNDNESS: the elements are asked for because `self` must be a valid
-    // reference when the call starts: without them, the array's memory could be gone. The caller gets no more permission than it had.
-    impl<T, N> [T; N] {
-
-        fn as_mut_slice<'a>(self: &'a mut [T; N]) -> &'a mut [T];
-        //@ req [?f](self as *T)[..int_of_const(typeid(N))] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, int_of_const(typeid(N))) == true;
-        //@ ens [f](self as *T)[..int_of_const(typeid(N))] |-> vs &*& result == ptr_unsize_array::<T>(self as pointer, int_of_const(typeid(N)));
-        //@ on_unwind_ens false;
-
-    }
-
 }
 
 mod slice {
 
     struct Iter<'a, T>;
-    
+
     struct IterMut<'a, T>;
-
-    /*@
-
-    // The elements that an IterMut still has to yield: `IterMut_len(it)` elements starting at `IterMut_ptr(it)`.
-    fix IterMut_ptr<'a, T>(it: IterMut<'a, T>) -> *T;
-    fix IterMut_len<'a, T>(it: IterMut<'a, T>) -> usize;
-
-    @*/
-
-    // TRUSTED. `for x in &mut s`: "iter_mut: Returns an iterator that allows modifying each value. The iterator yields all
-    // items from start to end." SOUNDNESS: into_iter asks for the elements because `self` must be a valid reference when the call
-    // starts, and next asks for those that are still to come because it makes a reference to the first of them: without them, the
-    // slice's memory could be gone. The caller gets no more permission than it had.
-    impl<'a, T> std::iter::IntoIterator for &'a mut [T] {
-
-        fn into_iter(self: &'a mut [T]) -> std::slice::IterMut<'a, T>;
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
-        //@ ens [f](self as *T)[..self.len()] |-> vs &*& IterMut_ptr(result) == self as *T &*& IterMut_len(result) == self.len();
-        //@ on_unwind_ens false;
-
-    }
-
-    impl<'a, T> std::iter::Iterator for std::slice::IterMut<'a, T> {
-
-        fn next<'b>(self: &'b mut std::slice::IterMut<'a, T>) -> std::option::Option<&'a mut T>;
-        //@ req *self |-> ?it &*& [?f](IterMut_ptr(it))[..IterMut_len(it)] |-> ?vs;
-        /*@
-        ens *self |-> ?it1 &*& [f](IterMut_ptr(it))[..IterMut_len(it)] |-> vs &*&
-            match result {
-                Option::None => IterMut_len(it) == 0 &*& it1 == it,
-                Option::Some(x) => 0 < IterMut_len(it) &*& x as *T == IterMut_ptr(it) &*& IterMut_ptr(it1) == IterMut_ptr(it) + 1 &*& IterMut_len(it1) == IterMut_len(it) - 1
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-    }
 
     /*@
 
     // The elements that remain to be iterated over (`slice::Iter::as_slice`), as a ghost model of the iterator.
     fix Iter::as_slice<'a, T>(iter: Iter<'a, T>) -> *[T];
 
-    // The bytes that remain to be iterated over, for code that is generic over the byte iterator
-    // (`str::validations::next_code_point`). Unspecified for types other than `slice::Iter<u8>`.
-    fix byte_iter_slice<I>(iter: I) -> option<*[u8]>;
-
-    lem byte_iter_slice_Iter<'a>(iter: Iter<'a, u8>);
-        req true;
-        ens byte_iter_slice::<Iter<'a, u8>>(iter) == some(iter.as_slice());
-
-    // Subtyping (a shorter 'a) does not change the remaining elements.
-    lem Iter_upcast<'a0, 'a1, T>(iter: Iter<'a0, T>);
-        req true;
-        ens upcast::<Iter<'a0, T>, Iter<'a1, T>>(iter).as_slice() == iter.as_slice();
-
-    // How the caller of a method of Iter shows that the elements that remain are still there: an iterator can outlive them in unsafe code,
-    // and an erased 'a says nothing (it is 'static at a call). The methods make references to the elements and compute with their addresses,
-    // and both are undefined behavior after the memory is freed.
-    // - ReadAccess(f, vs): the caller can read the elements, vs.
-    // - OwnerAccess(k, t, q): the elements are the rest of a slice that thread t shares for k (`<[T]>.share`, which slice_share defines:
-    //   the pointer is valid and each element is shared), as an owned Iter<k, T> says, and k has not ended (lend_iter_elems).
-    //   The elements of an array_share alone would not be enough: what <T>.share says is up to T. This relies on what every share must give
-    //   when a reference is made from it: VeriFast asks a program's type to prove init_ref_<S>, which needs [_]frac_borrow(k, ref_initialized_(p))
-    //   (G303), and it holds for the types of the spec files (e.g. slice_share, array_share).
-    // Not checked: that nothing wrote to the elements between two calls (G235).
-    inductive elems_access<T> = ReadAccess(real, list<T>) | OwnerAccess(lifetime_t, thread_id_t, real);
-
     // The n elements at p are the elements from j on of a slice s that thread t shares for k. It gives nothing that the share does not.
     pred elems_in_shared_slice<T>(k: lifetime_t, t: thread_id_t, s: *[T], j: usize, p: *T, n: usize) =
         [_](<[T]>.share)(k, t, s) &*& 0 <= j &*& j <= s.len() &*& p == s as *T + j &*& n == s.len() - j;
-
-    // Lent by lend_iter_elems: the elements that the Iter had, and the lifetime token that keeps them alive.
-    pred iter_elems_lent<T>(k: lifetime_t, t: thread_id_t, q: real, p: *T, n: usize) =
-        [q]lifetime_token(k) &*& elems_in_shared_slice::<T>(k, t, ?s, ?j, p, n);
-
-    pred elems_alive<T>(p: *T, n: usize, a: elems_access<T>) =
-        match a {
-            ReadAccess(f, vs) => [f]p[..n] |-> vs,
-            OwnerAccess(k, t, q) => iter_elems_lent::<T>(k, t, q, p, n)
-        };
 
     // TRUSTED (definition; replaces the abstract <Iter<'a, T>>.own). The interpretation of slice::Iter, as RustBelt's: a safe
     // Iter<'a, T> is a shared borrow, for 'a, of the elements that remain, as a &'a [T] is (Shared_ref_own in prelude_core.rsspec).
@@ -1080,6 +879,10 @@ mod slice {
         close Iter_own::<'a, T>()(t, iter);
     }
 
+    // Lent by lend_iter_elems: the elements that the Iter had, and the lifetime token that keeps them alive.
+    pred iter_elems_lent<T>(k: lifetime_t, t: thread_id_t, q: real, p: *T, n: usize) =
+        [q]lifetime_token(k) &*& elems_in_shared_slice::<T>(k, t, ?s, ?j, p, n);
+
     // Proved from the definition of <Iter<'a, T>>.own.
     lem lend_iter_elems<'a, T>(iter: Iter<'a, T>)
         req <Iter<'a, T>>.own(?t, iter) &*& [?q]lifetime_token('a);
@@ -1108,71 +911,7 @@ mod slice {
 
     @*/
 
-    impl<'a, T> Iter<'a, T> {
-
-        // "Views the underlying data as a subslice of the original data." Reading does not change the iterator.
-        fn as_slice<'b>(self: &'b Iter<'a, T>) -> &'a [T];
-        //@ req [?f](*self |-> ?iter) &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), ?a);
-        //@ ens [f](*self |-> iter) &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), a) &*& result == iter.as_slice();
-        //@ on_unwind_ens false;
-
-    }
-
-    impl<'a, T> std::iter::ExactSizeIterator for std::slice::Iter<'a, T> {
-
-        // "Returns the exact remaining length of the iterator."
-        fn len<'b>(self: &'b std::slice::Iter<'a, T>) -> usize;
-        //@ req [?f](*self |-> ?iter) &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), ?a);
-        //@ ens [f](*self |-> iter) &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), a) &*& result == iter.as_slice().len();
-        //@ on_unwind_ens false;
-
-    }
-
     impl<'a, T> std::iter::Iterator for std::slice::Iter<'a, T> {
-
-        // TRUSTED (Ch22).
-        // "Advances the iterator and returns the next value. Returns None when iteration is finished." That the iterator is unchanged after None is from
-        // the source (slice/iter/macros.rs), not from the documentation.
-        // The caller shows that the elements that remain are still there (elems_alive), and gets that back for the same elements. The result gives no new
-        // access: the caller reads the element with the permission that it has.
-        fn next<'b>(self: &'b mut std::slice::Iter<'a, T>) -> std::option::Option<&'a T>;
-        //@ req *self |-> ?iter0 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), ?a);
-        /*@
-        ens *self |-> ?iter1 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), a) &*&
-            match result {
-                Option::None => iter0.as_slice().len() == 0 &*& iter1 == iter0,
-                Option::Some(r) =>
-                    0 < iter0.as_slice().len() &*& r as *T == iter0.as_slice() as *T &*&
-                    iter1.as_slice() as *T == iter0.as_slice() as *T + 1 &*& iter1.as_slice().len() == iter0.as_slice().len() - 1
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-        // Safety (Iterator::__iterator_get_unchecked, source comment): "must be called with `0 <= idx` and
-        // `idx < self.size()`". The result is a reference to the element at `idx` of what remains (slice/iter/macros.rs).
-        unsafe fn __iterator_get_unchecked<'b>(self: &'b mut std::slice::Iter<'a, T>, idx: usize) -> &'a T;
-        //@ req *self |-> ?iter &*& idx < iter.as_slice().len() &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), ?a);
-        //@ ens *self |-> iter &*& elems_alive::<T>(iter.as_slice() as *T, iter.as_slice().len(), a) &*& result as *T == iter.as_slice() as *T + idx;
-        //@ on_unwind_ens false;
-
-        // "Advances the iterator by `n` elements. [...] will return `Ok(())` if the iterator successfully advances
-        // by `n` elements, or a `Err(NonZero<usize>)` with value `k` if `None` is encountered, where `k` is
-        // remaining number of steps that could not be advanced because the iterator ran out."
-        fn advance_by<'b>(self: &'b mut std::slice::Iter<'a, T>, n: usize) -> std::result::Result<(), std::num::NonZero<usize>>;
-        //@ req *self |-> ?iter0 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), ?a);
-        /*@
-        ens *self |-> ?iter1 &*& elems_alive::<T>(iter0.as_slice() as *T, iter0.as_slice().len(), a) &*&
-            if n <= iter0.as_slice().len() {
-                result == std::result::Result::Ok(std_tuple_0_ {}) &*&
-                iter1.as_slice() as *T == iter0.as_slice() as *T + n &*&
-                iter1.as_slice().len() == iter0.as_slice().len() - n
-            } else {
-                result == std::result::Result::Err(?k) &*& k.get() == n - iter0.as_slice().len() &*&
-                iter1.as_slice() as *T == iter0.as_slice() as *T + iter0.as_slice().len() &*&
-                iter1.as_slice().len() == 0
-            };
-        @*/
-        //@ on_unwind_ens false;
 
         // The contract of a safe function with this signature: the iterator, the initial value and the
         // closure are owned. Calling `f` is sound because a closure can be passed only if its body is
@@ -1187,37 +926,18 @@ mod slice {
     // Safety (std docs): `data` must be non-null, valid for both reads and writes for `len * size_of::<T>()`
     // many bytes, and properly aligned; it must point to `len` consecutive properly initialized values of
     // type `T`; the total size `len * size_of::<T>()` must be no larger than `isize::MAX`.
-    // TRUSTED (G235). The result is a new pointer, and the elements move to it, as for a single value (see create_ref_mut).
-    // `data` gets them back when the new slice ends, as a whole or element by element (see slice_mut_ends).
-    // Not checked: a `&mut [T]` that is borrowed again or moved needs no permission. After any of its elements has ended, that is undefined
-    // behaviour, and it is accepted. Elements that haven't ended can still be written through the slice.
+    // Not checked: that the memory is not accessed through any other pointer, and stays allocated, for the
+    // duration of 'a. As for other slice references (see create_slice_ref in aliasing.rsspec, TODO), the
+    // result is the same pointer and the points-to chunk stays with the caller, so the aliasing rules are
+    // not enforced for the result.
     unsafe fn from_raw_parts_mut<'a, T>(data: *mut T, len: usize) -> &'a mut [T];
-    //@ req data[..len] |-> ?vs &*& slice_ptr_valid::<T>(data, len) == true;
-    /*@
-    ens (result as *T)[..len] |-> vs &*& result.len() == len &*& slice_mut_ends::<T>(result as *T, data, len) &*&
-        (result as *T as pointer).address == (data as pointer).address;
-    @*/
-    //@ on_unwind_ens false;
-
-    // TRUSTED (one text for Ch8, Ch17 and Ch18; Ch8's A9). Safety (std docs): `data` must be non-null, aligned and valid for
-    // reads of `len` consecutive initialized values of type T, which must not be mutated for 'a (except inside an UnsafeCell), of at most
-    // isize::MAX bytes in all. The body is `&*ptr::slice_from_raw_parts(data, len)`, so this is the contract of create_slice_ref: the caller
-    // sets up the new slice (precreate_slice_ref), which shows that the elements are there.
-    unsafe fn from_raw_parts<'a, T>(data: *const T, len: usize) -> &'a [T];
-    //@ req slice_ref_precreated_token::<T>(data, len, ?p) &*& [?f]slice_ref_initialized::<T>(p, len) &*& slice_ptr_valid::<T>(data, len) == true;
-    //@ ens [f]slice_ref_initialized::<T>(p, len) &*& result as *T == p &*& result.len() == len;
+    //@ req data[..len] |-> ?vs &*& data != 0 &*& data as usize % std::mem::align_of::<T>() == 0 &*& len * std::mem::size_of::<T>() <= isize::MAX;
+    //@ ens data[..len] |-> vs &*& result as *T == data &*& result.len() == len;
     //@ on_unwind_ens false;
 
     /*@
 
     @*/
-
-    // `Output` is the element type for an index, and the slice type for a range.
-    trait SliceIndex<T> {
-
-        type Output: ?Sized;
-
-    }
 
     /*@
 
@@ -1229,37 +949,6 @@ mod slice {
         req true;
         ens slice_index_usize::<usize>(i) == some(i);
 
-    // TRUSTED (G97). What an index means, for each index type (std docs of `[T]::get_unchecked_mut` and of the impls of SliceIndex).
-    // Unspecified for the other index types.
-    // Whether `index` is in bounds of a slice of length `len`:
-    fix slice_index_in_bounds<I>(index: I, len: usize) -> bool;
-    // The pointer to the element or the subslice of the slice that starts at `p`:
-    fix slice_index_ptr<T, I>(p: *T, index: I) -> pointer;
-
-    lem_auto(slice_index_in_bounds::<usize>(index, len)) slice_index_in_bounds_usize(index: usize, len: usize);
-        req true;
-        ens slice_index_in_bounds::<usize>(index, len) == (0 <= index && index < len);
-
-    lem_auto(slice_index_ptr::<T, usize>(p, index)) slice_index_ptr_usize<T: ?Sized>(p: *T, index: usize);
-        req true;
-        ens slice_index_ptr::<T, usize>(p, index) == (p + index) as pointer;
-
-    lem_auto(slice_index_in_bounds::<std::ops::Range<usize>>(index, len)) slice_index_in_bounds_Range(index: std::ops::Range<usize>, len: usize);
-        req true;
-        ens slice_index_in_bounds::<std::ops::Range<usize>>(index, len) == (0 <= index.start && index.start <= index.end && index.end <= len);
-
-    lem_auto(slice_index_ptr::<T, std::ops::Range<usize>>(p, index)) slice_index_ptr_Range<T: ?Sized>(p: *T, index: std::ops::Range<usize>);
-        req true;
-        ens slice_index_ptr::<T, std::ops::Range<usize>>(p, index) == ptr_unsize_array::<T>((p + index.start) as pointer, index.end - index.start) as pointer;
-
-    lem_auto(slice_index_in_bounds::<std::ops::RangeTo<usize>>(index, len)) slice_index_in_bounds_RangeTo(index: std::ops::RangeTo<usize>, len: usize);
-        req true;
-        ens slice_index_in_bounds::<std::ops::RangeTo<usize>>(index, len) == (0 <= index.end && index.end <= len);
-
-    lem_auto(slice_index_ptr::<T, std::ops::RangeTo<usize>>(p, index)) slice_index_ptr_RangeTo<T: ?Sized>(p: *T, index: std::ops::RangeTo<usize>);
-        req true;
-        ens slice_index_ptr::<T, std::ops::RangeTo<usize>>(p, index) == ptr_unsize_array::<T>(p as pointer, index.end) as pointer;
-
     // Read access to the elements of a slice. An empty slice has no memory, so there it asks for nothing: a `&[T]` of length 0 may
     // have an address outside every allocation, for which there is no array chunk. (A length is never negative. `<=` is there because
     // ghost code can't always show that.)
@@ -1268,28 +957,6 @@ mod slice {
     @*/
 
     impl<T> [T] {
-
-        // TRUSTED (G216). "Returns an unsafe mutable pointer to the slice's buffer." The body is the cast
-        // `self as *mut [T] as *mut T`. SOUNDNESS: the elements are asked for because `self` must be a valid reference when
-        // the call starts: without them, the slice's memory could be gone. The caller gets no more permission than it had.
-        fn as_mut_ptr<'a>(self: &'a mut [T]) -> *mut T;
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
-        //@ ens [f](self as *T)[..self.len()] |-> vs &*& result == self as *T;
-        //@ on_unwind_ens false;
-
-        // TRUSTED (G122). "Returns a mutable reference to the last item in the slice, or None if it is empty." SOUNDNESS: the
-        // elements are asked for because `self` must be a valid reference when the call starts: without them, the slice's memory
-        // could be gone. The caller gets no more permission than it had.
-        fn last_mut<'a>(self: &'a mut [T]) -> std::option::Option<&'a mut T>;
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
-        /*@
-        ens [f](self as *T)[..self.len()] |-> vs &*&
-            match result {
-                Option::None => self.len() == 0,
-                Option::Some(r) => 1 <= self.len() &*& r as *T == self as *T + (self.len() - 1)
-            };
-        @*/
-        //@ on_unwind_ens false;
 
         // "Returns a reference to an element [...] depending on the type of index. If given a position,
         // returns a reference to the element at that position or None if out of bounds."
@@ -1345,44 +1012,6 @@ mod slice {
 
         }
 
-        // TRUSTED (G93, G97). Safety as for get_unchecked: the index must be in bounds. SOUNDNESS: the elements are asked for because
-        // `self` must be a valid reference when the call starts: without them, the slice's memory could be gone. The caller gets no
-        // more permission than it had.
-        unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: I) -> &'a mut <I as std::slice::SliceIndex<[T]>>::Output;
-        /*@
-        req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*&
-            slice_index_in_bounds::<I>(index, self.len()) == true;
-        @*/
-        //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as pointer == slice_index_ptr::<T, I>(self as *T, index);
-        //@ on_unwind_ens false;
-
-        // The same for `usize`, where `Output` is T.
-        impl<I> for I = usize {
-
-            unsafe fn get_unchecked_mut<I, 'a>(self: &'a mut [T], index: usize) -> &'a mut T;
-            /*@
-            req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true &*&
-                0 <= index &*& index < self.len();
-            @*/
-            //@ ens [f](self as *T)[..self.len()] |-> vs &*& result as *T == self as *T + index;
-            //@ on_unwind_ens false;
-
-        }
-
-        // TRUSTED (Ch22). "Splits the slice into a slice of `N`-element arrays, starting at the beginning of the slice,
-        // and a remainder slice with length strictly less than `N`." "Panics if `N` is zero."
-        // SOUNDNESS: the caller must show that it can read the whole slice, so `self` cannot be a reference to memory that was freed (G338). It gets that
-        // permission back, and the results give no new access.
-        fn as_chunks<N: ?Sized, 'a>(self: &'a [T]) -> (&'a [[T; N]], &'a [T]);
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& 0 < f &*& 0 < int_of_const(typeid(N));
-        /*@
-        ens [f](self as *T)[..self.len()] |-> vs &*&
-            result.0 as *[T; N] as *T == self as *T &*& 0 <= result.0.len() &*&
-            result.0.len() * int_of_const(typeid(N)) + result.1.len() == self.len() &*&
-            result.1 as *T == self as *T + result.0.len() * int_of_const(typeid(N)) &*& 0 <= result.1.len() &*& result.1.len() < int_of_const(typeid(N));
-        @*/
-        //@ on_unwind_ens false;
-
         fn is_empty<'a>(self: &'a [T]) -> bool;
         //@ req true;
         //@ ens result == (self.len() == 0);
@@ -1416,31 +1045,6 @@ mod slice {
             };
         @*/
         //@ on_unwind_ens [f]std::slice::elems_or_empty::<T>(self as *T, self.len(), vs) &*& !(index.end <= self.len());
-
-    }
-
-    // TRUSTED (G122): as `index`, for `&mut s[..end]`. SOUNDNESS: the elements are asked for because `self` must be a valid
-    // reference when the call starts: without them, the slice's memory could be gone. The caller gets no more permission than it had,
-    // also if the call panics.
-    impl<T> std::ops::IndexMut<std::ops::RangeTo<usize>> for [T] {
-
-        fn index_mut<'a>(self: &'a mut [T], index: std::ops::RangeTo<usize>) -> &'a mut [T];
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
-        //@ ens [f](self as *T)[..self.len()] |-> vs &*& index.end <= self.len() &*& result as *T == self as *T &*& result.len() == index.end;
-        //@ on_unwind_ens [f](self as *T)[..self.len()] |-> vs;
-
-    }
-
-    // TRUSTED (G122): the same for `&mut s[start..end]`.
-    impl<T> std::ops::IndexMut<std::ops::Range<usize>> for [T] {
-
-        fn index_mut<'a>(self: &'a mut [T], index: std::ops::Range<usize>) -> &'a mut [T];
-        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
-        /*@
-        ens [f](self as *T)[..self.len()] |-> vs &*& index.start <= index.end &*& index.end <= self.len() &*&
-            result as *T == self as *T + index.start &*& result.len() == index.end - index.start;
-        @*/
-        //@ on_unwind_ens [f](self as *T)[..self.len()] |-> vs;
 
     }
 
@@ -1492,21 +1096,6 @@ mod slice {
     // Range indexing of a `[u8; 4]` (`impl<T, I, const N: usize> Index<I> for [T; N] where [T]: Index<I>`:
     // the slice's indexing): panics unless the range is within bounds; if it returns, the result is the subslice.
     // TRUSTED. The bytes are asked for and given back as for a slice, above (G338).
-    impl std::ops::Index<std::ops::Range<usize>> for [u8; 4] {
-
-        fn index<'a>(self: &'a [u8; 4], index: std::ops::Range<usize>) -> &'a [u8];
-        //@ req [?f](self as *u8)[..4] |-> ?vs &*& 0 < f;
-        /*@
-        ens index.start <= index.end &*& index.end <= 4 &*&
-            result as *u8 == self as *u8 + index.start &*& result.len() == index.end - index.start &*&
-            [f](self as *u8)[..index.start] |-> take(index.start, vs) &*&
-            [f](result as *u8)[..result.len()] |-> take(index.end - index.start, drop(index.start, vs)) &*&
-            [f](self as *u8 + index.end)[..4 - index.end] |-> drop(index.end, vs);
-        @*/
-        //@ on_unwind_ens [f](self as *u8)[..4] |-> vs &*& !(index.start <= index.end && index.end <= 4);
-
-    }
-
     // `a == b` on two `&[u8]` (`impl PartialEq<&B> for &A where A: PartialEq<B>`: compares the referents):
     // true iff the two slices have the same bytes.
     impl<'x, 'y> std::cmp::PartialEq<&'y [u8]> for &'x [u8] {
@@ -1674,18 +1263,6 @@ mod str {
     // The string slice that remains to be iterated over (`Chars::as_str`).
     fix Chars::as_str<'a>(chars: Chars<'a>) -> *str;
 
-    // The string slice that remains to be iterated over (`CharIndices::as_str`) and the byte position of
-    // its start in the original string (`CharIndices::offset`). These are ghost models. The Rust function
-    // `CharIndices::as_str` has a spec below; `CharIndices::offset` has none.
-    fix CharIndices::as_str<'a>(ci: CharIndices<'a>) -> *str;
-    fix CharIndices::offset<'a>(ci: CharIndices<'a>) -> usize;
-
-    // Subtyping (a shorter 'a) does not change the remaining string or the offset.
-    lem CharIndices_upcast<'a0, 'a1>(ci: CharIndices<'a0>);
-        req true;
-        ens upcast::<CharIndices<'a0>, CharIndices<'a1>>(ci).as_str() == ci.as_str() &*&
-            upcast::<CharIndices<'a0>, CharIndices<'a1>>(ci).offset() == ci.offset();
-
     // The byte range `[start, end)` that index `i` selects in `str::get_unchecked`. Only defined for
     // `Range<usize>`; for other index types it is unspecified, so their calls cannot be verified.
     fix str_slice_index_range<I>(i: I) -> pair<usize, usize>;
@@ -1739,14 +1316,6 @@ mod str {
         fn chars<'a>(self: &'a str) -> Chars<'a>;
         //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f &*& is_valid_utf8(bs) == true;
         //@ ens [f](self as *u8)[..self.len()] |-> bs &*& result.as_str() as *u8 == self as *u8 &*& result.as_str().len() == self.len();
-        //@ on_unwind_ens false;
-
-        fn char_indices<'a>(self: &'a str) -> CharIndices<'a>;
-        //@ req [?f](self as *u8)[..self.len()] |-> ?bs &*& 0 < f &*& is_valid_utf8(bs) == true;
-        /*@
-        ens [f](self as *u8)[..self.len()] |-> bs &*&
-            result.as_str() as *u8 == self as *u8 &*& result.as_str().len() == self.len() &*& result.offset() == 0;
-        @*/
         //@ on_unwind_ens false;
 
         fn is_empty<'a>(self: &'a str) -> bool;
@@ -1861,18 +1430,6 @@ mod str {
 
     }
 
-    impl<'a> CharIndices<'a> {
-
-        // "Returns the underlying data as a subslice of the original data." As `Chars::as_str`: the string
-        // slice that remains to be iterated over, which the ghost function `CharIndices::as_str` names.
-        // TRUSTED. The caller must show that it can read it and that it is valid UTF-8, as for `Chars::as_str` (G338).
-        fn as_str<'b>(self: &'b CharIndices<'a>) -> &'a str;
-        //@ req [?f](*self |-> ?ci) &*& [?g](ci.as_str() as *u8)[..ci.as_str().len()] |-> ?bs &*& 0 < g &*& is_valid_utf8(bs) == true;
-        //@ ens [f](*self |-> ci) &*& [g](ci.as_str() as *u8)[..ci.as_str().len()] |-> bs &*& result == ci.as_str();
-        //@ on_unwind_ens false;
-
-    }
-
     impl<'a> std::iter::DoubleEndedIterator for std::str::Chars<'a> {
 
         // Decodes the last UTF-8 sequence of the remaining bytes, which must be valid UTF-8
@@ -1895,61 +1452,6 @@ mod str {
                     drop(chars1.as_str().len(), bs) == char_utf8(c) &*&
                     utf8_seq_len(nth(chars1.as_str().len(), bs)) == char_len_utf8(c) &*&
                     is_valid_utf8(take(chars1.as_str().len(), bs)) == true
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-    }
-
-    // `CharIndices` is modelled by the string that remains to be iterated over (`CharIndices::as_str`)
-    // and the byte position of its start in the original string (`CharIndices::offset`).
-
-    impl<'a> std::iter::Iterator for std::str::CharIndices<'a> {
-
-        // As `Chars::next`; the index is the byte position of the char ("the position of the char"):
-        // `offset()` before the call, which then grows by the char's length.
-        fn next<'b>(self: &'b mut std::str::CharIndices<'a>) -> std::option::Option<(usize, char)>;
-        //@ req *self |-> ?ci0 &*& [?f](ci0.as_str() as *u8)[..ci0.as_str().len()] |-> ?bs &*& is_valid_utf8(bs) == true;
-        /*@
-        ens [f](ci0.as_str() as *u8)[..ci0.as_str().len()] |-> bs &*& *self |-> ?ci1 &*&
-            match result {
-                Option::None => bs == [] &*& ci1.as_str() == ci0.as_str() &*& ci1.offset() == ci0.offset(),
-                Option::Some(r) =>
-                    bs != [] &*&
-                    r.0 == ci0.offset() &*&
-                    char_utf8(r.1) == take(utf8_seq_len(head(bs)), bs) &*&
-                    char_len_utf8(r.1) == utf8_seq_len(head(bs)) &*&
-                    is_unicode_scalar_value(r.1) == true &*&
-                    ci1.as_str() as *u8 == ci0.as_str() as *u8 + utf8_seq_len(head(bs)) &*&
-                    ci1.as_str().len() == ci0.as_str().len() - utf8_seq_len(head(bs)) &*&
-                    ci1.offset() == ci0.offset() + utf8_seq_len(head(bs))
-            };
-        @*/
-        //@ on_unwind_ens false;
-
-    }
-
-    impl<'a> std::iter::DoubleEndedIterator for std::str::CharIndices<'a> {
-
-        // As `Chars::next_back`; the index is the byte position of the char: `offset()` plus the length
-        // of the string that remains after the call. `offset()` does not change.
-        fn next_back<'b>(self: &'b mut std::str::CharIndices<'a>) -> std::option::Option<(usize, char)>;
-        //@ req *self |-> ?ci0 &*& [?f](ci0.as_str() as *u8)[..ci0.as_str().len()] |-> ?bs &*& is_valid_utf8(bs) == true;
-        /*@
-        ens [f](ci0.as_str() as *u8)[..ci0.as_str().len()] |-> bs &*& *self |-> ?ci1 &*&
-            match result {
-                Option::None => bs == [] &*& ci1.as_str() == ci0.as_str() &*& ci1.offset() == ci0.offset(),
-                Option::Some(r) =>
-                    bs != [] &*&
-                    ci1.as_str() as *u8 == ci0.as_str() as *u8 &*&
-                    ci1.as_str().len() == ci0.as_str().len() - char_len_utf8(r.1) &*&
-                    char_len_utf8(r.1) <= ci0.as_str().len() &*&
-                    ci1.offset() == ci0.offset() &*&
-                    r.0 == ci0.offset() + ci1.as_str().len() &*&
-                    is_unicode_scalar_value(r.1) == true &*&
-                    drop(ci1.as_str().len(), bs) == char_utf8(r.1) &*&
-                    utf8_seq_len(nth(ci1.as_str().len(), bs)) == char_len_utf8(r.1) &*&
-                    is_valid_utf8(take(ci1.as_str().len(), bs)) == true
             };
         @*/
         //@ on_unwind_ens false;
@@ -1980,11 +1482,7 @@ mod char {
             ens (dst as *u8)[..char_len_utf8(self)] |-> char_utf8(self) &*&
                 (dst as *u8 + char_len_utf8(self))[..dst.len() - char_len_utf8(self)] |-> drop(char_len_utf8(self), bs0) &*&
                 result as *u8 == dst as *u8 &*& result.len() == char_len_utf8(self) &*&
-                if is_unicode_scalar_value(self) {
-                    is_valid_utf8(char_utf8(self)) == true &*&
-                    // TRUSTED: the encoding is ONE UTF-8 sequence; its lead byte encodes its length.
-                    utf8_seq_len(head(char_utf8(self))) == char_len_utf8(self)
-                } else { true };
+                if is_unicode_scalar_value(self) { is_valid_utf8(char_utf8(self)) == true } else { true };
             @*/
             //@ on_unwind_ens false;
 
