@@ -9,6 +9,44 @@
 
 #![allow(dead_code)]
 
+// `s.iter()` asks for evidence that `s` is alive (std::slice::slice_alive, G338): the slice's share and a part of its
+// lifetime's token (SliceShared), or a part of the read permission, lent for the call by the lemmas below (SliceRead, as in
+// slice_iter_specs.rs). The evidence is given back after the call.
+
+/*@
+lem lend_elems_or_empty<T>(p: *T, n: i32)
+    req [?f]p[..n] |-> ?vs;
+    ens [f/2]p[..n] |-> vs &*& [f/2]std::slice::elems_or_empty::<T>(p, n, vs);
+{
+    match vs { nil => {} cons(v0, vs0) => {} }
+    close [f/2]std::slice::elems_or_empty::<T>(p, n, vs);
+}
+
+lem return_elems_or_empty<T>(p: *T, n: i32)
+    req [?f]std::slice::elems_or_empty::<T>(p, n, ?vs) &*& [?g]p[..n] |-> vs;
+    ens [f + g]p[..n] |-> vs;
+{
+    open std::slice::elems_or_empty::<T>(p, n, vs);
+    if n == 0 { close [f]array::<T>(p, 0, nil); }
+}
+
+lem lend_slice_alive<T>(l: *[T])
+    req [?f](l as *T)[..l.len()] |-> ?vs;
+    ens [f/2](l as *T)[..l.len()] |-> vs &*& std::slice::slice_alive::<T>(l, std::slice::SliceRead(f/2, vs));
+{
+    lend_elems_or_empty(l as *T, l.len());
+    close std::slice::slice_alive::<T>(l, std::slice::SliceRead(f/2, vs));
+}
+
+lem return_slice_alive<T>(l: *[T])
+    req std::slice::slice_alive::<T>(l, std::slice::SliceRead(?f, ?vs)) &*& [?g](l as *T)[..l.len()] |-> vs;
+    ens [f + g](l as *T)[..l.len()] |-> vs;
+{
+    open std::slice::slice_alive::<T>(l, std::slice::SliceRead(f, vs));
+    return_elems_or_empty(l as *T, l.len());
+}
+@*/
+
 unsafe fn take_iter<'a>(it: std::slice::Iter<'a, u8>)
 //@ req thread_token(?t) &*& <std::slice::Iter<'a, u8>>.own(t, it);
 //@ ens thread_token(t);
@@ -33,25 +71,30 @@ unsafe fn fold_shared<'a>(bytes: &'a [u8]) -> u64
 {
     //@ close_closure_own::<{closure 0}>(t);
     //@ close u64_own(t, 0);
-    bytes.iter/*@::<u8, 'a>@*/() /*@ |it| std::slice::iter_own_from_share::<'a, u8>(it); @*/
+    //@ close std::slice::slice_alive::<u8>(bytes, std::slice::SliceShared('a, t, q));
+    bytes.iter/*@::<u8, 'a>@*/() /*@ |it| { open std::slice::slice_alive::<u8>(bytes, _); std::slice::iter_own_from_share::<'a, u8>(it); } @*/
         .fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, &b| (1 << (b & 0x3f)) | a)
 }
 
 // A binder on a ghost command before `;` names the value of the statement's expression.
 unsafe fn before_semi<'a>(bytes: &'a [u8])
-//@ req thread_token(?t) &*& [_](<[u8]>.share)('a, t, bytes);
-//@ ens thread_token(t);
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<[u8]>.share)('a, t, bytes);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
 {
+    //@ close std::slice::slice_alive::<u8>(bytes, std::slice::SliceShared('a, t, q));
     let it = bytes.iter/*@::<u8, 'a>@*/() /*@ |i| std::slice::iter_own_from_share::<'a, u8>(i); @*/;
+    //@ open std::slice::slice_alive::<u8>(bytes, _);
     take_iter/*@::<'a>@*/(it);
 }
 
 // The binder is the value: a fact about it is a fact about the iterator that goes on.
 unsafe fn binder_is_value<'a>(bytes: &'a [u8])
-//@ req thread_token(?t) &*& [_](<[u8]>.share)('a, t, bytes);
-//@ ens thread_token(t);
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<[u8]>.share)('a, t, bytes);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
 {
+    //@ close std::slice::slice_alive::<u8>(bytes, std::slice::SliceShared('a, t, q));
     let it = bytes.iter/*@::<u8, 'a>@*/() /*@ |i| assert i.as_slice() == bytes; @*/;
+    //@ open std::slice::slice_alive::<u8>(bytes, _);
     //@ assert it.as_slice() == bytes;
     //@ std::slice::iter_own_from_share::<'a, u8>(it);
     take_iter/*@::<'a>@*/(it);
@@ -100,67 +143,82 @@ unsafe fn two_binders() -> u8
 
 // ---- Should fail (attack plan, Part B) ----
 
-// 8. No share of the slice in the heap: the lemma's precondition is not met.
+// 8. No share of the slice in the heap: the lemma's precondition is not met. (Since G338, `bytes.iter()` needs evidence that
+// `bytes` is alive; here that is a read permission, which is not a share.)
 unsafe fn attack8<'a>(bytes: &'a [u8]) -> u64
-//@ req thread_token(?t) &*& [?q]lifetime_token('a);
-//@ ens thread_token(t) &*& [q]lifetime_token('a);
-//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?f](bytes as *u8)[..bytes.len()] |-> ?vs;
+//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [f](bytes as *u8)[..bytes.len()] |-> vs;
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& [f](bytes as *u8)[..bytes.len()] |-> vs;
 {
     //@ close_closure_own::<{closure 0}>(t);
     //@ close u64_own(t, 0);
-    bytes.iter/*@::<u8, 'a>@*/() /*@ |it| std::slice::iter_own_from_share::<'a, u8>(it); @*/ //~should_fail
+    //@ lend_slice_alive(bytes);
+    bytes.iter/*@::<u8, 'a>@*/() /*@ |it| { return_slice_alive(bytes); std::slice::iter_own_from_share::<'a, u8>(it); } @*/ //~should_fail
         .fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, &b| (1 << (b & 0x3f)) | a)
 }
 
 // 9. Iterator A is given its ownership; iterator B goes to fold.
 unsafe fn attack9<'a>(xs: &'a [u8], ys: &'a [u8]) -> u64
-//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<[u8]>.share)('a, t, xs);
-//@ ens thread_token(t) &*& [q]lifetime_token('a);
-//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<[u8]>.share)('a, t, xs) &*& [?f](ys as *u8)[..ys.len()] |-> ?vs;
+//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [f](ys as *u8)[..ys.len()] |-> vs;
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& [f](ys as *u8)[..ys.len()] |-> vs;
 {
     //@ close_closure_own::<{closure 0}>(t);
     //@ close u64_own(t, 0);
+    //@ close std::slice::slice_alive::<u8>(xs, std::slice::SliceShared('a, t, q));
     let _a = xs.iter/*@::<u8, 'a>@*/() /*@ |it| std::slice::iter_own_from_share::<'a, u8>(it); @*/;
+    //@ open std::slice::slice_alive::<u8>(xs, _);
+    //@ lend_slice_alive(ys);
     ys.iter/*@::<u8, 'a>@*/().fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, &b| (1 << (b & 0x3f)) | a) //~should_fail
 }
 
 // 11. The binder is not bound in a later ghost command.
 unsafe fn attack11<'a>(bytes: &'a [u8])
-//@ req thread_token(?t) &*& [_](<[u8]>.share)('a, t, bytes);
-//@ ens thread_token(t);
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<[u8]>.share)('a, t, bytes);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
 {
+    //@ close std::slice::slice_alive::<u8>(bytes, std::slice::SliceShared('a, t, q));
     let it = bytes.iter/*@::<u8, 'a>@*/() /*@ |i| assert true; @*/;
+    //@ open std::slice::slice_alive::<u8>(bytes, _);
     //@ std::slice::iter_own_from_share::<'a, u8>(i); //~should_fail
     take_iter/*@::<'a>@*/(it);
 }
 
 // 12a. Ghost code cannot write the program's variables.
 unsafe fn attack12a<'a>(bytes: &'a [u8], other: &'a [u8])
-//@ req thread_token(?t) &*& [_](<[u8]>.share)('a, t, bytes);
-//@ ens thread_token(t);
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<[u8]>.share)('a, t, bytes);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
 {
     let mut b = bytes;
+    //@ close std::slice::slice_alive::<u8>(b, std::slice::SliceShared('a, t, q));
     let it = b.iter/*@::<u8, 'a>@*/() /*@ |i| b = other; @*/; //~should_fail
     nop();
 }
 
 // 12b. Assigning to the binder changes the ghost variable, not the value: the fact is about the new ghost value, and the
 // iterator that goes on is the old one.
+// (Since G338, `xs.iter()` needs evidence that `xs` is alive; here a read permission, which gives no share of xs.)
 unsafe fn attack12b<'a>(xs: &'a [u8], ys: &'a [u8])
-//@ req thread_token(?t) &*& [_](<[u8]>.share)('a, t, ys);
-//@ ens thread_token(t);
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<[u8]>.share)('a, t, ys) &*& [?f](xs as *u8)[..xs.len()] |-> ?vs;
+//@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [f](xs as *u8)[..xs.len()] |-> vs;
 {
+    //@ close std::slice::slice_alive::<u8>(ys, std::slice::SliceShared('a, t, q));
     let other = ys.iter/*@::<u8, 'a>@*/();
+    //@ open std::slice::slice_alive::<u8>(ys, _);
+    //@ lend_slice_alive(xs);
     let it = xs.iter/*@::<u8, 'a>@*/() /*@ |i| { i = other; std::slice::iter_own_from_share::<'a, u8>(i); } @*/;
+    //@ return_slice_alive(xs);
     take_iter/*@::<'a>@*/(it); //~should_fail
 }
 
 
 // 2 (with a binder). end_lifetime in a binder command inside a statement scope: half of the token is held back.
+// (Since G338, `xs.iter()` needs evidence that `xs` is alive: here a read permission.)
 unsafe fn attack2_binder(xs: &[u8])
-//@ req true;
-//@ ens true;
+//@ req [?f](xs as *u8)[..xs.len()] |-> ?vs;
+//@ ens [f](xs as *u8)[..xs.len()] |-> vs;
 {
+    //@ lend_slice_alive(xs);
     //@ let k = begin_lifetime();
     nop();
     //@ let_lft 'k = k;
@@ -169,7 +227,8 @@ unsafe fn attack2_binder(xs: &[u8])
 }
 
 // 3 (with a binder). The ownership of an Iter<'k, u8> made in a statement scope is dropped at its end; it cannot be
-// passed on after it. (The slice is empty, so its share for k is made from nothing but a non-null pointer.)
+// passed on after it. (The slice is empty, so its share for k is made from nothing but a non-null pointer, and the evidence that it
+// is alive, from nothing at all.)
 unsafe fn attack3_binder(xs: &[u8])
 //@ req thread_token(?t) &*& xs.len() == 0 &*& xs as *u8 as usize != 0;
 //@ ens thread_token(t);
@@ -179,8 +238,12 @@ unsafe fn attack3_binder(xs: &[u8])
     //@ div_rem_nonneg_unique((xs as *u8) as usize, 1, (xs as *u8) as usize, 0);
     //@ close slice_share::<u8>()(k, t, xs);
     //@ leak slice_share::<u8>()(k, t, xs);
+    //@ close std::slice::elems_or_empty::<u8>(xs as *u8, 0, nil);
+    //@ close std::slice::slice_alive::<u8>(xs, std::slice::SliceRead(1, nil));
     //@ let_lft 'k = k;
     let it = xs.iter/*@::<u8, 'k>@*/() /*@ |i| std::slice::iter_own_from_share::<'k, u8>(i); @*/;
+    //@ open std::slice::slice_alive::<u8>(xs, _);
+    //@ open std::slice::elems_or_empty::<u8>(xs as *u8, 0, nil);
     take_iter(it); //~should_fail
     //@ end_lifetime(k);
 }
@@ -197,7 +260,11 @@ unsafe fn scope_binder_ok(xs: &[u8])
     //@ leak slice_share::<u8>()(k, t, xs);
     //@ let_lft 'k = k;
     {
+        //@ close std::slice::elems_or_empty::<u8>(xs as *u8, 0, nil);
+        //@ close std::slice::slice_alive::<u8>(xs, std::slice::SliceRead(1, nil));
         let it = xs.iter/*@::<u8, 'k>@*/() /*@ |i| std::slice::iter_own_from_share::<'k, u8>(i); @*/;
+        //@ open std::slice::slice_alive::<u8>(xs, _);
+        //@ open std::slice::elems_or_empty::<u8>(xs as *u8, 0, nil);
         take_iter/*@::<'k>@*/(it);
     }
     //@ end_lifetime(k);

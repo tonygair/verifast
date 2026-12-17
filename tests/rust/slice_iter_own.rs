@@ -4,8 +4,10 @@
 
 // The safe `bytes.iter().fold(...)`: the share of `bytes` for 'a gives the owned Iter that fold asks for.
 fn fold_bytes<'a>(bytes: &'a [u8]) -> u64 {
+    //@ assert thread_token(?t) &*& [?q]lifetime_token('a);
+    //@ close std::slice::slice_alive::<u8>(bytes, std::slice::SliceShared('a, t, q));
     let it = bytes.iter/*@::<u8, 'a>@*/();
-    //@ assert thread_token(?t);
+    //@ open std::slice::slice_alive::<u8>(bytes, _);
     //@ std::slice::iter_own_from_share::<'a, u8>(it);
     //@ close_closure_own::<{closure 0}>(t);
     //@ close u64_own(t, 0);
@@ -14,8 +16,10 @@ fn fold_bytes<'a>(bytes: &'a [u8]) -> u64 {
 
 // Any T, also with interior mutability: own, lend, return, own again.
 fn lend_and_return<'a, T>(xs: &'a [T]) {
-    let it = xs.iter/*@::<T, 'a>@*/();
     //@ assert thread_token(?t) &*& [?q]lifetime_token('a);
+    //@ close std::slice::slice_alive::<T>(xs, std::slice::SliceShared('a, t, q));
+    let it = xs.iter/*@::<T, 'a>@*/();
+    //@ open std::slice::slice_alive::<T>(xs, _);
     //@ std::slice::iter_own_from_share::<'a, T>(it);
     //@ std::slice::lend_iter_elems::<'a, T>(it);
     //@ std::slice::return_iter_elems::<'a, T>(it, 0);
@@ -24,21 +28,29 @@ fn lend_and_return<'a, T>(xs: &'a [T]) {
 
 // The share must be for the Iter's own 'a: one for 'a does not give an Iter<'static>.
 fn outlive<'a>(bytes: &'a [u8]) {
+    //@ assert thread_token(?t) &*& [?q]lifetime_token('a);
+    //@ close std::slice::slice_alive::<u8>(bytes, std::slice::SliceShared('a, t, q));
     let it = bytes.iter/*@::<u8, 'static>@*/();
+    //@ open std::slice::slice_alive::<u8>(bytes, _);
     //@ std::slice::iter_own_from_share::<'static, u8>(it); //~should_fail
 }
 
 // Nor by closing the definition by hand.
 fn outlive_by_hand<'a>(bytes: &'a [u8]) {
+    //@ assert thread_token(?t) &*& [?q]lifetime_token('a);
+    //@ close std::slice::slice_alive::<u8>(bytes, std::slice::SliceShared('a, t, q));
     let it = bytes.iter/*@::<u8, 'static>@*/();
-    //@ assert thread_token(?t);
+    //@ open std::slice::slice_alive::<u8>(bytes, _);
     //@ std::slice::slice_share_length_nonneg::<u8>('a, t, bytes);
     //@ close std::slice::elems_in_shared_slice::<u8>('static, t, bytes, 0, it.as_slice() as *u8, it.as_slice().len()); //~should_fail
 }
 
 // A share for a shorter lifetime 'b does not give an Iter<'a>.
 fn shorter<'a, 'b>(long: &'a [u8], short: &'b [u8]) where 'a: 'b {
+    //@ assert thread_token(?t) &*& [?q]lifetime_token('b);
+    //@ close std::slice::slice_alive::<u8>(short, std::slice::SliceShared('b, t, q));
     let it = short.iter/*@::<u8, 'a>@*/();
+    //@ open std::slice::slice_alive::<u8>(short, _);
     //@ std::slice::iter_own_from_share::<'a, u8>(it); //~should_fail
 }
 
@@ -83,8 +95,10 @@ lem other_thread<'a>(t: thread_id_t, t2: thread_id_t, s: *[std::cell::Cell<u8>],
 
 // What the definition gives is a share: no write access.
 fn no_write<'a>(bytes: &'a [u8]) {
+    //@ assert thread_token(?t) &*& [?q]lifetime_token('a);
+    //@ close std::slice::slice_alive::<u8>(bytes, std::slice::SliceShared('a, t, q));
     let it = bytes.iter/*@::<u8, 'a>@*/();
-    //@ assert thread_token(?t);
+    //@ open std::slice::slice_alive::<u8>(bytes, _);
     //@ std::slice::iter_own_from_share::<'a, u8>(it);
     //@ open std::slice::Iter_own::<'a, u8>()(t, it);
     if bytes.len() > 0 {
