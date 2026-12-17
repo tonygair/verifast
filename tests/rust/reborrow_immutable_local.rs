@@ -15,13 +15,16 @@ unsafe fn read_immutable_local() -> u8
     *r
 }
 
+// Since find_skipped_shared_refs: a reborrow `&*r` where r is an immutable local whose only assignment is the skipped `&x` is skipped as
+// well. It gives no chunk (G339's fault was a chunk that outlived x), only x's address, and the borrow checker keeps x alive while r and s are
+// used. The read through s needs x's own points-to. A reborrow of a reference that came from elsewhere is still refused (reborrow_after_block).
 unsafe fn reborrow_immutable_local() -> u8
 //@ req true;
 //@ ens result == 7;
 {
     let x = 7u8;
     let r = &x;
-    let s = &*r; //~should_fail
+    let s = &*r;
     *s
 }
 

@@ -2276,6 +2276,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let on_unwind_bblocks : Mir.basic_block list ref = ref []
       let handed_on_refs : string list ref = ref []
 
+      (* The locals that hold a shared reference whose creation was skipped (an immutable local, see find_skipped_shared_refs). *)
+      let skipped_shared_refs : string list ref = ref []
+
       let fetch_ghost_stmts_before (l : Ast.loc0) =
         let* gs_before, gs_rem =
           ListAux.try_partition
@@ -3981,6 +3984,47 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        r can't point to those. (It is not enough that the borrow is the only use of r: r can be moved from a variable
        that a raw pointer was made from, or ghost code can end r and the memory be written before the borrow. See round 68's whole_moved.rs and
        whole_ended.rs.) *)
+    (* A shared borrow `&x` of a place in an immutable local x that needs no drop is not translated as a reference creation: it is only
+       the address of x (ignore_ref_creation in translate_rvalue). rustc's MIR often follows it at once with a reborrow, as for a call
+       argument: `r = &x; s = &*r; f(s)`. That reborrow was translated as reborrow_ref(r) or reborrow_ref_implicit(r), which ask for
+       `ref_initialized(&x)`. No lemma makes that chunk for the address of a variable, so `f(&x)` could not be verified.
+       Here we find the locals r whose only assignment is such a skipped creation; a shared reborrow `&*r` from one of them is skipped
+       too (it is the same address as r). SOUNDNESS: this checks no less than the code `f(&x)` without the reborrow, whose creation
+       was already skipped: the reborrow gives no new permission, and the callee's contract is checked as before. r has to be an
+       immutable local with exactly one assignment, so it cannot have been changed to point elsewhere before the reborrow. *)
+    let find_skipped_shared_refs (bblocks_cpn : BasicBlockRd.t list) : string list =
+      let local_of place = LocalDeclIdRd.name_get (PlaceRd.local_get place) in
+      let elems_of place = List.map PlaceElementRd.get (PlaceRd.projection_get_list place) in
+      let assignments = Hashtbl.create 16 in
+      let candidates = ref [] in
+      let count_assignment place = if elems_of place = [] then Hashtbl.add assignments (local_of place) () in
+      let skipped_creation ref_data_cpn =
+        let open RvalueRd.RefData in
+        let place_cpn = place_get ref_data_cpn in
+        (match BorrowKind.get (bor_kind_get ref_data_cpn) with Shared -> true | _ -> false)
+        && List.for_all (function PlaceElementRd.Field _ -> true | _ -> false) (elems_of place_cpn)
+        && not (PlaceRd.local_is_mutable_get place_cpn)
+        && place_does_not_need_drop_get ref_data_cpn
+      in
+      bblocks_cpn
+      |> List.iter (fun bblock_cpn ->
+             BasicBlockRd.statements_get_list bblock_cpn
+             |> List.iter (fun statement_cpn ->
+                    match StatementKindRd.get (StatementRd.kind_get statement_cpn) with
+                    | Assign data ->
+                        let lhs = StatementKindRd.AssignData.lhs_place_get data in
+                        count_assignment lhs;
+                        (match RvalueRd.get (StatementKindRd.AssignData.rhs_rvalue_get data) with
+                        | Ref ref_data_cpn
+                          when elems_of lhs = [] && not (PlaceRd.local_is_mutable_get lhs) && skipped_creation ref_data_cpn ->
+                            candidates := local_of lhs :: !candidates
+                        | _ -> ())
+                    | _ -> ());
+             match TerminatorKindRd.get (TerminatorRd.kind_get (BasicBlockRd.terminator_get bblock_cpn)) with
+             | Call data -> count_assignment (TerminatorKindRd.FnCallData.destination_get data)
+             | _ -> ());
+      !candidates |> List.filter (fun local -> List.length (Hashtbl.find_all assignments local) = 1)
+
     let find_ref_mut_ends (local_decls_cpn : LocalDeclRd.t list) (bblocks_cpn : BasicBlockRd.t list) : (string * string) list =
       let uses = Hashtbl.create 100 in
       let assignments = Hashtbl.create 100 in
@@ -4213,10 +4257,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let (path, line, _), _ = Ast.lexed_loc loc in
           let is_tracked_slice = is_tracked_raw_slice_ref_mut ref_data_cpn in
           let is_tracked = is_tracked_slice || is_tracked_raw_ref_mut ref_data_cpn in
+          (* `&*r`, where r holds a shared reference whose creation was skipped (find_skipped_shared_refs) *)
+          let reborrows_skipped_ref =
+            bor_kind = Shared
+            &&
+            match List.map PlaceElementRd.get (PlaceRd.projection_get_list place_cpn) with
+            | [ PlaceElementRd.Deref ] ->
+                List.mem (LocalDeclIdRd.name_get (PlaceRd.local_get place_cpn)) !State.skipped_shared_refs
+            | _ -> false
+          in
           let ignore_ref_creation =
             bor_kind = Mut && not is_tracked
             ||
             not is_tracked && not place_is_mutable && place_does_not_need_drop
+            ||
+            not is_tracked && reborrows_skipped_ref
             ||
             (* ignore &mut E for now, unless -track_raw_ref_mut *)
             if TranslatorArgs.ignore_ref_creation then true
@@ -6738,6 +6793,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             in
             let bblocks_cpn = basic_blocks_get_list body_cpn in
             if TranslatorArgs.track_raw_ref_mut then State.raw_ref_mut_ends := find_ref_mut_ends local_decls_cpn bblocks_cpn;
+            State.skipped_shared_refs := find_skipped_shared_refs bblocks_cpn;
             let* bblocks =
               Rocq_writer.rocq_print_big_record_field Args.rocq_writer "basic_blocks" @@ fun () ->
                 Rocq_writer.rocq_print_big_list Args.rocq_writer @@ fun () ->
