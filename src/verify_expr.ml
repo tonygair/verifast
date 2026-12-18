@@ -2588,7 +2588,10 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        So each lifetime in the generic arguments must be known here, and the caller must hold a part of its token: half of that part is held
        back for the whole call, so that the lifetime cannot end during it (as `let_lft` and hold_function_lifetime do). 'static does not end. *)
     let h, give_back_closure_lifetimes =
-      if dialect <> Some Rust || pure || l = DummyLoc || not (List.mem l !Ast.rust_calls_holding_lifetimes) then h, (fun h cont -> cont h) else
+      if dialect <> Some Rust || pure || l = DummyLoc || not (List.mem_assoc l !Ast.rust_calls_holding_lifetimes) then h, (fun h cont -> cont h) else
+      (* The lifetimes of the caller that the closures' signatures name, which VeriFast's closure types leave out (G200). The closure's
+         contract gives its body their tokens as well, so they are held too. *)
+      let closure_parent_lifetimes = List.assoc l !Ast.rust_calls_holding_lifetimes in
       let lifetime_token_symb = get_pred_symb "lifetime_token" in
       let lft_of_symb = get_pure_func_symb "lft_of" in
       let typeid_env = extra_typeid_env @ env in
@@ -2603,6 +2606,14 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | t -> type_fold_open acc lifetimes_in t
       in
       let lifetimes = List.fold_left (fun acc (_, tp) -> lifetimes_in acc tp) [] own_tpenv in
+      let lifetimes =
+        List.fold_left
+          (fun acc x ->
+            if not (List.mem_assoc (x ^ "_typeid") typeid_env) then
+              static_error l (Printf.sprintf "This call passes or calls a closure whose signature names the lifetime %s of the item around it, which is not a lifetime parameter of the calling function" x) None;
+            lifetimes_in acc (GhostTypeParam x))
+          lifetimes closure_parent_lifetimes
+      in
       let symb = (lifetime_token_symb, true) in
       let rec hold h give_backs = function
         [] ->
@@ -2615,7 +2626,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let is_token = function Chunk ((g, true), _, _, [k'], _) -> g == lifetime_token_symb && definitely_equal k' k | _ -> false in
         begin match List.filter is_token h with
           [] ->
-          assert_false h env l (Printf.sprintf "This call passes or calls a closure whose signature mentions a lifetime. The caller must hold a part of the token of each lifetime in the generic arguments for the whole call, but no part of lifetime_token(%s) is available" x) None
+          assert_false h env l (Printf.sprintf "This call passes or calls a closure whose signature mentions a lifetime. The caller must hold a part of the token of each lifetime in the generic arguments, and of each lifetime of the item around the closure that its signature names, for the whole call, but no part of lifetime_token(%s) is available" x) None
         | (Chunk (_, targs, coef, ts, size) as token)::_ ->
           let half = real_mul l real_half coef in
           let give_back h cont =
@@ -3428,7 +3439,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | WFunCall (l, "#verifast_call_with_closure_genargs", [], [], Static) ->
       assert_false h env l "Function calls that pass closures are not yet supported" None
     | WFunCall (l, "#verifast_call_with_lifetime_closure", [], [], Static) ->
-      assert_false h env l "This call passes or calls a closure whose signature mentions a lifetime. That is supported only for a call of a std function whose generic arguments name no type of this crate (the closure's contract gives it the tokens of these lifetimes, which nothing asks a caller of call_once, call_mut or call for)" None
+      assert_false h env l "This call passes or calls a closure whose signature mentions a lifetime. That is supported only for a call of a std function whose generic arguments name no type of this crate, in the item around the closure, and only if each lifetime that its signature takes from the items around it is known: written in the signature, or the closure is itself an argument of the call (the closure's contract gives it the tokens of these lifetimes, which nothing asks a caller of call_once, call_mut or call for)" None
     | WFunCall (l, "#rust_write_empty_array", [], [w], Static) ->
       (* `P = []` or `P = [x; 0]`: no bytes are written, so no chunks are needed and none are made. P only has to be aligned (G225). *)
       begin match w with

@@ -133,6 +133,61 @@ fn is_shared_ref_without_cells<'tcx>(tcx: TyCtxt<'tcx>, env: ty::TypingEnv<'tcx>
     target.is_sized(tcx, without_bounds) && target.is_freeze(tcx, without_bounds)
 }
 
+/// See `Body.closureSigParentLifetimes`.
+///
+/// rustc's type of the closure has its signature with every free region erased (writeback), so the named ones are read from the signature
+/// that the user wrote (`user_provided_sigs`): a named early-bound or late-bound lifetime of an item around the closure gets its name, as
+/// the exporter writes it in types (`encode_region`); 'static is left out; regions bound in the signature, and the holes `_` (canonical
+/// variables), are not free lifetimes of the items around it; any other region is "?".
+///
+/// A free region that rustc inferred (not written) is not known by name. It is only accepted if the closure expression is itself an
+/// argument of a call: then the closure's type is in no other place than that call's generic arguments and the closure's own body,
+/// so only that call constrains the region, through the lifetimes in its generic arguments, which the caller must hold. Otherwise "?".
+pub fn closure_sig_parent_lifetimes<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId) -> Vec<String> {
+    let Some(local) = def_id.as_local() else { return vec!["?".to_string()] };
+    let ty = tcx.type_of(def_id).instantiate_identity().skip_normalization();
+    let ty::Closure(_, args) = ty.kind() else { return vec!["?".to_string()] };
+    let sig = args.as_closure().sig();
+    let mut names: Vec<String> = Vec::new();
+    let mut add = |name: String| {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    };
+    match tcx.typeck(local).user_provided_sigs.get(&local) {
+        Some(user_sig) => tcx.for_each_free_region(&user_sig.value, |r| match r.kind() {
+            ty::ReStatic | ty::ReBound(..) => {}
+            ty::ReEarlyParam(p) if p.name.as_str() != "'_" => add(p.name.as_str().to_string()),
+            ty::ReEarlyParam(p) => add(format!("'_{}", p.index)),
+            ty::ReLateParam(lp) => match lp.kind {
+                ty::LateParamRegionKind::Named(def_id) if tcx.item_name(def_id).as_str() != "'_" => {
+                    add(tcx.item_name(def_id).as_str().to_string())
+                }
+                _ => add("?".to_string()),
+            },
+            _ => add("?".to_string()),
+        }),
+        None => add("?".to_string()),
+    }
+    if sig.has_erased_regions() && !is_call_argument(tcx, local) {
+        add("?".to_string());
+    }
+    names
+}
+
+/// Whether the closure expression is directly an argument (or the receiver) of a call
+fn is_call_argument(tcx: TyCtxt<'_>, closure: rustc_hir::def_id::LocalDefId) -> bool {
+    let hir_id = tcx.local_def_id_to_hir_id(closure);
+    match tcx.parent_hir_node(hir_id) {
+        rustc_hir::Node::Expr(e) => match e.kind {
+            rustc_hir::ExprKind::Call(_, args) => args.iter().any(|a| a.hir_id == hir_id),
+            rustc_hir::ExprKind::MethodCall(_, receiver, args, _) => receiver.hir_id == hir_id || args.iter().any(|a| a.hir_id == hir_id),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// See `Body.mappedFnProblem`.
 ///
 /// The original has `o.map(|x| e)`, and the verified crate has `match o { None => None, Some(x) => Some(f__VeriFast_closure(c, x)) }`, where `c` are the

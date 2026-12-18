@@ -1041,6 +1041,10 @@ struct Body {
     # For a closure that Option::map is given: why the verified crate must not write out Option::map and call a named fn in place of the closure;
     # "" if it may. See vf_mir_exporter/src/named_closures.rs.
     mappedFnProblem @36: Text;
+    # For a closure: the lifetimes of the items around it that its signature names, as VeriFast names them in the body of its parent
+    # (lifetimes bound in the signature, 'static and those that rustc erased are left out). "?" stands for one that has no such name.
+    # VeriFast's type of the closure leaves these out (G200). See closure_sig_parent_lifetimes in vf_mir_exporter/src/named_closures.rs.
+    closureSigParentLifetimes @38: List(Text);
     visibility @22: Visibility;
 }
 
