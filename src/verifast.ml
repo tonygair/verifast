@@ -786,6 +786,11 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | None -> ()
       end;
       cont h env
+    | ExprStmt (CallExpr (l, "leave_loop", [], [], [], Static)) when dialect = Some Rust ->
+      (* Ch10 design D: mark this path's next jump out of the innermost requires/ensures loop as an early exit (see the
+         loop's lblenv in WhileStmt with a LoopSpec). Elsewhere the marker is left over, and a leak check refuses it. *)
+      if not pure then static_error l "leave_loop() is a ghost statement." None;
+      cont (Chunk ((get_pred_symb "leave_loop_marker", true), [], real_unit, [], None) :: h) env
     | ExprStmt (CallExpr (l, "produce_limits", [], [], [LitPat (Var (lv, x) as e)], Static)) ->
       if not pure then static_error l "This function may be called only from a pure context." None;
       if List.mem x ghostenv then static_error l "The argument for this call must be a non-ghost variable." None;
@@ -2635,7 +2640,24 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let tenv''' = remove_first_bindings (List.map fst old_xs_tenv) tenv''' in
         cont tenv''' ghostenv h env
       in
-      let lblenv = List.map (fun (lbl, cont) -> (lbl, fun blocks_done sizemap ttenv _ h' env' -> free_locals endBodyLoc h' ttenv env' !locals_to_free (fun h' _ -> exit_loop h' env' (cont blocks_done sizemap)))) lblenv in
+      (* Ch10 design D: a jump out of the loop that finds a `leave_loop_marker()` chunk (made by the ghost statement
+         `leave_loop();` on that path) leaves early: the marker is taken, and execution goes on at the target with this
+         pass's heap and the loop's frame `h`; `post` is neither checked nor produced. SOUNDNESS: in the real execution the
+         heap is this pass's heap, the frame, and what the earlier passes kept back from the `pre` of the pass after them;
+         going on with the first two only forgets the third, as a leak does. Without a marker, the exit is as before. *)
+      let take_leave_loop_marker h' =
+        let symb = get_pred_symb "leave_loop_marker" in
+        let rec iter acc = function
+            [] -> None
+          | Chunk ((g, true), [], coef, [], _)::rest when g == symb && definitely_equal coef real_unit -> Some (List.rev_append acc rest)
+          | c::rest -> iter (c::acc) rest
+        in
+        if dialect = Some Rust then iter [] h' else None
+      in
+      let lblenv = List.map (fun (lbl, cont) -> (lbl, fun blocks_done sizemap ttenv ghostenv_j h' env' -> free_locals endBodyLoc h' ttenv env' !locals_to_free (fun h' _ ->
+        match take_leave_loop_marker h' with
+          Some h' -> cont blocks_done sizemap ttenv ghostenv_j (h' @ h) env'
+        | None -> exit_loop h' env' (cont blocks_done sizemap)))) lblenv in
       let return_cont h' tenv env retval =
         match unwind_post, retval with
           Some u, Some r when unwind_paths_checked && ctxt#query (ctxt#mk_eq r (unwinding_term ())) ->

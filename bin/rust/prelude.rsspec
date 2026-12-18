@@ -110,6 +110,12 @@ lem close_tuple_4_own<T1, T2, T3, T4>(t: thread_id_t, v: (T1, T2, T3, T4));
 
 pred junk();
 
+// Ch10 design D. Made only by the ghost statement `leave_loop();`. A jump out of a requires/ensures loop that finds it in
+// the heap takes it and leaves the loop early: it goes on with this pass's heap and the loop's frame, and the loop's `ens`
+// is not used (see verifast.ml). Abstract: no lemma makes it, so a proof cannot make one; where it is left over, a leak
+// check refuses it.
+pred leave_loop_marker();
+
 fn_type main_full(mainModule: i32) = fn();
     req thread_token(currentThread);
     ens thread_token(currentThread) &*& junk();
