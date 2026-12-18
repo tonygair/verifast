@@ -46,3 +46,40 @@ void outer_old()
     o = o + 1;
   }
 }
+
+// Ghost code in the body may assign the loop's `old_x` or a pattern variable of `requires`; `ensures` still means the
+// values at the start of the pass. Before, the assignment below made the false `ensures x == old_x` provable (each pass adds
+// 1 to x), and never() was reached at run time (stock 26.10 too).
+void assign_old()
+//@ requires true;
+//@ ensures true;
+{
+  int x = 0;
+  while (x < 10)
+  //@ requires true;
+  //@ ensures x == old_x; //~ should_fail
+  {
+    x = x + 1;
+    //@ old_x = x;
+  }
+}
+
+//@ predicate pv(int v) = true;
+
+void assign_pattern_variable()
+//@ requires true;
+//@ ensures true;
+{
+  int x = 0;
+  //@ close pv(0);
+  while (x < 10)
+  //@ requires pv(?v) &*& v == x;
+  //@ ensures pv(v) &*& x == v; //~ should_fail
+  {
+    x = x + 1;
+    //@ open pv(_);
+    //@ close pv(x);
+    //@ v = x;
+  }
+  //@ open pv(_);
+}

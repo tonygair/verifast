@@ -2548,7 +2548,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let bs = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) (List.filter (fun x -> List.mem_assoc x env') xs) in
       let old_xs_env = List.map (fun (x, t) -> ("old_" ^ x, t)) bs in
       let env' = bs @ env' in
+      let env_before_pre = env' in
       produce_asn env [] [] ghostenv' env' pre real_unit None None $. fun h' ghostenv' env' ->
+      (* SOUNDNESS: the names this pass's `requires` binds (its pattern variables), with their values at the start of the pass. *)
+      let pre_bound = List.filter (fun (x, _) -> not (List.mem_assoc x env_before_pre)) env' in
       produce_loop_temporaries l h' env' temps $. fun h' ->
       begin fun cont ->
         match dec with
@@ -2559,13 +2562,22 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end $. fun t_dec ->
       let env' = old_xs_env @ env' in
       let ghostenv' = List.map (fun (x, _) -> x) old_xs_env @ ghostenv' in
+      (* SOUNDNESS: `ensures` and `on_unwind_ens` are about this pass: their `old_x` and the pattern variables of `requires`
+         mean the values at the start of the pass. Ghost code in the body can assign those names (`//@ old_x = x;`); so they
+         are looked up in `pass_start`, put in front of the environment at the end of the body, not in what the body left.
+         Before, such an assignment made a false `ensures` provable (a lemma's loop proved `false`). *)
+      let pass_start = old_xs_env @ pre_bound in
+      (* Java: an exception out of the body leaves the loop; this loop's `old_x` must not reach the `catch`. *)
+      let econt throwl h env exceptp excep = econt throwl h (remove_first_bindings (List.map fst old_xs_env) env) exceptp excep in
       let check_post h' env' =
+        let env' = pass_start @ env' in
         consume_loop_temporaries endBodyLoc h' env' temps $. fun h' ->
         consume_asn rules [] h' env ghostenv' env' post true real_unit $. fun _ h' _ _ _ ->
         check_leaks h' env' endBodyLoc "Loop leaks heap chunks"
       in
       (* G1: this pass is left by a panic; `env'` has this pass's `old_x` and the loop's variables as they are at the panic. *)
       let check_unwind_post u h' env' =
+        let env' = pass_start @ env' in
         consume_loop_temporaries endBodyLoc h' env' temps $. fun h' ->
         with_context (Executing (h', env', asn_loc u, "Consuming the loop's on_unwind_ens clause (path after a panic)")) $. fun () ->
         consume_asn rules [] h' env ghostenv' env' u true real_unit $. fun _ h' _ _ _ ->
