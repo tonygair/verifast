@@ -2655,13 +2655,15 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          heap is this pass's heap, the frame, and what the earlier passes kept back from the `pre` of the pass after them;
          going on with the first two only forgets the third, as a leak does. Without a marker, the exit is as before. *)
       let take_leave_loop_marker h' =
+        (* Rust only: the prelude of the other dialects has no leave_loop_marker. *)
+        if dialect <> Some Rust then None else
         let symb = get_pred_symb "leave_loop_marker" in
         let rec iter acc = function
             [] -> None
           | Chunk ((g, true), [], coef, [], _)::rest when g == symb && definitely_equal coef real_unit -> Some (List.rev_append acc rest)
           | c::rest -> iter (c::acc) rest
         in
-        if dialect = Some Rust then iter [] h' else None
+        iter [] h'
       in
       let lblenv = List.map (fun (lbl, cont) -> (lbl, fun blocks_done sizemap ttenv ghostenv_j h' env' -> free_locals endBodyLoc h' ttenv env' !locals_to_free (fun h' _ ->
         match take_leave_loop_marker h' with
