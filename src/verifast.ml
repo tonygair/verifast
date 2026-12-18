@@ -2532,7 +2532,23 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       consume_loop_temporaries l h env temps $. fun h ->
       consume_asn rules [] h env ghostenv env pre true real_unit $. fun _ h ghostenv env _ ->
       let bs = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) (List.filter (fun x -> List.mem_assoc x env') xs) in
-      let old_xs_env = List.map (fun (x, t) -> ("old_" ^ x, t)) bs in
+      (* SOUNDNESS: EVERY variable x the loop assigns gets its own old_x, in the same set of names as old_xs_tenv: at the
+         start of the pass (here), at the back edge, and on the exit. Its value is x's value there; if x has no value
+         there (declared, not yet assigned), a fresh symbol. Before, a variable with no value at the loop's entry got no
+         own old_x, though old_x was in the loop's tenv: `ensures` then read an enclosing binding named old_x (a ghost
+         local) at the end of the pass and on the exit, but x's value in the hypothesis made at the back edge, so the
+         induction rested on two different old_x (found by the attack on the old_x fix; ea2af504 and f7f2bbeb accept it). *)
+      let old_xs_names = list_remove_dups xs in
+      let old_bindings_from env =
+        List.map
+          begin fun x ->
+            match try_assoc x env with
+              Some t -> ("old_" ^ x, t)
+            | None -> ("old_" ^ x, get_unique_var_symb_ ("old_" ^ x) (List.assoc x tenv) true)
+          end
+          old_xs_names
+      in
+      let old_xs_env = old_bindings_from bs in
       let env' = bs @ env' in
       let env_before_pre = env' in
       produce_asn env [] [] ghostenv' env' pre real_unit None None $. fun h' ghostenv' env' ->
@@ -2585,13 +2601,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         (* The old_x bindings go at the front of the environment, as for the body check above:
            lookup takes the first match, so an earlier binding named old_x (a ghost local named old_x,
            or the old_x of an enclosing requires/ensures loop) must not hide them. *)
-        let old_xs_env_exit =
-          flatmap
-            begin fun (x, t) ->
-              if List.mem x xs then [("old_" ^ x, t)] else []
-            end
-            env
-        in
+        let old_xs_env_exit = old_bindings_from env in
         (* Bindings that do not change keep their identity (`b`), so that an enclosing loop finds its own old_x
            bindings again (remove_own_bindings). *)
         let env_after =
@@ -2667,14 +2677,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end;
       let bs' = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) xs in
       let env'' =
-        (flatmap
-          begin fun (x, t) ->
-            if List.mem x xs then
-                [("old_" ^ x, t)]
-            else
-                []
-          end
-          env'')
+        old_bindings_from env''
         @
         (List.map
           begin fun (x, t) ->

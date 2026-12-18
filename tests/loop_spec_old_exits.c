@@ -172,6 +172,65 @@ int real_old_other_name()
   return old_y;
 }
 
+// y is assigned in the loop but has no value at its entry, and an enclosing ghost local is named old_y (third attack round
+// on the old_x fix). The loop's own old_y (a fresh value where y has none) hides the ghost local at the end of the pass, at
+// the back edge and on the exit. Before, the ghost local (7) was read at the end of the pass and on the exit, but y's value
+// in the hypothesis made at the back edge: the false ensures verified, and unbound_y_outer_old_y(2) returns 2, not 99
+// (ea2af504 and f7f2bbeb too).
+int unbound_y_outer_old_y(int n)
+//@ requires 1 <= n &*& n <= 1000;
+//@ ensures result == 99;
+{
+  //@ int old_y = 7;
+  int x = 0;
+  int y;
+  while (x < n)
+  //@ requires 0 <= x &*& x <= n;
+  //@ ensures (old_y != 7 || old_x >= n || x == 99) && (old_y == 7 || x == 99); //~ should_fail
+  {
+    y = 5;
+    x = x + 1;
+  }
+  return x;
+}
+
+// Control: the same with y initialized, so the loop has its own old_y (y's value): refused the same way, before and now.
+int init_y_outer_old_y(int n)
+//@ requires 1 <= n &*& n <= 1000;
+//@ ensures result == 99;
+{
+  //@ int old_y = 7;
+  int x = 0;
+  int y = 0;
+  while (x < n)
+  //@ requires 0 <= x &*& x <= n;
+  //@ ensures (old_y != 7 || old_x >= n || x == 99) && (old_y == 7 || x == 99); //~ should_fail
+  {
+    y = 5;
+    x = x + 1;
+  }
+  return x;
+}
+
+// The same shape with a true ensures verifies: no refusal for a variable with no value at the entry.
+int unbound_y_outer_old_y_holds(int n)
+//@ requires 1 <= n &*& n <= 1000;
+//@ ensures result == n;
+{
+  //@ int old_y = 7;
+  int x = 0;
+  int y;
+  while (x < n)
+  //@ requires 0 <= x &*& x <= n;
+  //@ ensures x == n;
+  {
+    y = 5;
+    x = x + 1;
+  }
+  //@ assert old_y == 7;
+  return x;
+}
+
 // The body assigns `old_x` inside a C11 `_Generic`, where a check for assignments would not see it. The assignment's
 // binding stays in front (the loop's own bindings are removed by position), so at the back edge the next pass's `requires`
 // reads `old_x` as the body left it (1000): `old_x == x - 1` is false. Before, the back edge removed the assignment's

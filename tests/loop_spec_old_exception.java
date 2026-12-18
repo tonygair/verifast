@@ -74,4 +74,24 @@ class Test {
     }
     return old_y;
   }
+
+  // y is assigned in the loop but has no value at its entry, and an enclosing ghost local is named old_y (third attack
+  // round on the old_x fix). The loop's own old_y hides the ghost local everywhere. Before, the false ensures verified and
+  // unbound_y_outer_old_y(2) returns 2, not 99.
+  static int unbound_y_outer_old_y(int n)
+  //@ requires 1 <= n &*& n <= 1000;
+  //@ ensures result == 99;
+  {
+    //@ int old_y = 7;
+    int x = 0;
+    int y;
+    while (x < n)
+    //@ requires 0 <= x &*& x <= n;
+    //@ ensures (old_y != 7 || old_x >= n || x == 99) && (old_y == 7 || x == 99); //~ should_fail
+    {
+      y = 5;
+      x = x + 1;
+    }
+    return x;
+  }
 }
