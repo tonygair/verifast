@@ -83,3 +83,94 @@ void assign_pattern_variable()
   }
   //@ open pv(_);
 }
+
+// A ghost local named old_x that the body assigns (second attack round on the old_x fix, 2026-12-18). An assignment adds a
+// binding in front of the environment, so removing the first binding named old_x removed the assignment's and left the
+// loop's own. The loop's own old_x bindings are now removed by position.
+
+// After the loop, the ghost local has the value the body gave it (100), not the loop's old_x (x at the start of the last
+// pass). Before, both asserts verified.
+void ghost_local_assigned_exit()
+//@ requires true;
+//@ ensures true;
+{
+  int x = 0;
+  //@ int old_x = 100;
+  while (x < 2)
+  //@ requires 0 <= x &*& x <= 2;
+  //@ ensures true;
+  {
+    x = x + 1;
+    //@ old_x = 100;
+  }
+  //@ assert old_x == x; //~ should_fail
+}
+
+void ghost_local_assigned_exit_holds()
+//@ requires true;
+//@ ensures true;
+{
+  int x = 0;
+  //@ int old_x = 100;
+  while (x < 2)
+  //@ requires 0 <= x &*& x <= 2 &*& old_x == 100;
+  //@ ensures true;
+  {
+    x = x + 1;
+    //@ old_x = 100;
+  }
+  //@ assert old_x == 100;
+}
+
+// At the back edge, the next pass's requires reads the ghost local as the body left it (1000), not the loop's old_x.
+// Before, this verified.
+void ghost_local_assigned_back_edge()
+//@ requires true;
+//@ ensures true;
+{
+  int x = 0;
+  //@ int old_x = -1;
+  while (x < 10)
+  //@ requires old_x == x - 1; //~ should_fail
+  //@ ensures true;
+  {
+    x = x + 1;
+    //@ old_x = 1000;
+  }
+}
+
+void ghost_local_assigned_back_edge_holds()
+//@ requires true;
+//@ ensures true;
+{
+  int x = 0;
+  //@ int old_x = -1;
+  while (x < 10)
+  //@ requires old_x == x - 1;
+  //@ ensures true;
+  {
+    x = x + 1;
+    //@ old_x = x - 1;
+  }
+}
+
+// The body assigns `old_x` inside a C11 `_Generic`, where a check for assignments would not see it. The assignment's
+// binding stays in front (the loop's own bindings are removed by position), so at the back edge the next pass's `requires`
+// reads `old_x` as the body left it (1000): `old_x == x - 1` is false. Before, the back edge removed the assignment's
+// binding by name, left the loop's own `old_x` (x at the start of the pass) in front, the false `requires` was accepted,
+// and never() was reached at run time.
+void generic_assign_back_edge()
+//@ requires true;
+//@ ensures true;
+{
+  int x = 0;
+  //@ int old_x = -1;
+  while (x < 10)
+  //@ requires old_x == x - 1; //~ should_fail
+  //@ ensures true;
+  {
+    if (x == 5) never();
+    x = x + 1;
+    //@ int dummy = _Generic(0, int: (old_x = 1000));
+  }
+}
