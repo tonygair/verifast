@@ -525,7 +525,10 @@ impl rustc_driver::Callbacks for CompilerCalls {
         // more than once gives one body per expansion, all with a call at the same place, and the range then belongs to that
         // call in each of them (as any other ghost range in the macro belongs to each expansion). If no body has a call that
         // ends there, or some body has more than one, it is an ordinary error here (reported before any body is verified),
-        // and the range is attached to no call (see encode_fn_call_data and encode_body).
+        // and the range is attached to no call (see encode_fn_call_data and encode_body). As for every ghost range, a body
+        // only gets the ranges that lie in its own source span: a `macro_rules!` defined inside one function and used in a
+        // function nested in it gives the steps to the outer function only. That is sound (ghost steps left out can only make
+        // a proof fail, never pass), but the nested function then fails as if it had no `on_unwind`.
         for gr in ghost_ranges.iter_mut() {
             if gr.kind != preprocessor::GhostRangeKind::OnUnwind {
                 continue;
