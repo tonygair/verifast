@@ -1750,7 +1750,24 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               in
               Ok (own, shr, full_bor_content, points_to, Some pointee_fbc)
           | Mir.Not ->
-              let own tid l = ptee_shr lft tid l in
+              (* SOUNDNESS (G306). For a `&'a [T; N]`, the share of the pointee is written as `<[T; N]>.share`, which
+                 bin/rust/prelude_core.rsspec defines as Array_share: the elements' shares and slice_ptr_valid of the address
+                 (non-null, aligned, ...), as for `&'a [T]` in slice_ref_ty_info. The elements alone (translate_array_ty's shr,
+                 `array_share`) say nothing about the address if N is 0. This is also the form that a user spec's
+                 `<&'a [T; N]>.own` (Shared_ref_own) has inside, so the two can be converted (consume_chunk_core). *)
+              let own tid l =
+                match ty_cpn.kind with
+                | Array _ ->
+                    Ok
+                      (CoefAsn
+                         ( loc,
+                           DummyPat,
+                           ExprCallExpr
+                             ( loc,
+                               TypePredExpr (loc, pointee_ty, "share"),
+                               [ LitPat lft; LitPat tid; LitPat l ] ) ))
+                | _ -> ptee_shr lft tid l
+              in
               let shr lft tid l =
                 Error
                   "Calling a function with a shared reference type as a \

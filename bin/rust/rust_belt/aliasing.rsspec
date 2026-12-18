@@ -12,9 +12,10 @@ fn reborrow_ref_implicit<T>(x: *T) -> *T;
 // for `r.contains(..)` or `r.len()` with `r: &[T; N]`), ONLY IF T HAS NO UnsafeCell: the translator uses this instead of
 // reborrow_ref_implicit when the exporter's placeIsFreezeArray holds (is_freeze_for_array_reborrow: the scalars, arrays of
 // such, a struct of the program without a cell or type parameters, or a type parameter whose bounds make it Freeze). It asks
-// for what the owner of a `&'k [T; N]` holds (the generated contract of a safe fn gives exactly this, see translate_array_ty
-// in vf_mir_translator.ml; `<[T; N]>.share`, Array_share, contains it): each element's share at k, and k alive. It gives
-// both back and no new chunk; the result is r itself.
+// for what the owner of a `&'k [T; N]` holds, `<[T; N]>.share` (Array_share: the address is valid, slice_ptr_valid, and
+// each element's share at k; the generated contract of a safe fn gives exactly this, see translate_ref_ty in
+// vf_mir_translator.ml), and k alive. It gives both back and no new chunk; the result is r itself. (It asked for the
+// elements' array_share alone until the generated contract gave Array_share; asking for more cannot accept more.)
 // SOUNDNESS: reborrow_ref_implicit asks for `[_]frac_borrow(k, ref_initialized_(x))` and a token for k, that is: x is a
 // reference that was made while there was a whole value there, and its memory is still lent (k alive). For N > 0 and an
 // element type without a cell, the element shares give that: a share at k of a type with bytes and no UnsafeCell keeps
@@ -31,7 +32,7 @@ fn reborrow_ref_implicit<T>(x: *T) -> *T;
 // reborrow of a dangling reference that reborrow_ref_implicit refuses (array_shared_reborrow.rs, cell_elem_freed). For
 // those arrays the translator keeps reborrow_ref_implicit, whose `frac_borrow(k, ref_initialized_(x))` is only made for x
 // itself; G258 and G269 (dangling references to cells reached in other ways) stay open there, unchanged.
-// N = 0: array_share is true, so this asks only for a live token (compare G306, where the share of `[T; 0]` was true at
+// N = 0: array_share is true, so this asks only for slice_ptr_valid of x and a live token (compare G306, where the share of `[T; 0]` was true at
 // any address, null too, and init_ref_share then made a reference at null). Nothing like that can happen here: the result
 // is the same pointer, and no chunk is given, so this cannot make a share or a ref_initialized anywhere. And a reborrow
 // of a reference to a value of size 0 accesses no memory. It is defined if r is not null and is aligned, and that is a
@@ -39,6 +40,6 @@ fn reborrow_ref_implicit<T>(x: *T) -> *T;
 // slice_ptr_valid in init_ref_share) and cannot lose: unlike memory, an address cannot be freed or written.
 // Only for arrays: the share of an array is defined by the library, not by the program.
 fn reborrow_array_ref_implicit<T, N>(x: *[T; N]) -> *[T; N];
-//@ req [?f]array_share::<T>(?k, ?t, x as *T, int_of_const(typeid(N))) &*& [?q]lifetime_token(k);
-//@ ens [f]array_share::<T>(k, t, x as *T, int_of_const(typeid(N))) &*& [q]lifetime_token(k) &*& result == x;
+//@ req [?f](<[T; N]>.share)(?k, ?t, x) &*& [?q]lifetime_token(k);
+//@ ens [f](<[T; N]>.share)(k, t, x) &*& [q]lifetime_token(k) &*& result == x;
 //@ on_unwind_ens false;

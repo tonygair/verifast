@@ -112,15 +112,15 @@ unsafe fn takes_u32_ref(x: &u32)
 
 // Verified: a const generic N, passed on as an array. The share and the token are given back.
 unsafe fn pass_const<'a, const N: usize>(r: &'a [u8; N]) -> usize
-//@ req [_]array_share::<u8>('a, ?t, r as *u8, int_of_const(typeid(N))) &*& [?q]lifetime_token('a);
-//@ ens [_]array_share::<u8>('a, t, r as *u8, int_of_const(typeid(N))) &*& [q]lifetime_token('a);
+//@ req [_](<[u8; N]>.share('a, ?t, r)) &*& [?q]lifetime_token('a);
+//@ ens [_](<[u8; N]>.share('a, t, r)) &*& [q]lifetime_token('a);
 {
     takes_array(r)
 }
 
 // Verified: `[char; N]` with a const generic N.
 unsafe fn pass_char_const<'a, const N: usize>(r: &'a [char; N]) -> usize
-//@ req [_]array_share::<char>('a, ?t, r as *char, int_of_const(typeid(N))) &*& [?q]lifetime_token('a);
+//@ req [_](<[char; N]>.share('a, ?t, r)) &*& [?q]lifetime_token('a);
 //@ ens [q]lifetime_token('a);
 {
     takes_char_array(r)
@@ -132,7 +132,7 @@ fn safe_char_const<'a, const N: usize>(r: &'a [char; N]) -> usize {
 
 // Verified: a type parameter with a Freeze bound.
 unsafe fn pass_freeze_t<'a, T: Freeze, const N: usize>(r: &'a [T; N]) -> usize
-//@ req [_]array_share::<T>('a, ?t, r as *T, int_of_const(typeid(N))) &*& [?q]lifetime_token('a);
+//@ req [_](<[T; N]>.share('a, ?t, r)) &*& [?q]lifetime_token('a);
 //@ ens [q]lifetime_token('a);
 {
     takes_t_array(r)
@@ -140,7 +140,7 @@ unsafe fn pass_freeze_t<'a, T: Freeze, const N: usize>(r: &'a [T; N]) -> usize
 
 // Verified: a fixed N, with a slice method.
 unsafe fn len_fixed<'a>(r: &'a [u8; 4]) -> usize
-//@ req [_]array_share::<u8>('a, ?t, r as *u8, 4) &*& [?q]lifetime_token('a);
+//@ req [_](<[u8; 4]>.share('a, ?t, r)) &*& [?q]lifetime_token('a);
 //@ ens [q]lifetime_token('a);
 {
     r.len()
@@ -148,7 +148,7 @@ unsafe fn len_fixed<'a>(r: &'a [u8; 4]) -> usize
 
 // Verified: a fixed N, passed on as a slice.
 unsafe fn pass_fixed<'a>(r: &'a [u8; 4]) -> usize
-//@ req [_]array_share::<u8>('a, ?t, r as *u8, 4) &*& [?q]lifetime_token('a);
+//@ req [_](<[u8; 4]>.share('a, ?t, r)) &*& [?q]lifetime_token('a);
 //@ ens [q]lifetime_token('a);
 {
     takes_slice(r)
@@ -156,19 +156,85 @@ unsafe fn pass_fixed<'a>(r: &'a [u8; 4]) -> usize
 
 // Verified: N = 0.
 unsafe fn pass_empty<'a>(r: &'a [u8; 0]) -> usize
-//@ req [_]array_share::<u8>('a, ?t, r as *u8, 0) &*& [?q]lifetime_token('a);
+//@ req [_](<[u8; 0]>.share('a, ?t, r)) &*& [?q]lifetime_token('a);
 //@ ens [q]lifetime_token('a);
 {
     takes_slice(r)
 }
 
-// Verified: the share as `<[u8; 4]>.share` (Array_share), opened.
-unsafe fn type_share<'a>(r: &'a [u8; 4]) -> usize
-//@ req [_](<[u8; 4]>.share('a, ?t, r)) &*& [?q]lifetime_token('a);
+// Verified: the share closed by the program from the address's validity and the elements' shares.
+unsafe fn closed_share<'a>(r: &'a [u8; 4]) -> usize
+//@ req [_]array_share::<u8>('a, ?t, r as *u8, 4) &*& slice_ptr_valid::<u8>(r as *u8, 4) == true &*& [?q]lifetime_token('a);
 //@ ens [q]lifetime_token('a);
 {
-    //@ open Array_share::<u8, 4>()('a, t, r);
+    //@ assert [?f]array_share::<u8>('a, t, r as *u8, 4);
+    //@ close [f]Array_share::<u8, 4>()('a, t, r);
     r.len()
+}
+
+// Refused: the elements' shares alone, without the address's validity. For N = 0 they say nothing (array_share is true), so
+// r could be null or misaligned: the reborrow, and a safe callee, assume it is not.
+unsafe fn elems_only_empty<'a>(r: &'a [u8; 0]) -> usize
+//@ req [_]array_share::<u8>('a, ?t, r as *u8, 0) &*& [?q]lifetime_token('a);
+//@ ens true;
+{
+    r.len() //~should_fail
+}
+
+unsafe fn elems_only<'a>(r: &'a [u8; 4]) -> usize
+//@ req [_]array_share::<u8>('a, ?t, r as *u8, 4) &*& [?q]lifetime_token('a);
+//@ ens true;
+{
+    r.len() //~should_fail
+}
+
+// Refused: a safe fn taking `&[u32; 0]` called with a reference of which only the elements' shares are known.
+fn safe_takes_empty_u32(r: &[u32; 0]) -> usize {
+    0
+}
+
+unsafe fn call_safe_elems_only<'a>(r: &'a [u32; 0])
+//@ req thread_token(?t) &*& [_]array_share::<u32>('a, t, r as *u32, 0) &*& [?q]lifetime_token('a);
+//@ ens thread_token(t);
+{
+    safe_takes_empty_u32(r); //~should_fail
+}
+
+// Refused: a null `&[u32; 0]` made by unsafe code, passed to a safe fn. The elements' shares (none) hold at null, but the
+// safe fn's generated contract asks for the array's share.
+unsafe fn call_safe_null<'a>(r: &'a [u32; 0])
+//@ req thread_token(?t) &*& r as *u32 as usize == 0 &*& [_]array_share::<u32>('a, t, r as *u32, 0) &*& [?q]lifetime_token('a);
+//@ ens thread_token(t);
+{
+    safe_takes_empty_u32(r); //~should_fail
+}
+
+// Refused: a misaligned `&[u32; 0]` (address 2), likewise.
+unsafe fn call_safe_misaligned<'a>(r: &'a [u32; 0])
+//@ req thread_token(?t) &*& r as *u32 as usize == 2 &*& [_]array_share::<u32>('a, t, r as *u32, 0) &*& [?q]lifetime_token('a);
+//@ ens thread_token(t);
+{
+    safe_takes_empty_u32(r); //~should_fail
+}
+
+// Refused: a misaligned `&[u32; 0]` cannot be given the array's share either.
+/*@
+lem close_misaligned(k: lifetime_t, t: thread_id_t, r: *[u32; 0])
+    req r as *u32 as usize == 2;
+    ens [_](<[u32; 0]>.share(k, t, r));
+{
+    close array_share::<u32>(k, t, r as *u32, 0);
+    close Array_share::<u32, 0>()(k, t, r); //~should_fail
+    leak Array_share::<u32, 0>()(k, t, r);
+}
+@*/
+
+// Verified: a safe fn taking `&[u32; 0]` knows its address is valid: it can make a slice of it and pass it on.
+fn safe_empty_knows_address(r: &[u32; 0]) -> bool {
+    //@ open Array_share::<u32, 0>()(_, _, r);
+    //@ assert slice_ptr_valid::<u32>(r as *u32, 0) == true;
+    //@ assert r as *u32 as usize != 0;
+    true
 }
 
 // Verified, without ghost code: safe fns. The generated contract gives the share and a token for 'a.
@@ -186,7 +252,7 @@ fn safe_empty(r: &[u8; 0]) -> usize {
 
 // Verified: a token for a lifetime that 'a outlives is traded for one for 'a.
 unsafe fn traded<'a, 'b>(r: &'a [u8; 4]) -> usize
-//@ req [_]array_share::<u8>('a, ?t, r as *u8, 4) &*& [?q]lifetime_token('b) &*& lifetime_inclusion('b, 'a) == true;
+//@ req [_](<[u8; 4]>.share('a, ?t, r)) &*& [?q]lifetime_token('b) &*& lifetime_inclusion('b, 'a) == true;
 //@ ens [q]lifetime_token('b);
 {
     //@ let q1 = lifetime_token_trade('b, q, 'a);
@@ -197,7 +263,7 @@ unsafe fn traded<'a, 'b>(r: &'a [u8; 4]) -> usize
 
 // Verified: a caller that holds the whole token for 'a passes a part on, and gets it back.
 unsafe fn caller<'a>(r: &'a [u8; 4]) -> usize
-//@ req [_]array_share::<u8>('a, ?t, r as *u8, 4) &*& lifetime_token('a);
+//@ req [_](<[u8; 4]>.share('a, ?t, r)) &*& lifetime_token('a);
 //@ ens lifetime_token('a);
 {
     pass_const(r)
@@ -205,7 +271,7 @@ unsafe fn caller<'a>(r: &'a [u8; 4]) -> usize
 
 // Refused: no token.
 unsafe fn no_token<'a>(r: &'a [u8; 4]) -> usize
-//@ req [_]array_share::<u8>('a, ?t, r as *u8, 4);
+//@ req [_](<[u8; 4]>.share('a, ?t, r));
 //@ ens true;
 {
     r.len() //~should_fail
@@ -213,7 +279,7 @@ unsafe fn no_token<'a>(r: &'a [u8; 4]) -> usize
 
 // Refused: the lifetime has ended.
 unsafe fn ended<'a>(r: &'a [u8; 4]) -> usize
-//@ req [_]array_share::<u8>('a, ?t, r as *u8, 4) &*& lifetime_token('a);
+//@ req [_](<[u8; 4]>.share('a, ?t, r)) &*& lifetime_token('a);
 //@ ens true;
 {
     //@ end_lifetime('a);
@@ -222,7 +288,7 @@ unsafe fn ended<'a>(r: &'a [u8; 4]) -> usize
 
 // Refused: N = 0, and the lifetime has ended.
 unsafe fn ended_empty<'a>(r: &'a [u8; 0]) -> usize
-//@ req [_]array_share::<u8>('a, ?t, r as *u8, 0) &*& lifetime_token('a);
+//@ req [_](<[u8; 0]>.share('a, ?t, r)) &*& lifetime_token('a);
 //@ ens true;
 {
     //@ end_lifetime('a);
@@ -231,7 +297,7 @@ unsafe fn ended_empty<'a>(r: &'a [u8; 0]) -> usize
 
 // Refused: the share is at another lifetime than the token.
 unsafe fn other_lifetime<'a, 'b>(r: &'a [u8; 4]) -> usize
-//@ req [_]array_share::<u8>('a, ?t, r as *u8, 4) &*& [?q]lifetime_token('b);
+//@ req [_](<[u8; 4]>.share('a, ?t, r)) &*& [?q]lifetime_token('b);
 //@ ens true;
 {
     r.len() //~should_fail
@@ -245,7 +311,7 @@ unsafe fn no_share<'a>(r: &'a [u8; 4]) -> usize
     r.len() //~should_fail
 }
 
-// Refused: the share is of fewer elements.
+// Refused: the share is of fewer elements (and is the elements' shares only).
 unsafe fn short_share<'a>(r: &'a [u8; 4]) -> usize
 //@ req [_]array_share::<u8>('a, ?t, r as *u8, 3) &*& [?q]lifetime_token('a);
 //@ ens true;
@@ -255,7 +321,7 @@ unsafe fn short_share<'a>(r: &'a [u8; 4]) -> usize
 
 // Refused: the reborrow gives no chunk.
 unsafe fn no_new_chunk<'a>(r: &'a [u8; 4]) -> usize
-//@ req [_]array_share::<u8>('a, ?t, r as *u8, 4) &*& [?q]lifetime_token('a);
+//@ req [_](<[u8; 4]>.share('a, ?t, r)) &*& [?q]lifetime_token('a);
 //@ ens true;
 {
     let n = r.len();
@@ -285,7 +351,7 @@ fn after_write() -> usize
 
 // Unchanged: a shared borrow of an array behind a `&mut` is a reference creation, which the share and the token do not give.
 unsafe fn behind_mut<'a>(r: &'a mut [u8; 4]) -> usize
-//@ req [_]array_share::<u8>('a, ?t, r as *u8, 4) &*& [?q]lifetime_token('a);
+//@ req [_](<[u8; 4]>.share('a, ?t, r)) &*& [?q]lifetime_token('a);
 //@ ens true;
 {
     r.len() //~should_fail
@@ -293,7 +359,7 @@ unsafe fn behind_mut<'a>(r: &'a mut [u8; 4]) -> usize
 
 // Unchanged: an explicit reborrow still asks for ref_initialized.
 unsafe fn explicit<'a>(r: &'a [u8; 4]) -> usize
-//@ req [_]array_share::<u8>('a, ?t, r as *u8, 4) &*& [?q]lifetime_token('a);
+//@ req [_](<[u8; 4]>.share('a, ?t, r)) &*& [?q]lifetime_token('a);
 //@ ens true;
 {
     let s: &[u8; 4] = &*r; //~should_fail
@@ -302,7 +368,7 @@ unsafe fn explicit<'a>(r: &'a [u8; 4]) -> usize
 
 // Unchanged: a type parameter without a Freeze bound can be a cell, so its share is not enough.
 unsafe fn generic_t<'a, T, const N: usize>(r: &'a [T; N]) -> usize
-//@ req [_]array_share::<T>('a, ?t, r as *T, int_of_const(typeid(N))) &*& [?q]lifetime_token('a);
+//@ req [_](<[T; N]>.share('a, ?t, r)) &*& [?q]lifetime_token('a);
 //@ ens true;
 {
     takes_t_array(r) //~should_fail
@@ -310,7 +376,7 @@ unsafe fn generic_t<'a, T, const N: usize>(r: &'a [T; N]) -> usize
 
 // Unchanged: an array of cells. Its share is not enough.
 unsafe fn cell_elems<'a>(r: &'a [Cell<u8>; 4]) -> usize
-//@ req [_]array_share::<std::cell::Cell<u8>>('a, ?t, r as *std::cell::Cell<u8>, 4) &*& [?q]lifetime_token('a);
+//@ req [_](<[std::cell::Cell<u8>; 4]>.share('a, ?t, r)) &*& [?q]lifetime_token('a);
 //@ ens true;
 {
     r.len() //~should_fail
