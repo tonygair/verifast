@@ -7,3 +7,32 @@ fn reborrow_ref_implicit<T>(x: *T) -> *T;
 //@ req [_]frac_borrow(?k, ref_initialized_(x)) &*& [?q]lifetime_token(k);
 //@ ens [q]lifetime_token(k) &*& result == x;
 //@ on_unwind_ens false;
+
+// TRUSTED. An implicit shared reborrow `&*r` of an array place `*r` reached through a shared reference r (as rustc makes
+// for `r.contains(..)` or `r.len()` with `r: &[T; N]`): the translator uses this instead of reborrow_ref_implicit. It asks
+// for what the owner of a `&'k [T; N]` holds (the generated contract of a safe fn gives exactly this, see translate_array_ty
+// in vf_mir_translator.ml; `<[T; N]>.share`, Array_share, contains it): each element's share at k, and k alive. It gives
+// both back and no new chunk; the result is r itself.
+// SOUNDNESS: reborrow_ref_implicit asks for `[_]frac_borrow(k, ref_initialized_(x))` and a token for k, that is: x is a
+// reference that was made while there was a whole value there, and its memory is still lent (k alive). For N > 0, the
+// element shares give that by the share invariant (G303, general.rsspec at init_ref_share): every share at k guarantees
+// what that frac_borrow does for its own element (a valid address, and the memory lent until the end of k), and
+// init_ref_share turns the one into the other. An array's elements have no gaps between them, its alignment is that of
+// its elements, and element 0 is at x, so the elements cover the whole array at x. `[q]lifetime_token(k)` shows that k
+// has not ended. The library already relies on the same for slices (lib.rsspec, elems_access). A program cannot get such
+// a share without the memory: for a type with bytes and no cell, a share at k needs the memory locked for k (G373), so a
+// program that has written the array through another pointer has none to give (tests/rust/array_shared_reborrow.rs).
+// For elements with a cell, G303 allows the memory to be gone while a borrow inside the cell is open; that holds for
+// `frac_borrow(k, ref_initialized_)` as well (init_ref_share gives both at once), so this accepts nothing there that
+// reborrow_ref_implicit refuses for a reference made by init_ref_share (G258, G269 are about that case and stay open).
+// N = 0: array_share is true, so this asks only for a live token (compare G306, where the share of `[T; 0]` was true at
+// any address, null too, and init_ref_share then made a reference at null). Nothing like that can happen here: the result
+// is the same pointer, and no chunk is given, so this cannot make a share or a ref_initialized anywhere. And a reborrow
+// of a reference to a value of size 0 accesses no memory. It is defined if r is not null and is aligned, and that is a
+// property of r's value alone, which it has had since r was made (where VeriFast checks it, e.g. via Array_share's
+// slice_ptr_valid in init_ref_share) and cannot lose: unlike memory, an address cannot be freed or written.
+// Only for arrays: the share of an array is defined by the library, not by the program.
+fn reborrow_array_ref_implicit<T, N>(x: *[T; N]) -> *[T; N];
+//@ req [?f]array_share::<T>(?k, ?t, x as *T, int_of_const(typeid(N))) &*& [?q]lifetime_token(k);
+//@ ens [f]array_share::<T>(k, t, x as *T, int_of_const(typeid(N))) &*& [q]lifetime_token(k) &*& result == x;
+//@ on_unwind_ens false;
