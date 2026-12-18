@@ -154,6 +154,41 @@ void ghost_local_assigned_back_edge_holds()
   }
 }
 
+// A REAL local named old_x, and a requires/ensures loop that assigns x: inside the body old_x is a ghost name (the loop's
+// own), so ghost code could assign the real variable, and after the loop it kept the ghost value (VeriFast proved
+// result == 42; compiled and run, this returns 0). Such a loop is refused (second attack round on the old_x fix).
+int real_old_x_written_by_ghost()
+//@ requires true;
+//@ ensures result == 42;
+{
+  int old_x = 0;
+  int x = 0;
+  while (x < 1) //~ should_fail
+  //@ requires x <= 1 &*& (x == 0 || old_x == 42);
+  //@ ensures x == 1;
+  {
+    x = x + 1;
+    //@ old_x = 42;
+  }
+  return old_x;
+}
+
+// A real local old_y is fine when the loop does not assign y.
+int real_old_other_name()
+//@ requires true;
+//@ ensures result == 0;
+{
+  int old_y = 0;
+  int x = 0;
+  while (x < 1)
+  //@ requires x <= 1;
+  //@ ensures x == 1;
+  {
+    x = x + 1;
+  }
+  return old_y;
+}
+
 // The body assigns `old_x` inside a C11 `_Generic`, where a check for assignments would not see it. The assignment's
 // binding stays in front (the loop's own bindings are removed by position), so at the back edge the next pass's `requires`
 // reads `old_x` as the body left it (1000): `old_x == x - 1` is false. Before, the back edge removed the assignment's

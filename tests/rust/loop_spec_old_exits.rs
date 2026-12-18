@@ -48,6 +48,37 @@ unsafe fn back_edge_ghost_local()
     }
 }
 
+// A REAL local named old_x, and a requires/ensures loop that assigns x: inside the body old_x is a ghost name (the loop's
+// own), so ghost code could assign the real variable, and after the loop it kept the ghost value (VeriFast proved
+// result == 42; run, this returns 0). Such a loop is refused (second attack round on the old_x fix).
+fn real_old_x_written_by_ghost() -> u64
+//@ req true;
+//@ ens result == 42;
+{
+    let mut old_x: u64 = 0;
+    let mut x: u64 = 0;
+    while x < 1 {
+        /*@ req x <= 1 &*& (x == 0 || old_x == 42); ens x == 1; @*/ //~should_fail
+        x = x + 1;
+        //@ old_x = 42;
+    }
+    old_x
+}
+
+// A real local old_y is fine when the loop does not assign y.
+fn real_old_other_name() -> u64
+//@ req true;
+//@ ens result == 0;
+{
+    let old_y: u64 = 0;
+    let mut x: u64 = 0;
+    while x < 1 {
+        /*@ req x <= 1; ens x == 1; @*/
+        x = x + 1;
+    }
+    old_y
+}
+
 /*@
 // A lemma's requires/ensures loop whose body assigns `old_x`: `ens` still means x at the start of the pass. Before, this
 // lemma verified and proved `false` (each pass adds 1 to x, so `ens x == old_x` is false).
