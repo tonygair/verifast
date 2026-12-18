@@ -1,0 +1,48 @@
+// A requires/ensures loop's `old_x` must not be seen outside it. At the back edge, the next pass's `requires` is checked with
+// the names it was written with: a ghost local `old_x`, or an enclosing loop's `old_x`, not this loop's (x at the start
+// of the pass). Before, both programs below verified, and never() (requires false) was reached at run time. Found by the
+// attack round on the old_x fix, 2026-12-18; stock VeriFast 26.10 accepts both.
+
+void never()
+//@ requires false;
+//@ ensures true;
+{
+}
+
+// Ghost local old_x = 0: the requires says x <= 1, false from the third pass on.
+void ghost_local()
+//@ requires true;
+//@ ensures true;
+{
+  int x = 0;
+  //@ int old_x = 0;
+  while (x < 10)
+  //@ requires x <= old_x + 1; //~ should_fail
+  //@ ensures true;
+  {
+    if (x == 2) never();
+    x = x + 1;
+  }
+}
+
+// No ghost local: the inner loop's requires names the OUTER loop's old_x (0).
+void outer_old()
+//@ requires true;
+//@ ensures true;
+{
+  int x = 0;
+  int o = 0;
+  while (o < 1)
+  //@ requires 0 <= o &*& o <= 1 &*& x == 0;
+  //@ ensures true;
+  {
+    while (x < 10)
+    //@ requires x <= old_x + 1; //~ should_fail
+    //@ ensures true;
+    {
+      if (x == 2) never();
+      x = x + 1;
+    }
+    o = o + 1;
+  }
+}
