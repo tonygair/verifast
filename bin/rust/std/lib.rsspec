@@ -2975,7 +2975,51 @@ mod char {
             @*/
             //@ on_unwind_ens false;
 
+            // S25a (TRUSTED, Ch10 String::from_utf16*). "Creates an iterator over the UTF-16 encoded code points in iter,
+            // returning unpaired surrogates as Errs." The contract of a safe fn with this signature: ownership of the input
+            // in, ownership of the iterator out. Nothing else is claimed.
+            // The result type is written `DecodeUtf16<I>`, std's `DecodeUtf16<<I as IntoIterator>::IntoIter>` for an `I: Iterator`
+            // (`impl<I: Iterator> IntoIterator for I` has `IntoIter = I`), as VeriFast cannot normalise that projection. For any
+            // other `I` the result's type differs from the type rustc gives it, and VeriFast refuses the call (type mismatch).
+            fn decode_utf16<I>(iter: I) -> std::char::DecodeUtf16<I>;
+            //@ req thread_token(?t) &*& <I>.own(t, iter);
+            //@ ens thread_token(t) &*& <std::char::DecodeUtf16<I> >.own(t, result);
+            //@ on_unwind_ens thread_token(t);
+
         }
+
+    }
+
+    struct DecodeUtf16<I>;
+
+    struct DecodeUtf16Error;
+
+    // S25b (TRUSTED). `impl<I: Iterator> IntoIterator for I` returns `self`.
+    impl<I> std::iter::IntoIterator for std::char::DecodeUtf16<I> {
+
+        fn into_iter(self: std::char::DecodeUtf16<I>) -> std::char::DecodeUtf16<I>;
+        //@ req true;
+        //@ ens result == self;
+        //@ on_unwind_ens false;
+
+    }
+
+    // S25c (TRUSTED). The contract of a safe `next`, plus the one fact with content: a char it yields is a Unicode scalar
+    // value, as every `char` is (an `Ok` is a code point decoded from a unit that is not a surrogate, or from a leading and a
+    // trailing surrogate; std's `decode_utf16` builds it with `from_u32_unchecked` on such a value). The decoding itself (which
+    // char) is not claimed.
+    impl<I> std::iter::Iterator for std::char::DecodeUtf16<I> {
+
+        fn next<'a>(self: &'a mut std::char::DecodeUtf16<I>) -> std::option::Option<std::result::Result<char, std::char::DecodeUtf16Error> >;
+        //@ req thread_token(?t) &*& *self |-> ?d0 &*& <std::char::DecodeUtf16<I> >.own(t, d0);
+        /*@
+        ens thread_token(t) &*& *self |-> ?d1 &*& <std::char::DecodeUtf16<I> >.own(t, d1) &*&
+            match result {
+                Option::None => true,
+                Option::Some(r) => match r { Result::Ok(c) => is_unicode_scalar_value(c) == true, Result::Err(e) => true }
+            };
+        @*/
+        //@ on_unwind_ens thread_token(t) &*& *self |-> ?d1 &*& <std::char::DecodeUtf16<I> >.own(t, d1);
 
     }
 
@@ -3883,7 +3927,15 @@ mod vec {
         //@ req true;
         //@ ens Vec(result, _, []);
         //@ on_unwind_ens false;
-    
+
+        // S24 (TRUSTED, Ch10 String::with_capacity, for from_utf16_units). "Constructs a new, empty Vec<T> with at least the
+        // specified capacity." As `new`: an empty Vec; nothing is claimed about its capacity. "Panics if the new capacity
+        // exceeds isize::MAX bytes": it may unwind, and then there is no Vec.
+        fn with_capacity(capacity: usize) -> Vec<T, std::alloc::Global>;
+        //@ req true;
+        //@ ens Vec(result, _, []);
+        //@ on_unwind_ens true;
+
     }
     
     impl<T, A> Vec<T, A> {
