@@ -4338,6 +4338,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               | _, Mut, MutableRef, true -> "reborrow_ref_mut_implicit"
               | _, Mut, MutableRef, _ -> "reborrow_ref_mut"
               | _, Mut, _, _ -> "create_ref_mut"
+              (* An implicit `&*r` of an array behind a shared reference r: ask for the array's share and a token for its lifetime,
+                 which the owner of r holds, instead of ref_initialized_, which no lemma makes from a share. Sound by the share
+                 invariant; see reborrow_array_ref_implicit in bin/rust/rust_belt/aliasing.rsspec, also for N = 0. An explicit
+                 `&*r` still uses reborrow_ref. *)
+              | `Array, Shared, SharedRef, true -> "reborrow_array_ref_implicit"
               | _, Shared, SharedRef, true -> "reborrow_ref_implicit"
               | _, Shared, SharedRef, _ -> "reborrow_ref"
               | _, Shared, _, _ -> "create_ref"

@@ -43,8 +43,9 @@ unsafe fn elem(s: &[u8], i: usize) -> bool
     s.get(i).is_some()
 }
 
+// `a[0..n]` reborrows `*a` first; that asks for the array's share and a token (see array_shared_reborrow.rs).
 unsafe fn prefix_of_array<'a>(a: &'a [u8; 4], n: usize) -> &'a [u8]
-//@ req [?q]lifetime_token('a) &*& [_]frac_borrow('a, ref_initialized_(a)) &*& [?f](a as *u8)[..4] |-> ?bs;
+//@ req [?q]lifetime_token('a) &*& [_]array_share::<u8>('a, ?t, a as *u8, 4) &*& [?f](a as *u8)[..4] |-> ?bs;
 /*@
 ens [q]lifetime_token('a) &*& n <= 4 &*& result as *u8 == a as *u8 &*& result.len() == n &*&
     [f](a as *u8)[..0] |-> nil &*& [f](a as *u8)[..n] |-> take(n, bs) &*& [f](a as *u8 + n)[..4 - n] |-> drop(n, bs);
@@ -54,7 +55,7 @@ ens [q]lifetime_token('a) &*& n <= 4 &*& result as *u8 == a as *u8 &*& result.le
 }
 
 unsafe fn prefix_of_array_wrong<'a>(a: &'a [u8; 4], n: usize) -> &'a [u8]
-//@ req [?q]lifetime_token('a) &*& [_]frac_borrow('a, ref_initialized_(a)) &*& [?f](a as *u8)[..4] |-> ?bs;
+//@ req [?q]lifetime_token('a) &*& [_]array_share::<u8>('a, ?t, a as *u8, 4) &*& [?f](a as *u8)[..4] |-> ?bs;
 //@ ens [q]lifetime_token('a) &*& result.len() == n + 1; //~should_fail
 {
     &a[0..n]

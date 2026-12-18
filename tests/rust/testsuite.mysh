@@ -307,6 +307,7 @@ verifast -allow_should_fail typeid_pattern_name.rs
 verifast -allow_should_fail typeid_match_name.rs
 verifast -allow_should_fail typeid_match_asn_name.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code -disable_overflow_check reborrow_immutable_local.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code array_shared_reborrow.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail drop_explicit_spec.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail drop_explicit_spec_no_std.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code drop_explicit_spec_pre.rs
