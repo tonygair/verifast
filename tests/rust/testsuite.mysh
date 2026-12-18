@@ -284,6 +284,12 @@ verifast -allow_should_fail -allow_dead_code on_unwind_ghost.rs
 [ "$(verifast -allow_dead_code on_unwind_ghost_overloaded.rs 2>&1 | grep -o 'more than one call ends at this point' | head -n 1)" = $'more than one call ends at this point' ]
 [ "$(verifast -allow_dead_code on_unwind_ghost_try.rs 2>&1 | grep -o 'more than one call ends at this point' | head -n 1)" = $'more than one call ends at this point' ]
 [ "$(verifast -allow_dead_code on_unwind_ghost_line_form.rs 2>&1 | grep -o 'on_unwind must be written as a block comment directly after' | head -n 1)" = $'on_unwind must be written as a block comment directly after' ]
+verifast -allow_dead_code on_unwind_ghost_macro.rs
+[ "$(verifast -allow_dead_code on_unwind_ghost_macro_bad.rs 2>&1 | grep -o 'on_unwind_ghost_macro_bad.rs.28,27-30.: error: No matching heap chunks: Tok()' | head -n 1)" = $'on_unwind_ghost_macro_bad.rs(28,27-30): error: No matching heap chunks: Tok()' ]
+[ "$(verifast -allow_dead_code on_unwind_ghost_macro_two_calls.rs 2>&1 | grep -o 'more than one call ends at this point' | head -n 1)" = $'more than one call ends at this point' ]
+verifast -allow_dead_code on_unwind_ghost_macro.rs
+[ "$(verifast -allow_dead_code on_unwind_ghost_macro_bad.rs 2>&1 | grep -o 'on_unwind_ghost_macro_bad.rs.28,27-30.: error: No matching heap chunks: Tok()' | head -n 1)" = $'on_unwind_ghost_macro_bad.rs(28,27-30): error: No matching heap chunks: Tok()' ]
+[ "$(verifast -allow_dead_code on_unwind_ghost_macro_two_calls.rs 2>&1 | grep -o 'more than one call ends at this point' | head -n 1)" = $'more than one call ends at this point' ]
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code local_lemma_outer_types.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code local_auto_lemma.rs
 verifast -allow_should_fail auto_lemma_prototype.rs
