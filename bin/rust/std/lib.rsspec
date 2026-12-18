@@ -228,6 +228,16 @@ mod iter {
         it: I,
     }
 
+    // S20a (TRUSTED, Ch10 String::from_utf16le/be and _lossy; approved by Tony 2026-12-13 14:49, "safe signature" rules).
+    // `Iterator::copied`'s adaptor. Opaque: its ownership is abstract, made only by `copied` (below, in `mod slice`).
+    struct Copied<I>;
+
+    /*@
+    // S26 (TRUSTED definition; replaces the abstract <Cloned<I>>.own; Ch10 String::from_utf16). std's `Cloned<I>` is
+    // `struct Cloned<I> { it: I }` with no invariant of its own: it owns what its iterator owns.
+    pred<I> <Cloned<I>>.own(t, c) = <I>.own(t, c.it);
+    @*/
+
     impl<'a, T> std::iter::Iterator for std::iter::Cloned<std::slice::Iter<'a, T>> {
         fn rev(self: std::iter::Cloned<std::slice::Iter<'a, T>>) -> std::iter::Rev<std::iter::Cloned<std::slice::Iter<'a, T>>>;
         //@ req true;
@@ -1779,6 +1789,30 @@ mod slice {
     // is_Send allows (VeriFast has no is_Send fact for Iter).
     pred<'a, T> <Iter<'a, T>>.own(t, iter) = elems_in_shared_slice::<T>('a, t, ?s, ?j, iter.as_slice() as *T, iter.as_slice().len());
 
+    // S27 (TRUSTED, Ch10 String::from_utf16le/be; approved by Tony 2026-12-18 17:37). The u16-aligned middle part of a shared
+    // byte slice, as `<[u8]>::align_to::<u16>` returns it, read as u16s, is a shared [u16] for the same lifetime and thread: the
+    // same bytes, read only, and every bit pattern is a valid u16.
+    lem share_u8_middle_as_u16(k: lifetime_t, t: thread_id_t, b: *[u8], m: *[u16], a: usize);
+        req [_](<[u8]>.share(k, t, b)) &*& m as *u8 == b as *u8 + a &*& 0 <= a &*& a + 2 * m.len() <= b.len() &*&
+            (m as *u8 as usize) % 2 == 0;
+        ens [_](<[u16]>.share(k, t, m));
+
+    // S19b as amended (TRUSTED, Ch10 String::from_utf16le/be; S19b approved 2026-12-13 14:49, amendment approved by Tony
+    // 2026-12-18 17:40). `align_to::<u16>` gives this token with the middle's u16 view: the bytes the middle had. Giving the
+    // u16 view back with the token gives back exactly those bytes (the view was read only). Abstract: only align_to makes it.
+    pred u16_view<T>(p: *T, n: usize, bs: list<T>, f: real);
+
+    lem u16s_to_u8s(p: *u16, m: usize);
+        req [?f]p[..m] |-> ?ws &*& u16_view::<u8>(p as *u8, 2 * m, ?bs, f);
+        ens [f](p as *u8)[..2 * m] |-> bs;
+
+    // S28 (TRUSTED, Ch10 String::from_utf16le/be; approved by Tony 2026-12-18 17:37). A shared byte slice read as 2-byte chunks
+    // from its start, as `<[u8]>::as_chunks::<2>` returns them, is a shared [[u8; 2]] for the same lifetime and thread: the
+    // same bytes, read only.
+    lem share_u8_as_chunks2(k: lifetime_t, t: thread_id_t, b: *[u8], c: *[[u8; 2]]);
+        req [_](<[u8]>.share(k, t, b)) &*& c as *u8 == b as *u8 &*& 2 * c.len() <= b.len();
+        ens [_](<[[u8; 2]]>.share(k, t, c));
+
     lem array_share_length_nonneg<T>(k: lifetime_t, t: thread_id_t, p: *T, n: usize)
         req [_]array_share::<T>(k, t, p, n);
         ens 0 <= n;
@@ -1909,6 +1943,13 @@ mod slice {
         //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, T>>.own(t, self) &*& <B>.own(t, init) &*& <F>.own(t, f);
         //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <B>.own(t, result);
         //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+
+        // S20a (TRUSTED, Ch10 String::from_utf16le/be and _lossy; approved by Tony 2026-12-13 14:49). The contract of a safe
+        // `fn(Iter<'a, T>) -> Copied<Iter<'a, T>>`: the iterator is owned, the adaptor is owned. For T = [u8; 2] only.
+        fn copied<'c, U>(self: std::slice::Iter<'a, T>) -> std::iter::Copied<std::slice::Iter<'a, T>>;
+        //@ req thread_token(?t) &*& <std::slice::Iter<'a, T>>.own(t, self) &*& typeid(T) == typeid([u8; 2]);
+        //@ ens thread_token(t) &*& <std::iter::Copied<std::slice::Iter<'a, T>>>.own(t, result);
+        //@ on_unwind_ens false;
 
         // Approved 2026-12-15, S8 (bignum `Ord::cmp`): wraps the iterator.
         fn cloned<'c, U>(self: std::slice::Iter<'a, T>) -> std::iter::Cloned<std::slice::Iter<'a, T>>;
@@ -2185,6 +2226,28 @@ mod slice {
             result.0.len() * int_of_const(typeid(N)) + result.1.len() == self.len() &*&
             result.1 as *T == self as *T + result.0.len() * int_of_const(typeid(N)) &*& 0 <= result.1.len() &*& result.1.len() < int_of_const(typeid(N)) &*&
             result.0.len() == self.len() / int_of_const(typeid(N)); // TRUSTED (Tony 2026-12-13): "the slice divided into N-element arrays", so len / N of them
+        @*/
+        //@ on_unwind_ens false;
+
+        // S19 (Ch10 String::from_utf16le/be and _lossy), TRUSTED, approved by Tony 2026-12-13 14:49 ("Approve S19 and
+        // S20"; draft sha256 cf0045a62aa5a138). align_to, for u8 -> u16 only: the three parts cover the slice exactly and
+        // in order, the middle is aligned for u16, and read permission on the middle's bytes becomes read permission on
+        // the same memory as u16 values (any values). The caller gets no new access. (S19b, below in `mod ptr`-free form,
+        // gives the bytes back.)
+        unsafe fn align_to<U, 'a>(self: &'a [T]) -> (&'a [T], &'a [U], &'a [T]);
+        //@ req typeid(T) == typeid(u8) &*& typeid(U) == typeid(u16) &*& [?f](self as *T)[..self.len()] |-> ?bs &*& 0 < f;
+        /*@
+        ens result.0 as *T == self as *T &*&
+            result.1 as *T == self as *T + result.0.len() &*&
+            result.2 as *T == self as *T + result.0.len() + 2 * result.1.len() &*&
+            0 <= result.0.len() &*& 0 <= result.1.len() &*& 0 <= result.2.len() &*&
+            result.0.len() + 2 * result.1.len() + result.2.len() == self.len() &*&
+            (result.1 as *U as usize) % 2 == 0 &*&
+            [f](result.0 as *T)[..result.0.len()] |-> take(result.0.len(), bs) &*&
+            [f](result.1 as *U)[..result.1.len()] |-> ?ws &*&
+            // S19 amendment (Tony 2026-12-18 17:40): the middle's original bytes, for S19b to give back.
+            std::slice::u16_view::<T>(result.1 as *T, 2 * result.1.len(), take(2 * result.1.len(), drop(result.0.len(), bs)), f) &*&
+            [f](result.2 as *T)[..result.2.len()] |-> drop(self.len() - result.2.len(), bs);
         @*/
         //@ on_unwind_ens false;
 
@@ -4310,6 +4373,23 @@ mod iter {
     @*/
 
     struct Map<I, F>;
+
+    impl<'a> std::iter::Iterator for std::iter::Copied<std::slice::Iter<'a, [u8; 2]>> {
+
+        // S20b (TRUSTED, Ch10 String::from_utf16le/be; approved by Tony 2026-12-13 14:49). The contract of a safe
+        // `fn(Copied<Iter<'a, [u8; 2]>>, F) -> Map<.., F>`: `map` only stores `f`; the adaptor owns the iterator and `f`.
+        // SOUNDNESS: whoever has the Map can call `f`, so `f` must be a fn item that VeriFast lets a call pass (a safe std fn
+        // with no lifetime: `u16::from_le_bytes` / `from_be_bytes` here; is_passable_fn_item), whose ownership is trivial.
+        // B = u16 only (G357: a B with a lifetime could be wrong after erasure).
+        fn map<B, F>(self: std::iter::Copied<std::slice::Iter<'a, [u8; 2]>>, f: F) -> std::iter::Map<std::iter::Copied<std::slice::Iter<'a, [u8; 2]>>, F>;
+        /*@
+        req thread_token(?t) &*& <std::iter::Copied<std::slice::Iter<'a, [u8; 2]>>>.own(t, self) &*&
+            typeid(B) == typeid(u16) &*& is_passable_fn_item(typeid(F)) == true;
+        @*/
+        //@ ens thread_token(t) &*& <std::iter::Map<std::iter::Copied<std::slice::Iter<'a, [u8; 2]>>, F>>.own(t, result);
+        //@ on_unwind_ens false;
+
+    }
 
     impl<F> std::iter::Iterator for std::iter::Map<std::array::IntoIter<bool, 32>, F> {
 
