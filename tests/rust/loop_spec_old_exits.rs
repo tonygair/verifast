@@ -102,6 +102,76 @@ lem assign_old_in_lemma()
     }
     assume(false);
 }
+
+// A ghost local named old_x that the body assigns (second attack round on the old_x fix, 2026-12-18): the loop's own old_x
+// bindings are removed by position, not by name, so the ghost local keeps the value the body gave it. Before, this lemma
+// verified `ens result == 2`; run, it returns 1000.
+lem ghost_local_assigned_exit() -> i32
+    req true;
+    ens result == 2; //~should_fail
+{
+    let x = 0;
+    let old_x = 0;
+    while x < 2
+        req 0 <= x &*& x <= 2;
+        ens true;
+        decreases 2 - x;
+    {
+        x = x + 1;
+        old_x = 1000;
+    }
+    return old_x;
+}
+
+lem ghost_local_assigned_exit_holds() -> i32
+    req true;
+    ens result == 1000;
+{
+    let x = 0;
+    let old_x = 1000;
+    while x < 2
+        req 0 <= x &*& x <= 2 &*& old_x == 1000;
+        ens true;
+        decreases 2 - x;
+    {
+        x = x + 1;
+        old_x = 1000;
+    }
+    return old_x;
+}
+
+// The back edge: the next pass's req reads the ghost local as the body left it (1000), not the loop's old_x.
+lem ghost_local_assigned_back_edge()
+    req true;
+    ens true;
+{
+    let x = 0;
+    let old_x = -1;
+    while x < 2
+        req old_x == x - 1 &*& 0 <= x &*& x <= 2; //~should_fail
+        ens true;
+        decreases 2 - x;
+    {
+        x = x + 1;
+        old_x = 1000;
+    }
+}
+
+lem ghost_local_assigned_back_edge_holds()
+    req true;
+    ens true;
+{
+    let x = 0;
+    let old_x = -1;
+    while x < 2
+        req old_x == x - 1 &*& 0 <= x &*& x <= 2;
+        ens true;
+        decreases 2 - x;
+    {
+        x = x + 1;
+        old_x = x - 1;
+    }
+}
 @*/
 
 // A loop's own `on_unwind_ens` may name its `old_x` (the G1 design). Like `ens`, it must hold for a panic in this pass
