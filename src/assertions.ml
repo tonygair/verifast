@@ -1349,6 +1349,9 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             end
           end
         end $. fun () ->
+        (* The rules were tried at depth + 1; the conversion is a new consumption at the caller's depth, as a successful match
+           restores it. Otherwise each conversion would add 1 for good, and after 20 the rules would no longer be tried. *)
+        consume_chunk_recursion_depth := old_depth;
         convert_shared_ref_own_step h @@ fun () ->
         let message =
           Printf.sprintf "No matching heap chunks: %s" (string_of_chunk_asn env g targs coef coefpat pats)

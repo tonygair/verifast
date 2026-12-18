@@ -29,6 +29,21 @@ lem close_auto_dummy<'a>(t: thread_id_t, l: &'a u32)
     ens [_](<&'a u32>.own(t, l));
 {}
 
+// Many conversions in one function: afterwards, the other automation rules (here the auto-close of `outer`) are still tried.
+pred inner(x: i32;) = true;
+pred outer(x: i32;) = inner(x);
+
+lem many_conversions<'a>(t: thread_id_t, l: &'a u32)
+    req [_](<u32>.share('a, t, l)) &*& inner(5);
+    ens [_](<u32>.share('a, t, l)) &*& outer(5);
+{
+    assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l);
+    assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l);
+    assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l);
+    assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l);
+    assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l); assert <&'a u32>.own(t, l);
+}
+
 // The conversion does not accept more than `open`/`close` would.
 
 lem close_wrong_thread<'a>(t: thread_id_t, t2: thread_id_t, l: &'a [u8])
