@@ -229,6 +229,15 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             | StaticArrayType (elemTp, elemCount) as t ->
               consume_c_object_core_core closeBraceLoc coefpat addr t h env true true $. fun _ h _ ->
               free_locals_core h locals
+            | RefType (StructType _ as t) when dialect = Some Rust &&
+                List.exists (function
+                    Chunk ((g, true), [t'], _, a::_, _) when g == generic_points_to__symb () && definitely_equal a addr && unify_strict t' t -> true
+                  | _ -> false) h ->
+              (* Ch10: the struct local's storage is one whole `points_to_` chunk, as `std::ptr::drop_in_place`'s
+                 contract leaves it (`*to_drop |-> _`) when a dropped local is freed on a path where no ghost step can open it
+                 (e.g. a return out of a loop). Freeing it whole consumes exactly the storage that freeing its fields would. *)
+              consume_points_to_chunk_ rules h env [] [] [] closeBraceLoc t real_unit coefpat addr RegularPointsTo dummypat true $. fun _ h _ _ _ _ _ ->
+              free_locals_core h locals
             | RefType t -> (* free locals of which the address is taken *)
               let verify_dtor_call = verify_dtor_call (pn, ilist) leminfo funcmap predinstmap sizemap tenv ghostenv h env addr (Some x) in
               consume_cxx_object closeBraceLoc coefpat addr t verify_dtor_call true h env @@ fun h env -> 
