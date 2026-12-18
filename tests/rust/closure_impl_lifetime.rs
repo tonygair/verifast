@@ -2,8 +2,10 @@
 // early-bound ones of a fn (G200). (With late-bound ones, as in closure_args.rs, rustc's type of the closure does not mention them.)
 // VeriFast's type of the closure leaves these lifetimes out. So nothing that VeriFast knows about that type may depend on them.
 //
-// A closure whose arguments or output mention a lifetime is verified, but it may not be passed: its contract gives its body a
-// token for that lifetime that no caller provides (closure_dead_lifetime/full_chain.rs). Those calls below are refused.
+// A closure whose arguments or output mention a lifetime is verified, but its contract gives its body a token for that lifetime
+// that no caller of `pass` (code of this crate) provides (closure_dead_lifetime/full_chain.rs). Those calls below are refused. It
+// may be passed to a std function whose generic arguments name no type of this crate, while the caller holds the lifetimes in
+// them (`method`'s fold, closure_dead_lifetime/held_lifetimes.rs).
 
 #![allow(dead_code)]
 
@@ -22,7 +24,7 @@ impl<'a> A<'a> {
     {
         //@ close_closure_own::<{closure 0}>(t);
         //@ close u64_own(t, 0);
-        it.fold/*@::<'b, u8, u64, std_closure_<{closure 0}>>@*/(0, |acc, _x| if acc < 1000 { acc + 1 } else { acc }) //~should_fail
+        it.fold/*@::<'b, u8, u64, std_closure_<{closure 0}>>@*/(0, |acc, _x| if acc < 1000 { acc + 1 } else { acc })
     }
 
     // A closure without lifetimes in its signature, in an impl with a lifetime parameter, can be passed.
