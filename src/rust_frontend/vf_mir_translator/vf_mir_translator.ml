@@ -4339,10 +4339,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               | _, Mut, MutableRef, _ -> "reborrow_ref_mut"
               | _, Mut, _, _ -> "create_ref_mut"
               (* An implicit `&*r` of an array behind a shared reference r: ask for the array's share and a token for its lifetime,
-                 which the owner of r holds, instead of ref_initialized_, which no lemma makes from a share. Sound by the share
-                 invariant; see reborrow_array_ref_implicit in bin/rust/rust_belt/aliasing.rsspec, also for N = 0. An explicit
-                 `&*r` still uses reborrow_ref. *)
-              | `Array, Shared, SharedRef, true -> "reborrow_array_ref_implicit"
+                 which the owner of r holds, instead of ref_initialized_, which no lemma makes from a share. Only if the element
+                 type has no UnsafeCell (placeIsFreezeArray; SOUNDNESS: a share of a type with a cell need not keep its memory, G258).
+                 See reborrow_array_ref_implicit in bin/rust/rust_belt/aliasing.rsspec, also for N = 0. An explicit `&*r`, and an
+                 array of any other element type, still use reborrow_ref / reborrow_ref_implicit. *)
+              | `Array, Shared, SharedRef, true when place_is_freeze_array_get ref_data_cpn -> "reborrow_array_ref_implicit"
               | _, Shared, SharedRef, true -> "reborrow_ref_implicit"
               | _, Shared, SharedRef, _ -> "reborrow_ref"
               | _, Shared, _, _ -> "create_ref"

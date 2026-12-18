@@ -3954,6 +3954,27 @@ use rustc_span::RemapPathScopeComponents;
                 })
         }
 
+        /// Whether an implicit shared reborrow of an array of this type may ask for the elements' shares instead of ref_initialized_
+        /// (reborrow_array_ref_implicit in bin/rust/rust_belt/aliasing.rsspec). That needs each element's share at k to keep the element's
+        /// memory lent until the end of k. A share of a type with an UnsafeCell need not (G258: a program's share can say only that the address
+        /// is valid, and close_ref_initialized_S asks no memory for a cell). So this is true only for types known to have no UnsafeCell, with a
+        /// share that VeriFast either defines or makes the program prove init_ref_S for: the scalars, arrays of such types, a struct that
+        /// is_adt_freeze accepts (the same test as for close_shareable_place_S), and a type parameter that the body's bounds make Freeze. Not for
+        /// enums, tuples, references, raw pointers, or types of the standard library: if in doubt, false.
+        fn is_freeze_for_array_reborrow(tcx: TyCtxt<'tcx>, typing_env: ty::TypingEnv<'tcx>, ty: ty::Ty<'tcx>) -> bool {
+            match ty.kind() {
+                ty::TyKind::Bool | ty::TyKind::Char | ty::TyKind::Int(_) | ty::TyKind::Uint(_) | ty::TyKind::Float(_) => true,
+                ty::TyKind::Array(elem_ty, _) => Self::is_freeze_for_array_reborrow(tcx, typing_env, *elem_ty),
+                ty::TyKind::Adt(def, _) => def.is_struct() && !def.is_manually_drop() && def.did().is_local() && Self::is_adt_freeze(tcx, def),
+                ty::TyKind::Param(_) => {
+                    let Some(freeze_did) = tcx.lang_items().freeze_trait() else { return false };
+                    // An `unsafe impl Freeze` is a claim that VeriFast does not check (see is_adt_freeze).
+                    tcx.all_impls(freeze_did).all(|impl_did| impl_did.krate == freeze_did.krate) && ty.is_freeze(tcx, typing_env)
+                }
+                _ => false,
+            }
+        }
+
         fn is_or_has_unsafe_cell(tcx: TyCtxt<'tcx>, typing_env: ty::TypingEnv<'tcx>, ty: ty::Ty<'tcx>) -> bool {
             ty.ty_adt_def().is_some_and(|def| def.is_unsafe_cell()) || Self::has_unsafe_cell_field(tcx, typing_env, ty)
         }
@@ -4007,6 +4028,9 @@ use rustc_span::RemapPathScopeComponents;
                     };
                     ref_data_cpn.set_place_through_raw_ptr(through_raw_ptr);
                     ref_data_cpn.set_place_is_cell_struct(Self::has_unsafe_cell_field(tcx, typing_env, place_ty.ty));
+                    ref_data_cpn.set_place_is_freeze_array(
+                        place_ty.ty.is_array() && Self::is_freeze_for_array_reborrow(tcx, typing_env, place_ty.ty),
+                    );
                     ref_data_cpn.set_place_in_labelled_immutable_local(Self::is_place_in_labelled_immutable_local(enc_ctx, place));
                     ref_data_cpn.set_place_is_promoted_empty_array(
                         matches!(bor_kind, mir::BorrowKind::Mut { .. }) && Self::is_promoted_empty_array(tcx, enc_ctx.body(), place),

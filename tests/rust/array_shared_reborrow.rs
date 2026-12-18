@@ -1,9 +1,94 @@
 // An implicit shared reborrow `&*r` of an array behind a shared reference r (rustc makes one for `r.len()`, or to pass r on)
 // asks for the array's share at some lifetime k, as the generated contract of a safe fn gives it, and a token for k
 // (reborrow_array_ref_implicit in bin/rust/rust_belt/aliasing.rsspec), not for `ref_initialized_`, which no lemma makes from a
-// share. Other reborrows are unchanged.
+// share. Only if the element type has no UnsafeCell: a share of a type with a cell need not keep its memory (G258), so for other
+// arrays, and for other reborrows, nothing changes.
 
 #![allow(dead_code)]
+#![feature(freeze)]
+use std::alloc::{dealloc, Layout};
+use std::cell::{Cell, UnsafeCell};
+use std::marker::Freeze;
+
+// An element type with a cell, and a share of its own that says only that the address is valid. That is allowed: init_ref_K
+// proves, because close_ref_initialized_K asks no memory for the cell (G258).
+pub struct K { v: UnsafeCell<u64> }
+//@ pred <K>.own(t, s) = true;
+//@ pred <K>.share(k, t, l) = is_valid_ref_address(l) == true;
+
+/*@
+lem points_to_valid_ref_address<T>(p: *T)
+    req [?f](*p |-> ?v);
+    ens [f](*p |-> v) &*& is_valid_ref_address(p) == true &*& object_pointer_within_limits(p, std::mem::size_of::<T>()) == true;
+{
+    points_to_limits(p);
+    to_u8s_(p);
+    from_u8s_(p);
+}
+
+lem merge_points_to<T>(p: *T)
+    req *p |-> ?v;
+    ens *p |-> v;
+{
+}
+
+lem K_share_mono(k: lifetime_t, k1: lifetime_t, t: thread_id_t, l: *K)
+    req lifetime_inclusion(k1, k) == true &*& [_]K_share(k, t, l);
+    ens [_]K_share(k1, t, l);
+{
+    open K_share(k, t, l);
+    close K_share(k1, t, l);
+    leak K_share(k1, t, l);
+}
+
+lem K_share_full(k: lifetime_t, t: thread_id_t, l: *K)
+    req atomic_mask(MaskTop) &*& full_borrow(k, K_full_borrow_content(t, l)) &*& [?q]lifetime_token(k) &*& ref_origin(l) == l;
+    ens atomic_mask(MaskTop) &*& [_]K_share(k, t, l) &*& [q]lifetime_token(k);
+{
+    open_full_borrow_m(q, k, K_full_borrow_content(t, l));
+    open K_full_borrow_content(t, l)();
+    points_to_valid_ref_address(l);
+    close K_full_borrow_content(t, l)();
+    close_full_borrow_m(K_full_borrow_content(t, l));
+    leak full_borrow(_, _);
+    close K_share(k, t, l);
+    leak K_share(k, t, l);
+}
+
+lem init_ref_K(p: *K)
+    req atomic_mask(Nlft) &*& ref_init_perm(p, ?x) &*& [_]K_share(?k, ?t, x) &*& [?q]lifetime_token(k);
+    ens atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_]K_share(k, t, p) &*& [_]frac_borrow(k, ref_initialized_(p));
+{
+    open K_share(k, t, x);
+    ref_init_perm_inv();
+    leak ref_init_perm(_, _);
+    ref_origin_min_addr((p as pointer).provenance);
+    ref_origin_max_addr((p as pointer).provenance);
+    ref_origin_min_addr((x as pointer).provenance);
+    ref_origin_max_addr((x as pointer).provenance);
+    close_ref_initialized_K(p, 1);
+    close K_share(k, t, p);
+    leak K_share(k, t, p);
+    close ref_initialized_::<K>(p)();
+    borrow_m(k, ref_initialized_(p));
+    full_borrow_into_frac_m(k, ref_initialized_(p));
+    leak borrow_end_token(_, _);
+}
+@*/
+
+unsafe fn takes_char_array<const N: usize>(a: &[char; N]) -> usize
+//@ req true;
+//@ ens true;
+{
+    0
+}
+
+unsafe fn takes_t_array<T, const N: usize>(a: &[T; N]) -> usize
+//@ req true;
+//@ ens true;
+{
+    0
+}
 
 unsafe fn takes_slice(s: &[u8]) -> usize
 //@ req true;
@@ -31,6 +116,26 @@ unsafe fn pass_const<'a, const N: usize>(r: &'a [u8; N]) -> usize
 //@ ens [_]array_share::<u8>('a, t, r as *u8, int_of_const(typeid(N))) &*& [q]lifetime_token('a);
 {
     takes_array(r)
+}
+
+// Verified: `[char; N]` with a const generic N.
+unsafe fn pass_char_const<'a, const N: usize>(r: &'a [char; N]) -> usize
+//@ req [_]array_share::<char>('a, ?t, r as *char, int_of_const(typeid(N))) &*& [?q]lifetime_token('a);
+//@ ens [q]lifetime_token('a);
+{
+    takes_char_array(r)
+}
+
+fn safe_char_const<'a, const N: usize>(r: &'a [char; N]) -> usize {
+    unsafe { takes_char_array(r) }
+}
+
+// Verified: a type parameter with a Freeze bound.
+unsafe fn pass_freeze_t<'a, T: Freeze, const N: usize>(r: &'a [T; N]) -> usize
+//@ req [_]array_share::<T>('a, ?t, r as *T, int_of_const(typeid(N))) &*& [?q]lifetime_token('a);
+//@ ens [q]lifetime_token('a);
+{
+    takes_t_array(r)
 }
 
 // Verified: a fixed N, with a slice method.
@@ -193,6 +298,65 @@ unsafe fn explicit<'a>(r: &'a [u8; 4]) -> usize
 {
     let s: &[u8; 4] = &*r; //~should_fail
     s.len()
+}
+
+// Unchanged: a type parameter without a Freeze bound can be a cell, so its share is not enough.
+unsafe fn generic_t<'a, T, const N: usize>(r: &'a [T; N]) -> usize
+//@ req [_]array_share::<T>('a, ?t, r as *T, int_of_const(typeid(N))) &*& [?q]lifetime_token('a);
+//@ ens true;
+{
+    takes_t_array(r) //~should_fail
+}
+
+// Unchanged: an array of cells. Its share is not enough.
+unsafe fn cell_elems<'a>(r: &'a [Cell<u8>; 4]) -> usize
+//@ req [_]array_share::<std::cell::Cell<u8>>('a, ?t, r as *std::cell::Cell<u8>, 4) &*& [?q]lifetime_token('a);
+//@ ens true;
+{
+    r.len() //~should_fail
+}
+
+// Refused (the break of the rule without the restriction to element types without a cell): a reference r to `[K; 1]` is made
+// while the memory is there, given back, and the memory freed. A share of K at r, from r's address alone, at a fresh lifetime,
+// would give the elements' shares and a token; `r.len()` then reborrows a dangling reference. An array of K keeps
+// reborrow_ref_implicit, which asks for ref_initialized_ of r itself.
+unsafe fn cell_elem_freed(p: *mut u8, layout: Layout) -> usize
+/*@ req thread_token(?t) &*& ((p as *[K; 1]) as *K) as *u8 == p &*& *(p as *[K; 1]) |-> ?v &*&
+        std::alloc::alloc_block(p, layout) &*& layout.size() == std::mem::size_of::<K>(); @*/
+//@ ens thread_token(t);
+{
+    let a = p as *const [K; 1];
+    //@ Array_to_array::<K, 1>(a);
+    //@ open array::<K>(a as *K, 1, ?es);
+    //@ points_to_valid_ref_address(a as *K);
+    //@ close array::<K>(a as *K, 1, es);
+    //@ array_to_Array::<K, 1>(a);
+    //@ let x = precreate_ref::<[K; 1]>(a);
+    //@ ref_init_perm_inv::<[K; 1]>();
+    //@ ref_origin_min_addr((x as pointer).provenance);
+    //@ ref_origin_max_addr((x as pointer).provenance);
+    //@ ref_origin_min_addr((a as pointer).provenance);
+    //@ ref_origin_max_addr((a as pointer).provenance);
+    //@ init_ref_readonly(x, 1/2);
+    let r: &[K; 1] = &*a;
+    //@ assert is_valid_ref_address::<K>(r as *K) == true;
+    //@ end_ref_readonly(r);
+    //@ merge_points_to(a);
+    //@ Array_to_array::<K, 1>(a);
+    //@ open array::<K>(a as *K, 1, _);
+    //@ open array::<K>(a as *K + 1, 0, _);
+    //@ to_u8s_::<K>(a as *K);
+    dealloc(p, layout);
+    //@ let k = begin_lifetime();
+    //@ close K_share(k, t, r as *K);
+    //@ leak K_share(k, t, r as *K);
+    //@ close array_share::<K>(k, t, r as *K + 1, 0);
+    //@ leak array_share::<K>(k, t, r as *K + 1, 0);
+    //@ close array_share::<K>(k, t, r as *K, 1);
+    //@ leak array_share::<K>(k, t, r as *K, 1);
+    let n = r.len(); //~should_fail
+    //@ end_lifetime(k);
+    n
 }
 
 // Unchanged: an implicit reborrow of a value that is not an array still asks for ref_initialized_.
