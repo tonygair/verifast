@@ -520,23 +520,33 @@ impl rustc_driver::Callbacks for CompilerCalls {
         vf_mir_capnp_builder.set_reserved_names(helpers.reserved_names(tcx, &bodies));
         let mut errors = helpers.rewrite_errors(tcx);
         errors.extend(exposed_macros::exposed_macros(tcx));
-        // Part C: each `on_unwind { .. }` belongs to the one call whose span ends where the range's preceding token ends. If no
-        // call or more than one call ends there, it is an ordinary error here (reported before any body is verified), and the
-        // range is attached to no call (see encode_fn_call_data and encode_body).
+        // Part C: each `on_unwind { .. }` belongs to the one call, in each body, whose span ends where the range's preceding
+        // token ends. Calls are counted per body, as encode_fn_call_data attaches the range per body: a macro that is expanded
+        // more than once gives one body per expansion, all with a call at the same place, and the range then belongs to that
+        // call in each of them (as any other ghost range in the macro belongs to each expansion). If no body has a call that
+        // ends there, or some body has more than one, it is an ordinary error here (reported before any body is verified),
+        // and the range is attached to no call (see encode_fn_call_data and encode_body).
         for gr in ghost_ranges.iter_mut() {
             if gr.kind != preprocessor::GhostRangeKind::OnUnwind {
                 continue;
             }
             let (Some(pos), Some(span)) = (gr.end_of_preceding_token_pos(), gr.span()) else { continue };
-            let calls_ending_here = bodies
+            let calls_ending_here_per_body: Vec<usize> = bodies
                 .iter()
-                .flat_map(|(body, _)| body.basic_blocks.iter())
-                .filter(|bb| matches!(&bb.terminator().kind, mir::TerminatorKind::Call { fn_span, .. } if fn_span.hi() == pos))
-                .count();
-            let message = match calls_ending_here {
-                1 => continue,
-                0 => "on_unwind is not directly after a call: write it right after the call's closing parenthesis",
-                _ => "on_unwind is not supported here: more than one call ends at this point (for example an overloaded operator, a `?`, or a `for` loop), so which call it is for is not clear. Put the call in a statement of its own, such as `let r = f(..) /*@ on_unwind { .. } @*/;`",
+                .map(|(body, _)| {
+                    body.basic_blocks
+                        .iter()
+                        .filter(|bb| matches!(&bb.terminator().kind, mir::TerminatorKind::Call { fn_span, .. } if fn_span.hi() == pos))
+                        .count()
+                })
+                .filter(|&n| n > 0)
+                .collect();
+            let message = if calls_ending_here_per_body.is_empty() {
+                "on_unwind is not directly after a call: write it right after the call's closing parenthesis"
+            } else if calls_ending_here_per_body.iter().all(|&n| n == 1) {
+                continue;
+            } else {
+                "on_unwind is not supported here: more than one call ends at this point (for example an overloaded operator, a `?`, or a `for` loop), so which call it is for is not clear. Put the call in a statement of its own, such as `let r = f(..) /*@ on_unwind { .. } @*/;`"
             };
             gr.on_unwind_refused = true;
             errors.push((span, message));
