@@ -29,7 +29,7 @@ unsafe fn ghost_named_old()
     never(); //~should_fail
 }
 
-// After the loop, `old_x` is the loop's (0), not the ghost local's (1).
+// After the loop, `old_x` is the ghost local's (1) again: the loop's `old_x` (0) is for its `ens` only, and is gone after it.
 unsafe fn ghost_named_old_after()
 //@ req thread_token(?t);
 //@ ens thread_token(t);
@@ -44,7 +44,7 @@ unsafe fn ghost_named_old_after()
         x = 2;
         break;
     }
-    //@ assert old_x == 0 &*& x == 2;
+    //@ assert old_x == 1 &*& x == 2;
 }
 
 // Nested requires/ensures loops that both assign `x`: on the inner loop's exit, `old_x` is the inner loop's, not the
@@ -81,6 +81,52 @@ unsafe fn nested_old(n: u64)
         x = 0;
         i += 1;
     }
+}
+
+// Nested requires/ensures loops where the inner loop assigns `x`: its `old_x` is gone after it, so at the outer loop's back
+// edge `old_x` in the outer `ens` is x at the start of the OUTER pass. The outer pass adds 1 to x, so `ens x == old_x` is
+// false and must be refused. (Before, the inner loop's binding was still in front: the false `ens` was proved, the code after
+// the loop went unchecked, and `never()` below verified. Found by the attack round on Ch10's loop changes, 2026-12-18.)
+unsafe fn nested_inner_old_outlives(n: usize)
+//@ req thread_token(?t) &*& n <= 100;
+//@ ens thread_token(t);
+{
+    let mut x: usize = 0;
+    let mut o: usize = 0;
+    while o < n {
+        /*@ req thread_token(t) &*& o <= n &*& x <= o; ens thread_token(t) &*& x == old_x; @*/ //~should_fail
+        x = x + 1;
+        let mut j: usize = 0;
+        while j < 1 {
+            /*@ req j <= 1; ens x == old_x; @*/
+            x = x + 0;
+            j = j + 1;
+        }
+        o = o + 1;
+    }
+    if x != 0 {
+        never();
+    }
+}
+
+// The same shape where the outer `ens` holds: each pass leaves x as it found it.
+unsafe fn nested_inner_old_ok(n: usize)
+//@ req thread_token(?t) &*& n <= 100;
+//@ ens thread_token(t);
+{
+    let mut x: usize = 0;
+    let mut o: usize = 0;
+    while o < n {
+        /*@ req thread_token(t) &*& o <= n; ens thread_token(t) &*& x == old_x; @*/
+        let mut j: usize = 0;
+        while j < 1 {
+            /*@ req j <= 1; ens x == old_x; @*/
+            x = x + 0;
+            j = j + 1;
+        }
+        o = o + 1;
+    }
+    //@ assert x == 0;
 }
 
 fn main() {}
