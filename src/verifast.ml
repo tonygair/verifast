@@ -2509,6 +2509,31 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         iter [] ss
       in
       let xs_ss_after = block_assigned_variables ss_after in
+      (* Remove the first binding of each of `names` (lookup takes the first match, so what is below shows again). *)
+      let remove_first_bindings names bindings =
+        List.fold_left
+          begin fun bindings name ->
+            let rec iter acc = function
+                [] -> List.rev acc
+              | (y, _)::rest when y = name -> List.rev_append acc rest
+              | b::rest -> iter (b::acc) rest
+            in
+            iter [] bindings
+          end
+          bindings names
+      in
+      let remove_first_names names ys =
+        List.fold_left
+          begin fun ys name ->
+            let rec iter acc = function
+                [] -> List.rev acc
+              | y::rest when y = name -> List.rev_append acc rest
+              | y::rest -> iter (y::acc) rest
+            in
+            iter [] ys
+          end
+          ys names
+      in
       let exit_loop h' env' cont =
         execute_branch (fun () -> check_post h' env');
         (* The old_x bindings go at the front of the environment, as for the body check above:
@@ -2538,6 +2563,15 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let ghostenv = List.map (fun (x, _) -> x) old_xs_tenv @ ghostenv in
         produce_asn env [] h ghostenv env post real_unit None None $. fun h ghostenv env ->
         produce_loop_temporaries l h env temps $. fun h ->
+        (* SOUNDNESS: this loop's `old_x` bindings are for its `ensures` only. After the loop they are removed again, so that
+           an enclosing requires/ensures loop's `old_x` (further down in the environment) is the one that its own `ensures`
+           sees at its back edge. Before, the inner loop's binding stayed at the front, and an outer `ensures x == old_x`
+           was checked against x's value at the INNER loop's entry: a false `ensures` could be proved, and code after the
+           loop went unchecked (stock VeriFast 26.10 too, C and Rust). *)
+        let old_names = List.map fst old_xs_env in
+        let env = remove_first_bindings old_names env in
+        let ghostenv = remove_first_names old_names ghostenv in
+        let tenv''' = remove_first_bindings (List.map fst old_xs_tenv) tenv''' in
         cont tenv''' ghostenv h env
       in
       let lblenv = List.map (fun (lbl, cont) -> (lbl, fun blocks_done sizemap ttenv _ h' env' -> free_locals endBodyLoc h' ttenv env' !locals_to_free (fun h' _ -> exit_loop h' env' (cont blocks_done sizemap)))) lblenv in
