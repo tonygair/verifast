@@ -84,4 +84,24 @@ unsafe fn panic_out_of_inner(p: *mut u64)
     }
 }
 
+/*@
+// A lemma's requires/ensures loop whose body assigns `old_x`: `ens` still means x at the start of the pass. Before, this
+// lemma verified and proved `false` (each pass adds 1 to x, so `ens x == old_x` is false).
+lem assign_old_in_lemma()
+    req true;
+    ens false;
+{
+    let x = 0;
+    while x < 1
+        req 0 <= x &*& x <= 1;
+        ens x == old_x; //~should_fail
+        decreases 1 - x;
+    {
+        x = x + 1;
+        old_x = x;
+    }
+    assume(false);
+}
+@*/
+
 fn main() {}
