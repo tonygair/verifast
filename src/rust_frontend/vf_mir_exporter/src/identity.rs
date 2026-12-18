@@ -141,9 +141,13 @@ pub static FOR_REFINEMENT_CHECKER: AtomicBool = AtomicBool::new(false);
 
 /// The name of a type parameter. rustc calls the parameter for an `impl Trait` argument `impl Trait`, so a fn can have two with the same name. For the
 /// refinement checker, such a name gets the parameter's number. No other name has a space in it.
+///
+/// For VeriFast (Ch10 `String::from_utf16_units(units: impl Iterator<Item = u16>, ..)`), such a parameter is named `Impl$<index>`, so that
+/// VeriFast accepts it as a type parameter and a contract can name it. `$` cannot occur in a Rust identifier, so the name is not the name
+/// of any other parameter, and the index makes it unique among a fn's parameters.
 pub fn type_param_name(name: Symbol, index: u32) -> String {
-    if name.as_str().starts_with("impl ") && FOR_REFINEMENT_CHECKER.load(Ordering::Relaxed) {
-        format!("{name}#{index}")
+    if name.as_str().starts_with("impl ") {
+        if FOR_REFINEMENT_CHECKER.load(Ordering::Relaxed) { format!("{name}#{index}") } else { format!("Impl${index}") }
     } else {
         name.to_string()
     }
