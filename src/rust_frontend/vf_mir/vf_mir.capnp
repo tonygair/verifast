@@ -753,6 +753,9 @@ struct Rvalue {
         isSameAsOrdinary @11: Bool;
         # Mut: the place is the empty array of `&mut []`, in rustc's own constant (see is_promoted_empty_array in the exporter).
         placeIsPromotedEmptyArray @12: Bool;
+        # The place is an array whose element type has no UnsafeCell, and whose share therefore keeps the memory of each element
+        # lent (see is_freeze_for_array_reborrow in the exporter, and reborrow_array_ref_implicit in bin/rust/rust_belt/aliasing.rsspec).
+        placeIsFreezeArray @13: Bool;
     }
 
     struct CastData {

@@ -9,22 +9,28 @@ fn reborrow_ref_implicit<T>(x: *T) -> *T;
 //@ on_unwind_ens false;
 
 // TRUSTED. An implicit shared reborrow `&*r` of an array place `*r` reached through a shared reference r (as rustc makes
-// for `r.contains(..)` or `r.len()` with `r: &[T; N]`): the translator uses this instead of reborrow_ref_implicit. It asks
+// for `r.contains(..)` or `r.len()` with `r: &[T; N]`), ONLY IF T HAS NO UnsafeCell: the translator uses this instead of
+// reborrow_ref_implicit when the exporter's placeIsFreezeArray holds (is_freeze_for_array_reborrow: the scalars, arrays of
+// such, a struct of the program without a cell or type parameters, or a type parameter whose bounds make it Freeze). It asks
 // for what the owner of a `&'k [T; N]` holds (the generated contract of a safe fn gives exactly this, see translate_array_ty
 // in vf_mir_translator.ml; `<[T; N]>.share`, Array_share, contains it): each element's share at k, and k alive. It gives
 // both back and no new chunk; the result is r itself.
 // SOUNDNESS: reborrow_ref_implicit asks for `[_]frac_borrow(k, ref_initialized_(x))` and a token for k, that is: x is a
-// reference that was made while there was a whole value there, and its memory is still lent (k alive). For N > 0, the
-// element shares give that by the share invariant (G303, general.rsspec at init_ref_share): every share at k guarantees
-// what that frac_borrow does for its own element (a valid address, and the memory lent until the end of k), and
-// init_ref_share turns the one into the other. An array's elements have no gaps between them, its alignment is that of
-// its elements, and element 0 is at x, so the elements cover the whole array at x. `[q]lifetime_token(k)` shows that k
-// has not ended. The library already relies on the same for slices (lib.rsspec, elems_access). A program cannot get such
-// a share without the memory: for a type with bytes and no cell, a share at k needs the memory locked for k (G373), so a
-// program that has written the array through another pointer has none to give (tests/rust/array_shared_reborrow.rs).
-// For elements with a cell, G303 allows the memory to be gone while a borrow inside the cell is open; that holds for
-// `frac_borrow(k, ref_initialized_)` as well (init_ref_share gives both at once), so this accepts nothing there that
-// reborrow_ref_implicit refuses for a reference made by init_ref_share (G258, G269 are about that case and stay open).
+// reference that was made while there was a whole value there, and its memory is still lent (k alive). For N > 0 and an
+// element type without a cell, the element shares give that: a share at k of a type with bytes and no UnsafeCell keeps
+// the memory locked for k (G373), because the share of a scalar is a fraction of its memory borrowed for k, and a struct
+// without a cell either has the default share (the shares of its fields, G303's shareable_place) or a share of the
+// program, for which the program must prove init_ref_S, and close_ref_initialized_S asks for the memory of every field
+// when no field is a cell. A type parameter T is used only with a Freeze bound, so each T it is instantiated with is such
+// a type. An array's elements have no gaps between them, its alignment is that of its elements, and element 0 is at x, so
+// the elements cover the whole array at x. `[q]lifetime_token(k)` shows that k has not ended. So a program that has
+// written the array through another pointer, or freed it, has no share to give (tests/rust/array_shared_reborrow.rs).
+// NOT for elements with a cell: a share of such a type need not keep any memory. A program's share can be just
+// `is_valid_ref_address(l)`, and its init_ref_S still proves, because close_ref_initialized_S asks no memory for a cell
+// (G258). Such a share can be made at a fresh lifetime after the memory is freed, so with it this rule would accept a
+// reborrow of a dangling reference that reborrow_ref_implicit refuses (array_shared_reborrow.rs, cell_elem_freed). For
+// those arrays the translator keeps reborrow_ref_implicit, whose `frac_borrow(k, ref_initialized_(x))` is only made for x
+// itself; G258 and G269 (dangling references to cells reached in other ways) stay open there, unchanged.
 // N = 0: array_share is true, so this asks only for a live token (compare G306, where the share of `[T; 0]` was true at
 // any address, null too, and init_ref_share then made a reference at null). Nothing like that can happen here: the result
 // is the same pointer, and no chunk is given, so this cannot make a share or a ref_initialized anywhere. And a reborrow
