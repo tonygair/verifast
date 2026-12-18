@@ -211,4 +211,30 @@ unsafe fn nested_one_mark(q: *mut u8, a: usize, b: usize)
     }
 }
 
+// The early exit ends the inner loop's `old_x` too (as every other exit does since fix-old-x-scope): the outer loop's
+// `ens x == old_x` is checked against x at the start of the OUTER pass, which the pass increments, so it is refused. Before,
+// the inner loop's `old_x` was still in front after the early exit, and the false `ens` was proved.
+unsafe fn early_exit_ends_old(n: usize)
+//@ req thread_token(?t) &*& n <= 100;
+//@ ens thread_token(t);
+{
+    let mut x: usize = 0;
+    let mut o: usize = 0;
+    while o < n {
+        /*@ req thread_token(t) &*& o <= n &*& x <= o; ens thread_token(t) &*& x == old_x; @*/ //~should_fail
+        x = x + 1;
+        let mut j: usize = 0;
+        while j < 1 {
+            /*@ req j <= 1; ens x == old_x; @*/
+            x = x + 0;
+            if j == 0 {
+                //@ leave_loop();
+                break;
+            }
+            j = j + 1;
+        }
+        o = o + 1;
+    }
+}
+
 fn main() {}

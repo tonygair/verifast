@@ -2667,7 +2667,11 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       in
       let lblenv = List.map (fun (lbl, cont) -> (lbl, fun blocks_done sizemap ttenv ghostenv_j h' env' -> free_locals endBodyLoc h' ttenv env' !locals_to_free (fun h' _ ->
         match take_leave_loop_marker h' with
-          Some h' -> cont blocks_done sizemap ttenv ghostenv_j (h' @ h) env'
+          Some h' ->
+          (* As on every other way out (fix-old-x-scope): this loop's `old_x` bindings end here. *)
+          let env' = remove_first_bindings (List.map fst old_xs_env) env' in
+          let ghostenv_j = remove_first_names (List.map fst old_xs_env) ghostenv_j in
+          cont blocks_done sizemap ttenv ghostenv_j (h' @ h) env'
         | None -> exit_loop h' env' (cont blocks_done sizemap)))) lblenv in
       let return_cont h' tenv env retval =
         match unwind_post, retval with
