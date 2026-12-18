@@ -80,16 +80,17 @@ fn real_old_other_name() -> u64
 }
 
 /*@
-// A lemma's requires/ensures loop whose body assigns `old_x`: `ens` still means x at the start of the pass. Before, this
-// lemma verified and proved `false` (each pass adds 1 to x, so `ens x == old_x` is false).
+// A lemma's requires/ensures loop whose body assigns `old_x`: inside the loop the name is the loop's own (x at the start of
+// the pass), so the loop is refused. Before, this lemma verified and proved `false` (each pass adds 1 to x, so
+// `ens x == old_x` is false).
 lem assign_old_in_lemma()
     req true;
     ens false;
 {
     let x = 0;
-    while x < 1
+    while x < 1 //~should_fail
         req 0 <= x &*& x <= 1;
-        ens x == old_x; //~should_fail
+        ens x == old_x;
         decreases 1 - x;
     {
         x = x + 1;
@@ -98,16 +99,16 @@ lem assign_old_in_lemma()
     assume(false);
 }
 
-// A ghost local named old_x that the body assigns (second attack round on the old_x fix, 2026-12-18): the loop's own old_x
-// bindings are removed by position, not by name, so the ghost local keeps the value the body gave it. Before, this lemma
-// verified `ens result == 2`; run, it returns 1000.
+// A ghost local named old_x that the body assigns (attack rounds on the old_x fix, 2026-12-18). Inside the loop the name is
+// the loop's own, so the loop is refused. Before, the assignment's binding and the loop's own were confused: this lemma
+// verified `ens result == 2`, and run, it returns 1000; and a false req at the back edge verified.
 lem ghost_local_assigned_exit() -> i32
     req true;
-    ens result == 2; //~should_fail
+    ens result == 2;
 {
     let x = 0;
     let old_x = 0;
-    while x < 2
+    while x < 2 //~should_fail
         req 0 <= x &*& x <= 2;
         ens true;
         decreases 2 - x;
@@ -118,32 +119,14 @@ lem ghost_local_assigned_exit() -> i32
     return old_x;
 }
 
-lem ghost_local_assigned_exit_holds() -> i32
-    req true;
-    ens result == 1000;
-{
-    let x = 0;
-    let old_x = 1000;
-    while x < 2
-        req 0 <= x &*& x <= 2 &*& old_x == 1000;
-        ens true;
-        decreases 2 - x;
-    {
-        x = x + 1;
-        old_x = 1000;
-    }
-    return old_x;
-}
-
-// The back edge: the next pass's req reads the ghost local as the body left it (1000), not the loop's old_x.
 lem ghost_local_assigned_back_edge()
     req true;
     ens true;
 {
     let x = 0;
     let old_x = -1;
-    while x < 2
-        req old_x == x - 1 &*& 0 <= x &*& x <= 2; //~should_fail
+    while x < 2 //~should_fail
+        req old_x == x - 1 &*& 0 <= x &*& x <= 2;
         ens true;
         decreases 2 - x;
     {
@@ -152,20 +135,23 @@ lem ghost_local_assigned_back_edge()
     }
 }
 
-lem ghost_local_assigned_back_edge_holds()
+// `old_x = old_x;` reads the loop's own old_x (x at the start of the pass) and wrote the ghost local, which at run time
+// stays -1: the lemma verified `ens result == 1` and returns -1 (third attack round).
+lem read_own_write_local() -> i32
     req true;
-    ens true;
+    ens result == 1;
 {
     let x = 0;
     let old_x = -1;
-    while x < 2
-        req old_x == x - 1 &*& 0 <= x &*& x <= 2;
+    while x < 2 //~should_fail
+        req 0 <= x &*& x <= 2 &*& (x == 0 || old_x == x - 1);
         ens true;
         decreases 2 - x;
     {
         x = x + 1;
-        old_x = x - 1;
+        old_x = old_x;
     }
+    return old_x;
 }
 @*/
 

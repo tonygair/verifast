@@ -2471,6 +2471,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | _ -> (ss, ref [])
       in
       let xs = (expr_assigned_variables e) @ (block_assigned_variables ss)  @ block_assigned_variables final_ss in
+      let assigned_in_loop = xs in
       let temps = rust_loop_temporaries h tenv env [e] (ss @ final_ss) [pre; post] in
       let e = check_condition (pn,ilist) tparams tenv e in
       let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType (StaticArrayType (_, _))) when is_rust -> true | Some (RefType _) -> false | _ -> true) xs in
@@ -2490,6 +2491,22 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         xs;
       let (pre, tenv') = check_asn (pn,ilist) tparams tenv pre in
       let old_xs_tenv = List.map (fun x -> ("old_" ^ x, List.assoc x tenv)) xs in
+      (* SOUNDNESS: inside the loop, `old_x` names the loop's own binding (x at the start of the pass), and the pattern
+         variables of `requires` name their values at the start of the pass. The body may not assign them. An assignment
+         adds a binding in front of the loop's own one, so removing the loop's bindings by name (at the back edge and on the
+         exits) would then remove the wrong one: a false `requires`, ghost assertion or lemma `ens` was accepted. This also
+         applies when an enclosing ghost local has the same name: inside the loop, the name is the loop's. *)
+      begin
+        let pre_pattern_vars = List.filter (fun (x, _) -> not (List.mem_assoc x tenv)) tenv' in
+        List.iter
+          begin fun y ->
+            if List.mem_assoc y old_xs_tenv then
+              static_error l (Printf.sprintf "The body of a requires/ensures loop cannot assign '%s': inside the loop it names the value of '%s' at the start of the pass." y (String.sub y 4 (String.length y - 4))) None;
+            if List.mem_assoc y pre_pattern_vars then
+              static_error l (Printf.sprintf "The body of a requires/ensures loop cannot assign '%s': it is a pattern variable of the loop's requires clause." y) None
+          end
+          assigned_in_loop
+      end;
       let tenv'' = old_xs_tenv @ tenv' in
       let (post, tenv''') = check_asn (pn,ilist) tparams tenv'' post in
       (* G1, Approved 2026-12-17 (prototype). `on_unwind_ens U`: what holds for what this piece owns if a panic leaves it (a
