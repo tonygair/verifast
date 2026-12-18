@@ -1109,6 +1109,11 @@ struct TraitImplItem {
     # Whether this is a fn of a trait of another crate, where the trait is unsafe or the fn is. Then generic code can rely on more
     # than the fn's type says, namely on the trait fn's contract in a .rsspec file, if it has one.
     isExternalUnsafe @2: Bool;
+    # For a fn: the number of late-bound lifetime params of this impl fn, and of the trait fn it implements. They can differ
+    # (`fn add(self, other: &str)` in `impl Add<&str> for S` has one of its own; `Add::add` has none). A call of the trait fn
+    # that is routed to this impl fn passes 'erased for the impl fn's own, as a direct call does (see the translator).
+    lateBoundGenericParamCount @3: UInt16;
+    traitLateBoundGenericParamCount @4: UInt16;
 }
 
 # A trait impl of the local crate: each one whose self type is a struct, each other one of a trait of the local crate

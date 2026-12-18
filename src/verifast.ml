@@ -3825,8 +3825,26 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       [] -> cont h
     | (_, x, x_is_const, t, addr) :: ps ->
       let coef = if x_is_const then real_half else real_unit in
+      let has_whole_chunk () =
+        let g_ = generic_points_to__symb () in
+        let g = generic_points_to_symb () in
+        h |> List.exists (function
+            Chunk ((g', true), [t'], _, a::_, _) when (g' == g_ || g' == g) && definitely_equal a addr && unify_strict t' t -> true
+          | _ -> false)
+      in
+      begin match dialect, t with
+        Some Rust, StructType _ when not x_is_const && not (has_whole_chunk ()) ->
+        (* A Rust struct parameter whose address is taken (e.g. `mut self` used as `&mut self`) and that was opened into its
+           fields (`open_points_to`) is freed field by field, as an address-taken struct local is (free_locals_core): the
+           padding chunk (where the struct has one) and each field's possibly-uninitialised chunk, which is exactly its
+           storage. Before, only one whole `points_to_` chunk was accepted, and VeriFast cannot re-close one from the fields
+           of every struct (e.g. one with an opaque `Vec` field), so such a parameter could not be returned after a move. *)
+        consume_c_object_core_core l real_unit_pat addr t h env true true $. fun _ h _ ->
+        cleanup_heapy_locals_core (pn, ilist) l h env ps cont
+      | _ ->
       consume_points_to_chunk_ rules h env [] [] [] l t coef real_unit_pat addr RegularPointsTo dummypat true $. fun chunk h _ value _ _ _ ->
       cleanup_heapy_locals_core (pn, ilist) l h env ps cont
+      end
     in
     match ps, varargsLastParam with
       [], None -> cont h

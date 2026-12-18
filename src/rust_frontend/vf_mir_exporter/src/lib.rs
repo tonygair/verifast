@@ -672,6 +672,9 @@ struct TraitImplItemInfo {
     name: String,
     def_id: String,
     is_external_unsafe: bool,
+    /// For a fn: its late-bound generic params, and those of the trait fn it implements (TraitImplItem in vf_mir.capnp).
+    late_bound_generic_param_count: usize,
+    trait_late_bound_generic_param_count: usize,
 }
 
 struct TraitImplInfo {
@@ -731,6 +734,14 @@ impl<'tcx, 'b> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx, 'b> {
                             let item = self.tcx.hir_impl_item(*item_id);
                             let def_id = item_id.owner_id.to_def_id();
                             let is_fn = matches!(item.kind, rustc_hir::ImplItemKind::Fn(..));
+                            let late_bound_count = |fn_def_id| self.tcx.fn_sig(fn_def_id).skip_binder().bound_vars().len();
+                            let (late_bound_generic_param_count, trait_late_bound_generic_param_count) = if is_fn {
+                                let trait_fn = self.tcx.opt_associated_item(def_id).and_then(|a| a.trait_item_def_id());
+                                let own = late_bound_count(def_id);
+                                (own, trait_fn.map(late_bound_count).unwrap_or(own))
+                            } else {
+                                (0, 0)
+                            };
                             items.push(
                                 TraitImplItemInfo {
                                     name: item.ident.to_string(),
@@ -740,6 +751,8 @@ impl<'tcx, 'b> rustc_hir::intravisit::Visitor<'tcx> for HirVisitor<'tcx, 'b> {
                                         && (trait_is_unsafe
                                             || self.tcx.fn_sig(def_id).skip_binder().safety()
                                                 == rustc_hir::Safety::Unsafe),
+                                    late_bound_generic_param_count,
+                                    trait_late_bound_generic_param_count,
                                 }
                             );
                         }
@@ -1596,6 +1609,10 @@ use rustc_span::RemapPathScopeComponents;
                     item_cpn.set_name(&item.name); 
                     item_cpn.set_def_id(&item.def_id);
                     item_cpn.set_is_external_unsafe(item.is_external_unsafe);
+                    item_cpn.set_late_bound_generic_param_count(item.late_bound_generic_param_count.try_into().unwrap());
+                    item_cpn.set_trait_late_bound_generic_param_count(
+                        item.trait_late_bound_generic_param_count.try_into().unwrap(),
+                    );
                 });
             });
         }

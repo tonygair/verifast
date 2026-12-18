@@ -10617,7 +10617,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
            items
            |> List.map
                 (fun
-                  ({ name = item_name; def_id = item_def_id } :
+                  ({ name = item_name; def_id = item_def_id; late_bound_generic_param_count = impl_lb;
+                     trait_late_bound_generic_param_count = trait_lb } :
                     D.trait_impl_item)
                 ->
                   let trait_fn_name =
@@ -10626,6 +10627,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   let specializer substs =
                     let trait_substs, fn_substs =
                       Util.take_drop (List.length gen_args) substs
+                    in
+                    (* A call of the trait fn ends its generic args with 'erased for each of the trait fn's late-bound lifetime params
+                       (translate_fn_call, and the explicit drop call). The impl fn can have a different number of its own (e.g.
+                       `fn add(self, other: &str)` in `impl Add<&str> for S` has one, `Add::add` none): pass 'erased for each of
+                       those instead, as a direct call of the impl fn would. *)
+                    let fn_substs =
+                      let n = List.length fn_substs - trait_lb in
+                      if n < 0 then fn_substs
+                      else
+                        fst (Util.take_drop n fn_substs)
+                        @ List.init impl_lb (fun _ : Vf_mir_decoder.generic_arg -> { kind = Lifetime { id = "'erased" } })
                     in
                     match
                       match_gen_arg_lists empty_match_env gen_args trait_substs
