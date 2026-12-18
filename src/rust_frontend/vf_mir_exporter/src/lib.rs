@@ -4670,9 +4670,17 @@ use rustc_span::RemapPathScopeComponents;
             enc_ctx: &mut EncCtx<'tcx, 'a>,
             func: &mir::Operand<'tcx>,
             args: &[Spanned<mir::Operand<'tcx>>],
+            fn_span: &Span,
         ) -> Option<mir::Place<'tcx>> {
             let ty::TyKind::FnDef(def_id, _) = func.ty(enc_ctx.body(), tcx).kind() else { return None };
             if !tcx.is_diagnostic_item(rustc_span::sym::mem_drop, *def_id) { return None; }
+            // A call with an `on_unwind { .. }` block after it stays a call: the block belongs to the call (Part C).
+            let call_hi = fn_span.hi();
+            if enc_ctx.annots.iter().any(|annot| {
+                annot.kind == GhostRangeKind::OnUnwind && !annot.on_unwind_refused && annot.end_of_preceding_token_pos() == Some(call_hi)
+            }) {
+                return None;
+            }
             // A call written with ghost generic args (`drop/*@::<T> @*/(x)`, as in VeriFast's linked_list proof) stays a call:
             // the author chose its type arguments, and the annotation belongs to the call.
             if let mir::Operand::Constant(c) = func {
@@ -4761,7 +4769,7 @@ use rustc_span::RemapPathScopeComponents;
                     unwind,
                     call_source,
                     fn_span,
-                } if target.is_some() && Self::mem_drop_of_local_drop_struct(tcx, enc_ctx, func, args).is_some() => {
+                } if target.is_some() && Self::mem_drop_of_local_drop_struct(tcx, enc_ctx, func, args, fn_span).is_some() => {
                     // Ch10 G1: `std::mem::drop(x)`, where `x` is moved and its type is a struct of this crate that G43 drops by
                     // exactly a call of its Drop impl. `mem::drop`'s body is empty (`pub fn drop<T>(_x: T) {}`), so the call
                     // drops the moved value and does nothing else. It is exported as a Drop of the place itself, at the call's
@@ -4770,7 +4778,7 @@ use rustc_span::RemapPathScopeComponents;
                     // know that the drop ran. Other `mem::drop` calls are exported unchanged. Soundness: VeriFast's `.own` and
                     // `full_borrow_content` are about the value, so dropping it at the call site and not in the callee's copy
                     // makes no difference to what can be proved; the place is moved-from after the call in both.
-                    let place = Self::mem_drop_of_local_drop_struct(tcx, enc_ctx, func, args).unwrap();
+                    let place = Self::mem_drop_of_local_drop_struct(tcx, enc_ctx, func, args, fn_span).unwrap();
                     let drop_data_cpn = terminator_kind_cpn.init_drop();
                     Self::encode_drop_data(tcx, enc_ctx, &place, target.unwrap(), unwind, drop_data_cpn);
                 }
