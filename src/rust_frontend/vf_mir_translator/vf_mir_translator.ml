@@ -31,10 +31,19 @@ let verified_closure_paths : string list ref = ref []
    lifetime 'r, but nothing that can call a closure asks its caller for these tokens: `Fn::call`, `FnMut::call_mut` and
    `FnOnce::call_once` ask only for `<Args>.own(t, args)`, and neither do the std functions whose specs take an `F`
    (fold, map, ...) for lifetimes that are in a type argument. A caller could then pass a reference whose lifetime has
-   ended (use after free, tests/rust/closure_dead_lifetime/). So such a closure is verified, but it may not be passed
-   or called at all: a call whose generic arguments mention it is rejected, as for a closure whose body is not
-   verified (see `ty_has_unverified_fn`). *)
+   ended (use after free, tests/rust/closure_dead_lifetime/). So a call whose generic arguments mention such a closure
+   is accepted only if it is a call of a function of a crate with specs (std), not of this crate, whose generic
+   arguments name no type of this crate (`ty_is_std_only`), and then only while the caller holds back a part of the
+   token of every lifetime in the callee's generic arguments for the whole call (`Ast.rust_calls_holding_lifetimes`,
+   checked by verify_call). Every other such call is rejected (see `translate_fn_call_rexpr`). *)
 let closures_with_lifetimes_paths : string list ref = ref []
+
+(* The names of the crates whose specs are given (std, and those of -extern_spec). The path of an item of this crate never
+   starts with one of them (see `check_not_in_other_crate`). *)
+let spec_crate_names : string list ref = ref []
+
+(* The first segments of the paths of this crate's modules, traits and fn bodies (see `is_spec_crate_path`) *)
+let local_root_names : string list ref = ref []
 
 let string_contains (s : string) (sub : string) =
   let n = String.length s and m = String.length sub in
@@ -1900,11 +1909,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              (extract_implicit_outlives_clauses_from_generic_arg regions)
     | _ -> []
 
-  (* Whether a closure whose body is not verified, a closure that may not be called (`closures_with_lifetimes_paths`),
-     or a function item, occurs in a type *)
+  (* Whether a closure whose body is not verified, or a function item, occurs in a type. (A verified closure whose
+     signature mentions a lifetime: see `ty_has_lifetime_closure`.) *)
   and ty_has_unverified_fn ({ kind } : D.ty) =
     match kind with
-    | Closure { def_id } -> not (List.mem def_id !verified_closure_paths) || List.mem def_id !closures_with_lifetimes_paths
+    | Closure { def_id } -> not (List.mem def_id !verified_closure_paths)
     | FnDef _ -> true
     | Adt { substs } -> List.exists generic_arg_has_unverified_fn substs
     | Alias { args } -> List.exists generic_arg_has_unverified_fn args
@@ -1918,6 +1927,48 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
 
   and generic_arg_has_unverified_fn (arg : D.generic_arg) =
     match arg.kind with Type ty -> ty_has_unverified_fn ty | Lifetime _ | Const _ -> false
+
+  (* Whether a verified closure whose signature mentions a lifetime (`closures_with_lifetimes_paths`) occurs in a type *)
+  and ty_has_lifetime_closure ({ kind } : D.ty) =
+    match kind with
+    | Closure { def_id } -> List.mem def_id !closures_with_lifetimes_paths
+    | Adt { substs } -> List.exists generic_arg_has_lifetime_closure substs
+    | Alias { args } -> List.exists generic_arg_has_lifetime_closure args
+    | RawPtr { ty } -> ty_has_lifetime_closure ty
+    | Ref { ty } -> ty_has_lifetime_closure ty
+    | Slice ty -> ty_has_lifetime_closure ty
+    | Array { elem_ty } -> ty_has_lifetime_closure elem_ty
+    | Tuple tys -> List.exists ty_has_lifetime_closure tys
+    | FnPtr { output; erased_inputs_and_output } -> List.exists ty_has_lifetime_closure (output :: erased_inputs_and_output)
+    | _ -> false
+
+  and generic_arg_has_lifetime_closure (arg : D.generic_arg) =
+    match arg.kind with Type ty -> ty_has_lifetime_closure ty | Lifetime _ | Const _ -> false
+
+  (* Whether a type is built only from primitive types, references, raw pointers, tuples, arrays, slices, ADTs of a crate
+     with specs (std) and verified closures. Not from type parameters, associated types, ADTs of this crate, fn items, fn
+     pointers or trait objects. A std function called with such generic arguments reaches no code of this crate other than
+     those closures: an impl of this crate could be selected only for a type of this crate (orphan rule). *)
+  and ty_is_std_only ({ kind } : D.ty) =
+    match kind with
+    | Bool | Int _ | UInt _ | Char | Float _ | Str | Never -> true
+    | Closure { def_id } -> List.mem def_id !verified_closure_paths
+    | Adt { id = { name }; substs } -> is_spec_crate_path name && List.for_all generic_arg_is_std_only substs
+    | RawPtr { ty } | Ref { ty } | Slice ty -> ty_is_std_only ty
+    | Array { elem_ty } -> ty_is_std_only elem_ty
+    | Tuple tys -> List.for_all ty_is_std_only tys
+    | _ -> false
+
+  and generic_arg_is_std_only (arg : D.generic_arg) =
+    match arg.kind with Type ty -> ty_is_std_only ty | Lifetime _ | Const _ -> true
+
+  (* Whether a path is that of an item of a crate with specs: std (VeriFast reads `core::` as `std::`, see canonicalize_item_name), or a
+     crate of -extern_spec. Not if the first segment of the path is also that of an item of this crate (e.g. a module `core`). *)
+  and is_spec_crate_path (name : string) =
+    let first = match String.index_opt name ':' with Some i -> String.sub name 0 i | None -> name in
+    not (List.mem first !local_root_names) &&
+    let name = canonicalize_item_name name in
+    List.exists (fun c -> String.starts_with ~prefix:(c ^ "::") name) !spec_crate_names
 
   (* Whether a kind of type that is not listed here occurs in the type of a field as it is written. (G284 asked this of UnsafeCell too; since
      G266 stage 4 an UnsafeCell counts as any struct.) What an associated type stands for is not looked at here: the exporter does that
@@ -3016,13 +3067,32 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             List.exists generic_arg_has_unverified_fn substs
         | _ -> false
       in
-      if has_closure_substs then
+      (* SOUNDNESS: a verified closure whose signature mentions a lifetime (`closures_with_lifetimes_paths`) gets the tokens
+         of those lifetimes from its contract, which no caller of `call_once`, `call_mut` or `call` is asked for. It may be
+         passed or called only by a call of a std function (real Rust code, not code verified against those trusted specs)
+         whose generic arguments name no type of this crate (`ty_is_std_only`): then every lifetime with which that call
+         can call the closure is one of its generic arguments (perhaps inside a type argument, or a late-bound one), or one
+         of its own, which it keeps alive while it uses it. verify_call then holds back a part of the token of each
+         lifetime in the generic arguments for the whole call (`Ast.rust_calls_holding_lifetimes`), so each is alive
+         whenever the call calls the closure. A call that can call it later gets it back in a value whose type mentions
+         it, and so is again such a call. *)
+      let lifetime_closure_call =
+        match D.decode_operand callee_cpn with
+          Constant {const = Val {ty = {kind = FnDef { id = { name }; substs }}}}
+          when List.exists generic_arg_has_lifetime_closure (substs @ real_substs) ->
+            if call_loc <> Ast.DummyLoc && is_spec_crate_path name && List.for_all generic_arg_is_std_only (substs @ real_substs) then `Held
+            else `Refused
+        | _ -> `None
+      in
+      if lifetime_closure_call = `Held then
+        Ast.rust_calls_holding_lifetimes := call_loc :: !Ast.rust_calls_holding_lifetimes;
+      if has_closure_substs || lifetime_closure_call = `Refused then
         Ok
           ( [],
             FnCallResult
               (Ast.CallExpr
                   ( fn_loc,
-                    "#verifast_call_with_closure_genargs",
+                    (if has_closure_substs then "#verifast_call_with_closure_genargs" else "#verifast_call_with_lifetime_closure"),
                     [],
                     [],
                     [],
@@ -10920,6 +10990,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           "rust/std/lib.rsspec"
       in
       let header_names = ("std", std_header_path) :: extern_header_names in
+      spec_crate_names := List.map fst header_names;
       (* The specs of another crate can mention the types and ghost declarations in the std specs, e.g. Option. *)
       let headers =
         parse_prelude ()
@@ -11448,6 +11519,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let closure_bodies_cpn = closure_bodies_to_verify bodies_cpn closure_bodies_cpn in
       let bodies_cpn = bodies_cpn @ closure_bodies_cpn in
       verified_closure_paths := List.map BodyRd.def_path_get closure_bodies_cpn;
+      local_root_names :=
+        (let first path = match String.index_opt path ':' with Some i -> String.sub path 0 i | None -> path in
+         List.map first
+           (List.filter_map (function Ast.ModuleDecl (_, name, _, _) -> Some name | _ -> None) module_decls
+            @ List.map TraitRd.name_get traits_cpn
+            @ List.map BodyRd.def_path_get bodies_cpn));
       closures_with_lifetimes_paths :=
         closure_bodies_cpn
         |> List.filter (fun body_cpn ->
