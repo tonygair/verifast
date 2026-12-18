@@ -140,9 +140,18 @@ fn is_shared_ref_without_cells<'tcx>(tcx: TyCtxt<'tcx>, env: ty::TypingEnv<'tcx>
 /// the exporter writes it in types (`encode_region`); 'static is left out; regions bound in the signature, and the holes `_` (canonical
 /// variables), are not free lifetimes of the items around it; any other region is "?".
 ///
-/// A free region that rustc inferred (not written) is not known by name. It is only accepted if the closure expression is itself an
-/// argument of a call: then the closure's type is in no other place than that call's generic arguments and the closure's own body,
-/// so only that call constrains the region, through the lifetimes in its generic arguments, which the caller must hold. Otherwise "?".
+/// A free region R that rustc inferred (not written) is not known by name, so it cannot be held. It is accepted only if the closure
+/// expression is itself an argument of a call of a fn or method (not of a constructor such as `Some`, which is no call in MIR): then the
+/// entry is `'<call>:L:C:L':C'`, that call's span (1-based columns, as the translator's locations), and the translator accepts the closure
+/// only at the call with that span. Otherwise "?".
+///
+/// Why this is sound (it is not that only that call constrains R: the closure's body can too, e.g. `let (_y,): (&'e u8,) = (x,);` asks
+/// R: 'e). The closure value exists nowhere but as that call's argument, so the closure runs only inside that call (or a later call
+/// that carries its type, which is checked again in the same way). Data reaches its parameters only from that call, whose lifetimes are
+/// held for the whole call (the translator and verify_call). Its body can only ask R to outlive other lifetimes, i.e. make R longer; that
+/// gives the body nothing at those lifetimes, since it captures nothing and has no other data. So, for what the body can do, R can be
+/// taken as a lifetime that is held for the whole running call, and the token that the closure's contract gives for R is that of a
+/// live lifetime.
 pub fn closure_sig_parent_lifetimes<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId) -> Vec<String> {
     let Some(local) = def_id.as_local() else { return vec!["?".to_string()] };
     let ty = tcx.type_of(def_id).instantiate_identity().skip_normalization();
@@ -169,22 +178,34 @@ pub fn closure_sig_parent_lifetimes<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId) -> V
         }),
         None => add("?".to_string()),
     }
-    if sig.has_erased_regions() && !is_call_argument(tcx, local) {
-        add("?".to_string());
+    if sig.has_erased_regions() {
+        match call_of_argument(tcx, local) {
+            Some(span) => {
+                let sm = tcx.sess.source_map();
+                let (lo, hi) = (sm.lookup_char_pos(span.lo()), sm.lookup_char_pos(span.hi()));
+                add(format!("'<call>:{}:{}:{}:{}", lo.line, lo.col.0 + 1, hi.line, hi.col.0 + 1));
+            }
+            None => add("?".to_string()),
+        }
     }
     names
 }
 
-/// Whether the closure expression is directly an argument (or the receiver) of a call
-fn is_call_argument(tcx: TyCtxt<'_>, closure: rustc_hir::def_id::LocalDefId) -> bool {
+/// If the closure expression is directly an argument (not the receiver) of a call of a fn or method: that call's span. Not for a call of
+/// a constructor (`Some(..)`, a tuple struct), which is an aggregate in MIR, not a call.
+fn call_of_argument(tcx: TyCtxt<'_>, closure: rustc_hir::def_id::LocalDefId) -> Option<rustc_span::Span> {
     let hir_id = tcx.local_def_id_to_hir_id(closure);
-    match tcx.parent_hir_node(hir_id) {
-        rustc_hir::Node::Expr(e) => match e.kind {
-            rustc_hir::ExprKind::Call(_, args) => args.iter().any(|a| a.hir_id == hir_id),
-            rustc_hir::ExprKind::MethodCall(_, receiver, args, _) => receiver.hir_id == hir_id || args.iter().any(|a| a.hir_id == hir_id),
-            _ => false,
-        },
-        _ => false,
+    let rustc_hir::Node::Expr(e) = tcx.parent_hir_node(hir_id) else { return None };
+    match e.kind {
+        rustc_hir::ExprKind::Call(callee, args) if args.iter().any(|a| a.hir_id == hir_id) => {
+            let callee_ty = tcx.typeck(closure).node_type(callee.hir_id);
+            match callee_ty.kind() {
+                ty::FnDef(def_id, _) if !matches!(tcx.def_kind(*def_id), rustc_hir::def::DefKind::Ctor(..)) => Some(e.span),
+                _ => None,
+            }
+        }
+        rustc_hir::ExprKind::MethodCall(_, _, args, _) if args.iter().any(|a| a.hir_id == hir_id) => Some(e.span),
+        _ => None,
     }
 }
 

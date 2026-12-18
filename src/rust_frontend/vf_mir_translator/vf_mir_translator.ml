@@ -3110,7 +3110,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          them (`|x: &'e u8|` in `impl<'e>`), while the generic arguments need not (`Iter<'static, u8>`): rustc then passes a
          reference of another lifetime as `&'e u8`. The closure's contract gives its body the token of 'e too. So these
          lifetimes (`closure_sig_parent_lifetimes`) are held as well: the call must be in the closure's parent, where they are
-         lifetime parameters of the caller. A region of the signature that has no name here ("?") is refused. *)
+         lifetime parameters of the caller. A region of the signature that has no name here ("?") is refused.
+         A region that rustc inferred has no name and cannot be held. It is accepted only at the one call of which the closure
+         expression is an argument (`'<call>:…`). That is not because only that call constrains it (the closure's body can ask it
+         to outlive another lifetime): data reaches the closure only through checked calls that carry its type and hold their
+         lifetimes, and its body can only make that region longer, which gives it nothing (it captures nothing). So the region can
+         be taken as one that is held at the call that runs the closure. *)
       let lifetime_closure_call =
         match D.decode_operand callee_cpn with
           Constant {const = Val {ty = {kind = FnDef { id = { name }; substs }}}}
@@ -3121,9 +3126,18 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               |> List.concat_map (fun c -> Option.value ~default:[ "?" ] (List.assoc_opt c !closure_sig_parent_lifetimes))
               |> List.sort_uniq compare
             in
+            (* `'<call>:L:C:L':C'`: the closure's signature has a lifetime that rustc inferred, and the closure expression is an
+               argument of the call with that span; accepted only at that call (see closure_sig_parent_lifetimes in the exporter). *)
+            let call_marks, parent_lfts = List.partition (String.starts_with ~prefix:"'<call>") parent_lfts in
+            let mark_of = function
+              | Ast.Lexed ((_, l1, c1), (_, l2, c2)) -> Some (Printf.sprintf "'<call>:%d:%d:%d:%d" l1 c1 l2 c2)
+              | _ -> None
+            in
+            let is_this_call m = Some m = mark_of call_loc || Some m = mark_of fn_loc in
             let in_parent c = closure_parent_path c = !Rust_parser.enclosing_fn_path in
             let parent_lfts_ok =
               not (List.mem "?" parent_lfts) && (parent_lfts = [] || List.for_all in_parent closures)
+              && List.for_all is_this_call call_marks
             in
             if call_loc <> Ast.DummyLoc && is_spec_crate_path name && List.for_all generic_arg_is_std_only (substs @ real_substs)
                && parent_lfts_ok
