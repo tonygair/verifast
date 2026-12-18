@@ -7495,6 +7495,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       failwith (Printf.sprintf "VeriFast does not know the associated type %s of the trait %s" assocTypeName traitName);
     mk_app (get_pure_func_symb g) (traitArg_typeids @ [t0_typeid])
 
+  let is_passable_fn_item_symb = lazy_purefuncsymb "is_passable_fn_item"
+
+  (* The typeids of the types of Rust fn items whose names are complete (see the FuncType case below), one per name. *)
+  let lifetime_free_fn_item_typeids : (string, termnode) Hashtbl.t = Hashtbl.create 16
+
   let rec typeid_of_core_core l msg env t =
   (* If the typeid of an inferred type was needed before the type was known, a placeholder was used (see the case InferredType below).
      resolve_inferred_type then assumes that the placeholder equals the typeid of the type. But the prover forgets that at the end of
@@ -7563,6 +7568,23 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | None ->
       match try_assoc ftn functypemap0 with
         Some (_, _, _, _, _, _, _, _, _, _, ft_typeid) -> ft_typeid
+      | None when String.starts_with ~prefix:Verifast0.rust_lifetime_free_fn_item_type_prefix ftn ->
+        (* The type of a Rust fn item whose signature and generic arguments mention no lifetime (the Rust translator gives
+           this prefix only to those): its name, with rustc's hash of the fn and its type and const arguments, is the whole
+           type. So one typeid per name is sound: a fresh symbol, of which nothing is known (not even that it differs from
+           other typeids). *)
+        let t =
+          match Hashtbl.find_opt lifetime_free_fn_item_typeids ftn with
+            Some t -> t
+          | None ->
+            let t = get_unique_var_symb "fn_item_typeid" (PtrType Void) in
+            Hashtbl.add lifetime_free_fn_item_typeids ftn t;
+            t
+        in
+        (* The prelude's `is_passable_fn_item(typeid)`: only such fn items have this prefix. Assumed each time the typeid is
+           taken, as the prover forgets assumptions at the end of a branch (as for inferred types above). *)
+        ignore (ctxt#assume (ctxt#mk_eq (mk_app (is_passable_fn_item_symb ()) [t]) ctxt#mk_true));
+        t
       | None -> (* The type of a Rust fn item. Its name leaves out the lifetime arguments (G367). *)
         static_error l (Printf.sprintf "%sTaking the typeid of the type of a fn item ('%s') is not yet supported" (msg ()) ftn) None
     end

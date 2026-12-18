@@ -65,6 +65,23 @@ lem close_closure_own<Id>(t: thread_id_t);
     req true;
     ens <std_closure_<Id>>.own(t, std_closure_::<Id> {});
 
+// Whether a type is that of a fn item that VeriFast lets a call pass as a value for a generic parameter: a safe,
+// Rust-ABI fn of std, not an intrinsic, whose signature and generic arguments mention no lifetime, and whose generic
+// arguments are std types only, with no closure. VeriFast knows this to be true of each such fn item's typeid, and
+// nothing else about this function.
+fix is_passable_fn_item(type_id: *_) -> bool;
+
+// TRUSTED. Such a fn item is a zero-sized, well-typed value: it owns nothing. Calling it runs std code that takes and
+// returns values of its signature's types only (no borrow, no code of this crate).
+lem close_fn_item_own<F>(t: thread_id_t, f: F);
+    req is_passable_fn_item(typeid(F)) == true;
+    ens <F>.own(t, f);
+
+// Gives up the ownership of such a fn item (as a drop of it, which does nothing). Only forgets a chunk.
+lem open_fn_item_own<F>(t: thread_id_t, f: F);
+    req is_passable_fn_item(typeid(F)) == true &*& <F>.own(t, f);
+    ens true;
+
 pred<T1, T2> <(T1, T2)>.share(k, t, l) = [_]shareable_place(k, l) &*& <T1>.share(k, t, &(*l).0) &*& <T2>.share(k, t, &(*l).1);
 
 // PROTOTYPE (enum variant places). `enum_variant(l, i)`: the enum at `l` is of variant `i` (the index of the

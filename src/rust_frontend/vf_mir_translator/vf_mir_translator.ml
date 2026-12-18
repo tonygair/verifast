@@ -1656,9 +1656,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     (* SOUNDNESS (G367): each instance of a generic fn has a type of its own. The hash tells them apart, and also two fns with the same path. It leaves out the
        lifetimes, so this type must not get a typeid (see typeid_of_core_core). Type parameters are not instantiated in it: such a type is only used inside the
        fn whose parameters they are, since a signature cannot have it. No fn_type can have this name. *)
+    (* A fn item that may be passed as a value (`fn_item_is_passable`) has no lifetime in its signature or generic
+       arguments, so its name is the whole type, and it gets a typeid (see rust_lifetime_free_fn_item_type_prefix). *)
+    let prefix = if fn_item_is_passable fn_def_ty_cpn then Verifast0.rust_lifetime_free_fn_item_type_prefix else "fn item " in
     let vf_ty =
       Ast.ManifestTypeExpr
-        (loc, Ast.FuncType (Printf.sprintf "fn item %s #%s" (translate_fn_name name substs_cpn) fn_def_ty_cpn.type_hash))
+        (loc, Ast.FuncType (Printf.sprintf "%s%s #%s" prefix (translate_fn_name name substs_cpn) fn_def_ty_cpn.type_hash))
     in
     if substs = [] then Ok { Mir.vf_ty; interp = RustBelt.emp_ty_interp loc }
     else Ok { Mir.vf_ty; interp = RustBelt.emp_ty_interp loc }
@@ -1925,11 +1928,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | _ -> []
 
   (* Whether a closure whose body is not verified, or a function item, occurs in a type. (A verified closure whose
-     signature mentions a lifetime: see `ty_has_lifetime_closure`.) *)
+     signature mentions a lifetime: see `ty_has_lifetime_closure`.)
+     A function item is accepted, like a verified closure, only if it is a safe, Rust-ABI fn of std whose signature and
+     generic arguments mention no lifetime (`is_lifetime_free_safe_foreign_fn`, from the exporter), and whose generic
+     arguments are built only from std types, with no closure or fn item (`ty_is_closure_free_std_only`). Then it is a
+     zero-sized, well-typed value (its ownership is trivial), and calling it is real std code: by Rust's type safety it
+     can only take arguments of its signature's types and return a value of its return type. It cannot keep or return a
+     borrow (no lifetime), and through its generic arguments it reaches no impl of this crate (orphan rule) and no closure. *)
   and ty_has_unverified_fn ({ kind } : D.ty) =
     match kind with
     | Closure { def_id } -> not (List.mem def_id !verified_closure_paths)
-    | FnDef _ -> true
+    | FnDef fn_def_ty -> not (fn_item_is_passable fn_def_ty)
     | Adt { substs } -> List.exists generic_arg_has_unverified_fn substs
     | Alias { args } -> List.exists generic_arg_has_unverified_fn args
     | RawPtr { ty } -> ty_has_unverified_fn ty
@@ -1991,6 +2000,32 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
 
   and generic_arg_is_std_only (arg : D.generic_arg) =
     match arg.kind with Type ty -> ty_is_std_only ty | Lifetime _ | Const _ -> true
+
+  (* Whether a fn item may be passed as a value for a generic parameter: see `ty_has_unverified_fn`. *)
+  and fn_item_is_passable ({ id = { name }; substs; is_lifetime_free_safe_foreign_fn } : D.ty_kind_fn_def_ty) =
+    is_lifetime_free_safe_foreign_fn && is_spec_crate_path name && List.for_all generic_arg_is_closure_free_std_only substs
+
+  (* As `ty_is_std_only`, but with no closure at all (verified or not). For the generic arguments of a fn item that is
+     passed as a value (see `ty_has_unverified_fn`). *)
+  and ty_is_closure_free_std_only ({ kind } : D.ty) =
+    match kind with
+    | Bool | Int _ | UInt _ | Char | Float _ | Str | Never -> true
+    | Adt { id = { name }; substs } -> is_spec_crate_path name && List.for_all generic_arg_is_closure_free_std_only substs
+    | RawPtr { ty } | Ref { ty } | Slice ty -> ty_is_closure_free_std_only ty
+    | Array { elem_ty; size } -> ty_is_closure_free_std_only elem_ty && ty_const_is_scalar_value size
+    | Tuple tys -> List.for_all ty_is_closure_free_std_only tys
+    | _ -> false
+
+  (* Only a known scalar value, not a const parameter (whose value differs between instantiations, while the fn item's
+     type name and typeid would not: see rust_lifetime_free_fn_item_type_prefix) or any other kind of const. *)
+  and ty_const_is_scalar_value (c : D.ty_const) =
+    match c.kind with Value { val_tree = Leaf _ } -> true | _ -> false
+
+  and generic_arg_is_closure_free_std_only (arg : D.generic_arg) =
+    match arg.kind with
+    | Type ty -> ty_is_closure_free_std_only ty
+    | Lifetime _ -> false
+    | Const c -> ty_const_is_scalar_value c
 
   (* Whether a path is that of an item of a crate with specs: std (VeriFast reads `core::` as `std::`, see canonicalize_item_name), or a
      crate of -extern_spec. Not if the first segment of the path is also that of an item of this crate (e.g. a module `core`). *)
@@ -3053,6 +3088,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             let rvalue_binder = rvalue_binder_builder tmp_var_name in
             tmp_rvalue_binders := !tmp_rvalue_binders @ [ rvalue_binder ];
             Ok (Ast.Var (loc, tmp_var_name))
+        | `TrTypedConstantFn fn_def_ty_cpn when fn_item_is_passable fn_def_ty_cpn ->
+            (* A fn item that may be passed as a value (see `ty_has_unverified_fn`): a zero-sized value of its own type,
+               so any value of that type is it. *)
+            let* { Mir.vf_ty } = translate_fn_def_ty fn_def_ty_cpn loc in
+            Ok (result_of_outcome loc (Ast.CallExpr (loc, "std::verifast::unevaluated_constant", [ vf_ty ], [], [], Static)))
         | `TrTypedConstantFn _ ->
             Ast.static_error loc
               "Function items as operands are not yet supported" None
@@ -4677,6 +4717,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         | `TrTypedConstantRvalueBinderBuilder rvalue_binder_builder ->
             Ok (`TrRvalueRvalueBinderBuilder rvalue_binder_builder)
         | `TrUnitConstant -> Ok `TrRvalueUnitConstant
+        | `TrTypedConstantFn fn_def_ty_cpn when fn_item_is_passable fn_def_ty_cpn ->
+            (* As for a call argument (translate_operands_core): any value of the fn item's zero-sized type is it. *)
+            let* { Mir.vf_ty } = translate_fn_def_ty fn_def_ty_cpn loc in
+            Ok (`TrRvalueExpr (result_of_outcome loc (Ast.CallExpr (loc, "std::verifast::unevaluated_constant", [ vf_ty ], [], [], Static))))
         | `TrTypedConstantFn _ ->
             Error (`TrRvalue "Invalid operand translation for Rvalue")
       in

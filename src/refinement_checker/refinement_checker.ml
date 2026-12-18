@@ -519,7 +519,7 @@ let nonnull_ref_fn name mutability: string * body =
   let call fn arg destination target: terminator_kind =
     Call {
       func=Constant {
-        const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name=fn}; substs=[{kind=Type tparam}]; late_bound_generic_param_count=0; type_hash=""}}};
+        const=Val {const_value=ZeroSized; ty={kind=FnDef {id={name=fn}; substs=[{kind=Type tparam}]; late_bound_generic_param_count=0; type_hash=""; is_lifetime_free_safe_foreign_fn=false}}};
         span
       };
       args=[Move (place arg)];
@@ -734,7 +734,7 @@ let fns_to_be_inlined: (string * body) list =
                         {kind=Type {kind=Adt {id={name="std::boxed::Box"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}; {kind=Type {kind=Param "A"}}]}}};
                       ];
                       late_bound_generic_param_count=1;
-                      type_hash="";
+                      type_hash=""; is_lifetime_free_safe_foreign_fn=false;
                     }
                   }
                 };
@@ -1081,7 +1081,7 @@ let fns_to_be_inlined: (string * body) list =
                       {kind=Type {kind=Tuple [{kind=Param "T"}]}};
                     ];
                     late_bound_generic_param_count=0;
-                    type_hash="";
+                    type_hash=""; is_lifetime_free_safe_foreign_fn=false;
                   }
                 }
               };
@@ -1320,7 +1320,7 @@ let fns_to_be_inlined: (string * body) list =
                       {kind=Type {kind=Tuple [{kind=Param "E"}]}};
                     ];
                     late_bound_generic_param_count=0;
-                    type_hash="";
+                    type_hash=""; is_lifetime_free_safe_foreign_fn=false;
                   }
                 }
               };
@@ -1539,7 +1539,7 @@ let fns_to_be_inlined: (string * body) list =
                       {kind=Type {kind=Tuple [{kind=Param "T"}]}};
                     ];
                     late_bound_generic_param_count=0;
-                    type_hash="";
+                    type_hash=""; is_lifetime_free_safe_foreign_fn=false;
                   }
                 }
               };
@@ -1697,7 +1697,7 @@ let fns_to_be_inlined: (string * body) list =
                       {kind=Type {kind=Tuple []}};
                     ];
                     late_bound_generic_param_count=0;
-                    type_hash="";
+                    type_hash=""; is_lifetime_free_safe_foreign_fn=false;
                   }
                 }
               };

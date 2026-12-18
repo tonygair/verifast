@@ -4024,6 +4024,12 @@ use rustc_span::RemapPathScopeComponents;
             id_cpn.set_name(&def_path);
             let type_hash = tcx.type_id_hash(ty::Ty::new_fn_def(tcx, *def_id, ty::Binder::dummy(substs)));
             fn_def_ty_cpn.set_type_hash(&format!("{:032x}", type_hash.as_u128()));
+            fn_def_ty_cpn.set_is_lifetime_free_safe_foreign_fn(Self::is_lifetime_free_safe_foreign_fn(
+                tcx,
+                *def_id,
+                substs,
+                late_bound_generic_param_count,
+            ));
 
             // For the translator, VeriFast_alloc and VF_free have one generic argument. See `rewrite_check`.
             let allocated_ty = crate::rewrite_check::alloc_helper(tcx, *def_id)
@@ -4034,6 +4040,38 @@ use rustc_span::RemapPathScopeComponents;
             };
             let substs_cpn = fn_def_ty_cpn.init_substs(substs.len());
             Self::encode_ty_args(enc_ctx, substs, substs_cpn);
+        }
+
+        /// What `FnDefTy.isLifetimeFreeSafeForeignFn` says: a safe, Rust-ABI fn or associated fn of another crate, not an
+        /// intrinsic, with no late-bound generic params, such that neither its signature instantiated with `substs` nor
+        /// `substs` mention a lifetime. Calling such a fn with well-typed arguments is safe, and it cannot return or keep
+        /// a borrow, so it may be passed as a value for a generic parameter (the translator also requires `substs` to name
+        /// only std types, so that no impl of this crate is reached through them).
+        fn is_lifetime_free_safe_foreign_fn(
+            tcx: TyCtxt<'tcx>,
+            def_id: hir::def_id::DefId,
+            substs: ty::GenericArgsRef<'tcx>,
+            late_bound_generic_param_count: usize,
+        ) -> bool {
+            use rustc_hir::def::DefKind;
+            if def_id.is_local()
+                || !matches!(tcx.def_kind(def_id), DefKind::Fn | DefKind::AssocFn)
+                || tcx.intrinsic(def_id).is_some()
+                || late_bound_generic_param_count != 0
+                || substs.iter().any(|arg| arg.walk().any(|a| a.as_region().is_some()))
+            {
+                return false;
+            }
+            // Not normalized: a projection in the signature is kept as written, and its regions are seen by the walk below.
+            let sig = tcx.fn_sig(def_id).instantiate(tcx, substs).skip_normalization();
+            if !sig.bound_vars().is_empty() {
+                return false;
+            }
+            let sig = sig.skip_binder();
+            sig.safety() == hir::Safety::Safe
+                && sig.abi() == rustc_abi::ExternAbi::Rust
+                && !sig.c_variadic()
+                && !sig.inputs_and_output.iter().any(|t| t.walk().any(|a| a.as_region().is_some()))
         }
 
         fn encode_region(tcx: TyCtxt<'tcx>, region: ty::Region<'tcx>, mut region_cpn: region_cpn::Builder<'_>) {

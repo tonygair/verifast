@@ -330,6 +330,10 @@ struct TyKind {
         lateBoundGenericParamCount @2: UInt16; # The generic args are only for the early-bound params.
         # rustc's hash of this type, as for TypeId: of the fn and its type and const args, without lifetimes. It depends on the name of the crate.
         typeHash @3: Text;
+        # Whether the fn is a safe, Rust-ABI `fn` (or associated fn) of another crate, not an intrinsic, with no late-bound
+        # generic params, whose signature (instantiated with `substs`) and whose `substs` mention no lifetime. Such a fn item
+        # may be passed for a generic parameter (see `ty_has_unverified_fn` in the translator, which also checks `substs`).
+        isLifetimeFreeSafeForeignFn @4: Bool;
     }
 
     struct FnPtrTy {

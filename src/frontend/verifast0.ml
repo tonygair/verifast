@@ -16,6 +16,11 @@ let is_lemma k = match k with Lemma(_) -> true | _ -> false
 
 (* Rust: how the MIR translator writes a fn item that is used as a value, e.g. `f as fn()`, as a Var expression: this prefix and the fn's absolute name. *)
 let rust_fn_item_prefix = "#fn "
+
+(* The prefix of the name of the type (a FuncType) of a Rust fn item whose signature and generic arguments mention no
+   lifetime, so that the name is the whole type and it may have a typeid (see typeid_of_core_core in verifast1.ml).
+   The type of any other fn item is named "fn item ...". *)
+let rust_lifetime_free_fn_item_type_prefix = "lifetime-free fn item "
 (* Rust: how the MIR translator writes the address of an instance of a generic fn: a call of this, with the fn item and an unknown value. *)
 let rust_fn_instance_address = "#fn_instance_address"
 
