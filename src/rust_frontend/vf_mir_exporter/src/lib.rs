@@ -901,6 +901,7 @@ use rustc_span::RemapPathScopeComponents;
     use std::sync::Arc;
     use crate::vf_mir_capnp::terminator_kind as terminator_kind_cpn;
     use terminator_kind_cpn::fn_call_data as fn_call_data_cpn;
+    use terminator_kind_cpn::drop_data as drop_data_cpn;
     use crate::vf_mir_capnp::unwind_action as unwind_action_cpn;
     use terminator_kind_cpn::switch_int_data as switch_int_data_cpn;
     use tracing::{debug, trace};
@@ -4645,6 +4646,71 @@ use rustc_span::RemapPathScopeComponents;
             Self::encode_terminator_kind(tcx, enc_ctx, &terminator.kind, terminator_kind_cpn);
         }
 
+        /// The G43 test: if `place_ty` (after `real_ty`) is a struct of this crate with a Drop impl and no field that needs drop,
+        /// the type of that impl's `drop` (FnDef), which dropping a value of the type exactly calls.
+        fn local_drop_fn_ty(tcx: TyCtxt<'tcx>, typing_env: ty::TypingEnv<'tcx>, place_ty: ty::Ty<'tcx>) -> Option<ty::Ty<'tcx>> {
+            // G43: a struct of this crate with a Drop impl and no field that needs drop is dropped by
+            // exactly a call of its `drop`. Rust requires Drop impls to be generic over all the ADT's
+            // parameters (E0366), so the ADT's arguments are the impl method's arguments.
+            let ty::TyKind::Adt(adt_def, args) = place_ty.kind() else { return None };
+            if !(adt_def.did().is_local() && adt_def.is_struct()) { return None; }
+            let dtor = tcx.adt_destructor(adt_def.did())?;
+            let fields_need_no_drop = adt_def
+                .all_fields()
+                .all(|f| !f.ty(tcx, args).skip_normalization().needs_drop(tcx, typing_env));
+            if !fields_need_no_drop { return None; }
+            // type_of(drop) is FnDef(drop, identity args); instantiate with the ADT's args.
+            Some(tcx.type_of(dtor.did).instantiate(tcx, args).skip_normalization())
+        }
+
+        /// Ch10 G1: the moved place of a call `std::mem::drop(move place)` whose type passes the G43 test (see
+        /// `local_drop_fn_ty`); else None. Only `core::mem::drop` itself (the `mem_drop` diagnostic item) counts.
+        fn mem_drop_of_local_drop_struct(
+            tcx: TyCtxt<'tcx>,
+            enc_ctx: &mut EncCtx<'tcx, 'a>,
+            func: &mir::Operand<'tcx>,
+            args: &[Spanned<mir::Operand<'tcx>>],
+        ) -> Option<mir::Place<'tcx>> {
+            let ty::TyKind::FnDef(def_id, _) = func.ty(enc_ctx.body(), tcx).kind() else { return None };
+            if !tcx.is_diagnostic_item(rustc_span::sym::mem_drop, *def_id) { return None; }
+            let [arg] = args else { return None };
+            let mir::Operand::Move(place) = &arg.node else { return None };
+            let typing_env = enc_ctx.body().typing_env(tcx);
+            let place_ty = place.ty(&enc_ctx.body().local_decls, tcx).ty;
+            let ty = match crate::callee_bounds::real_ty(tcx, typing_env, place_ty) { None => return None, Some(t) => t };
+            Self::local_drop_fn_ty(tcx, typing_env, ty)?;
+            Some(*place)
+        }
+
+        /// A Drop terminator's data (also used for a `mem::drop` call; see `mem_drop_of_local_drop_struct`).
+        fn encode_drop_data(
+            tcx: TyCtxt<'tcx>,
+            enc_ctx: &mut EncCtx<'tcx, 'a>,
+            place: &mir::Place<'tcx>,
+            target: mir::BasicBlock,
+            unwind: &mir::UnwindAction,
+            mut drop_data_cpn: drop_data_cpn::Builder<'_>,
+        ) {
+            Self::encode_place(enc_ctx, place, drop_data_cpn.reborrow().init_place());
+            Self::encode_basic_block_id(target, drop_data_cpn.reborrow().init_target());
+            Self::encode_unwind_action(unwind, drop_data_cpn.reborrow().init_unwind_action());
+            let mut place_ty = place.ty(&enc_ctx.body().local_decls, tcx).ty;
+            let typing_env = enc_ctx.body().typing_env(tcx);
+            match crate::callee_bounds::real_ty(tcx, typing_env, place_ty) {
+                None => drop_data_cpn.set_bounds_unknown(true),
+                Some(real_ty) if real_ty != place_ty => {
+                    let real_ty_cpn = drop_data_cpn.reborrow().init_real_ty().init_something();
+                    Self::encode_ty(tcx, enc_ctx, real_ty, real_ty_cpn);
+                    place_ty = real_ty;
+                }
+                Some(_) => {}
+            }
+            if let Some(fn_ty) = Self::local_drop_fn_ty(tcx, typing_env, place_ty) {
+                Self::encode_ty(tcx, enc_ctx, fn_ty, drop_data_cpn.reborrow().init_local_drop_fn());
+                drop_data_cpn.set_has_local_drop_fn(true);
+            }
+        }
+
         fn encode_terminator_kind(
             tcx: TyCtxt<'tcx>,
             enc_ctx: &mut EncCtx<'tcx, 'a>,
@@ -4687,6 +4753,27 @@ use rustc_span::RemapPathScopeComponents;
                     unwind,
                     call_source,
                     fn_span,
+                } if target.is_some() && Self::mem_drop_of_local_drop_struct(tcx, enc_ctx, func, args).is_some() => {
+                    // Ch10 G1: `std::mem::drop(x)`, where `x` is moved and its type is a struct of this crate that G43 drops by
+                    // exactly a call of its Drop impl. `mem::drop`'s body is empty (`pub fn drop<T>(_x: T) {}`), so the call
+                    // drops the moved value and does nothing else. It is exported as a Drop of the place itself, at the call's
+                    // target and unwind action; the translator then calls the impl's `drop` against its explicit spec, as it does
+                    // for a drop at the end of a scope. Without this, the call only consumed `.own` and its caller could not
+                    // know that the drop ran. Other `mem::drop` calls are exported unchanged. Soundness: VeriFast's `.own` and
+                    // `full_borrow_content` are about the value, so dropping it at the call site and not in the callee's copy
+                    // makes no difference to what can be proved; the place is moved-from after the call in both.
+                    let place = Self::mem_drop_of_local_drop_struct(tcx, enc_ctx, func, args).unwrap();
+                    let drop_data_cpn = terminator_kind_cpn.init_drop();
+                    Self::encode_drop_data(tcx, enc_ctx, &place, target.unwrap(), unwind, drop_data_cpn);
+                }
+                mir::TerminatorKind::Call {
+                    func,
+                    args,
+                    destination,
+                    target,
+                    unwind,
+                    call_source,
+                    fn_span,
                 } => {
                     let mut fn_call_data_cpn = terminator_kind_cpn.init_call();
                     fn_call_data_cpn.set_is_array_to_slice_coercion(crate::array_to_slice::is_replaceable_by_coercion(tcx, enc_ctx.body(), terminator_kind));
@@ -4710,39 +4797,8 @@ use rustc_span::RemapPathScopeComponents;
                     drop,
                 } => {
                     assert!(drop.is_none());
-                    let mut drop_data_cpn = terminator_kind_cpn.init_drop();
-                    Self::encode_place(enc_ctx, place, drop_data_cpn.reborrow().init_place());
-                    Self::encode_basic_block_id(*target, drop_data_cpn.reborrow().init_target());
-                    Self::encode_unwind_action(unwind, drop_data_cpn.reborrow().init_unwind_action());
-                    // G43: a struct of this crate with a Drop impl and no field that needs drop is dropped by
-                    // exactly a call of its `drop`. Rust requires Drop impls to be generic over all the ADT's
-                    // parameters (E0366), so the ADT's arguments are the impl method's arguments.
-                    let mut place_ty = place.ty(&enc_ctx.body().local_decls, tcx).ty;
-                    let typing_env = enc_ctx.body().typing_env(tcx);
-                    match crate::callee_bounds::real_ty(tcx, typing_env, place_ty) {
-                        None => drop_data_cpn.set_bounds_unknown(true),
-                        Some(real_ty) if real_ty != place_ty => {
-                            let real_ty_cpn = drop_data_cpn.reborrow().init_real_ty().init_something();
-                            Self::encode_ty(tcx, enc_ctx, real_ty, real_ty_cpn);
-                            place_ty = real_ty;
-                        }
-                        Some(_) => {}
-                    }
-                    if let ty::TyKind::Adt(adt_def, args) = place_ty.kind() {
-                        if adt_def.did().is_local() && adt_def.is_struct() {
-                            if let Some(dtor) = tcx.adt_destructor(adt_def.did()) {
-                                let fields_need_no_drop = adt_def
-                                    .all_fields()
-                                    .all(|f| !f.ty(tcx, args).skip_normalization().needs_drop(tcx, typing_env));
-                                if fields_need_no_drop {
-                                    // type_of(drop) is FnDef(drop, identity args); instantiate with the ADT's args.
-                                    let fn_ty = tcx.type_of(dtor.did).instantiate(tcx, args).skip_normalization();
-                                    Self::encode_ty(tcx, enc_ctx, fn_ty, drop_data_cpn.reborrow().init_local_drop_fn());
-                                    drop_data_cpn.set_has_local_drop_fn(true);
-                                }
-                            }
-                        }
-                    }
+                    let drop_data_cpn = terminator_kind_cpn.init_drop();
+                    Self::encode_drop_data(tcx, enc_ctx, place, *target, unwind, drop_data_cpn);
                 }
                 mir::TerminatorKind::TailCall { .. } => terminator_kind_cpn.set_tail_call(()),
                 mir::TerminatorKind::Assert {
