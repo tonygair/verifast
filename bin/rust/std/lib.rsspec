@@ -2403,7 +2403,6 @@ mod str {
                 Option::Some(c) =>
                     bs != [] &*&
                     char_utf8(c) == take(utf8_seq_len(head(bs)), bs) &*&
-                    char_len_utf8(c) == utf8_seq_len(head(bs)) &*&
                     is_unicode_scalar_value(c) == true &*&
                     chars1.as_str() as *u8 == chars0.as_str() as *u8 + utf8_seq_len(head(bs)) &*&
                     chars1.as_str().len() == chars0.as_str().len() - utf8_seq_len(head(bs))
@@ -2443,9 +2442,9 @@ mod str {
 
         // Decodes the last UTF-8 sequence of the remaining bytes, which must be valid UTF-8
         // (`core::str::validations::next_code_point_reverse`). The remaining string shrinks at the end by
-        // the char's length; the removed bytes are the char's UTF-8 encoding, so (UTF-8 sequences being
-        // self-delimiting) the bytes that remain are valid UTF-8, and the first removed byte is the lead
-        // byte of a sequence of the char's length.
+        // the char's length; the removed bytes are the char's UTF-8 encoding. (That the bytes that remain are
+        // valid UTF-8, and that the first removed byte is the lead byte of a sequence of the char's length, follow
+        // from this and the definitions; they are not assumed here.)
         fn next_back<'b>(self: &'b mut std::str::Chars<'a>) -> std::option::Option<char>;
         //@ req *self |-> ?chars0 &*& [?f](chars0.as_str() as *u8)[..chars0.as_str().len()] |-> ?bs &*& is_valid_utf8(bs) == true;
         /*@
@@ -2458,9 +2457,7 @@ mod str {
                     chars1.as_str().len() == chars0.as_str().len() - char_len_utf8(c) &*&
                     char_len_utf8(c) <= chars0.as_str().len() &*&
                     is_unicode_scalar_value(c) == true &*&
-                    drop(chars1.as_str().len(), bs) == char_utf8(c) &*&
-                    utf8_seq_len(nth(chars1.as_str().len(), bs)) == char_len_utf8(c) &*&
-                    is_valid_utf8(take(chars1.as_str().len(), bs)) == true
+                    drop(chars1.as_str().len(), bs) == char_utf8(c)
             };
         @*/
         //@ on_unwind_ens false;
@@ -2484,7 +2481,6 @@ mod str {
                     bs != [] &*&
                     r.0 == ci0.offset() &*&
                     char_utf8(r.1) == take(utf8_seq_len(head(bs)), bs) &*&
-                    char_len_utf8(r.1) == utf8_seq_len(head(bs)) &*&
                     is_unicode_scalar_value(r.1) == true &*&
                     ci1.as_str() as *u8 == ci0.as_str() as *u8 + utf8_seq_len(head(bs)) &*&
                     ci1.as_str().len() == ci0.as_str().len() - utf8_seq_len(head(bs)) &*&
@@ -2513,9 +2509,7 @@ mod str {
                     ci1.offset() == ci0.offset() &*&
                     r.0 == ci0.offset() + ci1.as_str().len() &*&
                     is_unicode_scalar_value(r.1) == true &*&
-                    drop(ci1.as_str().len(), bs) == char_utf8(r.1) &*&
-                    utf8_seq_len(nth(ci1.as_str().len(), bs)) == char_len_utf8(r.1) &*&
-                    is_valid_utf8(take(ci1.as_str().len(), bs)) == true
+                    drop(ci1.as_str().len(), bs) == char_utf8(r.1)
             };
         @*/
         //@ on_unwind_ens false;
@@ -2544,19 +2538,15 @@ mod char {
 
             // "Encodes this character as UTF-8 into the provided byte buffer, and then returns the subslice of
             // the buffer that contains the encoded character." Panics if the buffer is not large enough;
-            // this spec requires it to be large enough. The validity claim relies on is_valid_utf8 accepting
-            // ED 9F 80..BF (U+D7C0..U+D7FF).
+            // this spec requires it to be large enough. It writes `char_utf8(self)` (prelude_core.rsspec: std's
+            // encoder written out). That those bytes are valid UTF-8 and one sequence is not assumed here: a proof
+            // that needs it shows it from the definitions.
             fn encode_utf8<'a>(self: char, dst: &'a mut [u8]) -> &'a mut str;
             //@ req (dst as *u8)[..dst.len()] |-> ?bs0 &*& char_len_utf8(self) <= dst.len();
             /*@
             ens (dst as *u8)[..char_len_utf8(self)] |-> char_utf8(self) &*&
                 (dst as *u8 + char_len_utf8(self))[..dst.len() - char_len_utf8(self)] |-> drop(char_len_utf8(self), bs0) &*&
-                result as *u8 == dst as *u8 &*& result.len() == char_len_utf8(self) &*&
-                if is_unicode_scalar_value(self) {
-                    is_valid_utf8(char_utf8(self)) == true &*&
-                    // TRUSTED: the encoding is ONE UTF-8 sequence; its lead byte encodes its length.
-                    utf8_seq_len(head(char_utf8(self))) == char_len_utf8(self)
-                } else { true };
+                result as *u8 == dst as *u8 &*& result.len() == char_len_utf8(self);
             @*/
             //@ on_unwind_ens false;
 
