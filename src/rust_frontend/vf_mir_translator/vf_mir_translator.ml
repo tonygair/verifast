@@ -4408,15 +4408,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             Rocq_writer.rocq_print_data TranslatorArgs.rocq_writer Vf_mir_rocq.rocq_print_ty
               cast_data.ty
           end;
-          (* An unsizing coercion from a pointer or reference to an array `[T; N]` (literal N) to one to the slice `[T]`:
-             the same address and provenance, with length N (`ptr_unsize_array` in bin/rust/prelude_core.rsspec). *)
+          (* An unsizing coercion from a pointer or reference to an array `[T; N]` to one to the slice `[T]`: the same address and
+             provenance, with length N (`ptr_unsize_array` in bin/rust/prelude_core.rsspec). N is a literal, or a const generic
+             parameter, whose value is `int_of_const(typeid(N))`: the same length that translate_array_ty gives `[T; N]` (and so
+             Array_own and Array_share). *)
           let pointee (t : D.ty) = match t.kind with
             | RawPtr { ty } -> Some ty
             | Ref { ty } -> Some ty
             | _ -> None
           in
           let array_len (t : D.ty) = match t.kind with
-            | Array { elem_ty; size = { kind = Value { val_tree = Leaf { data } } } } -> Some (elem_ty, data)
+            | Array { elem_ty; size = { kind = Value { val_tree = Leaf { data } } } } ->
+                Some (elem_ty, Ast.IntLit (loc, IntAux.Uint128.to_big_int (DecoderAux.uint128_get data), true, false, Ast.NoLSuffix))
+            | Array { elem_ty; size = { kind = Param { name } } } ->
+                (* As for a const parameter used as a value (translate_mir_ty_const): the cast to usize is checked, and
+                   #produce_const_param_limits says at the start of the body that the value is within the limits. *)
+                Some
+                  ( elem_ty,
+                    Ast.CastExpr
+                      ( loc,
+                        Ast.ManifestTypeExpr (loc, Int (Unsigned, PtrRank)),
+                        Ast.CallExpr
+                          (loc, "int_of_const", [], [], [ LitPat (Ast.Typeid (loc, TypeExpr (Ast.IdentTypeExpr (loc, None, name)))) ], Static) ) )
             | _ -> None
           in
           let unsize_array =
@@ -4430,7 +4443,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               | Some (elem_ty, len),
                 (`TrOperandCopy expr | `TrOperandMove (expr, _)) ->
                   let* elem_ty_info = translate_decoded_ty elem_ty loc in
-                  let len = IntAux.Uint128.to_big_int (DecoderAux.uint128_get len) in
                   Ok
                     (`TrRvalueExpr
                        (Ast.CallExpr
@@ -4440,7 +4452,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                             [],
                             [
                               LitPat (Ast.CastExpr (loc, Ast.ManifestTypeExpr (loc, Ast.InductiveType ("pointer", [])), expr));
-                              LitPat (Ast.IntLit (loc, len, true, false, Ast.NoLSuffix));
+                              LitPat len;
                             ],
                             Static )))
               | _ ->
