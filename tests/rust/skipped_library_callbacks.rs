@@ -1,5 +1,5 @@
 // Run with -skip_specless_fns. Library fns that have a contract call these skipped impls of trait fns that have none, so VeriFast must list them
-// (G381): "8 impls of library trait fns skipped", and "1 derived impls of library trait fns skipped".
+// (G381): "9 impls of library trait fns skipped", and "1 derived impls of library trait fns skipped".
 #![allow(dead_code)]
 #![feature(pattern)]
 use std::alloc::{GlobalAlloc, Layout};
@@ -50,7 +50,7 @@ unsafe impl GlobalAlloc for Alloc {
 #[global_allocator]
 static ALLOC: Alloc = Alloc;
 
-// Not listed: no library fn with a contract calls it.
+// Listed: <[T]>::contains (bin/rust/std/lib.rsspec) calls T::eq.
 impl PartialEq for Bad {
     fn eq(&self, _: &Bad) -> bool { true }
 }

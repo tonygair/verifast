@@ -11167,7 +11167,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         | "std::str::pattern::Searcher::next" | "std::str::pattern::ReverseSearcher::next_back"
         (* std::alloc::alloc, Box::new, ..., if it is the type of the #[global_allocator] *)
         | "std::alloc::GlobalAlloc::alloc" | "std::alloc::GlobalAlloc::alloc_zeroed" | "std::alloc::GlobalAlloc::dealloc"
-        | "std::alloc::GlobalAlloc::realloc" -> true
+        | "std::alloc::GlobalAlloc::realloc"
+        (* <[T]>::contains calls T::eq *)
+        | "std::cmp::PartialEq::eq" -> true
         | _ -> false
       in
       let skipped_library_derived, skipped_library =
