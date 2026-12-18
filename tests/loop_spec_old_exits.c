@@ -139,26 +139,6 @@ void ghost_local_assigned_back_edge()
   }
 }
 
-// The same, with the assignment hidden inside a C11 _Generic selection (third attack round, 2026-12-18). The
-// assignment still adds a binding in front of the loop's own old_x; removing by position, the back edge reads the
-// ghost local (1000). Before 09ff3620 it read x's value at the start of the pass, every pass was checked as if
-// x == 0, and never() at x == 5 was never examined.
-void ghost_local_assigned_in_generic_back_edge()
-//@ requires true;
-//@ ensures true;
-{
-  int x = 0;
-  //@ int old_x = -1;
-  while (x < 10)
-  //@ requires old_x == x - 1; //~ should_fail
-  //@ ensures true;
-  {
-    if (x == 5) never();
-    x = x + 1;
-    //@ int dummy = _Generic(0, int: (old_x = 1000));
-  }
-}
-
 void ghost_local_assigned_back_edge_holds()
 //@ requires true;
 //@ ensures true;
@@ -171,5 +151,26 @@ void ghost_local_assigned_back_edge_holds()
   {
     x = x + 1;
     //@ old_x = x - 1;
+  }
+}
+
+// The body assigns `old_x` inside a C11 `_Generic`, where a check for assignments would not see it. The assignment's
+// binding stays in front (the loop's own bindings are removed by position), so at the back edge the next pass's `requires`
+// reads `old_x` as the body left it (1000): `old_x == x - 1` is false. Before, the back edge removed the assignment's
+// binding by name, left the loop's own `old_x` (x at the start of the pass) in front, the false `requires` was accepted,
+// and never() was reached at run time.
+void generic_assign_back_edge()
+//@ requires true;
+//@ ensures true;
+{
+  int x = 0;
+  //@ int old_x = -1;
+  while (x < 10)
+  //@ requires old_x == x - 1; //~ should_fail
+  //@ ensures true;
+  {
+    if (x == 5) never();
+    x = x + 1;
+    //@ int dummy = _Generic(0, int: (old_x = 1000));
   }
 }
