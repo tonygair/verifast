@@ -566,12 +566,30 @@ fix char_len_utf8(c: char) -> i32 {
     if c as u32 < 0x80 { 1 } else if c as u32 < 0x800 { 2 } else if c as u32 < 0x10000 { 3 } else { 4 }
 }
 
-// The bytes that `char::encode_utf8` writes for `c`. For a Unicode scalar value, this is its UTF-8
-// encoding. For other values (which VeriFast does not rule out for type `char`) it is whatever the
-// encoder writes; it is then not necessarily valid UTF-8, and different values may give the same bytes.
-// This function is left abstract; the specs of `char::encode_utf8` and `Chars::next` in
-// std/lib.rsspec state what is known about it.
-fix char_utf8(c: char) -> list<u8>;
+// The bytes that `char::encode_utf8` writes for `c`: std's `encode_utf8_raw_unchecked` (library/core/src/char/methods.rs),
+// written out. Its length is `char_len_utf8(c)`, chosen by the same bounds as std's `len_utf8`. A byte there is
+// `x | TAG` with `x = (code >> s & 0x3F) as u8`; as `x < 64`, that is `TAG + x % m`, where `m` is 64 for the tags 0x80 and
+// 0xC0, 32 for 0xE0 and 16 for 0xF0 (the bits of `x` that the tag has already are dropped). So the list is what the encoder
+// writes for every `u32` code, also for a `char` that is not a Unicode scalar value (which VeriFast does not rule out).
+// For a Unicode scalar value it is its UTF-8 encoding; that it is valid UTF-8 and one sequence is for a proof to show, not
+// an assumption.
+fix char_utf8(c: char) -> list<u8> {
+    if (c as u32) < 0x80 {
+        cons((c as u32) as u8, nil)
+    } else if (c as u32) < 0x800 {
+        cons((0xC0 + ((c as u32) / 64) % 64) as u8,
+        cons((0x80 + (c as u32) % 64) as u8, nil))
+    } else if (c as u32) < 0x10000 {
+        cons((0xE0 + ((c as u32) / 4096) % 32) as u8,
+        cons((0x80 + ((c as u32) / 64) % 64) as u8,
+        cons((0x80 + (c as u32) % 64) as u8, nil)))
+    } else {
+        cons((0xF0 + ((c as u32) / 262144) % 16) as u8,
+        cons((0x80 + ((c as u32) / 4096) % 64) as u8,
+        cons((0x80 + ((c as u32) / 64) % 64) as u8,
+        cons((0x80 + (c as u32) % 64) as u8, nil))))
+    }
+}
 
 pred str_share(k: lifetime_t, t: thread_id_t, l: *str) = exists(?bs) &*& [_]frac_borrow(k, mk_array(l as *u8, l.len(), bs)) &*& is_valid_utf8(bs) == true;
 type_pred_def <str>.share = str_share;

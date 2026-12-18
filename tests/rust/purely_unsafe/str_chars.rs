@@ -3,6 +3,122 @@
 // Tests for the specs of str::get_unchecked, str::chars, Chars::next, char::len_utf8,
 // char::encode_utf8, slice::from_raw_parts_mut, str::from_utf8_unchecked and
 // str::from_utf8_unchecked_mut in bin/rust/std/lib.rsspec.
+// `char_len_utf8(c) == utf8_seq_len(head(bs))` after `Chars::next`, and the validity of what `encode_utf8` writes, are no
+// longer in those specs: the lemmas below prove them from the definitions.
+
+/*@
+
+// The base-64 digits of a natural number: dividing by 64 twice is dividing by 4096, and so on.
+lem utf8_div64(x: i32)
+    req 0 <= x;
+    ens x / 64 / 64 == x / 4096 &*& x / 4096 / 64 == x / 262144 &*&
+        x == x / 64 * 64 + x % 64 &*& 0 <= x % 64 &*& x % 64 < 64 &*&
+        x / 64 == x / 4096 * 64 + x / 64 % 64 &*& 0 <= x / 64 % 64 &*& x / 64 % 64 < 64 &*&
+        x / 4096 == x / 262144 * 64 + x / 4096 % 64 &*& 0 <= x / 4096 % 64 &*& x / 4096 % 64 < 64 &*&
+        0 <= x / 262144;
+{
+    div_rem_nonneg(x, 64);
+    div_rem_nonneg(x / 64, 64);
+    div_rem_nonneg_unique(x, 4096, x / 64 / 64, x / 64 % 64 * 64 + x % 64);
+    div_rem_nonneg(x / 4096, 64);
+    div_rem_nonneg_unique(x, 262144, x / 4096 / 64, x / 4096 % 64 * 4096 + x / 64 % 64 * 64 + x % 64);
+}
+
+// A number below m is its own remainder modulo m.
+lem utf8_small_mod(q: i32, m: i32)
+    req 0 <= q &*& q < m;
+    ens q % m == q;
+{
+    div_rem_nonneg_unique(q, m, 0, q);
+}
+
+// The digits of a four-byte code, up to 0x10FFFF: the lead digit is 0 to 4, and the next one is in range for it.
+lem utf8_four_bytes(x: i32)
+    req 0x10000 <= x &*& x <= 0x10FFFF;
+    ens x / 262144 % 16 == x / 262144 &*& 0 <= x / 262144 &*& x / 262144 <= 4 &*&
+        (x / 262144 != 0 || 16 <= x / 4096 % 64) &*& (x / 262144 < 4 || x / 4096 % 64 <= 15);
+{
+    utf8_div64(x);
+    utf8_small_mod(x / 262144, 16);
+    if x / 262144 < 4 {
+    } else {
+        assert x / 4096 % 64 <= 15;
+    }
+}
+
+// std's encoder (char_utf8) gives, for a Unicode scalar value, valid UTF-8 that is one sequence of `char_len_utf8` bytes,
+// 1 to 4, whose lead byte says that length.
+lem char_utf8_facts(c: char)
+    req is_unicode_scalar_value(c) == true;
+    ens length(char_utf8(c)) == char_len_utf8(c) &*& 1 <= char_len_utf8(c) &*& char_len_utf8(c) <= 4 &*&
+        is_valid_utf8(char_utf8(c)) == true &*& utf8_seq_len(head(char_utf8(c))) == char_len_utf8(c);
+{
+    let x = c as u32;
+    utf8_div64(x);
+    if x < 0x80 {
+    } else if x < 0x800 {
+        utf8_small_mod(x / 64, 64);
+        assert 0xC2 <= 0xC0 + x / 64 % 64;
+        assert is_valid_utf8(char_utf8(c)) == true;
+    } else if x < 0x10000 {
+        assert x / 4096 < 16;
+        utf8_small_mod(x / 4096, 32);
+        if x / 4096 == 0 {
+            assert 32 <= x / 64 % 64;
+        }
+        if x / 4096 == 13 {
+            assert x / 64 % 64 <= 31;
+        }
+        assert is_valid_utf8(char_utf8(c)) == true;
+    } else {
+        utf8_four_bytes(x);
+    }
+}
+
+// The first UTF-8 sequence of non-empty valid UTF-8 fits in it.
+lem utf8_seq_fits(bs: list<u8>)
+    req is_valid_utf8(bs) == true &*& bs != nil;
+    ens 1 <= utf8_seq_len(head(bs)) &*& utf8_seq_len(head(bs)) <= length(bs);
+{
+    match bs {
+        nil => {}
+        cons(b0, r0) => {
+            if b0 <= 0x7F {
+            } else {
+                match r0 {
+                    nil => {}
+                    cons(b1, r1) => {
+                        if b0 <= 0xDF {
+                        } else {
+                            match r1 {
+                                nil => {}
+                                cons(b2, r2) => {
+                                    if b0 <= 0xEF {
+                                    } else {
+                                        match r2 { nil => {} cons(b3, r3) => {} }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The char that `Chars::next` decodes from valid UTF-8 is as long as the sequence its first byte starts.
+lem char_next_len(c: char, bs: list<u8>)
+    req is_valid_utf8(bs) == true &*& bs != nil &*& is_unicode_scalar_value(c) == true &*&
+        char_utf8(c) == take(utf8_seq_len(head(bs)), bs);
+    ens char_len_utf8(c) == utf8_seq_len(head(bs));
+{
+    char_utf8_facts(c);
+    utf8_seq_fits(bs);
+    length_take(utf8_seq_len(head(bs)), bs);
+}
+
+@*/
 
 // The suffix of a string slice that starts at a char boundary.
 unsafe fn suffix<'a>(s: &'a str, i: usize) -> &'a str
@@ -26,7 +142,9 @@ ens [f](s as *u8)[..s.len()] |-> bs &*&
     is_unicode_scalar_value(result) == true;
 @*/
 {
-    s.chars().next().unwrap_unchecked()
+    let c = s.chars().next().unwrap_unchecked();
+    //@ char_next_len(c, bs);
+    c
 }
 
 // The expression from String::retain: decode the char at byte index i.
@@ -39,6 +157,8 @@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& i < s.len() &*& is_char_boundary(bs, i
 {
     //@ take_length(drop(i, bs));
     let c = s.get_unchecked(i..s.len()).chars().next().unwrap_unchecked();
+    //@ length_drop(i, bs);
+    //@ char_next_len(c, drop(i, bs));
     //@ array_join(s as *u8);
     //@ array_join(s as *u8);
     c
@@ -90,6 +210,7 @@ ens p[..char_len_utf8(c)] |-> char_utf8(c) &*& (p + char_len_utf8(c))[..4 - char
     //@ slice_mut_ends_split(s as *u8, p, 4, n);
     //@ end_slice_mut(s as *u8, p, n);
     //@ end_slice_mut(s as *u8 + n, p + n, 4 - n);
+    //@ if is_unicode_scalar_value(c) { char_utf8_facts(c); }
     s.len()
 }
 
@@ -99,6 +220,7 @@ unsafe fn copy_first_char(s: &str, p: *mut u8)
 //@ ens [f](s as *u8)[..s.len()] |-> bs &*& p[..utf8_seq_len(head(bs))] |-> take(utf8_seq_len(head(bs)), bs) &*& (p + utf8_seq_len(head(bs)))[..4 - utf8_seq_len(head(bs))] |-> drop(utf8_seq_len(head(bs)), bs0);
 {
     let c = s.chars().next().unwrap_unchecked();
+    //@ char_next_len(c, bs);
     let n = c.len_utf8();
     //@ open array(p, 4, _);
     //@ points_to_limits(p);
@@ -131,6 +253,7 @@ unsafe fn decode_three_bytes(s: &str) -> usize
 //@ ens [f](s as *u8)[..s.len()] |-> [0xE2, 0x84, 0x9D] &*& result == 3;
 {
     let c = s.chars().next().unwrap_unchecked();
+    //@ char_next_len(c, [0xE2, 0x84, 0x9D]);
     c.len_utf8()
 }
 
@@ -140,6 +263,7 @@ unsafe fn decode_four_bytes(s: &str) -> usize
 //@ ens [f](s as *u8)[..s.len()] |-> [0xF0, 0x9F, 0x92, 0xA3] &*& result == 4;
 {
     let c = s.chars().next().unwrap_unchecked();
+    //@ char_next_len(c, [0xF0, 0x9F, 0x92, 0xA3]);
     c.len_utf8()
 }
 
@@ -158,6 +282,7 @@ unsafe fn round_trip_d7ff(s: &str, p: *mut u8)
     //@ slice_mut_ends_split(r as *u8, p, 4, 3);
     //@ end_slice_mut(r as *u8, p, 3);
     //@ end_slice_mut(r as *u8 + 3, p + 3, 1);
+    //@ char_utf8_facts(c);
     //@ assert is_valid_utf8(char_utf8(c)) == true;
 }
 
