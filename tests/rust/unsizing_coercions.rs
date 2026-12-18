@@ -1,5 +1,6 @@
 // SOUNDNESS (G372). An unsizing coercion adds a length or a vtable to a pointer. Only for an array of known length to a slice does VeriFast know which. It took the
 // others for plain casts, so that two results had the same length, whatever they were made from. For dyn, see unsizing_to_dyn.rs.
+// "Known length" is a literal or evaluated length, or a const generic parameter N (its length is int_of_const(typeid(N)), as for the type [T; N]).
 #![feature(unsize, coerce_unsized)]
 #![allow(dead_code)]
 use std::cell::Cell;
@@ -27,18 +28,23 @@ unsafe fn generic<T: Unsize<U>, U: ?Sized>(a: *const Inner<T>) -> *const Inner<U
     a //~should_fail
 }
 
-unsafe fn const_parameter<const N: usize>(a: *const [u8; N]) -> *const [u8]
+// A const generic length N is known too: it is int_of_const(typeid(N)), as for the array type itself (const_parameter_ok below).
+// A claim of another length is refused.
+unsafe fn const_parameter_wrong_len<const N: usize>(a: *const [u8; N]) -> usize
 //@ req true;
-//@ ens true;
+//@ ens result == 4; //~should_fail
 {
-    a //~should_fail
+    let s: *const [u8] = a;
+    s.len()
 }
 
-unsafe fn const_parameter_ref<'a, const N: usize>(a: &'a [u8; N]) -> &'a [u8]
+unsafe fn const_parameter_two<const N: usize, const M: usize>(a: *const [u8; N], b: *const [u8; M]) -> bool
 //@ req true;
-//@ ens true;
+//@ ens result; //~should_fail
 {
-    a //~should_fail
+    let s: *const [u8] = a;
+    let t: *const [u8] = b;
+    s.len() == t.len()
 }
 
 unsafe fn in_cell(a: *const Cell<[u8; 2]>) -> *const Cell<[u8]>
@@ -90,6 +96,21 @@ unsafe fn evaluated_ok(a: *const [u16; LEN], b: *const [u16; 2 * LEN + 1]) -> us
     let n = t.len();
     //@ assert n == 7;
     s.len()
+}
+
+unsafe fn const_parameter_ok<const N: usize>(a: *const [u8; N]) -> usize
+//@ req true;
+//@ ens result == int_of_const(typeid(N));
+{
+    let s: *const [u8] = a;
+    s.len()
+}
+
+unsafe fn const_parameter_ref_ok<'a, const N: usize>(a: &'a [u8; N]) -> &'a [u8]
+//@ req [_]frac_borrow(?k, ref_initialized_(a)) &*& [?q]lifetime_token(k);
+//@ ens [q]lifetime_token(k) &*& result as *u8 == a as *u8 &*& result.len() == int_of_const(typeid(N));
+{
+    a
 }
 
 unsafe fn mut_to_const_ok(a: *mut u8) -> *const u8
