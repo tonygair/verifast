@@ -151,4 +151,60 @@ unsafe fn call_once_dead<'d>(r: &'d u8) -> u8
     std::ops::FnOnce::call_once/*@::<std_closure_<{closure 0}>, std_tuple_1_<&'d u8>>@*/(f, (r,)) //~should_fail
 }
 
+// a08 (independent attack, 2026-12-18): the closure's signature names the lifetime 'e of the impl around it. VeriFast's type of
+// the closure leaves 'e out (G200), and the iterator is at 'static, so fold's generic arguments mention no lifetime to hold; but
+// the closure's contract gives its body the token of 'e, and rustc passes the &'static u8 as a &'e u8. So 'e is held too: refused,
+// as 'e has ended.
+struct A<'e> { r: &'e u8 }
+
+impl<'e> A<'e> {
+    unsafe fn parent_lifetime(it: std::slice::Iter<'static, u8>) -> u64
+    //@ req thread_token(?t) &*& <std::slice::Iter<'static, u8>>.own(t, it) &*& [_]lifetime_dead_token('e);
+    //@ ens thread_token(t);
+    //@ on_unwind_ens thread_token(t);
+    {
+        //@ close_closure_own::<{closure 0}>(t);
+        //@ close u64_own(t, 0);
+        //@ produce_lifetime_token_static();
+        it.fold/*@::<'static, u8, u64, std_closure_<{closure 0}>>@*/(0, |acc: u64, x: &'e u8| acc | (*x as u64)) //~should_fail
+    }
+
+    // The same with a part of the token of 'e: accepted.
+    unsafe fn parent_lifetime_held(it: std::slice::Iter<'static, u8>) -> u64
+    //@ req thread_token(?t) &*& <std::slice::Iter<'static, u8>>.own(t, it) &*& [?qe]lifetime_token('e);
+    //@ ens thread_token(t) &*& [qe]lifetime_token('e);
+    //@ on_unwind_ens thread_token(t) &*& [qe]lifetime_token('e);
+    {
+        //@ close_closure_own::<{closure 0}>(t);
+        //@ close u64_own(t, 0);
+        //@ produce_lifetime_token_static();
+        it.fold/*@::<'static, u8, u64, std_closure_<{closure 0}>>@*/(0, |acc: u64, x: &'e u8| acc | (*x as u64))
+    }
+}
+
+// A closure that is not itself an argument of the call, whose argument type rustc infers: the inferred lifetime has no name, so
+// it cannot be held. Refused.
+unsafe fn let_bound_inferred<'a>(it: std::slice::Iter<'a, u8>) -> u64
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+{
+    let f = |acc: u64, x| { let y: &u8 = x; acc | (*y as u64) };
+    //@ close_closure_own::<{closure 0}>(t);
+    //@ close u64_own(t, 0);
+    it.fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, f) //~should_fail
+}
+
+// The same with `x: &u8` written: the lifetime is bound in the closure's signature (the closure takes any lifetime). Accepted.
+unsafe fn let_bound_annotated<'a>(it: std::slice::Iter<'a, u8>) -> u64
+//@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
+//@ ens thread_token(t) &*& [q]lifetime_token('a);
+//@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
+{
+    let f = |acc: u64, x: &u8| acc | (*x as u64);
+    //@ close_closure_own::<{closure 0}>(t);
+    //@ close u64_own(t, 0);
+    it.fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, f)
+}
+
 fn main() {}
