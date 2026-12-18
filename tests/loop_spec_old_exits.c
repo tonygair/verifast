@@ -47,17 +47,17 @@ void outer_old()
   }
 }
 
-// Ghost code in the body may assign the loop's `old_x` or a pattern variable of `requires`; `ensures` still means the
-// values at the start of the pass. Before, the assignment below made the false `ensures x == old_x` provable (each pass adds
-// 1 to x), and never() was reached at run time (stock 26.10 too).
+// The body may not assign the loop's `old_x` or a pattern variable of `requires`: inside the loop they name the values at
+// the start of the pass. Such a loop is refused. Before, the assignment below made the false `ensures x == old_x` provable
+// (each pass adds 1 to x), and never() was reached at run time (stock 26.10 too).
 void assign_old()
 //@ requires true;
 //@ ensures true;
 {
   int x = 0;
-  while (x < 10)
+  while (x < 10) //~ should_fail
   //@ requires true;
-  //@ ensures x == old_x; //~ should_fail
+  //@ ensures x == old_x;
   {
     x = x + 1;
     //@ old_x = x;
@@ -72,9 +72,9 @@ void assign_pattern_variable()
 {
   int x = 0;
   //@ close pv(0);
-  while (x < 10)
+  while (x < 10) //~ should_fail
   //@ requires pv(?v) &*& v == x;
-  //@ ensures pv(v) &*& x == v; //~ should_fail
+  //@ ensures pv(v) &*& x == v;
   {
     x = x + 1;
     //@ open pv(_);
@@ -84,54 +84,34 @@ void assign_pattern_variable()
   //@ open pv(_);
 }
 
-// A ghost local named old_x that the body assigns (second attack round on the old_x fix, 2026-12-18). An assignment adds a
-// binding in front of the environment, so removing the first binding named old_x removed the assignment's and left the
-// loop's own. The loop's own old_x bindings are now removed by position.
-
-// After the loop, the ghost local has the value the body gave it (100), not the loop's old_x (x at the start of the last
-// pass). Before, both asserts verified.
+// A ghost local named old_x that the body assigns (attack rounds on the old_x fix, 2026-12-18). Inside the loop the name
+// is the loop's own, so the assignment is refused. Before, an assignment added a binding in front of the environment,
+// and removing the first binding named old_x removed the assignment's and left the loop's own: a false assert after
+// the loop, or a false requires at the back edge, verified.
 void ghost_local_assigned_exit()
 //@ requires true;
 //@ ensures true;
 {
   int x = 0;
   //@ int old_x = 100;
-  while (x < 2)
+  while (x < 2) //~ should_fail
   //@ requires 0 <= x &*& x <= 2;
   //@ ensures true;
   {
     x = x + 1;
     //@ old_x = 100;
   }
-  //@ assert old_x == x; //~ should_fail
+  //@ assert old_x == x;
 }
 
-void ghost_local_assigned_exit_holds()
-//@ requires true;
-//@ ensures true;
-{
-  int x = 0;
-  //@ int old_x = 100;
-  while (x < 2)
-  //@ requires 0 <= x &*& x <= 2 &*& old_x == 100;
-  //@ ensures true;
-  {
-    x = x + 1;
-    //@ old_x = 100;
-  }
-  //@ assert old_x == 100;
-}
-
-// At the back edge, the next pass's requires reads the ghost local as the body left it (1000), not the loop's old_x.
-// Before, this verified.
 void ghost_local_assigned_back_edge()
 //@ requires true;
 //@ ensures true;
 {
   int x = 0;
   //@ int old_x = -1;
-  while (x < 10)
-  //@ requires old_x == x - 1; //~ should_fail
+  while (x < 10) //~ should_fail
+  //@ requires old_x == x - 1;
   //@ ensures true;
   {
     x = x + 1;
@@ -139,19 +119,22 @@ void ghost_local_assigned_back_edge()
   }
 }
 
-void ghost_local_assigned_back_edge_holds()
+// `old_x = old_x;` reads the loop's own old_x (x at the start of the pass) and wrote the enclosing ghost local, which at
+// run time stays -1: the back-edge requires and the final assert verified though both are false (third attack round).
+void c_read_own_write_local()
 //@ requires true;
 //@ ensures true;
 {
   int x = 0;
   //@ int old_x = -1;
-  while (x < 10)
-  //@ requires old_x == x - 1;
+  while (x < 2) //~ should_fail
+  //@ requires 0 <= x && x <= 2 && (x == 0 || old_x == x - 1);
   //@ ensures true;
   {
     x = x + 1;
-    //@ old_x = x - 1;
+    //@ old_x = old_x;
   }
+  //@ assert old_x == 1;
 }
 
 // A REAL local named old_x, and a requires/ensures loop that assigns x: inside the body old_x is a ghost name (the loop's
