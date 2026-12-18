@@ -588,6 +588,7 @@ verifast -allow_dead_code -allow_should_fail loop_spec_unwind.rs
 verifast -allow_dead_code -allow_should_fail loop_spec_unwind_outside.rs
 verifast -allow_dead_code -allow_should_fail loop_spec_unwind_continue.rs
 verifast -allow_dead_code -allow_should_fail loop_spec_old_shadow.rs
+verifast -skip_specless_fns -allow_dead_code -allow_should_fail loop_spec_old_exits.rs
 verifast -allow_dead_code -allow_should_fail drop_contract_unwind.rs
 verifast -allow_dead_code -allow_should_fail drop_contract_unwind_refused.rs
 verifast -allow_dead_code -allow_should_fail drop_generic_unwind.rs

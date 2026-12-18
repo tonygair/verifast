@@ -2491,6 +2491,35 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let dec = match dec with None -> None | Some e -> Some (check_expr_t_pure tenv' e intt) in
       let ghostenv' = ghostenv in
       let env' = env in
+      (* SOUNDNESS: this loop's `old_x` bindings (put at the front of the environment for its `ensures` and
+         `on_unwind_ens`) must not outlive the loop: on every way out of it (normal exit, a panic, the back edge where the
+         next pass's `requires` and `decreases` are checked), they are removed again, so that an enclosing binding of the
+         same name (an outer requires/ensures loop's `old_x`, or a ghost local) is the one seen there. *)
+      (* Remove the first binding of each of `names` (lookup takes the first match, so what is below shows again). *)
+      let remove_first_bindings names bindings =
+        List.fold_left
+          begin fun bindings name ->
+            let rec iter acc = function
+                [] -> List.rev acc
+              | (y, _)::rest when y = name -> List.rev_append acc rest
+              | b::rest -> iter (b::acc) rest
+            in
+            iter [] bindings
+          end
+          bindings names
+      in
+      let remove_first_names names ys =
+        List.fold_left
+          begin fun ys name ->
+            let rec iter acc = function
+                [] -> List.rev acc
+              | y::rest when y = name -> List.rev_append acc rest
+              | y::rest -> iter (y::acc) rest
+            in
+            iter [] ys
+          end
+          ys names
+      in
       consume_loop_temporaries l h env temps $. fun h ->
       consume_asn rules [] h env ghostenv env pre true real_unit $. fun _ h ghostenv env _ ->
       (* G1 step 3: the piece is left by a panic. The loop's variables are fresh, `old_x` are their values on entry. *)
@@ -2511,6 +2540,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           with_context (Executing (h, env_u, asn_loc u, "Producing the loop's on_unwind_ens clause (path after a panic)")) $. fun () ->
           produce_asn env_u [] h ghostenv_u env_u u real_unit None None $. fun h _ env_u ->
           produce_loop_temporaries l h env_u temps $. fun h ->
+          let env_u = remove_first_bindings (flatmap (fun (x, _) -> if List.mem x xs then ["old_" ^ x] else []) env) env_u in
           return_cont h tenv (List.filter (fun (x, _) -> List.mem_assoc x tenv) env_u) (Some (unwinding_term ()))
         end
       | _ -> ()
@@ -2553,31 +2583,6 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         iter [] ss
       in
       let xs_ss_after = block_assigned_variables ss_after in
-      (* Remove the first binding of each of `names` (lookup takes the first match, so what is below shows again). *)
-      let remove_first_bindings names bindings =
-        List.fold_left
-          begin fun bindings name ->
-            let rec iter acc = function
-                [] -> List.rev acc
-              | (y, _)::rest when y = name -> List.rev_append acc rest
-              | b::rest -> iter (b::acc) rest
-            in
-            iter [] bindings
-          end
-          bindings names
-      in
-      let remove_first_names names ys =
-        List.fold_left
-          begin fun ys name ->
-            let rec iter acc = function
-                [] -> List.rev acc
-              | y::rest when y = name -> List.rev_append acc rest
-              | y::rest -> iter (y::acc) rest
-            in
-            iter [] ys
-          end
-          ys names
-      in
       let exit_loop h' env' cont =
         execute_branch (fun () -> check_post h' env');
         (* The old_x bindings go at the front of the environment, as for the body check above:
@@ -2614,7 +2619,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
            loop went unchecked (stock VeriFast 26.10 too, C and Rust). *)
         let old_names = List.map fst old_xs_env in
         let env = remove_first_bindings old_names env in
-        let ghostenv = remove_first_names old_names ghostenv in
+        let ghostenv = remove_first_names (List.map fst old_xs_tenv) ghostenv in
         let tenv''' = remove_first_bindings (List.map fst old_xs_tenv) tenv''' in
         cont tenv''' ghostenv h env
       in
@@ -2653,7 +2658,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           econt
       end $. fun h' tenv''' env' ->
       begin match recursiveCallLoc with Some l -> reportStmtExec l | None -> () end;
-      let env'' = List.filter (fun (x, _) -> List.mem_assoc x tenv) env' in
+      let env'' = List.filter (fun (x, _) -> List.mem_assoc x tenv) (remove_first_bindings (List.map fst old_xs_env) env') in
       consume_loop_temporaries endBodyLoc h' env'' temps $. fun h' ->
       consume_asn rules [] h' env ghostenv env'' pre true real_unit $. fun _ h' ghostenv'' env'' _ ->
       execute_branch begin fun () -> match (t_dec, dec) with
