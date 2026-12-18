@@ -106,8 +106,10 @@ unsafe fn const_parameter_ok<const N: usize>(a: *const [u8; N]) -> usize
     s.len()
 }
 
+// Returning `a` reborrows `*a` first; for an array of u8 that asks for the array's share and a token (see
+// array_shared_reborrow.rs).
 unsafe fn const_parameter_ref_ok<'a, const N: usize>(a: &'a [u8; N]) -> &'a [u8]
-//@ req [_]frac_borrow(?k, ref_initialized_(a)) &*& [?q]lifetime_token(k);
+//@ req [_]array_share::<u8>(?k, ?t, a as *u8, int_of_const(typeid(N))) &*& [?q]lifetime_token(k);
 //@ ens [q]lifetime_token(k) &*& result as *u8 == a as *u8 &*& result.len() == int_of_const(typeid(N));
 {
     a
