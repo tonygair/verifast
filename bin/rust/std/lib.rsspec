@@ -3084,6 +3084,18 @@ mod char {
         @*/
         //@ on_unwind_ens thread_token(t) &*& *self |-> ?d1 &*& <std::char::DecodeUtf16<I> >.own(t, d1);
 
+        // S20b (TRUSTED, Ch10 String::from_utf16_lossy and the _lossy pair; approved by Tony 2026-12-13 14:49). The contract
+        // of a safe `fn(DecodeUtf16<I>, F) -> Map<DecodeUtf16<I>, F>`: `map` only stores `f`; the adaptor owns both.
+        // SOUNDNESS: whoever has the Map can call `f`, so `f` must be a closure whose body VeriFast verifies
+        // (is_verified_closure; see the IntoIter<bool, 32> map in mod array). B = char only (G357).
+        fn map<B, F>(self: std::char::DecodeUtf16<I>, f: F) -> std::iter::Map<std::char::DecodeUtf16<I>, F>;
+        /*@
+        req thread_token(?t) &*& <std::char::DecodeUtf16<I> >.own(t, self) &*& <F>.own(t, f) &*&
+            typeid(B) == typeid(char) &*& std::iter::is_verified_closure(typeid(F)) == true;
+        @*/
+        //@ ens thread_token(t) &*& <std::iter::Map<std::char::DecodeUtf16<I>, F> >.own(t, result);
+        //@ on_unwind_ens false;
+
     }
 
 }
@@ -3826,6 +3838,14 @@ mod result {
     
     impl<T, E> Result<T, E> {
 
+        // S20e (TRUSTED, Ch10 String::from_utf16_lossy and the _lossy pair; approved by Tony 2026-12-13 14:49, "safe signature"
+        // rules). "Returns the contained Ok value or a provided default." The contract of a safe `fn(Result<T, E>, T) -> T`:
+        // the result and the default are owned, the value returned is owned. Nothing else is claimed.
+        fn unwrap_or(self: Result<T, E>, default: T) -> T;
+        //@ req thread_token(?t) &*& <Result<T, E>>.own(t, self) &*& <T>.own(t, default);
+        //@ ens thread_token(t) &*& <T>.own(t, result);
+        //@ on_unwind_ens false;
+
         // Safety (std docs): "Calling this method on an Err is undefined behavior."
         unsafe fn unwrap_unchecked(self: Result<T, E>) -> T;
         //@ req self == Result::Ok(?v);
@@ -4020,6 +4040,17 @@ mod vec {
         //@ req thread_token(?t) &*& typeid(T) == typeid(u8) &*& typeid(A) == typeid(std::alloc::Global) &*& Vec::<T, A>(self, ?capacity, ?bs);
         //@ ens thread_token(t) &*& <std::boxed::Box<[T], A>>.own(t, result) &*& std::boxed::boxed_u8s::<T, A>(result, bs);
         //@ on_unwind_ens thread_token(t);
+
+        // S29 (TRUSTED, Ch10 String::push_str, hence `String + &str` in the _lossy pair; approved by Tony 2026-12-18 19:59, "B, add
+        // S29"). "Clones and appends all elements in a slice to the Vec." For T = u8 only: given read permission on the slice, the
+        // Vec's elements become its old elements followed by the slice's bytes; the read permission is given back.
+        fn extend_from_slice<'a, 'b>(self: &'a Vec<T, A>, other: &'b [T]);
+        /*@
+        req typeid(T) == typeid(u8) &*& *self |-> ?self0 &*& Vec::<T, A>(self0, _, ?elems0) &*&
+            [?f](other as *T)[..other.len()] |-> ?vs &*& 0 < f;
+        @*/
+        //@ ens *self |-> ?self1 &*& Vec::<T, A>(self1, _, append(elems0, vs)) &*& [f](other as *T)[..other.len()] |-> vs;
+        //@ on_unwind_ens *self |-> ?self1 &*& Vec::<T, A>(self1, _, elems0) &*& [f](other as *T)[..other.len()] |-> vs;
 
         fn reserve<'a>(self: &'a Vec<T, A>, additional: usize);
         //@ req *self |-> ?self0 &*& Vec::<T, A>(self0, _, ?elems);
@@ -4373,6 +4404,22 @@ mod iter {
     @*/
 
     struct Map<I, F>;
+
+    impl<I, F> std::iter::Iterator for std::iter::Map<std::char::DecodeUtf16<I>, F> {
+
+        // S20f (TRUSTED, Ch10 String::from_utf16_lossy and the _lossy pair; approved by Tony 2026-12-13 14:49 "only if VeriFast
+        // does not reach String's own FromIterator<char>", chosen by Tony 2026-12-18 19:39 "Use S20f"). The contract of a safe
+        // `fn(Map<DecodeUtf16<I>, F>) -> B`: the iterator is owned, the collection returned is owned.
+        // TAKEN ON TRUST: for B = String this runs the crate's own `impl FromIterator<char> for String` and, through it,
+        // `FromCharIterSpec::to_string_spec`, `impl Extend<char> for String` and `SpecExtendChars::spec_extend_into`
+        // (string.rs), which VeriFast does not verify here: spec_extend_into's `for_each(move |c| target.push(c))` passes a
+        // capturing closure, which VeriFast refuses.
+        fn collect<B>(self: std::iter::Map<std::char::DecodeUtf16<I>, F>) -> B;
+        //@ req thread_token(?t) &*& <std::iter::Map<std::char::DecodeUtf16<I>, F> >.own(t, self);
+        //@ ens thread_token(t) &*& <B>.own(t, result);
+        //@ on_unwind_ens thread_token(t);
+
+    }
 
     impl<'a> std::iter::Iterator for std::iter::Copied<std::slice::Iter<'a, [u8; 2]>> {
 
