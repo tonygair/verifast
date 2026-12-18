@@ -482,6 +482,10 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           let g_symb = mk_app funcsym (targs_typeids @ ctorargs) in
           let (symbol, symbol_term) = funcsym in
           register_pred_ctor_application g_symb symbol symbol_term targs' ctorargs inputParamCount;
+          begin match g, targs_typeids, ctorargs with
+            "Shared_ref_own", [lft_typeid; pointee_typeid], [] -> register_shared_ref_own_application g_symb lft_typeid pointee_typeid
+          | _ -> ()
+          end;
           let pts = List.map (instantiate_type tpenv0) ps2 in
           ((g_symb, false), [], [], pats, pts, None)
       in
@@ -1177,9 +1181,80 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             env: (string * term) list -- Updated environment
             env': (string * term) list -- Updated list of bindings of declared but unbound variables
     *)
-  let consume_chunk_core rules h typeid_env ghostenv env env' l g targs coef coefpat inputParamCount pats tps0 tps cont =
+  let rec consume_chunk_core ?(convert_shared_ref_own = true) rules h typeid_env ghostenv env env' l g targs coef coefpat inputParamCount pats tps0 tps cont =
     if !verbosity >= 4 then printff "%10.6fs: Consuming chunk %s\n" (Perf.time ()) (string_of_chunk_asn env g targs coef coefpat pats);
     let old_depth = !consume_chunk_recursion_depth in
+    (* SOUNDNESS (gap A). Rust: `<&'a T>.own` is the predicate value `Shared_ref_own::<'a, T>`, defined in prelude_core.rsspec as
+         Shared_ref_own<'a, T>()(t, l) = [_](<T>.share)('a, t, l),
+       whereas the MIR translator writes the ownership of a `&'a T` in a generated contract as that body, unfolded. The checks
+       between a trait fn's contract, an impl's explicit spec and the impl's generated contract run no ghost code, so without this
+       no spec of a safe impl with Self = `&'a T` passes both. When no chunk matches (and only then), this takes the one step that
+       ghost code would take:
+       - Wanted: `Shared_ref_own::<'a, T>()(t, l)`, whole or [_]. Heap: a dummy-fraction chunk `[_]<T>.share('a, t, l)`. This is
+         `close Shared_ref_own::<'a, T>()(t, l);`: it consumes `[_]<T>.share('a, t, l)` (the chunk is a dummy fraction, so it
+         stays), and gives the whole chunk, which is then consumed. A non-dummy share chunk is not used, as `close` would refuse it.
+       - Wanted: `[_]<T>.share('a, t, l)`. Heap: a chunk `[f]Shared_ref_own::<'a, T>()(t, l)`. This is `open`, `close`, `leak`:
+         opening gives `[f * _]<T>.share('a, t, l)`, a dummy fraction, which is duplicable, so one copy closes the chunk again and
+         one stays; the chunk is then leaked, so it stays as `[_]Shared_ref_own::<'a, T>()(t, l)` (less than `[f]`, and not
+         reported as a leak at the end of the function, as it would not be in ghost code). Only a dummy fraction of the share is
+         given: a wanted whole or `[1/2]` share does not get it.
+       So each step proves only what `open`/`close` in ghost code proves. They apply only to terms recorded as
+       `Shared_ref_own::<'a, T>` (shared_ref_own_applications), never to the own of a `&'a mut T` (a full borrow). The lifetime,
+       thread and value of the chunk found must be the wanted ones (definitely_equal), and a step is not followed by another
+       conversion. *)
+    let convert_shared_ref_own_step h fail =
+      (* `<T>.share` can be a predicate (e.g. `u32_share`), so a share chunk's name can be literal. *)
+      let (g_term, g_literal) = g in
+      if dialect <> Some Rust || not convert_shared_ref_own || !shared_ref_own_applications = [] then fail () else
+      let admits pat tp0 tp t =
+        match pat with
+          TermPat t' -> definitely_equal t' t
+        | SrcPat (LitPat e) -> definitely_equal (prover_convert_term (eval None env e) tp0 tp) t
+        | _ -> true (* A pattern that binds or ignores; the consumption below checks it. *)
+      in
+      let is_dummy_pat = match coefpat with SrcPat DummyPat -> true | _ -> false in
+      let is_unit_pat = match coefpat with TermPat t -> definitely_equal t real_unit | _ -> false in
+      let entries = !shared_ref_own_applications in
+      match pats, tps0, tps with
+        [pat_t; pat_l], [tp0_t; tp0_l], [tp_t; tp_l] when not g_literal && (is_dummy_pat || is_unit_pat && definitely_equal coef real_unit) ->
+        begin match List.find_opt (fun (own, _) -> definitely_equal g_term own) entries with
+          None -> fail ()
+        | Some (_, (share, lft)) ->
+          let found = h |> List.find_map begin function
+              Chunk ((p, p_literal), [], f, [k; t; l'], _) when
+                is_dummy_frac_term f && definitely_equal p share && definitely_equal k lft && admits pat_t tp0_t tp_t t && admits pat_l tp0_l tp_l l' ->
+              Some (p, p_literal)
+            | _ -> None
+          end in
+          match found with None -> fail () | Some share_name ->
+          consume_chunk_core ~convert_shared_ref_own:false rules h typeid_env ghostenv env env' l share_name [] real_unit (SrcPat DummyPat) None
+            [TermPat lft; pat_t; pat_l] [intType; tp0_t; tp0_l] [intType; tp_t; tp_l] @@ fun _ h _ ts _ ghostenv env env' ->
+          let ts = List.tl ts in
+          let coef' = if is_dummy_pat then get_dummy_frac_term () else real_unit in
+          cont (Chunk ((g_term, false), [], coef', ts, None)) h coef' ts None ghostenv env env'
+        end
+      | [pat_k; pat_t; pat_l], [tp0_k; tp0_t; tp0_l], [tp_k; tp_t; tp_l] when is_dummy_pat ->
+        let found = h |> flatmap begin function
+            Chunk ((c, false), [], _, [t; l'], size) as chunk ->
+            entries |> flatmap begin fun (own, (share, lft)) ->
+              if definitely_equal c own && definitely_equal g_term share &&
+                 admits pat_k tp0_k tp_k lft && admits pat_t tp0_t tp_t t && admits pat_l tp0_l tp_l l'
+              then [(chunk, c, size, lft, t, l')] else []
+            end
+          | _ -> []
+        end in
+        begin match found with
+          [] -> fail ()
+        | (chunk, c, size, lft, t, l') :: _ ->
+          let h = List.filter (fun chunk' -> chunk' != chunk) h in
+          let h =
+            Chunk (g, [], get_dummy_frac_term (), [lft; t; l'], None) ::
+            Chunk ((c, false), [], get_dummy_frac_term (), [t; l'], size) :: h
+          in
+          consume_chunk_core ~convert_shared_ref_own:false rules h typeid_env ghostenv env env' l g targs coef coefpat inputParamCount pats tps0 tps cont
+        end
+      | _ -> fail ()
+    in
     let rec consume_chunk_core_core h =
       begin fun cont ->
       let rec iter hprefix h =
@@ -1274,6 +1349,7 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             end
           end
         end $. fun () ->
+        convert_shared_ref_own_step h @@ fun () ->
         let message =
           Printf.sprintf "No matching heap chunks: %s" (string_of_chunk_asn env g targs coef coefpat pats)
         in
@@ -1442,6 +1518,10 @@ module Assertions(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           let g_symb = mk_app funcsym (targs_typeids @ ctorargs) in
           let (symbol, symbol_term) = funcsym in
           register_pred_ctor_application g_symb symbol symbol_term targs' ctorargs inputParamCount;
+          begin match g_name, targs_typeids, ctorargs with
+            "Shared_ref_own", [lft_typeid; pointee_typeid], [] -> register_shared_ref_own_application g_symb lft_typeid pointee_typeid
+          | _ -> ()
+          end;
           ((g_symb, false), [], [], pats, List.map (instantiate_type tpenv0) ps2)
         | false, LocalVar g_name ->
           match try_assoc g_name env with
