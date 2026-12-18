@@ -226,9 +226,8 @@ unsafe fn launder_inferred<'a>(it: std::slice::Iter<'a, u8>) -> u64
 }
 
 // r05 (round 2): an inferred closure written as fold's argument, whose body asks the inferred lifetime R to outlive 'e
-// (`let (_y,): (&'e u8,) = (x,)`), 'e ended, iterator at 'static. The call is ACCEPTED (nothing is held for 'e): R: 'e only makes R
-// longer, and the data that reaches the closure comes from fold, whose lifetimes are held. The closure's body is then refused, at this
-// line, for another reason: the reborrow `(x,)` needs `[_]frac_borrow(_, ref_initialized_(x))`, which its contract does not give.
+// (`let (_y,): (&'e u8,) = (x,)`), 'e ended, iterator at 'static. Refused at fold: a closure whose signature has a lifetime that rustc
+// inferred may not name a lifetime of the items around it (here 'e), since that could constrain the inferred lifetime outside the call.
 unsafe fn body_constraint<'e>(it: std::slice::Iter<'static, u8>, _r: &'e u8) -> u64
 //@ req thread_token(?t) &*& <std::slice::Iter<'static, u8>>.own(t, it) &*& [_]lifetime_dead_token('e);
 //@ ens thread_token(t);
@@ -237,7 +236,9 @@ unsafe fn body_constraint<'e>(it: std::slice::Iter<'static, u8>, _r: &'e u8) -> 
     //@ close_closure_own::<{closure 0}>(t);
     //@ close u64_own(t, 0);
     //@ produce_lifetime_token_static();
-    it.fold/*@::<'static, u8, u64, std_closure_<{closure 0}>>@*/(0, |acc: u64, x| { let (_y,): (&'e u8,) = (x,); acc | (*x as u64) }) //~should_fail
+    it.fold/*@::<'static, u8, u64, std_closure_<{closure 0}>>@*/(0, //~should_fail
+        // The closure's body is refused too, for another reason: the reborrow `(x,)` needs `[_]frac_borrow(_, ref_initialized_(x))`.
+        |acc: u64, x| { let (_y,): (&'e u8,) = (x,); acc | (*x as u64) }) //~should_fail
 }
 
 fn main() {}

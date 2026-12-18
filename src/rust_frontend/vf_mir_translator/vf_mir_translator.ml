@@ -3112,10 +3112,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          lifetimes (`closure_sig_parent_lifetimes`) are held as well: the call must be in the closure's parent, where they are
          lifetime parameters of the caller. A region of the signature that has no name here ("?") is refused.
          A region that rustc inferred has no name and cannot be held. It is accepted only at the one call of which the closure
-         expression is an argument (`'<call>:…`). That is not because only that call constrains it (the closure's body can ask it
-         to outlive another lifetime): data reaches the closure only through checked calls that carry its type and hold their
-         lifetimes, and its body can only make that region longer, which gives it nothing (it captures nothing). So the region can
-         be taken as one that is held at the call that runs the closure. *)
+         expression is an argument (`'<call>:…`), and only if the closure names no lifetime of the items around it (the
+         exporter refuses it otherwise): then that region is constrained only at that call, by the lifetimes in its generic
+         arguments, which are held. *)
       let lifetime_closure_call =
         match D.decode_operand callee_cpn with
           Constant {const = Val {ty = {kind = FnDef { id = { name }; substs }}}}
