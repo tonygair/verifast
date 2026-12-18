@@ -104,4 +104,21 @@ lem assign_old_in_lemma()
 }
 @*/
 
+// A loop's own `on_unwind_ens` may name its `old_x` (the G1 design). Like `ens`, it must hold for a panic in this pass
+// or any later one: `*p` is then at least x at the start of this pass plus 1. (Outside the loop, on the panic path too, its
+// `old_x` is gone: see panic_out_of_inner above.)
+unsafe fn own_unwind_names_old(p: *mut u64)
+//@ req thread_token(?t) &*& *p |-> 0;
+//@ ens thread_token(t) &*& *p |-> _;
+//@ on_unwind_ens thread_token(t) &*& *p |-> _;
+{
+    let mut x: u64 = 0;
+    while x < 3 {
+        /*@ req thread_token(t) &*& *p |-> x &*& x <= 3; ens thread_token(t) &*& *p |-> x; on_unwind_ens thread_token(t) &*& *p |-> ?v &*& old_x + 1 <= v; @*/
+        x = x + 1;
+        *p = x;
+        may_panic(x);
+    }
+}
+
 fn main() {}
