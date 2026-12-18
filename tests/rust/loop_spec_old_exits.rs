@@ -216,4 +216,79 @@ lem read_own_write_local() -> i32
 }
 @*/
 
+// The fork's G1 tests (on_unwind_ens on requires/ensures loops; not on upstream).
+
+fn may_panic(n: u64) -> u64
+//@ req thread_token(?t);
+//@ ens thread_token(t) &*& result == n;
+//@ on_unwind_ens thread_token(t);
+{
+    if n == 7 { panic!(); }
+    n
+}
+
+// The fn promises *p is still 0 if it panics; it stores 1 and then panics in the inner loop. The outer `on_unwind_ens`
+// `*p |-> old_x` is false (old_x is 0); it was "proved" with the inner loop's old_x (1).
+unsafe fn panic_out_of_inner(p: *mut u64)
+//@ req thread_token(?t) &*& *p |-> 0;
+//@ ens thread_token(t) &*& *p |-> _;
+//@ on_unwind_ens thread_token(t) &*& *p |-> 0;
+{
+    let mut x: u64 = 0;
+    let mut o: u64 = 0;
+    loop {
+        /*@ req thread_token(t) &*& *p |-> x &*& x == 0 &*& o == 0; ens thread_token(t) &*& *p |-> _; on_unwind_ens thread_token(t) &*& *p |-> old_x; @*/ //~should_fail
+        x = x + 1;
+        *p = x;
+        let mut j: u64 = 0;
+        while j < 1 {
+            /*@
+            req thread_token(t) &*& *p |-> x;
+            ens thread_token(t) &*& *p |-> x &*& x == old_x;
+            on_unwind_ens thread_token(t) &*& *p |-> old_x;
+            @*/
+            x = x + 0;
+            may_panic(7);
+            j = j + 1;
+        }
+        o = o + 1;
+        if o >= 1 { break; }
+    }
+}
+
+// A loop's own `on_unwind_ens` may name its `old_x` (the G1 design). Like `ens`, it must hold for a panic in this pass
+// or any later one: `*p` is then at least x at the start of this pass plus 1. (Outside the loop, on the panic path too, its
+// `old_x` is gone: see panic_out_of_inner above.)
+unsafe fn own_unwind_names_old(p: *mut u64)
+//@ req thread_token(?t) &*& *p |-> 0;
+//@ ens thread_token(t) &*& *p |-> _;
+//@ on_unwind_ens thread_token(t) &*& *p |-> _;
+{
+    let mut x: u64 = 0;
+    while x < 3 {
+        /*@ req thread_token(t) &*& *p |-> x &*& x <= 3; ens thread_token(t) &*& *p |-> x; on_unwind_ens thread_token(t) &*& *p |-> ?v &*& old_x + 1 <= v; @*/
+        x = x + 1;
+        *p = x;
+        may_panic(x);
+    }
+}
+
+// G1 step 3 and bf40b28c: a variable with no value at the loop's entry still gets the loop's own old_y on the panic path, so
+// the loop's on_unwind_ens cannot read an enclosing ghost local named old_y (99) in its place. Before, it did, and this verified.
+unsafe fn unbound_y_unwind()
+//@ req thread_token(?t);
+//@ ens thread_token(t);
+//@ on_unwind_ens thread_token(t);
+{
+    let mut y: u64;
+    //@ let old_y = 99;
+    let mut i: u64 = 0;
+    while i < 3 {
+        /*@ req thread_token(t) &*& i <= 3; ens thread_token(t); on_unwind_ens thread_token(t) &*& old_y == 99; @*/ //~should_fail
+        y = i;
+        may_panic(y);
+        i = i + 1;
+    }
+}
+
 fn main() {}

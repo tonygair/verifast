@@ -2544,6 +2544,19 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         if not (List.length own' = n_own && List.for_all2 (==) own' own) then refuse ();
         front @ rest'
       in
+      (* The loop's own old_x bindings, one for EVERY variable x the loop assigns (see the SOUNDNESS note at `old_xs_env`
+         below): x's value in `env`, or a fresh symbol where x has no value there. Used at the start of the pass, at the
+         back edge, on the exit, and (fork, G1) on both panic paths. *)
+      let old_xs_names = list_remove_dups xs in
+      let old_bindings_from env =
+        List.map
+          begin fun x ->
+            match try_assoc x env with
+              Some t -> ("old_" ^ x, t)
+            | None -> ("old_" ^ x, get_unique_var_symb_ ("old_" ^ x) (List.assoc x tenv) true)
+          end
+          old_xs_names
+      in
       consume_loop_temporaries l h env temps $. fun h ->
       consume_asn rules [] h env ghostenv env pre true real_unit $. fun _ h ghostenv env _ ->
       (* G1 step 3: the piece is left by a panic. The loop's variables are fresh, `old_x` are their values on entry. *)
@@ -2552,7 +2565,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         execute_branch begin fun () ->
           (* The old_x bindings go at the front (as on the normal exit, G426): an earlier binding named old_x (a ghost local,
              a ?old_x pattern in the loop's req, or an enclosing loop's own old_x) must not hide them. *)
-          let own_u = flatmap (fun (x, t) -> if List.mem x xs then [("old_" ^ x, t)] else []) env in
+          (* Every assigned variable gets its own old_x here too, also one with no value at entry (bf40b28c). *)
+          let own_u = old_bindings_from env in
           let rest_u =
             List.map
               begin fun ((x, _) as b) ->
@@ -2578,16 +2592,6 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
          own old_x, though old_x was in the loop's tenv: `ensures` then read an enclosing binding named old_x (a ghost
          local) at the end of the pass and on the exit, but x's value in the hypothesis made at the back edge, so the
          induction rested on two different old_x (found by the attack on the old_x fix; ea2af504 and f7f2bbeb accept it). *)
-      let old_xs_names = list_remove_dups xs in
-      let old_bindings_from env =
-        List.map
-          begin fun x ->
-            match try_assoc x env with
-              Some t -> ("old_" ^ x, t)
-            | None -> ("old_" ^ x, get_unique_var_symb_ ("old_" ^ x) (List.assoc x tenv) true)
-          end
-          old_xs_names
-      in
       let old_xs_env = old_bindings_from bs in
       let env' = bs @ env' in
       let env_before_pre = env' in
@@ -2738,7 +2742,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         execute_branch begin fun () ->
           let bs_u = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) xs in
           let env_u =
-            flatmap (fun (x, t) -> if List.mem x xs then [("old_" ^ x, t)] else []) env''
+            old_bindings_from env''
             @ List.map (fun (x, t) -> if List.mem x xs then (x, List.assoc x bs_u) else (x, t)) env''
           in
           with_context (Executing (h', env_u, asn_loc u, "Producing the loop's on_unwind_ens clause for a later iteration (path after a panic)")) $. fun () ->
