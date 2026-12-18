@@ -2476,39 +2476,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let dec = match dec with None -> None | Some e -> Some (check_expr_t_pure tenv' e intt) in
       let ghostenv' = ghostenv in
       let env' = env in
-      consume_loop_temporaries l h env temps $. fun h ->
-      consume_asn rules [] h env ghostenv env pre true real_unit $. fun _ h ghostenv env _ ->
-      let bs = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) (List.filter (fun x -> List.mem_assoc x env') xs) in
-      let old_xs_env = List.map (fun (x, t) -> ("old_" ^ x, t)) bs in
-      let env' = bs @ env' in
-      produce_asn env [] [] ghostenv' env' pre real_unit None None $. fun h' ghostenv' env' ->
-      produce_loop_temporaries l h' env' temps $. fun h' ->
-      begin fun cont ->
-        match dec with
-          None -> cont None
-        | Some dec ->
-          eval_h_pure h' env' dec $. fun _ _ t_dec ->
-          cont (Some t_dec)
-      end $. fun t_dec ->
-      let env' = old_xs_env @ env' in
-      let ghostenv' = List.map (fun (x, _) -> x) old_xs_env @ ghostenv' in
-      let check_post h' env' =
-        consume_loop_temporaries endBodyLoc h' env' temps $. fun h' ->
-        consume_asn rules [] h' env ghostenv' env' post true real_unit $. fun _ h' _ _ _ ->
-        check_leaks h' env' endBodyLoc "Loop leaks heap chunks"
-      in
-      let (ss_before, recursiveCallLoc, ss_after) =
-        let rec iter ss_before ss =
-          match ss with
-            [] -> (List.rev ss_before, None, [])
-          | (ExprStmt (CallExpr (lc, "recursive_call", [], [], [], Static)) |
-             PureStmt (_, ExprStmt (CallExpr (lc, "recursive_call", [], [], [], Static))))::ss_after ->
-            (List.rev ss_before, Some lc, ss_after)
-          | s::ss_after -> iter (s::ss_before) ss_after
-        in
-        iter [] ss
-      in
-      let xs_ss_after = block_assigned_variables ss_after in
+      (* SOUNDNESS: this loop's `old_x` bindings are for its `ensures` only. On every way out of it (normal exit, an
+         exception, the back edge where the next pass's `requires` and `decreases` are checked) they are removed again, so
+         that an enclosing binding of the same name (an enclosing requires/ensures loop's `old_x`, or a ghost local) is the
+         one seen there. *)
       (* Remove the first binding of each of `names` (lookup takes the first match, so what is below shows again). *)
       let remove_first_bindings names bindings =
         List.fold_left
@@ -2534,6 +2505,50 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           end
           ys names
       in
+      consume_loop_temporaries l h env temps $. fun h ->
+      consume_asn rules [] h env ghostenv env pre true real_unit $. fun _ h ghostenv env _ ->
+      let bs = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) (List.filter (fun x -> List.mem_assoc x env') xs) in
+      let old_xs_env = List.map (fun (x, t) -> ("old_" ^ x, t)) bs in
+      let env' = bs @ env' in
+      let env_before_pre = env' in
+      produce_asn env [] [] ghostenv' env' pre real_unit None None $. fun h' ghostenv' env' ->
+      (* SOUNDNESS: the names this pass's `requires` binds (its pattern variables), with their values at the start of the pass. *)
+      let pre_bound = List.filter (fun (x, _) -> not (List.mem_assoc x env_before_pre)) env' in
+      produce_loop_temporaries l h' env' temps $. fun h' ->
+      begin fun cont ->
+        match dec with
+          None -> cont None
+        | Some dec ->
+          eval_h_pure h' env' dec $. fun _ _ t_dec ->
+          cont (Some t_dec)
+      end $. fun t_dec ->
+      let env' = old_xs_env @ env' in
+      let ghostenv' = List.map (fun (x, _) -> x) old_xs_env @ ghostenv' in
+      (* SOUNDNESS: `ensures` is about this pass: its `old_x` and the pattern variables of `requires` mean the values at the
+         start of the pass. Ghost code in the body can assign those names (`old_x = x;`); so they are looked up in
+         `pass_start`, put in front of the environment at the end of the body, not in what the body left. Before, such an
+         assignment made a false `ensures` provable (a lemma's loop proved `false`). *)
+      let pass_start = old_xs_env @ pre_bound in
+      (* An exception out of the body leaves the loop; this loop's `old_x` must not reach the handler. *)
+      let econt throwl h env exceptp excep = econt throwl h (remove_first_bindings (List.map fst old_xs_env) env) exceptp excep in
+      let check_post h' env' =
+        let env' = pass_start @ env' in
+        consume_loop_temporaries endBodyLoc h' env' temps $. fun h' ->
+        consume_asn rules [] h' env ghostenv' env' post true real_unit $. fun _ h' _ _ _ ->
+        check_leaks h' env' endBodyLoc "Loop leaks heap chunks"
+      in
+      let (ss_before, recursiveCallLoc, ss_after) =
+        let rec iter ss_before ss =
+          match ss with
+            [] -> (List.rev ss_before, None, [])
+          | (ExprStmt (CallExpr (lc, "recursive_call", [], [], [], Static)) |
+             PureStmt (_, ExprStmt (CallExpr (lc, "recursive_call", [], [], [], Static))))::ss_after ->
+            (List.rev ss_before, Some lc, ss_after)
+          | s::ss_after -> iter (s::ss_before) ss_after
+        in
+        iter [] ss
+      in
+      let xs_ss_after = block_assigned_variables ss_after in
       let exit_loop h' env' cont =
         execute_branch (fun () -> check_post h' env');
         (* The old_x bindings go at the front of the environment, as for the body check above:
@@ -2570,7 +2585,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
            loop went unchecked (stock VeriFast 26.10 too, C and Rust). *)
         let old_names = List.map fst old_xs_env in
         let env = remove_first_bindings old_names env in
-        let ghostenv = remove_first_names old_names ghostenv in
+        let ghostenv = remove_first_names (List.map fst old_xs_tenv) ghostenv in
         let tenv''' = remove_first_bindings (List.map fst old_xs_tenv) tenv''' in
         cont tenv''' ghostenv h env
       in
@@ -2601,7 +2616,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           econt
       end $. fun h' tenv''' env' ->
       begin match recursiveCallLoc with Some l -> reportStmtExec l | None -> () end;
-      let env'' = List.filter (fun (x, _) -> List.mem_assoc x tenv) env' in
+      (* SOUNDNESS: the back edge: the next pass's `requires` and `decreases` are checked without this pass's `old_x`. *)
+      let env'' = List.filter (fun (x, _) -> List.mem_assoc x tenv) (remove_first_bindings (List.map fst old_xs_env) env') in
       consume_loop_temporaries endBodyLoc h' env'' temps $. fun h' ->
       consume_asn rules [] h' env ghostenv env'' pre true real_unit $. fun _ h' ghostenv'' env'' _ ->
       execute_branch begin fun () -> match (t_dec, dec) with
