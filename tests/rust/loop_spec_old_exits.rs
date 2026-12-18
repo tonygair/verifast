@@ -79,6 +79,67 @@ fn real_old_other_name() -> u64
     old_y
 }
 
+// y is assigned in the loop but has no value at its entry, and an enclosing ghost local is named old_y (third attack round
+// on the old_x fix). The loop's own old_y (a fresh value where y has none) hides the ghost local at the end of the pass, at
+// the back edge and on the exit. Before, the ghost local (7) was read at the end of the pass and on the exit, but y's value
+// in the hypothesis made at the back edge: the false ens verified, and unbound_y_outer_old_y(2) returns 2, not 99.
+#[allow(unused_assignments)]
+#[allow(unused_variables)]
+unsafe fn unbound_y_outer_old_y(n: i32) -> i32
+//@ req 1 <= n &*& n <= 1000;
+//@ ens result == 99;
+{
+    //@ let old_y = 7;
+    let mut x: i32 = 0;
+    let mut y: i32;
+    while x < n {
+        /*@ req 0 <= x &*& x <= n;
+            ens (old_y != 7 || old_x >= n || x == 99) && (old_y == 7 || x == 99); @*/ //~should_fail
+        y = 5;
+        x = x + 1;
+    }
+    x
+}
+
+// Control: the same with y initialized, so the loop has its own old_y (y's value): refused the same way, before and now.
+#[allow(unused_assignments)]
+#[allow(unused_variables)]
+unsafe fn init_y_outer_old_y(n: i32) -> i32
+//@ req 1 <= n &*& n <= 1000;
+//@ ens result == 99;
+{
+    //@ let old_y = 7;
+    let mut x: i32 = 0;
+    let mut y: i32 = 0;
+    while x < n {
+        /*@ req 0 <= x &*& x <= n;
+            ens (old_y != 7 || old_x >= n || x == 99) && (old_y == 7 || x == 99); @*/ //~should_fail
+        y = 5;
+        x = x + 1;
+    }
+    x
+}
+
+// The same shape with a true ens verifies: no refusal for a variable with no value at the entry.
+#[allow(unused_assignments)]
+#[allow(unused_variables)]
+unsafe fn unbound_y_outer_old_y_holds(n: i32) -> i32
+//@ req 1 <= n &*& n <= 1000;
+//@ ens result == n;
+{
+    //@ let old_y = 7;
+    let mut x: i32 = 0;
+    let mut y: i32;
+    while x < n {
+        /*@ req 0 <= x &*& x <= n;
+            ens x == n; @*/
+        y = 5;
+        x = x + 1;
+    }
+    //@ assert old_y == 7;
+    x
+}
+
 /*@
 // A lemma's requires/ensures loop whose body assigns `old_x`: inside the loop the name is the loop's own (x at the start of
 // the pass), so the loop is refused. Before, this lemma verified and proved `false` (each pass adds 1 to x, so
