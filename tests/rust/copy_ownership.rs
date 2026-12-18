@@ -22,11 +22,12 @@ lem no_share(k: lifetime_t, t: thread_id_t, l: *P)
 }
 @*/
 
-// P1 is not Copy: share is not false, and nobody can get a P1 out of the reference. (For P, see copy_promoted.rs.) But share has shareable_place, which
-// VeriFast does not give for a constant (G303), so this is refused although it is correct.
+// P1 is not Copy: share is not false, and nobody can get a P1 out of the reference. (For P, see copy_promoted.rs.) The constant's
+// `<&'static P1>.own` (produce_const_ref) is the folded `Shared_ref_own`, and the generated postcondition wants its body
+// `[_]P1_share('static, t, r)`; VeriFast opens it automatically, as `open Shared_ref_own::<'static, P1>()(_t, r);` would.
 pub struct P1 { x: i32 }
 
-pub fn get1() -> &'static P1 { //~should_fail
+pub fn get1() -> &'static P1 {
     let r: &'static P1 = &P1 { x: 0 };
     //@ leak <&'static P1>.own(_, _);
     r

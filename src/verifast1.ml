@@ -236,6 +236,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   (** The terms that represent predicate constructor applications. *)
   let pred_ctor_applications : (termnode * (symbol * termnode * type_ list * (termnode list) * int option)) list ref = ref []
 
+  (** Rust: the terms that represent a predicate value `Shared_ref_own::<'a, T>` (that is, `<&'a T>.own`) that was evaluated
+      on this path, each with the terms for `<T>.share` and for the lifetime `'a`, the predicate and the lifetime of its body
+      `[_](<T>.share)('a, t, l)`. Used by consume_chunk_core to convert between the two forms (see there). *)
+  let shared_ref_own_applications : (termnode * (termnode * termnode)) list ref = ref []
+
   (** When switching to the next symbolic execution branch, this stack is popped to forget about fresh identifiers generated in the old branch. *)
   let used_ids_stack = ref []
   
@@ -370,7 +375,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   (** Remember the current path condition, set of used IDs, and set of dummy fraction terms. *)  
   let push() =
-    used_ids_stack := (!used_ids_undo_stack, !dummy_frac_terms, !pred_ctor_applications)::!used_ids_stack;
+    used_ids_stack := (!used_ids_undo_stack, !dummy_frac_terms, !pred_ctor_applications, !shared_ref_own_applications)::!used_ids_stack;
     used_ids_undo_stack := [];
     ctxt#push;
     push_contextStack ()
@@ -379,10 +384,11 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   let pop() =
     pop_contextStack ();
     List.iter (fun r -> decr r) !used_ids_undo_stack;
-    let ((usedIdsUndoStack, dummyFracTerms, predCtorApplications)::t) = !used_ids_stack in
+    let ((usedIdsUndoStack, dummyFracTerms, predCtorApplications, sharedRefOwnApplications)::t) = !used_ids_stack in
     used_ids_undo_stack := usedIdsUndoStack;
     dummy_frac_terms := dummyFracTerms;
     pred_ctor_applications := predCtorApplications;
+    shared_ref_own_applications := sharedRefOwnApplications;
     used_ids_stack := t;
     ctxt#pop
   
@@ -7490,6 +7496,16 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   
   let typeid_of l t = typeid_of_core l [] t
 
+  (** Rust: [g_term] is the predicate value `Shared_ref_own::<'a, T>`, with [lft_typeid] the typeid of `'a` and [pointee_typeid]
+      that of `T`. Records it, with the predicate `<T>.share` and the lifetime `'a` of its body, for consume_chunk_core. *)
+  let register_shared_ref_own_application g_term lft_typeid pointee_typeid =
+    if dialect = Some Rust && not (List.exists (fun (t, _) -> t == g_term) !shared_ref_own_applications) then begin
+      let (_, _, _, share_symb) = List.assoc "share" typepreddeclmap in
+      let share_term = ctxt#mk_app share_symb [pointee_typeid] in
+      let lft_term = mk_app (get_pure_func_symb "lft_of") [lft_typeid] in
+      shared_ref_own_applications := (g_term, (share_term, lft_term)) :: !shared_ref_own_applications
+    end
+
   let rec sizeof_core l env t =
     match t with
       Void -> ctxt#mk_intlit 1
@@ -9708,7 +9724,13 @@ let check_if_list_is_defined () =
         | ModuleName -> List.assoc x modulemap
         | PureFuncName typeid_types ->
           let (lg, tparams, t, tps, (fsymb, vsymb)) = List.assoc x purefuncmap in
-          List.fold_left (fun f arg -> ctxt#mk_app apply_symbol [f; arg]) vsymb (List.map (typeid_of_core l env) typeid_types)
+          let typeids = List.map (typeid_of_core l env) typeid_types in
+          let v = List.fold_left (fun f arg -> ctxt#mk_app apply_symbol [f; arg]) vsymb typeids in
+          begin match x, typeids with
+            "Shared_ref_own", [lft_typeid; pointee_typeid] -> register_shared_ref_own_application v lft_typeid pointee_typeid
+          | _ -> ()
+          end;
+          v
       end
     | PredNameExpr (l, g) -> let Some (_, _, _, _, symb, _, _) = try_assoc g predfammap in cont state symb
     | CastExpr (l, ManifestTypeExpr (_, StructType (sn, targs)), InitializerList (linit, ws)) ->
