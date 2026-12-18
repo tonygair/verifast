@@ -2690,6 +2690,13 @@ mod str {
         //@ ens [f](self as *u8)[..self.len()] |-> bs &*& result.as_str() as *u8 == self as *u8 &*& result.as_str().len() == self.len();
         //@ on_unwind_ens false;
 
+        // S23 (TRUSTED, Ch10 String::retain; part of R2, Tony 2026-12-18 13:09 "R2, narrow spec"): "Converts a mutable string
+        // slice to a raw pointer." The pointer is the slice's own; no access is given or taken.
+        fn as_mut_ptr<'a>(self: &'a mut str) -> *mut u8;
+        //@ req true;
+        //@ ens result == self as *u8;
+        //@ on_unwind_ens false;
+
         // S16 (TRUSTED, Tony 2026-12-13 14:31): as for `chars`, the caller shows it can read the whole string (G338);
         // the result is an iterator over exactly those bytes, in order, and gives no new access.
         fn bytes<'a>(self: &'a str) -> Bytes<'a>;

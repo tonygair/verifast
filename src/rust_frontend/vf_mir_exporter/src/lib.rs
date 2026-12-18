@@ -4673,6 +4673,14 @@ use rustc_span::RemapPathScopeComponents;
         ) -> Option<mir::Place<'tcx>> {
             let ty::TyKind::FnDef(def_id, _) = func.ty(enc_ctx.body(), tcx).kind() else { return None };
             if !tcx.is_diagnostic_item(rustc_span::sym::mem_drop, *def_id) { return None; }
+            // A call written with ghost generic args (`drop/*@::<T> @*/(x)`, as in VeriFast's linked_list proof) stays a call:
+            // the author chose its type arguments, and the annotation belongs to the call.
+            if let mir::Operand::Constant(c) = func {
+                let hi = c.span.hi();
+                if enc_ctx.annots.iter().any(|annot| annot.kind == GhostRangeKind::GenericArgs && annot.span().unwrap().lo() == hi) {
+                    return None;
+                }
+            }
             let [arg] = args else { return None };
             let mir::Operand::Move(place) = &arg.node else { return None };
             let typing_env = enc_ctx.body().typing_env(tcx);

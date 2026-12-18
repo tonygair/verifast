@@ -2847,7 +2847,15 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               None -> static_error l "No such type predicate" None
             | Some (_, selfTypeName, PredType ([], pts, inputParamCount', inductiveness), _) ->
               let spn, simple_sn = split_item_name sn in
-              let sn = if spn = pn then simple_sn else begin assert (pn = ""); sn end in
+              (* Ch10 G1: a struct declared inside a fn of this module (Rust: `string::String::retain::SetLenOnDrop` in module
+                 `string`) has a path under the module's own; its predicate is named by the rest of that path. *)
+              let pn_prefix = pn ^ item_path_separator in
+              let sn =
+                if spn = pn then simple_sn
+                else if pn <> "" && String.starts_with ~prefix:pn_prefix sn then
+                  String.sub sn (String.length pn_prefix) (String.length sn - String.length pn_prefix)
+                else begin assert (pn = ""); sn end
+              in
               let g = Printf.sprintf "%s_%s" sn tpn in
               let tpenv = [selfTypeName, tp] in
               let ps =

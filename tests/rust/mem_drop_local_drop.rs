@@ -135,6 +135,17 @@ unsafe fn local_fn_named_drop(c: &mut Cell0) -> u8
     0
 }
 
+// A `mem::drop` call written with ghost generic args stays a call (the author chose its arguments): nothing is seen.
+unsafe fn ghost_args_stay_a_call(c: &mut Cell0) -> u8
+//@ req thread_token(?t) &*& (*c).v |-> ?x;
+//@ ens thread_token(t) &*& (*c).v |-> 7; //~should_fail
+{
+    let g = G { s: c, n: 0 };
+    //@ close <G<'static>>.own(t, g);
+    std::mem::drop/*@::<G<'static>> @*/(g);
+    0
+}
+
 // A field that needs drop: `mem::drop` stays a call that consumes `.own`, so the drop's write is not seen.
 unsafe fn field_needs_drop(c: *mut Cell0) -> u8
 //@ req thread_token(?t) &*& (*c).v |-> ?x;
