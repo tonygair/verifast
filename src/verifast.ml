@@ -2474,6 +2474,20 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let temps = rust_loop_temporaries h tenv env [e] (ss @ final_ss) [pre; post] in
       let e = check_condition (pn,ilist) tparams tenv e in
       let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType (StaticArrayType (_, _))) when is_rust -> true | Some (RefType _) -> false | _ -> true) xs in
+      (* SOUNDNESS: inside the body, the loop's own `old_x` is a ghost name (in ghostenv), and ghost code may assign a
+         variable whose name is in ghostenv. If a non-ghost variable named old_x is in scope, ghost code in the body could
+         then assign that real variable, and on the way out of the loop it would keep the ghost value, while at run time
+         it is unchanged (found by the attack on the old_x fix: VeriFast proved `result == 42` of a function that returns
+         0). Such a loop is refused. The test is on `env`, not `tenv`: only a variable bound at the loop's entry is carried
+         out of the loop by exit_loop, and an enclosing loop's own `old_y` is in `tenv` but, when y was not yet bound at
+         that loop's entry (a Rust MIR temporary), in neither `env` nor `ghostenv`. *)
+      List.iter
+        begin fun x ->
+          let old_name = "old_" ^ x in
+          if List.mem_assoc old_name env && not (List.mem old_name ghostenv) then
+            static_error l (Printf.sprintf "A requires/ensures loop that assigns %s cannot be used where a non-ghost variable %s is in scope." x old_name) None
+        end
+        xs;
       let (pre, tenv') = check_asn (pn,ilist) tparams tenv pre in
       let old_xs_tenv = List.map (fun x -> ("old_" ^ x, List.assoc x tenv)) xs in
       let tenv'' = old_xs_tenv @ tenv' in
