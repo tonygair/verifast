@@ -63,6 +63,12 @@ type loc =
  
 let dummy_loc = DummyLoc
 
+(** Set by the Rust frontend: the locations of the calls that pass or call a verified closure whose signature mentions a lifetime,
+    and that it accepts on the condition that the caller holds back, for the whole call, a part of the token of every lifetime in
+    the callee's generic arguments (see `closures_with_lifetimes_paths` in the translator). verify_call checks and does that. A
+    location is never DummyLoc. *)
+let rust_calls_holding_lifetimes: loc list ref = ref []
+
 type quick_fix_kind =
   InsertTextAt of srcpos * string
 
