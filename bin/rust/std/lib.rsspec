@@ -1800,10 +1800,14 @@ mod slice {
     // S19b as amended (TRUSTED, Ch10 String::from_utf16le/be; S19b approved 2026-12-13 14:49, amendment approved by Tony
     // 2026-12-18 17:40). `align_to::<u16>` gives this token with the middle's u16 view: the bytes the middle had. Giving the
     // u16 view back with the token gives back exactly those bytes (the view was read only). Abstract: only align_to makes it.
-    pred u16_view<T>(p: *T, n: usize, bs: list<T>, f: real);
+    // SOUNDNESS (second amendment, approved by Tony 2026-12-19 05:59): the token also records the u16 values `ws` that
+    // align_to gave, and the u16 view is accepted back only with those same values. Before, `?ws` was any value: with the
+    // whole fraction (f = 1) the middle could be written through memory reached from a `&[u8]`, and u16s_to_u8s still gave
+    // back the original bytes (an attack proved `result == 0` of a function that returns 255 at run time).
+    pred u16_view<T, U>(p: *T, n: usize, bs: list<T>, ws: list<U>, f: real);
 
     lem u16s_to_u8s(p: *u16, m: usize);
-        req [?f]p[..m] |-> ?ws &*& u16_view::<u8>(p as *u8, 2 * m, ?bs, f);
+        req [?f]p[..m] |-> ?ws &*& u16_view::<u8, u16>(p as *u8, 2 * m, ?bs, ws, f);
         ens [f](p as *u8)[..2 * m] |-> bs;
 
     // S28 (TRUSTED, Ch10 String::from_utf16le/be; approved by Tony 2026-12-18 17:37). A shared byte slice read as 2-byte chunks
@@ -2245,8 +2249,9 @@ mod slice {
             (result.1 as *U as usize) % 2 == 0 &*&
             [f](result.0 as *T)[..result.0.len()] |-> take(result.0.len(), bs) &*&
             [f](result.1 as *U)[..result.1.len()] |-> ?ws &*&
-            // S19 amendment (Tony 2026-12-18 17:40): the middle's original bytes, for S19b to give back.
-            std::slice::u16_view::<T>(result.1 as *T, 2 * result.1.len(), take(2 * result.1.len(), drop(result.0.len(), bs)), f) &*&
+            // S19 amendment (Tony 2026-12-18 17:40): the middle's original bytes, for S19b to give back; second amendment
+            // (Tony 2026-12-19 05:59): with the u16 values `ws` given here, which S19b requires unchanged.
+            std::slice::u16_view::<T, U>(result.1 as *T, 2 * result.1.len(), take(2 * result.1.len(), drop(result.0.len(), bs)), ws, f) &*&
             [f](result.2 as *T)[..result.2.len()] |-> drop(self.len() - result.2.len(), bs);
         @*/
         //@ on_unwind_ens false;
