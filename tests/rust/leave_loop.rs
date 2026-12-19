@@ -237,4 +237,45 @@ unsafe fn early_exit_ends_old(n: usize)
     }
 }
 
+// After an early exit, an enclosing ghost local named old_x is the one seen again (the loop's own old_x, x at the start of
+// the pass, is removed by position, as on every other exit since 50a2e827).
+unsafe fn early_exit_shows_ghost_old_again()
+//@ req true;
+//@ ens true;
+{
+    let mut x: usize = 0;
+    //@ let old_x = 42;
+    let mut j: usize = 0;
+    while j < 1 {
+        /*@ req j <= 1; ens x == old_x; @*/
+        x = x + 0;
+        if j == 0 {
+            //@ leave_loop();
+            break;
+        }
+        j = j + 1;
+    }
+    //@ assert old_x == 42;
+}
+
+// The same, with the false assertion that old_x is still the loop's own (x at the start of the pass, 0).
+unsafe fn early_exit_loop_old_gone()
+//@ req true;
+//@ ens true;
+{
+    let mut x: usize = 0;
+    //@ let old_x = 42;
+    let mut j: usize = 0;
+    while j < 1 {
+        /*@ req j <= 1; ens x == old_x; @*/
+        x = x + 0;
+        if j == 0 {
+            //@ leave_loop();
+            break;
+        }
+        j = j + 1;
+    }
+    //@ assert old_x == 0; //~should_fail
+}
+
 fn main() {}

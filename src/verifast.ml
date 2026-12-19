@@ -2624,7 +2624,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let env_pass = env' in
       let strip_own_old env = remove_own_bindings ~own:old_xs_env ~rest:env_pass env in
       let env' = old_xs_env @ env' in
-      let ghostenv' = List.map (fun (x, _) -> x) old_xs_env @ ghostenv' in
+      (* Kept for the early exit (Ch10 design D, `leave_loop`), which removes these names by position, as the other exits do. *)
+      let own_old_names = List.map (fun (x, _) -> x) old_xs_env in
+      let ghostenv_pass = ghostenv' in
+      let ghostenv' = own_old_names @ ghostenv' in
       (* SOUNDNESS: `ensures` and `on_unwind_ens` are about this pass: their `old_x` and the pattern variables of `requires`
          mean the values at the start of the pass. Ghost code in the body can assign those names (`//@ old_x = x;`); so they
          are looked up in `pass_start`, put in front of the environment at the end of the body, not in what the body left.
@@ -2719,9 +2722,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let lblenv = List.map (fun (lbl, cont) -> (lbl, fun blocks_done sizemap ttenv ghostenv_j h' env' -> free_locals endBodyLoc h' ttenv env' !locals_to_free (fun h' _ ->
         match take_leave_loop_marker h' with
           Some h' ->
-          (* As on every other way out (fix-old-x-scope): this loop's `old_x` bindings end here. *)
-          let env' = remove_first_bindings (List.map fst old_xs_env) env' in
-          let ghostenv_j = remove_first_names (List.map fst old_xs_env) ghostenv_j in
+          (* As on every other way out (fix-old-x-scope): this loop's `old_x` bindings end here, removed BY POSITION
+             (remove_own_bindings), not by name: a ghost local named old_x that the body assigns keeps its own binding. *)
+          let env' = strip_own_old env' in
+          let ghostenv_j = remove_own_bindings ~own:own_old_names ~rest:ghostenv_pass ghostenv_j in
           cont blocks_done sizemap ttenv ghostenv_j (h' @ h) env'
         | None -> exit_loop h' env' (cont blocks_done sizemap)))) lblenv in
       let return_cont h' tenv env retval =
