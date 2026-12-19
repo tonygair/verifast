@@ -5,7 +5,8 @@
 > - **An empty slice at an odd address (G428).** `std` returns dangling empty middle and suffix parts there, but S19 says
 >   the middle is at `self` and even. Those two claims contradict each other, so anything can be proved after the call.
 >
-> A fixed release will follow, on a new branch.
+> **Fixed release:** branch `ch10-on-oldx-2026-12-19` (102e8858). It has both fixes (a270bf59 for G427, 102e8858 for
+> G428) and the fixed `old_x` handling of requires/ensures loops.
 
 [![CI](https://github.com/verifast/verifast/workflows/CI/badge.svg)](https://github.com/verifast/verifast/actions) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.13620299.svg)](https://doi.org/10.5281/zenodo.13620299)
 
