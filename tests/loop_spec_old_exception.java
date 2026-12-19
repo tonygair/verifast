@@ -39,4 +39,59 @@ class Test {
     }
     if (x != 0) never();
   }
+
+  // A REAL local named old_x, and a requires/ensures loop that assigns x: inside the body old_x is a ghost name (the
+  // loop's own), so ghost code could assign the real variable, and after the loop it kept the ghost value (VeriFast
+  // proved result == 42; run, this returns 0). Such a loop is refused (second attack round on the old_x fix).
+  static int real_old()
+  //@ requires true;
+  //@ ensures result == 42;
+  {
+    int old_x = 0;
+    int x = 0;
+    while (x < 1) //~ should_fail
+    //@ requires x <= 1 &*& (x == 0 || old_x == 42);
+    //@ ensures x == 1;
+    {
+      x = x + 1;
+      //@ old_x = 42;
+    }
+    return old_x;
+  }
+
+  // A real local old_y is fine when the loop does not assign y.
+  static int real_old_other_name()
+  //@ requires true;
+  //@ ensures result == 0;
+  {
+    int old_y = 0;
+    int x = 0;
+    while (x < 1)
+    //@ requires x <= 1;
+    //@ ensures x == 1;
+    {
+      x = x + 1;
+    }
+    return old_y;
+  }
+
+  // y is assigned in the loop but has no value at its entry, and an enclosing ghost local is named old_y (third attack
+  // round on the old_x fix). The loop's own old_y hides the ghost local everywhere. Before, the false ensures verified and
+  // unbound_y_outer_old_y(2) returns 2, not 99.
+  static int unbound_y_outer_old_y(int n)
+  //@ requires 1 <= n &*& n <= 1000;
+  //@ ensures result == 99;
+  {
+    //@ int old_y = 7;
+    int x = 0;
+    int y;
+    while (x < n)
+    //@ requires 0 <= x &*& x <= n;
+    //@ ensures (old_y != 7 || old_x >= n || x == 99) && (old_y == 7 || x == 99); //~ should_fail
+    {
+      y = 5;
+      x = x + 1;
+    }
+    return x;
+  }
 }

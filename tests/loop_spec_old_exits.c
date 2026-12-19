@@ -47,17 +47,17 @@ void outer_old()
   }
 }
 
-// Ghost code in the body may assign the loop's `old_x` or a pattern variable of `requires`; `ensures` still means the
-// values at the start of the pass. Before, the assignment below made the false `ensures x == old_x` provable (each pass adds
-// 1 to x), and never() was reached at run time (stock 26.10 too).
+// The body may not assign the loop's `old_x` or a pattern variable of `requires`: inside the loop they name the values at
+// the start of the pass. Such a loop is refused. Before, the assignment below made the false `ensures x == old_x` provable
+// (each pass adds 1 to x), and never() was reached at run time (stock 26.10 too).
 void assign_old()
 //@ requires true;
 //@ ensures true;
 {
   int x = 0;
-  while (x < 10)
+  while (x < 10) //~ should_fail
   //@ requires true;
-  //@ ensures x == old_x; //~ should_fail
+  //@ ensures x == old_x;
   {
     x = x + 1;
     //@ old_x = x;
@@ -72,9 +72,9 @@ void assign_pattern_variable()
 {
   int x = 0;
   //@ close pv(0);
-  while (x < 10)
+  while (x < 10) //~ should_fail
   //@ requires pv(?v) &*& v == x;
-  //@ ensures pv(v) &*& x == v; //~ should_fail
+  //@ ensures pv(v) &*& x == v;
   {
     x = x + 1;
     //@ open pv(_);
@@ -82,4 +82,172 @@ void assign_pattern_variable()
     //@ v = x;
   }
   //@ open pv(_);
+}
+
+// A ghost local named old_x that the body assigns (attack rounds on the old_x fix, 2026-12-18). Inside the loop the name
+// is the loop's own, so the assignment is refused. Before, an assignment added a binding in front of the environment,
+// and removing the first binding named old_x removed the assignment's and left the loop's own: a false assert after
+// the loop, or a false requires at the back edge, verified.
+void ghost_local_assigned_exit()
+//@ requires true;
+//@ ensures true;
+{
+  int x = 0;
+  //@ int old_x = 100;
+  while (x < 2) //~ should_fail
+  //@ requires 0 <= x &*& x <= 2;
+  //@ ensures true;
+  {
+    x = x + 1;
+    //@ old_x = 100;
+  }
+  //@ assert old_x == x;
+}
+
+void ghost_local_assigned_back_edge()
+//@ requires true;
+//@ ensures true;
+{
+  int x = 0;
+  //@ int old_x = -1;
+  while (x < 10) //~ should_fail
+  //@ requires old_x == x - 1;
+  //@ ensures true;
+  {
+    x = x + 1;
+    //@ old_x = 1000;
+  }
+}
+
+// `old_x = old_x;` reads the loop's own old_x (x at the start of the pass) and wrote the enclosing ghost local, which at
+// run time stays -1: the back-edge requires and the final assert verified though both are false (third attack round).
+void c_read_own_write_local()
+//@ requires true;
+//@ ensures true;
+{
+  int x = 0;
+  //@ int old_x = -1;
+  while (x < 2) //~ should_fail
+  //@ requires 0 <= x && x <= 2 && (x == 0 || old_x == x - 1);
+  //@ ensures true;
+  {
+    x = x + 1;
+    //@ old_x = old_x;
+  }
+  //@ assert old_x == 1;
+}
+
+// A REAL local named old_x, and a requires/ensures loop that assigns x: inside the body old_x is a ghost name (the loop's
+// own), so ghost code could assign the real variable, and after the loop it kept the ghost value (VeriFast proved
+// result == 42; compiled and run, this returns 0). Such a loop is refused (second attack round on the old_x fix).
+int real_old_x_written_by_ghost()
+//@ requires true;
+//@ ensures result == 42;
+{
+  int old_x = 0;
+  int x = 0;
+  while (x < 1) //~ should_fail
+  //@ requires x <= 1 &*& (x == 0 || old_x == 42);
+  //@ ensures x == 1;
+  {
+    x = x + 1;
+    //@ old_x = 42;
+  }
+  return old_x;
+}
+
+// A real local old_y is fine when the loop does not assign y.
+int real_old_other_name()
+//@ requires true;
+//@ ensures result == 0;
+{
+  int old_y = 0;
+  int x = 0;
+  while (x < 1)
+  //@ requires x <= 1;
+  //@ ensures x == 1;
+  {
+    x = x + 1;
+  }
+  return old_y;
+}
+
+// y is assigned in the loop but has no value at its entry, and an enclosing ghost local is named old_y (third attack round
+// on the old_x fix). The loop's own old_y (a fresh value where y has none) hides the ghost local at the end of the pass, at
+// the back edge and on the exit. Before, the ghost local (7) was read at the end of the pass and on the exit, but y's value
+// in the hypothesis made at the back edge: the false ensures verified, and unbound_y_outer_old_y(2) returns 2, not 99
+// (ea2af504 and f7f2bbeb too).
+int unbound_y_outer_old_y(int n)
+//@ requires 1 <= n &*& n <= 1000;
+//@ ensures result == 99;
+{
+  //@ int old_y = 7;
+  int x = 0;
+  int y;
+  while (x < n)
+  //@ requires 0 <= x &*& x <= n;
+  //@ ensures (old_y != 7 || old_x >= n || x == 99) && (old_y == 7 || x == 99); //~ should_fail
+  {
+    y = 5;
+    x = x + 1;
+  }
+  return x;
+}
+
+// Control: the same with y initialized, so the loop has its own old_y (y's value): refused the same way, before and now.
+int init_y_outer_old_y(int n)
+//@ requires 1 <= n &*& n <= 1000;
+//@ ensures result == 99;
+{
+  //@ int old_y = 7;
+  int x = 0;
+  int y = 0;
+  while (x < n)
+  //@ requires 0 <= x &*& x <= n;
+  //@ ensures (old_y != 7 || old_x >= n || x == 99) && (old_y == 7 || x == 99); //~ should_fail
+  {
+    y = 5;
+    x = x + 1;
+  }
+  return x;
+}
+
+// The same shape with a true ensures verifies: no refusal for a variable with no value at the entry.
+int unbound_y_outer_old_y_holds(int n)
+//@ requires 1 <= n &*& n <= 1000;
+//@ ensures result == n;
+{
+  //@ int old_y = 7;
+  int x = 0;
+  int y;
+  while (x < n)
+  //@ requires 0 <= x &*& x <= n;
+  //@ ensures x == n;
+  {
+    y = 5;
+    x = x + 1;
+  }
+  //@ assert old_y == 7;
+  return x;
+}
+
+// The body assigns `old_x` inside a C11 `_Generic`, where a check for assignments would not see it. The assignment's
+// binding stays in front (the loop's own bindings are removed by position), so at the back edge the next pass's `requires`
+// reads `old_x` as the body left it (1000): `old_x == x - 1` is false. Before, the back edge removed the assignment's
+// binding by name, left the loop's own `old_x` (x at the start of the pass) in front, the false `requires` was accepted,
+// and never() was reached at run time.
+void generic_assign_back_edge()
+//@ requires true;
+//@ ensures true;
+{
+  int x = 0;
+  //@ int old_x = -1;
+  while (x < 10)
+  //@ requires old_x == x - 1; //~ should_fail
+  //@ ensures true;
+  {
+    if (x == 5) never();
+    x = x + 1;
+    //@ int dummy = _Generic(0, int: (old_x = 1000));
+  }
 }
