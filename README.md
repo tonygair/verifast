@@ -1,3 +1,12 @@
+> **SUPERSEDED — do not use this branch.** Its trusted specs for `<[u8]>::align_to::<u16>` (S19) and `u16s_to_u8s` (S19b)
+> in `bin/rust/std/lib.rsspec` are unsound in two ways:
+> - **The u16 view is writable (fork gap G427).** With the whole fraction, the middle of a shared `&[u8]` can be written
+>   as u16s, and `u16s_to_u8s` still gives back the original bytes.
+> - **An empty slice at an odd address (G428).** `std` returns dangling empty middle and suffix parts there, but S19 says
+>   the middle is at `self` and even. Those two claims contradict each other, so anything can be proved after the call.
+>
+> A fixed release will follow, on a new branch.
+
 [![CI](https://github.com/verifast/verifast/workflows/CI/badge.svg)](https://github.com/verifast/verifast/actions) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.13620299.svg)](https://doi.org/10.5281/zenodo.13620299)
 
 [[Quick intros](#quick-intros)] [[Proofs done](#proofs-done)] [[Binaries](#binaries)] [[User interfaces](#user-interfaces)] [[Compiling](#compiling)] [[Documentation](#documentation)] [[Getting help](#getting-help)] [[Acknowledgements](#acknowledgements)] [[Mailing lists](#mailing-lists)] [[Third-party resources](#third-party-resources)]
