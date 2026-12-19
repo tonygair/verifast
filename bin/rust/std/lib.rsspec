@@ -2242,8 +2242,14 @@ mod slice {
         //@ req typeid(T) == typeid(u8) &*& typeid(U) == typeid(u16) &*& [?f](self as *T)[..self.len()] |-> ?bs &*& 0 < f;
         /*@
         ens result.0 as *T == self as *T &*&
-            result.1 as *T == self as *T + result.0.len() &*&
-            result.2 as *T == self as *T + result.0.len() + 2 * result.1.len() &*&
+            // SOUNDNESS (G428; amendment approved by Tony 2026-12-19 07:39): for an EMPTY slice at an odd address std
+            // returns `(self, &[], &[])` with dangling empty middle and suffix, so their addresses are given only for a
+            // non-empty slice. Before, the middle was said to be at `self` and even, a contradiction for that slice (an
+            // attack proved `result == 0` of a function that returns 255). What every `&[u16]` gives (non-null, aligned)
+            // is stated instead.
+            (self.len() == 0 || result.1 as *T == self as *T + result.0.len()) &*&
+            (self.len() == 0 || result.2 as *T == self as *T + result.0.len() + 2 * result.1.len()) &*&
+            slice_ptr_valid::<U>(strip_pointer_metadata(result.1 as pointer) as *U, result.1.len()) == true &*&
             0 <= result.0.len() &*& 0 <= result.1.len() &*& 0 <= result.2.len() &*&
             result.0.len() + 2 * result.1.len() + result.2.len() == self.len() &*&
             (result.1 as *U as usize) % 2 == 0 &*&

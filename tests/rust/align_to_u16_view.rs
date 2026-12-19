@@ -44,4 +44,30 @@ unsafe fn write_then_give_back(s: &[u8]) -> u8
     r
 }
 
+// Must fail (G428): an empty slice at an odd address. std returns dangling empty middle and suffix there; before the
+// amendment S19 said the middle is at `self` and even, a contradiction, and VeriFast proved this false `ens` (the function
+// returns 255 for such a slice).
+unsafe fn odd_empty_proves_anything(s: &[u8]) -> u8
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs &*& 0 < f;
+//@ ens result == 0; //~should_fail
+{
+    if s.len() == 0 && (s as *const [u8] as *const u8 as usize) % 2 == 1 {
+        let (_a, _m, _c) = s.align_to::<u16>();
+        return 255;
+    }
+    //@ leak [f](s as *u8)[..s.len()] |-> bs;
+    0
+}
+
+// Must fail (G428): the middle of an empty slice need not be at `self`.
+unsafe fn empty_middle_at_self(s: &[u8]) -> bool
+//@ req s.len() == 0 &*& [?f](s as *u8)[..s.len()] |-> ?bs &*& 0 < f;
+//@ ens result == true; //~should_fail
+{
+    let (_a, m, _c) = s.align_to::<u16>();
+    let b = m.as_ptr() as *const u8 == s.as_ptr();
+    //@ leak std::slice::u16_view::<u8, u16>(_, _, _, _, _) &*& [_](_a as *u8)[.._a.len()] |-> _ &*& [_](m as *u16)[..m.len()] |-> _ &*& [_](_c as *u8)[.._c.len()] |-> _;
+    b
+}
+
 fn main() {}
