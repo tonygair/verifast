@@ -242,7 +242,7 @@ module Make (Args : RUST_FE_ARGS) = struct
          every unwind edge that the build has. The success message names the build. Whether the build has overflow
          checks is rustc's own decision from the rustc arguments (all their forms, argfiles, last one wins, the default
          from -C debug-assertions and the opt-level), which the exporter reports; it is not parsed again here. *)
-      if Args.wrapping_arithmetic && not Args.ignore_unwind_paths && VfMirRd.VfMir.build_overflow_checks_get vf_mir_rd then
+      if Args.wrapping_arithmetic && not Args.ignore_unwind_paths && not (VfMirRd.VfMir.build_without_overflow_checks_get vf_mir_rd) then
         raise (Parser.CompilationError "-wrapping_arithmetic requires -ignore_unwind_paths, or a build without overflow checks (e.g. -C overflow-checks=off in -rustc_args): this build has overflow checks (as rustc decides from -C overflow-checks, else -C debug-assertions, which follows the opt-level), so an overflow panics, and the unwinding from there is not verified");
       let targetTriple = VfMirRd.VfMir.target_triple_get vf_mir_rd in
       let pointerWidth = VfMirRd.VfMir.pointer_width_get vf_mir_rd in

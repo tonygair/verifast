@@ -1187,7 +1187,7 @@ use rustc_span::RemapPathScopeComponents;
             vf_mir_cpn.set_target_triple(&compiler.sess.target.llvm_target);
             vf_mir_cpn.set_pointer_width(compiler.sess.target.pointer_width.try_into().unwrap());
             // rustc's own setting for the build (see `CompilerCalls::config`); the OCaml side's -wrapping_arithmetic gate uses it.
-            vf_mir_cpn.set_build_overflow_checks(crate::BUILD_OVERFLOW_CHECKS.load(std::sync::atomic::Ordering::Relaxed));
+            vf_mir_cpn.set_build_without_overflow_checks(!crate::BUILD_OVERFLOW_CHECKS.load(std::sync::atomic::Ordering::Relaxed));
             let tcx = self.tcx;
             vf_mir_cpn.fill_std_lookalikes(&Self::std_lookalikes(tcx), |span_cpn, span| {
                 Self::encode_span_data(tcx, &span.data(), span_cpn);
