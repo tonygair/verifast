@@ -619,6 +619,13 @@ verifast -allow_dead_code -allow_should_fail g1_unwind_old_shadow.rs
 !verifast -ignore_unwind_paths -allow_dead_code g1_unwind_body_ghost.rs
 !verifast -allow_dead_code g1_unwind_ghost_loop.rs
 !verifast -ignore_unwind_paths -allow_dead_code g1_unwind_ghost_loop.rs
+verifast -allow_dead_code loop_spec_unwind_exit.rs
+verifast -ignore_unwind_paths -allow_dead_code loop_spec_unwind_exit.rs
+verifast -allow_dead_code -allow_should_fail loop_spec_unwind_exit_refused.rs
+verifast -rustc_args "-C debug-assertions=on" -allow_dead_code inherit_overflow_checks.rs
+verifast -rustc_args "-C debug-assertions=off" -allow_dead_code inherit_overflow_checks.rs
+verifast -rustc_args "-C debug-assertions=on" -allow_dead_code -allow_should_fail inherit_overflow_checks_on_refused.rs
+verifast -rustc_args "-C debug-assertions=off" -allow_dead_code -allow_should_fail inherit_overflow_checks_off_refused.rs
 verifast -allow_dead_code -allow_should_fail loop_inv_binding.rs
 verifast -allow_should_fail type_pred_defs_for_imported_structs.rs
 verifast -allow_should_fail duplicate_type_pred_defs.rs
