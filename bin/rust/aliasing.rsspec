@@ -136,6 +136,31 @@ fn create_ref_cell_struct_raw<T>(x: *T) -> *T;
 //@ on_unwind_ens false;
 
 /*@
+// TRUSTED, DRAFT: no ruling (Ch7, 2026-12-23). A part of an atomic permission for all bytes of *x, at x itself, has been put aside
+// (std::intrinsics::begin_atomic_place). So the memory of *x is there. This gives no access to it.
+pred atomic_place<T>(x: *T);
+
+// The memory of *x is there. Defined, not trusted.
+// - place_memory(g, v): as ordinary memory. This is the fraction g of it, which is what create_ref_cell_struct_raw asks for.
+// - place_atomic: in atomic use.
+inductive ref_place_kind<T> = place_memory(real, option<T>) | place_atomic;
+
+pred ref_place<T>(x: *T, m: ref_place_kind<T>) =
+    match m {
+        place_memory(g, v) => 0 < g &*& [g](*x |-?-> v),
+        place_atomic => atomic_place(x)
+    };
+@*/
+
+// TRUSTED, DRAFT: no ruling (Ch7, 2026-12-23). The same as create_ref_cell_struct_raw, but others may also be accessing the memory atomically at this
+// moment. VeriFast uses this rule if //~atomic_place_ref is on the line. Making the reference does not access the bytes inside an UnsafeCell. For the
+// other bytes, ref_initialized(p) is needed, as always.
+fn create_ref_cell_struct_atomic<T>(x: *T) -> *T;
+//@ req ref_precreated_token(x, ?p) &*& [?f]ref_initialized(p) &*& ref_place(x, ?m);
+//@ ens [f]ref_initialized(p) &*& ref_place(x, m) &*& result == p &*& ref_origin(result) == ref_origin(x);
+//@ on_unwind_ens false;
+
+/*@
 // SOUNDNESS (G249, G323). A shared slice that is made from anything but a shared slice is a new pointer, set up beforehand, as for a single value
 // (see precreate_ref). Each element has its own ref_init_perm, so init_ref_readonly, init_ref_share and the other lemmas for a single value set it up.
 

@@ -231,6 +231,10 @@ verifast enum_const_generic_arg.rs
 verifast -allow_should_fail -allow_dead_code atomic_const_ordering.rs
 verifast -allow_should_fail -allow_dead_code atomic_rmw_cxchg.rs
 verifast -allow_should_fail -allow_dead_code atomic_op_keeps.rs
+verifast -allow_should_fail -allow_dead_code atomic_place_ref.rs
+!verifast atomic_place_ref_nothing.rs
+verifast -allow_should_fail -allow_dead_code atomic_volatile_io.rs
+verifast -allow_should_fail -allow_dead_code atomic_shared_from_ptr.rs
 !verifast enum_const_generic_arg_bad_struct.rs
 !verifast enum_const_generic_arg_bad_tuple.rs
 !verifast enum_const_generic_arg_bad_discr.rs

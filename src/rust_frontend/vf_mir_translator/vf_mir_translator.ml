@@ -4169,7 +4169,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   "create_ref_UnsafeCell"
               | _, Shared, _, _ when place_through_raw_ptr_get ref_data_cpn && place_is_cell_struct_get ref_data_cpn ->
                   (* SOUNDNESS (G258): the memory can be gone, and ref_initialized does not show that it is there. *)
-                  "create_ref_cell_struct_raw"
+                  (* Ch7 (DRAFT, no ruling): with //~atomic_place_ref on the line, the proof shows it with a part of an atomic permission
+                     instead (create_ref_cell_struct_atomic, aliasing.rsspec). Each of the two rules is sound by itself, so the directive
+                     needs no command-line option. *)
+                  if
+                    List.exists
+                      (fun { Mir.span; raw } ->
+                        raw = "atomic_place_ref"
+                        &&
+                        let (path', line', _), _ = Ast.lexed_loc span in
+                        path' = path && line' = line)
+                      Args.body_tr_defs_ctx.directives
+                  then "create_ref_cell_struct_atomic"
+                  else "create_ref_cell_struct_raw"
               | _, Mut, MutableRef, true -> "reborrow_ref_mut_implicit"
               | _, Mut, MutableRef, _ -> "reborrow_ref_mut"
               | _, Mut, _, _ -> "create_ref_mut"
@@ -10144,7 +10156,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let* directives = ListAux.try_map translate_annotation directives_cpn in
       let vf_mir_translator_directives, vf_directives =
         directives
-        |> List.partition (fun { Mir.raw } -> raw = "ignore_ref_creation")
+        |> List.partition (fun { Mir.raw } -> raw = "ignore_ref_creation" || raw = "atomic_place_ref")
       in
       vf_directives
       |> List.iter (fun ({ span; raw } : Mir.annot) ->

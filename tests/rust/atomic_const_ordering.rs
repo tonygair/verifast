@@ -9,22 +9,37 @@
 use core::intrinsics::{self, AtomicOrdering as AO};
 //@ use std::intrinsics;
 
+// The place is an atomic_access (std/lib.rsspec); memory in atomic use is the case io == false.
 unsafe fn store_release<T: Copy, const VOLATILE: bool>(dst: *mut T, val: T)
 //@ req [?f]intrinsics::atomic_points_to(dst, 1, ?inv_) &*& inv_(val) == true;
 //@ ens [f]intrinsics::atomic_points_to(dst, 1, inv_);
 {
+    //@ close [f]intrinsics::atomic_access::<T>(dst, false, inv_);
     unsafe { intrinsics::atomic_store::<T, { AO::Release }, VOLATILE>(dst, val) }
+    //@ open [f]intrinsics::atomic_access::<T>(dst, false, inv_);
 }
 
 unsafe fn load_seqcst(src: *const u32) -> u32
 //@ req [?f]intrinsics::atomic_points_to(src, 1, ?inv_);
 //@ ens [f]intrinsics::atomic_points_to(src, 1, inv_) &*& inv_(result) == true;
 {
-    unsafe { intrinsics::atomic_load::<u32, { AO::SeqCst }, false>(src) }
+    //@ close [f]intrinsics::atomic_access::<u32>(src, false, inv_);
+    let r = unsafe { intrinsics::atomic_load::<u32, { AO::SeqCst }, false>(src) };
+    //@ open [f]intrinsics::atomic_access::<u32>(src, false, inv_);
+    r
 }
 
-// A store with a backing fraction below 1 (a read-only share) must be rejected.
+// A store with a backing fraction below 1 (a read-only share) must be rejected: it makes no atomic_access.
 unsafe fn store_readonly_share(dst: *mut u32, val: u32)
+//@ req [?f]intrinsics::atomic_points_to(dst, ?frac, ?inv_) &*& inv_(val) == true &*& frac < 1;
+//@ ens [f]intrinsics::atomic_points_to(dst, frac, inv_);
+{
+    //@ close [f]intrinsics::atomic_access::<u32>(dst, false, inv_); //~should_fail
+    unsafe { intrinsics::atomic_store::<u32, { AO::Relaxed }, false>(dst, val) }
+}
+
+// Nor without it.
+unsafe fn store_readonly_share_direct(dst: *mut u32, val: u32)
 //@ req [?f]intrinsics::atomic_points_to(dst, ?frac, ?inv_) &*& inv_(val) == true;
 //@ ens [f]intrinsics::atomic_points_to(dst, frac, inv_);
 {
@@ -33,16 +48,16 @@ unsafe fn store_readonly_share(dst: *mut u32, val: u32)
 
 // Acquire is not a store ordering: the ordering must reach the spec as its own value (2).
 unsafe fn store_acquire(dst: *mut u32, val: u32)
-//@ req [?f]intrinsics::atomic_points_to(dst, 1, ?inv_) &*& inv_(val) == true;
-//@ ens [f]intrinsics::atomic_points_to(dst, 1, inv_);
+//@ req [?f]intrinsics::atomic_access::<u32>(dst, ?io, ?inv_) &*& inv_(val) == true &*& !io;
+//@ ens [f]intrinsics::atomic_access::<u32>(dst, io, inv_);
 {
     unsafe { intrinsics::atomic_store::<u32, { AO::Acquire }, false>(dst, val) } //~should_fail
 }
 
 // Release is not a load ordering.
 unsafe fn load_release(src: *const u32) -> u32
-//@ req [?f]intrinsics::atomic_points_to(src, ?frac, ?inv_);
-//@ ens [f]intrinsics::atomic_points_to(src, frac, inv_);
+//@ req [?f]intrinsics::atomic_access::<u32>(src, ?io, ?inv_) &*& !io;
+//@ ens [f]intrinsics::atomic_access::<u32>(src, io, inv_);
 {
     unsafe { intrinsics::atomic_load::<u32, { AO::Release }, false>(src) } //~should_fail
 }
@@ -84,7 +99,8 @@ pub fn load_shared<'a>(x: &'a u8) -> u8 {
         }
     }
     @*/
-    let r = unsafe { intrinsics::atomic_load::<u8, { AO::SeqCst }, false>(p) }; //~should_fail
+    //@ close [1]intrinsics::atomic_access::<u8>(x, false, any_u8); //~should_fail
+    let r = unsafe { intrinsics::atomic_load::<u8, { AO::SeqCst }, false>(p) };
     //@ intrinsics::open_atomic_points_to(x);
     //@ close [f]u8_full_borrow_content(_t, x)();
     //@ close_frac_borrow(f, u8_full_borrow_content(_t, x));
