@@ -434,6 +434,44 @@ mod num {
         //@ on_unwind_ens false;
     }
 
+    // TRUSTED (Ch30). `cast_unsigned`: "Returns the bit pattern of self reinterpreted as an unsigned integer of the same size.
+    // This produces the same result as an `as` cast". The body in core (int_macros.rs) is `self as $UnsignedT`: two's
+    // complement, so a negative value v becomes v + 2^N, and any other value stays.
+    impl i8 {
+        fn cast_unsigned(self: i8) -> u8;
+        //@ req true;
+        //@ ens result == if self < 0 { self + 256 } else { self };
+        //@ on_unwind_ens false;
+    }
+
+    impl i16 {
+        fn cast_unsigned(self: i16) -> u16;
+        //@ req true;
+        //@ ens result == if self < 0 { self + 65536 } else { self };
+        //@ on_unwind_ens false;
+    }
+
+    impl i32 {
+        fn cast_unsigned(self: i32) -> u32;
+        //@ req true;
+        //@ ens result == if self < 0 { self + 4294967296 } else { self };
+        //@ on_unwind_ens false;
+    }
+
+    impl i64 {
+        fn cast_unsigned(self: i64) -> u64;
+        //@ req true;
+        //@ ens result == if self < 0 { self + 18446744073709551616 } else { self };
+        //@ on_unwind_ens false;
+    }
+
+    impl i128 {
+        fn cast_unsigned(self: i128) -> u128;
+        //@ req true;
+        //@ ens result == if self < 0 { self + 340282366920938463463374607431768211456 } else { self };
+        //@ on_unwind_ens false;
+    }
+
     /*@
     
     lem init_ref_usize(p: *usize, coef: real);
@@ -589,6 +627,27 @@ mod num {
         req true;
         ens 0 < nz.get() &*& nz.get() <= usize::MAX;
 
+    // TRUSTED (Ch30). As NonZero_usize_limits, for the other unsigned integer types: "A value that is known not to equal zero."
+    lem NonZero_u8_limits(nz: NonZero<u8>);
+        req true;
+        ens 0 < nz.get() &*& nz.get() <= u8::MAX;
+
+    lem NonZero_u16_limits(nz: NonZero<u16>);
+        req true;
+        ens 0 < nz.get() &*& nz.get() <= u16::MAX;
+
+    lem NonZero_u32_limits(nz: NonZero<u32>);
+        req true;
+        ens 0 < nz.get() &*& nz.get() <= u32::MAX;
+
+    lem NonZero_u64_limits(nz: NonZero<u64>);
+        req true;
+        ens 0 < nz.get() &*& nz.get() <= u64::MAX;
+
+    lem NonZero_u128_limits(nz: NonZero<u128>);
+        req true;
+        ens 0 < nz.get() &*& nz.get() <= 340282366920938463463374607431768211455;
+
     // TRUSTED (Ch22). "A value that is known not to equal zero." It is `Copy`, and has no other condition. So, as for a
     // usize, owning one takes nothing: a safe function may return it. Only for usize, and only `own`, not `share`.
     lem close_NonZero_usize_own(t: thread_id_t, nz: NonZero<usize>);
@@ -610,6 +669,15 @@ mod num {
         fn get(self: NonZero<T>) -> T;
         //@ req true;
         //@ ens result == self.get();
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch30; worded as Ch16 A, approved 21:24 for usize). std docs: "Creates a non-zero without checking whether
+        // the value is non-zero. This results in undefined behavior if the value is zero." Safety: "The value must not be
+        // zero." The body returns `new(n)`'s value, whose `get()` is `n`. Only for u64 (the type that core's usize ilog10
+        // wrapper converts to on 64-bit targets).
+        unsafe fn new_unchecked(n: u64) -> NonZero<u64>;
+        //@ req typeid(T) == typeid(u64) &*& n != 0;
+        //@ ens result.get() == n;
         //@ on_unwind_ens false;
 
     }

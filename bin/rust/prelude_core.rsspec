@@ -72,6 +72,39 @@ lem div_rem_nonneg_unique(D: i32, d: i32, q: i32, r: i32);
     req 0 <= D &*& 0 <= r &*& r < d &*& D == d * q + r;
     ens D / d == q &*& D % d == r;
 
+// TRUSTED (Ch30). What Rust's `>>`, `&` and `^` compute on values that are not negative, one bit at a time. VeriFast gives
+// `x >> k` as `shiftright(x, k)`, and the `&` and `^` of two unsigned integers of N bits as `bitand_uintN(x, y, N)` and
+// `bitxor_uintN(x, y, N)`, with nothing more said about them. For x >= 0 and k >= 0, `x >> k` is floor(x / 2^k) (the
+// comment on `shiftright` in verifast1.ml), so it is x when k is 0, and (x / 2) >> (k - 1) otherwise. bitand_uintN and
+// bitxor_uintN are the bitwise and and xor of the lowest N bits of x and y (VeriFast's C model, bin/bitops.gh:
+// `bitand_uintN_def`, `bitxor_uintN_def`). With no bits, the result is 0. Otherwise its lowest bit is the and (xor) of the
+// lowest bits of x and y, which are x % 2 and y % 2, and its other N - 1 bits are the and (xor) of the lowest N - 1 bits
+// of x / 2 and y / 2.
+
+lem shiftright_zero(x: i32);
+    req 0 <= x;
+    ens (x >> 0) == x;
+
+lem shiftright_step(x: i32, k: i32);
+    req 0 <= x &*& 0 < k;
+    ens (x >> k) == ((x / 2) >> (k - 1));
+
+lem bitand_uintN_zero(x: i32, y: i32);
+    req true;
+    ens bitand_uintN(x, y, 0) == 0;
+
+lem bitand_uintN_step(x: i32, y: i32, N: i32);
+    req 0 <= x &*& 0 <= y &*& 0 < N;
+    ens bitand_uintN(x, y, N) == 2 * bitand_uintN(x / 2, y / 2, N - 1) + (x % 2) * (y % 2);
+
+lem bitxor_uintN_zero(x: i32, y: i32);
+    req true;
+    ens bitxor_uintN(x, y, 0) == 0;
+
+lem bitxor_uintN_step(x: i32, y: i32, N: i32);
+    req 0 <= x &*& 0 <= y &*& 0 < N;
+    ens bitxor_uintN(x, y, N) == 2 * bitxor_uintN(x / 2, y / 2, N - 1) + (x % 2 + y % 2) % 2;
+
 // `align_up(n, align)` is the only multiple of `align` between `n` and `n + align - 1`.
 lem align_up_unique(n: i32, align: i32, q: i32)
     req 0 <= n &*& 1 <= align &*& n <= q * align &*& q * align < n + align;

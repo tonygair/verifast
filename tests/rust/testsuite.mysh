@@ -526,6 +526,8 @@ verifast -allow_should_fail -allow_dead_code ptr_place_to_nonnull_frac.rs
 verifast -ignore_ref_creation -skip_specless_fns -allow_should_fail -allow_dead_code exact_size_len_provided.rs
 verifast -allow_should_fail -allow_dead_code nonnull_dangling.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code nonnull_dangling.rs
+verifast -allow_should_fail -allow_dead_code ch30_bitops_specs.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ch30_bitops_specs.rs
 verifast parser_test.rs
 verifast -allow_should_fail shifts.rs
 verifast -ignore_unwind_paths -skip_specless_fns -rustc_args "--crate-type lib" share_variance.rs
