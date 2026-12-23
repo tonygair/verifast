@@ -643,6 +643,8 @@ verifast -rustc_args "-C overflow-checks=off" -allow_dead_code cfg_overflow_chec
 verifast -rustc_args "-C debug-assertions=off" -allow_dead_code cfg_overflow_checks_off.rs
 verifast -allow_dead_code wrapping_intrinsics.rs
 verifast -allow_dead_code -allow_should_fail wrapping_intrinsics_refused.rs
+verifast -allow_dead_code option_drop_unwind.rs
+verifast -allow_dead_code -allow_should_fail option_drop_unwind_refused.rs
 verifast -allow_dead_code -allow_should_fail loop_inv_binding.rs
 verifast -allow_should_fail type_pred_defs_for_imported_structs.rs
 verifast -allow_should_fail duplicate_type_pred_defs.rs

@@ -2116,8 +2116,7 @@ const impl<A: [const] Allocator + [const] Destruct> RawVecInner<A> {
 
         // Nothing we can really do about these checks, sadly.
         //@ close <std::collections::TryReserveErrorKind>.own(t, TryReserveErrorKind::CapacityOverflow);
-        let required_cap = len.checked_add(additional).ok_or(CapacityOverflow)?;
-        //@ leak <std::collections::TryReserveErrorKind>.own(t, TryReserveErrorKind::CapacityOverflow);
+        let required_cap = len.checked_add(additional).ok_or(CapacityOverflow)?; // ok_or takes the error's ownership: it drops the error when it returns Ok.
 
         //@ open_points_to(self);
         //@ std::num::niche_types::UsizeNoHighBit_inv(self0.cap);
@@ -2980,8 +2979,7 @@ impl<A: Allocator> RawVecInner<A> {
         }
 
         //@ close <std::collections::TryReserveErrorKind>.own(t, TryReserveErrorKind::CapacityOverflow);
-        let cap = len.checked_add(additional).ok_or(CapacityOverflow)?;
-        //@ leak <std::collections::TryReserveErrorKind>.own(t, TryReserveErrorKind::CapacityOverflow);
+        let cap = len.checked_add(additional).ok_or(CapacityOverflow)?; // ok_or takes the error's ownership: it drops the error when it returns Ok.
 
         //@ let k = begin_lifetime();
         //@ open RawVecInner(t, self0, elem_layout, alloc_id, ptr0, capacity0);

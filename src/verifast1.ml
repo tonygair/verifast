@@ -5352,7 +5352,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     "returning"; "unwinding"; "fn_outcome_result"; "transmute_uint";
     "ptr_len"; "ptr_unsize_array"; "ptr_wrapping_add"; "ptr_wrapping_sub"; "ref_origin"; "int_of_const";
     (* Approved 2026-12-15 (statics): the list of the elements of an array `static`, passed to std::verifast::produce_static_array_ref *)
-    "cons"; "nil"
+    "cons"; "nil";
+    (* The value of `o.unwrap_or(d)` and `o.ok_or(e)` for a d (e) without drop glue (std/lib.rsspec; see the MIR translator) *)
+    "std::option::unwrap_or_value"; "std::option::ok_or_value"
   ]
 
   (* Rust: the address of the array place w (typechecked). As a value, an array place is its contents (a WDeref); its elements are found through its address. *)
