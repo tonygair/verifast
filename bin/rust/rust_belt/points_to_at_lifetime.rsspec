@@ -36,6 +36,14 @@ lem close_points_to_at_lft<T: ?Sized>(p: *T);
     req close_points_to_at_lft_token(?f, ?k, p, ?q) &*& [f](*p |-> ?v);
     ens [f]points_to_at_lft(k, p, v) &*& [q]lifetime_token(k);
 
+// TRUSTED (issue 610). As points_to_upcast in general.rsspec, for a place held until lifetime k: subtyping only concerns
+// lifetimes, so the place that holds v at T0 holds upcast(v) at a supertype T1 (Box<T0> and Vec<T0> coerce to Box<T1> and
+// Vec<T1>). One way only: there is no downcast, so a T1 value is never read back as a T0. For `S_own_mono` of a struct
+// that owns initialised memory, such as Vec.
+lem points_to_at_lft_upcast<T0, T1>(p: *T0);
+    req is_subtype_of::<T0, T1>() == true &*& [?f]points_to_at_lft::<T0>(?k, p, ?v);
+    ens [f]points_to_at_lft::<T1>(k, p as *T1, upcast::<T0, T1>(v));
+
 pred_ctor full_borrow_content_at_lft<T>(k: lifetime_t, t: thread_id_t, p: *T)() =
     points_to_at_lft(k, p, ?v) &*& <T>.own(t, v);
 
