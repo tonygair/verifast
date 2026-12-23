@@ -677,7 +677,7 @@ mod num {
         // wrapper converts to on 64-bit targets).
         unsafe fn new_unchecked(n: u64) -> NonZero<u64>;
         //@ req typeid(T) == typeid(u64) &*& n != 0;
-        //@ ens result.get() == n;
+        //@ ens result.get() == n &*& <NonZero<u64>>.own(?t, result);
         //@ on_unwind_ens false;
 
     }

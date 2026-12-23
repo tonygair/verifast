@@ -125,6 +125,7 @@ unsafe fn new_unchecked_ok(n: u64) -> u64
 //@ ens result == 7;
 {
     let nz = unsafe { NonZero::<u64>::new_unchecked(n) };
+    //@ leak <std::num::NonZero<u64>>.own(_, nz);
     nz.get()
 }
 
