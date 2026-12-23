@@ -493,11 +493,15 @@ lem open_frac_borrow_for_init_ref_lemma(P: pred(;), q: real);
     req atomic_mask(Nlft) &*& [_]frac_borrow(?k, P) &*& [q]lifetime_token(k);
     ens atomic_mask(Nlft) &*& [?fr]P() &*& close_frac_borrow_for_init_ref_lemma_token(fr, q, k, P);
 
+// UNSIZED TAIL (2026-12-23): close_frac_borrow_for_init_ref_lemma has `T: ?Sized`, so that init_ref_S can be proved for a struct S with
+// an unsized last field (e.g. CStr). (The lem_type below needs no bound: a lem_type's type parameters are not checked for Sized, and its
+// syntax has no bounds.) The lemma is parametric in T: T only types the pointer p and its ref_initialized chunk, which is passed through;
+// nothing in it uses the size of T. So it says for an unsized T exactly what it says for a Sized one (and is trusted to the same extent).
 lem_type close_frac_borrow_for_init_ref_lemma_premise<T>(Ctx: pred(), fr: real, Q: pred(;), p: *T, P: pred(;)) = lem();
     req Ctx() &*& [fr/2]Q() &*& ref_initialized::<T>(p);
     ens [fr]P();
 
-lem close_frac_borrow_for_init_ref_lemma<T>();
+lem close_frac_borrow_for_init_ref_lemma<T: ?Sized>();
     req atomic_mask(Nlft) &*& close_frac_borrow_for_init_ref_lemma_token(?fr, ?q, ?k, ?P) &*& is_close_frac_borrow_for_init_ref_lemma_premise::<T>(?prem, ?Ctx, fr, ?Q, ?p, P) &*& Ctx() &*& [fr/2]Q() &*& ref_initialized::<T>(p);
     ens atomic_mask(Nlft) &*& [q]lifetime_token(k) &*& [_]frac_borrow(k, Q) &*& [_]frac_borrow(k, ref_initialized_::<T>(p)) &*& is_close_frac_borrow_for_init_ref_lemma_premise::<T>(prem, Ctx, fr, Q, p, P);
 

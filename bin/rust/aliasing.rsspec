@@ -101,7 +101,12 @@ lem end_ref_mut_<t>();
 
 pred ref_precreated_token<T>(x: *T, p: *T);
 
-lem precreate_ref<T>(x: *T) -> *T;
+// UNSIZED TAIL (2026-12-23): `T: ?Sized`, so that `&*p` can be made for a pointer p to a struct with an unsized last field (e.g. CStr, whose
+// only field is a `[c_char]`). Nothing here depends on the size of T: the lemma makes a new pointer and the right to set it up. Setting it up is
+// the work of the lemmas for T: for a struct, open_ref_init_perm_S (generated for every struct, also an unsized one) gives the fields' rights, and
+// for a slice field open_ref_init_perm_slice below gives the elements'. ref_initialized::<T>, which create_ref needs, comes only from the lemmas
+// that set a reference up (or from a reference that already exists); for `dyn Trait` there are none.
+lem precreate_ref<T: ?Sized>(x: *T) -> *T;
    req true;
    ens ref_precreated_token(x, result) &*& ref_init_perm(result, x);
 
@@ -124,14 +129,42 @@ lem close_ref_initialized_Array_elem<T, N>(p: *[T; N], i: usize);
     req ref_Array_elem_token::<T, N>(p, i, ?f) &*& [f]ref_initialized::<T>(p as *T + i);
     ens [f]ref_initialized::<[T; N]>(p);
 
+// TRUSTED (unsized tail, 2026-12-23). A shared reference p to a slice `[T]` of length n is the n references to its elements: a slice place is
+// its elements, laid out as an array (the Rust reference, "Type layout"), and a shared slice is set up element by element. That is already
+// how VeriFast makes a shared slice that is not a reborrow (create_slice_ref asks for slice_ref_initialized of the elements, and
+// precreate_slice_ref gives a slice_ref_init_perm for each element). These lemmas say the same for a place of type `[T]` that is reached in
+// another way: the last field of a struct such as CStr (`inner: [c_char]`), whose open_ref_init_perm_S and close_ref_initialized_S speak of
+// ref_init_perm::<[T]> and ref_initialized::<[T]> of the field.
+// - open_ref_init_perm_slice: the right to set up the slice is the right to set up each element (one way only: nothing turns element rights
+//   back into one for the slice).
+// - open/close_ref_initialized_slice: the slice is set up exactly when each element is, for the same fraction. They are exchanges: one chunk
+//   is consumed for the other. A slice that is set up gives no memory (that is in the elements' points-to chunks at p), and it cannot end an
+//   element's reference (that needs the element's ref_readonly_end_token). Closing a slice from fewer elements than were set up gives a shorter
+//   slice reference, which is what `&s[..i]` is.
+// The element pointer is spelled as in slice_share (prelude_core.rsspec), the length is the metadata.
+lem open_ref_init_perm_slice<T>(p: *[T]);
+    req ref_init_perm::<[T]>(p, ?x);
+    ens slice_ref_init_perm::<T>(strip_pointer_metadata(p as pointer) as *T, strip_pointer_metadata(x as pointer) as *T, p.len());
+
+lem open_ref_initialized_slice<T>(p: *[T]);
+    req [?f]ref_initialized::<[T]>(p);
+    ens [f]slice_ref_initialized::<T>(strip_pointer_metadata(p as pointer) as *T, p.len());
+
+lem close_ref_initialized_slice<T>(p: *[T]);
+    req [?f]slice_ref_initialized::<T>(strip_pointer_metadata(p as pointer) as *T, p.len());
+    ens [f]ref_initialized::<[T]>(p);
+
 @*/
 
-fn create_ref<T>(x: *T) -> *T;
+// UNSIZED TAIL (2026-12-23): `T: ?Sized`, as for precreate_ref. The pointer is returned as it is, metadata included.
+fn create_ref<T: ?Sized>(x: *T) -> *T;
 //@ req ref_precreated_token(x, ?p) &*& [?f]ref_initialized(p);
 //@ ens [f]ref_initialized(p) &*& result == p &*& ref_origin(result) == ref_origin(x);
 //@ on_unwind_ens false;
 
-fn reborrow_ref<T>(x: *T) -> *T;
+// UNSIZED TAIL (2026-12-23): `T: ?Sized`. `&*r` for a shared reference r is r itself, whatever T is; the condition (r is set up) does not
+// depend on the size of T.
+fn reborrow_ref<T: ?Sized>(x: *T) -> *T;
 //@ req [?f]ref_initialized(x);
 //@ ens [f]ref_initialized(x) &*& result == x;
 //@ on_unwind_ens false;

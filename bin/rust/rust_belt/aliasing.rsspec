@@ -3,7 +3,10 @@ fn reborrow_ref_mut<T>(x: *T) -> *T;
 //@ ens thread_token(t) &*& full_borrow(k, <T>.full_borrow_content(t, result)) &*& [q]lifetime_token(k) &*& ref_origin(result) == result;
 //@ on_unwind_ens false;
 
-fn reborrow_ref_implicit<T>(x: *T) -> *T;
+// UNSIZED TAIL (2026-12-23): `T: ?Sized` (e.g. `self.to_bytes_with_nul()` in CStr::to_bytes reborrows a `&CStr`). The reborrow is a no-op: the
+// result is x, metadata included. Its condition, that x is set up for a lifetime that is alive, is the same for an unsized T: ref_initialized_
+// and frac_borrow do not depend on the size of T, and the chunk comes from whoever set x up (init_ref_S, init_ref_share, ...).
+fn reborrow_ref_implicit<T: ?Sized>(x: *T) -> *T;
 //@ req [_]frac_borrow(?k, ref_initialized_(x)) &*& [?q]lifetime_token(k);
 //@ ens [q]lifetime_token(k) &*& result == x;
 //@ on_unwind_ens false;

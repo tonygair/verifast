@@ -7488,7 +7488,49 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               Error
                 (`GenAdtFullBorContent "Struct ADT def should have one variant")
         in
+        (* UNSIZED TAIL (2026-12-23). A field of type `[T]` can only be the last field of a struct (rustc checks this), and then the struct is
+           unsized: a pointer to it has the length of that slice as its metadata, and the pointer to the field keeps it (last_field_ptr in
+           prelude_core.rsspec). The place of such a field is the elements, laid out as an array `[T; n]` (the Rust reference, "Type layout",
+           slices), from the field's address on. So its chunk here is the one that `<[T]>.full_borrow_content` has for a slice place
+           (slice_full_borrow_content in prelude_core.rsspec): the pointer is valid for n elements, and there are n elements there. The value
+           of the field in `S_own` is the slice of those elements. Nothing is assumed about the offset of the field: the elements are found
+           through the field pointer, whatever its offset. (Before this, the chunk was the points-to of the field place, with a slice value, which no chunk of
+           the elements can become, so no proof could make or use the full borrow content of such a struct.) *)
+        let slice_tail_elem_ty (f : Mir.field_def_tr) =
+          match f.ty.vf_ty with Ast.SliceTypeExpr (_, elem_te) -> Some elem_te | _ -> None
+        in
+        let slice_tail_elems_ptr (f : Mir.field_def_tr) elem_te =
+          let field_ptr = AddressOf (f.loc, Read (f.loc, Var (f.loc, ptr_param_name), f.name)) in
+          ( CastExpr
+              ( f.loc,
+                PtrTypeExpr (f.loc, elem_te),
+                CallExpr
+                  ( f.loc,
+                    "strip_pointer_metadata",
+                    [],
+                    [],
+                    [ LitPat (CastExpr (f.loc, ManifestTypeExpr (f.loc, InductiveType ("pointer", [])), field_ptr)) ],
+                    Static ) ),
+            CallExpr (f.loc, "ptr_len", [], [], [ LitPat field_ptr ], Static) )
+        in
         let field_chunk (f : Mir.field_def_tr) =
+          match slice_tail_elem_ty f with
+          | Some elem_te ->
+              let elems_ptr, len = slice_tail_elems_ptr f elem_te in
+              let valid =
+                ExprAsn (f.loc, CallExpr (f.loc, "slice_ptr_valid", [ elem_te ], [], [ LitPat elems_ptr; LitPat len ], Static))
+              in
+              let array =
+                CallExpr
+                  ( f.loc,
+                    "array",
+                    [ elem_te ],
+                    [],
+                    [ LitPat elems_ptr; LitPat len; VarPat (f.loc, f.name) ],
+                    Static )
+              in
+              Ok (f.loc, Sep (f.loc, valid, array))
+          | None ->
           let* fc =
             f.ty.interp.points_to
               (Var (f.loc, tid_param_name))
@@ -7520,7 +7562,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                      ( adt_def_loc,
                        List.map
                          (fun (f : Mir.field_def_tr) ->
-                           (None, Var (f.loc, f.name)))
+                           match slice_tail_elem_ty f with
+                           | Some elem_te ->
+                               (None, CallExpr (f.loc, "slice_of_elems", [ elem_te ], [], [ LitPat (Var (f.loc, f.name)) ], Static))
+                           | None -> (None, Var (f.loc, f.name)))
                          fields ) ));
           ]
         in
