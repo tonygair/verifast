@@ -114,6 +114,14 @@ lem io_is_no_place(reg: *u32)
     intrinsics::begin_atomic_place::<u32, u32>(reg, reg); //~should_fail
 }
 
+// .. nor a place for a type without bytes (a volatile atomic store of `()`).
+lem io_zst(reg: *())
+    req [_]intrinsics::io_atomic_slot::<()>(reg, intrinsics::atomic_inv_true) &*& reg as usize % intrinsics::atomic_align_of::<()>() == 0;
+    ens [1/2]intrinsics::atomic_access::<()>(reg, true, intrinsics::atomic_inv_true);
+{
+    close [1/2]intrinsics::atomic_access::<()>(reg, true, intrinsics::atomic_inv_true); //~should_fail
+}
+
 // .. nor a slot of another size.
 lem io_other_size(reg: *u32)
     req [_]intrinsics::io_atomic_slot::<u32>(reg, intrinsics::atomic_inv_true) &*& reg as usize % intrinsics::atomic_align_of::<u32>() == 0;

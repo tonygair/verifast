@@ -596,16 +596,24 @@ mod intrinsics {
         req atomic_place(x) &*& atomic_place_token::<T, U>(x, ?s, ?f, ?inv_);
         ens [f]atomic_points_to::<U>(s, 1, inv_);
 
-    // TRUSTED, DRAFT: no ruling (Ch7, 2026-12-23). A label; nothing makes it. It says: p is outside every Rust allocation, and on the target an atomic
-    // access of size_of::<T>() bytes at p does not trap and does not modify memory inside any Rust allocation; every value that a load there returns
-    // satisfies inv_. This is the second case of std's atomic_load_volatile.md and atomic_store_volatile.md, which make it the caller's duty; a proof
-    // about a device assumes it for that device. Nothing derives memory, a reference, pointer limits or an atomic_points_to from it.
+    // TRUSTED, DRAFT: no ruling (Ch7, 2026-12-23). A label; nothing makes it, and VeriFast checks nothing about it: it is an UNCHECKED ASSUMPTION
+    // about memory OUTSIDE EVERY RUST ALLOCATION, and the proof that assumes it is responsible for it being true. Assume it only for such memory (a
+    // device register), and only in the precondition of an unsafe fn. Given it together with Rust memory at p, VeriFast would accept a program with UB.
+    // It says: p is outside every Rust allocation, and, AT RUN TIME on the target (not during const evaluation, where std's atomic_load_volatile.md and
+    // atomic_store_volatile.md say a volatile access must be to memory inside an allocation; load_volatile and store_volatile are const fns), an
+    // atomic access of size_of::<T>() bytes at p does not trap and does not modify memory inside any Rust allocation; every value that a load there
+    // returns satisfies inv_. This is the second case of those two documents, which make it the caller's duty; a proof about a device assumes it for
+    // that device. Nothing derives memory, a reference, pointer limits or an atomic_points_to from it.
     pred io_atomic_slot<T>(p: *T, inv_: fix(T, bool));
 
     // Defined, not trusted: the place of an atomic load or store. Either memory in atomic use inside an allocation (io false), or I/O memory (io true),
-    // which only a volatile access may use (see atomic_load and atomic_store below).
+    // which only a volatile access of a type with bytes may use (see atomic_load and atomic_store below).
     pred atomic_access<T>(p: *T, io: bool, inv_: fix(T, bool)) =
-        if io { [_]io_atomic_slot::<T>(p, inv_) &*& p as usize % atomic_align_of::<T>() == 0 } else { atomic_points_to::<T>(p, 1, inv_) };
+        if io {
+            [_]io_atomic_slot::<T>(p, inv_) &*& p as usize % atomic_align_of::<T>() == 0 &*& 0 < std::mem::size_of::<T>()
+        } else {
+            atomic_points_to::<T>(p, 1, inv_)
+        };
 
     @*/
     
