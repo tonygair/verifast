@@ -606,6 +606,14 @@ lem upcast_u8_array<N>(x: [u8; N]);
     req true;
     ens upcast::<[u8; N], [u8; N]>(x) == x;
 
+// TRUSTED (issue 610). The four lemmas above for any type: an upcast to the same type leaves the value unchanged. For the
+// fields of `S_own_mono` whose type has no parameter of S, such as a `Unique<u8>` or a parameter-free struct. It applies
+// only when both type arguments are the same type: `upcast::<S<'a0>, S<'a1>>` is a different term, and nothing here
+// says that one type is a subtype of another.
+lem upcast_refl<T>(x: T);
+    req true;
+    ens upcast::<T, T>(x) == x;
+
 lem own_mono<T0, T1>(t: thread_id_t, v: T0);
     req type_interp::<T0>() &*& type_interp::<T1>() &*& <T0>.own(t, v) &*& is_subtype_of::<T0, T1>() == true;
     ens type_interp::<T0>() &*& type_interp::<T1>() &*& <T1>.own(t, upcast::<T0, T1>(v));
