@@ -246,6 +246,7 @@ verifast -skip_specless_fns -allow_should_fail -allow_dead_code hrtb_projection_
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code ptr_copy_offset_bound.rs
 verifast -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code ptr_copy_offset_bound_neg.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ptr_copy_alignment.rs
+verifast -allow_should_fail -allow_dead_code ptr_copy_no_unwind.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code let_lft_names.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code let_lft_loop.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code let_lft_unknown_types.rs
