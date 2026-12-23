@@ -39,6 +39,7 @@ extern crate rustc_index;
 extern crate rustc_infer;
 extern crate rustc_interface;
 extern crate rustc_lexer;
+extern crate rustc_lint_defs;
 extern crate rustc_metadata;
 extern crate rustc_middle;
 extern crate rustc_session;
@@ -436,11 +437,37 @@ impl rustc_driver::Callbacks for CompilerCalls {
         // (as it was with `-Coverflow_checks=off`, which this replaces). A fn with `#[rustc_inherit_overflow_checks]` still
         // gets `AddWithOverflow` and an overflow `Assert`; whether the build executes that assert is the setting the
         // build asks for, as rustc decides it (`Session::overflow_checks`: -C overflow-checks, else -C debug-assertions).
-        BUILD_OVERFLOW_CHECKS.store(
-            config.opts.cg.overflow_checks.unwrap_or(config.opts.debug_assertions),
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        let build_overflow_checks = config.opts.cg.overflow_checks.unwrap_or(config.opts.debug_assertions);
+        BUILD_OVERFLOW_CHECKS.store(build_overflow_checks, std::sync::atomic::Ordering::Relaxed);
         config.opts.cg.overflow_checks = Some(false);
+        // `cfg(overflow_checks)` is that of the build, not that of the MIR: rustc sets it from the session's setting,
+        // which is now off, so it is added here as a `--cfg` when the build has overflow checks.
+        if config.crate_cfg.iter().any(|cfg| cfg.contains("overflow_checks")) {
+            rustc_session::EarlyDiagCtxt::new(config.opts.error_format).early_fatal(
+                "a `--cfg` that names `overflow_checks` is not supported: that cfg follows -C overflow-checks",
+            );
+        }
+        if build_overflow_checks {
+            config.crate_cfg.push("overflow_checks".to_owned());
+            // rustc buffers the lint `explicit_builtin_cfgs_in_flags` for each `--cfg` that sets a builtin cfg, in the
+            // order of the `--cfg`s; ours is the last one and no other names this cfg, so its lint is the last one.
+            let earlier = config.psess_created.take();
+            config.psess_created = Some(Box::new(move |psess: &mut rustc_session::parse::ParseSess| {
+                if let Some(earlier) = earlier {
+                    earlier(psess);
+                }
+                let lint_id = rustc_lint_defs::LintId::of(rustc_lint_defs::builtin::EXPLICIT_BUILTIN_CFGS_IN_FLAGS);
+                psess.buffered_lints.with_lock(|lints| {
+                    let index = lints.iter().rposition(|lint| lint.lint_id == lint_id);
+                    match index {
+                        Some(index) => {
+                            lints.remove(index);
+                        }
+                        None => panic!("the lint of the added `--cfg overflow_checks` was not found"),
+                    }
+                });
+            }));
+        }
         match &config.file_loader {
             None => {}
             Some(loader) => todo!(),
