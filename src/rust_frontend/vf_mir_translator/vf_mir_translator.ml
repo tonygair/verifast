@@ -3322,16 +3322,25 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             | "std::ptr::mut_ptr::<impl *mut T>::cast_slice" ->
                 let [ Mir.GenArgType gen_arg_ty_info ] = substs in
                 let [ arg1; arg2 ] = args in
-                Ok
-                  ( tmp_rvalue_binders,
-                    FnCallResult
-                      (Ast.CallExpr
-                         ( fn_loc,
-                           "std::ptr::slice_from_raw_parts_mut",
-                           [ gen_arg_ty_info.vf_ty ],
-                           [],
-                           [ LitPat arg1; LitPat arg2 ],
-                           Static )) )
+                let call =
+                  Ast.CallExpr
+                    ( fn_loc,
+                      "std::ptr::slice_from_raw_parts_mut",
+                      [ gen_arg_ty_info.vf_ty ],
+                      [],
+                      [ LitPat arg1; LitPat arg2 ],
+                      Static )
+                in
+                (* With unwind paths, the call's value is a `fn_outcome`, as for byte_sub above. Taking its result is sound because
+                   slice_from_raw_parts_mut never unwinds (its spec has `on_unwind_ens false`). Before, the call was used as the
+                   pointer itself, which VeriFast refused as a type mismatch. *)
+                let result =
+                  if TranslatorArgs.ignore_unwind_paths then call
+                  else
+                    Ast.CallExpr
+                      (fn_loc, "fn_outcome_result", [], [], [ LitPat call ], Static)
+                in
+                Ok (tmp_rvalue_binders, FnCallResult result)
             | "std::ptr::const_ptr::<impl *const T>::offset"
             | "std::ptr::mut_ptr::<impl *mut T>::offset" -> (
                 match (substs, args_cpn) with

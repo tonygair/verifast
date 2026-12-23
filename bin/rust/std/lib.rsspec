@@ -1380,6 +1380,18 @@ mod ptr {
         //@ ens result == NonNull::without_provenance(addr);
         //@ on_unwind_ens false;
 
+        // TRUSTED: only that core's body is as quoted. "Creates a new NonNull that is dangling, but well-aligned." The body in
+        // core (ptr/non_null.rs, toolchain nightly-2026-09-25) is
+        // `let align = crate::mem::Alignment::of::<T>(); NonNull::without_provenance(align.as_nonzero_usize())`.
+        // This contract is what the contracts of those two calls (std::mem::Alignment::of and as_nonzero_usize, and
+        // without_provenance just above) give for that body: tests/rust/nonnull_dangling.rs verifies the body against it.
+        // The address is align_of::<T>() (Alignment_as_nonzero_usize_new and NonNull_as_ptr_NonNull_without_provenance), and
+        // the pointer has no provenance, as without_provenance says.
+        fn dangling() -> NonNull<T>;
+        //@ req true;
+        //@ ens result == NonNull::without_provenance(std::mem::Alignment::new(std::mem::align_of::<T>()).as_nonzero_usize());
+        //@ on_unwind_ens false;
+
     }
 
     /*@
