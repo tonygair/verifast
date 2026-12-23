@@ -234,32 +234,16 @@ module Make (Args : RUST_FE_ARGS) = struct
 
   let parse_rs_file (rustc_args : string list) (extern_specs : string list) (rs_file_path : string) =
     Perf.init_windows_error_mode ();
-    (* The MIR is that of a build without overflow checks, so it has no unwind edge at an operation that overflows.
-       Approved 2026-12-15: with the paths after a panic checked, -wrapping_arithmetic is allowed only for a run that
-       says, in its own rustc arguments, that the build has no overflow checks (the last -C overflow-checks wins, as
-       in rustc). In such a build + - * << >> and negation wrap and never panic, so the MIR verified has every unwind
-       edge that the build has. The success message names the build. *)
-    let overflow_checks_off =
-      let norm s = String.map (fun c -> if c = '_' then '-' else c) s in
-      let setting s =
-        let s = norm s in
-        let p = "overflow-checks=" in
-        let lp = String.length p in
-        if String.length s >= lp && String.sub s 0 lp = p then Some (String.sub s lp (String.length s - lp)) else None
-      in
-      let rec last acc = function
-        | "-C" :: a :: rest -> last (match setting a with Some v -> Some v | None -> acc) rest
-        | a :: rest when String.length a > 2 && String.sub a 0 2 = "-C" ->
-          last (match setting (String.sub a 2 (String.length a - 2)) with Some v -> Some v | None -> acc) rest
-        | _ :: rest -> last acc rest
-        | [] -> acc
-      in
-      match last None rustc_args with Some ("off" | "no" | "n" | "false") -> true | _ -> false
-    in
-    if Args.wrapping_arithmetic && not Args.ignore_unwind_paths && not overflow_checks_off then
-      raise (Parser.CompilationError "-wrapping_arithmetic requires -ignore_unwind_paths, or -C overflow-checks=off in -rustc_args: in a build with overflow checks, an overflow panics, and the unwinding from there is not verified");
     match get_vf_mir_rd rustc_args rs_file_path with
     | Ok vf_mir_rd ->
+      (* The MIR is that of a build without overflow checks, so it has no unwind edge at an operation that overflows.
+         Approved 2026-12-15: with the paths after a panic checked, -wrapping_arithmetic is allowed only for a build
+         without overflow checks. In such a build + - * << >> and negation wrap and never panic, so the MIR verified has
+         every unwind edge that the build has. The success message names the build. Whether the build has overflow
+         checks is rustc's own decision from the rustc arguments (all their forms, argfiles, last one wins, the default
+         from -C debug-assertions and the opt-level), which the exporter reports; it is not parsed again here. *)
+      if Args.wrapping_arithmetic && not Args.ignore_unwind_paths && VfMirRd.VfMir.build_overflow_checks_get vf_mir_rd then
+        raise (Parser.CompilationError "-wrapping_arithmetic requires -ignore_unwind_paths, or a build without overflow checks (e.g. -C overflow-checks=off in -rustc_args): this build has overflow checks (as rustc decides from -C overflow-checks, else -C debug-assertions, which follows the opt-level), so an overflow panics, and the unwinding from there is not verified");
       let targetTriple = VfMirRd.VfMir.target_triple_get vf_mir_rd in
       let pointerWidth = VfMirRd.VfMir.pointer_width_get vf_mir_rd in
       let Some data_model = Args.data_model_opt in

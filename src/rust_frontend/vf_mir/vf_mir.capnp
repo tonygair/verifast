@@ -1216,6 +1216,9 @@ struct VfMir {
     # rustc's normalisation of the projections without params or lifetimes in the signatures of the calls routed by
     # resolvedLocalImplItem (Ch10), e.g. `<RangeFrom<usize> as SliceIndex<str>>::Output == str`. params, otherImpls: empty.
     routedProjections @28: List(ConcreteAssocType);
+    # Whether the build that is verified has overflow checks, as rustc decides it from the rustc arguments (-C overflow-checks,
+    # else -C debug-assertions, which follows the opt-level). The MIR itself is always built without overflow checks.
+    buildOverflowChecks @29: Bool;
     bodies @1: List(Body);
     ghostDeclBatches @2: List(Annotation);
     modules @6: List(Module);
