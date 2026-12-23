@@ -5639,6 +5639,20 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           (PredNameExpr (l, g), PredType (tparams, ts, inputParamCount, inductiveness), None)
         | None -> static_error l "No such predicate." None
       end
+    | CallExpr (l, ("#overflowing_result" | "#overflowing_flag" as g), [], [], [LitPat (Operation (lo, (Add | Sub | Mul), [_; _]) as e)], Static) when is_rust ->
+      (* ch16 G-A. Emitted by the MIR translator for `AddWithOverflow(a, b)` (also Sub, Mul): the two components of the pair,
+         `a op b` wrapped to the type of a and b, and whether `a op b` is outside that type. Evaluated without an overflow
+         check (see eval_core_cps0). Internal forms: TruncatingExpr (l, TruncatingExpr (l, w)) for the result (of the operands'
+         type) and TruncatingExpr (l, TruncatingExpr (l, TruncatingExpr (l, w))) for the flag (bool), where w is the WOperation.
+         Only this case makes them: the TruncatingExpr case below turns a written `truncating truncating e` into one
+         TruncatingExpr, so no annotation can name these forms. *)
+      let (w, t, _) = check e in
+      begin match w, unfold_inferred_type t with
+        WOperation (_, (Add | Sub | Mul), [_; _], Int (_, _)), (Int (_, _) as t) ->
+        if g = "#overflowing_result" then (TruncatingExpr (l, TruncatingExpr (l, w)), t, None)
+        else (TruncatingExpr (l, TruncatingExpr (l, TruncatingExpr (l, w))), boolt, None)
+      | _ -> static_error lo "A checked operator (AddWithOverflow, SubWithOverflow, MulWithOverflow) applies only to integers." None
+      end
     | TruncatingExpr (l, (CastExpr (_, _, e0) as e)) when is_rust ->
       (* Emitted by the Rust frontend for `e0 as T` (CastKind::IntToInt), which wraps instead of failing.
          Keep the truncation only if both types are integers (or the source is a char) and the cast is not a definite upcast;
@@ -5658,7 +5672,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         Int (_, _) -> ()
       | _ -> static_error l "Keyword 'truncating' applies only to expressions of integer type" None
       end;
-      (TruncatingExpr (l, w), t, None)
+      begin match w with
+        TruncatingExpr _ -> (w, t, None) (* Truncating twice is truncating once; the nested forms are internal (ch16 G-A, above). *)
+      | _ -> (TruncatingExpr (l, w), t, None)
+      end
     | Operation (l, (MinValue tp | MaxValue tp as operator), []) ->
       (WOperation (l, operator, [], tp), tp, None)
     | Operation (l, Unchecked operator, es) ->
@@ -9860,6 +9877,34 @@ let check_if_list_is_defined () =
       in
       let (_, csym, _, _, _) = List.assoc sn struct_accessor_map in
       cont state (ctxt#mk_app csym vs_boxed)
+    | TruncatingExpr (l, TruncatingExpr (_, WOperation (lo, (Add | Sub | Mul as op), ([e1; e2] as es), (Int (_, _) as t)))) when is_rust ->
+      (* ch16 G-A: the result of `AddWithOverflow(a, b)` (also Sub, Mul; see check_expr): v = a op b if that is in the type's range,
+         else v wrapped to the range. For Add and Sub, v is within one wrap of the range (both operands are in it), so the
+         wrapped value is v - M or v + M, M = 2^width, exactly. For Mul it can be further away: then it is some value of the
+         type (the wrapped one is one of them), as for -wrapping_arithmetic. No overflow check: the flag (below) tells. *)
+      evs state es $. fun state [v1; v2] ->
+      let v = eval_op lo env false op e1 v1 e2 v2 t None in
+      let min, max = limits_of_type t in
+      let in_range = ctxt#mk_and (ctxt#mk_le min v) (ctxt#mk_le v max) in
+      begin match op with
+        Mul ->
+        if ctxt#query in_range then cont state v else begin
+          let w = get_unique_var_symb "wrapped_result" t in
+          assume_bounds w t;
+          cont state (ctxt#mk_ifthenelse in_range v w)
+        end
+      | _ ->
+        let m = ctxt#mk_add (ctxt#mk_sub max min) (ctxt#mk_intlit 1) in
+        cont state
+          (ctxt#mk_ifthenelse in_range v
+            (ctxt#mk_ifthenelse (ctxt#mk_lt max v) (ctxt#mk_sub v m) (ctxt#mk_add v m)))
+      end
+    | TruncatingExpr (l, TruncatingExpr (_, TruncatingExpr (_, WOperation (lo, (Add | Sub | Mul as op), ([e1; e2] as es), (Int (_, _) as t))))) when is_rust ->
+      (* ch16 G-A: the flag of `AddWithOverflow(a, b)` (also Sub, Mul): whether a op b is outside the type's range. *)
+      evs state es $. fun state [v1; v2] ->
+      let v = eval_op lo env false op e1 v1 e2 v2 t None in
+      let min, max = limits_of_type t in
+      cont state (ctxt#mk_not (ctxt#mk_and (ctxt#mk_le min v) (ctxt#mk_le v max)))
     | TruncatingExpr (l, CastExpr (lc, ManifestTypeExpr (_, (Int (_, _) as tp)), e)) when is_rust ->
       (* Rust `as` between integer types: the value of the target type congruent to the operand modulo
          M = 2^width(target). Stated exactly for operands within one wrap of the target range

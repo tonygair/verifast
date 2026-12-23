@@ -2544,6 +2544,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          see translate_fn_call) and `ou<N>` for a `//@ on_unwind { S }` command before a site (T5; see `on_unwind_branch`). *)
       let on_unwind_bblocks : Mir.basic_block list ref = ref []
 
+      (* ch16 G-B. The indices of this body's cleanup blocks (MIR's `is_cleanup`): the blocks that only the path after a panic
+         reaches. Their labels, and those of the on_unwind blocks (`ouN`, `uN`), start with `unwind_` (`unwind_label`), so that
+         the verifier can tell a jump out of a requires/ensures loop into the path after a panic from an ordinary exit
+         (the req/ens WhileStmt case in verifast.ml). *)
+      let cleanup_bblock_indices : string list ref = ref []
+
       (* After `find_blocks`: no on_unwind block, of either form, is inside a ghost declaration block (such as that of a `let_lft`). *)
       let check_on_unwind_blocks_placed () =
         !on_unwind_bblocks |> List.iter @@ fun (bb : Mir.basic_block) ->
@@ -3671,8 +3677,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | _ ->
           Error (`TrFnCallRExpr "Invalid function definition type translation")
 
+    (* ch16 G-B: see `State.cleanup_bblock_indices`. *)
+    let unwind_label id = "unwind_" ^ id
+
     let translate_basic_block_id (bblock_id_cpn : BasicBlockIdRd.t) =
-      Stdint.Uint32.to_string (BasicBlockIdRd.index_get bblock_id_cpn)
+      let index = Stdint.Uint32.to_string (BasicBlockIdRd.index_get bblock_id_cpn) in
+      if List.mem index !State.cleanup_bblock_indices then unwind_label index else index
 
     let translate_unwind_action (unwind_action_cpn : UnwindActionRd.t)
         (loc : Ast.loc) =
@@ -3722,7 +3732,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       match on_unwind_stmts with
       | [] -> (unwind_stmts, unwind_targets)
       | _ ->
-          let id = Printf.sprintf "ou%d" (List.length !State.on_unwind_bblocks) in
+          let id = unwind_label (Printf.sprintf "ou%d" (List.length !State.on_unwind_bblocks)) in
           let bb : Mir.basic_block =
             {
               id;
@@ -3807,7 +3817,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               "This call also has a //@ on_unwind { .. } block on the line before it. Write one on_unwind block for a call."
               None
         | Some s ->
-            let id = Printf.sprintf "u%d" (List.length !State.on_unwind_bblocks) in
+            let id = unwind_label (Printf.sprintf "u%d" (List.length !State.on_unwind_bblocks)) in
             let bb : Mir.basic_block =
               {
                 id;
@@ -4165,6 +4175,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             ( unfreeze_stmts @ [ drop_stmt ] @ freeze_stmts,
               Mir.GotoTerminator (loc, target),
               target :: unwind_targets )
+      | Assert assert_data_cpn when AssertData.omitted_get assert_data_cpn ->
+          (* ch16 G-A. An overflow check (of a fn with `#[rustc_inherit_overflow_checks]`) in a build without overflow checks:
+             rustc does not execute it, so the program goes on at `target` with the wrapped result. *)
+          let target = translate_basic_block_id (AssertData.target_get assert_data_cpn) in
+          Ok ([], Mir.GotoTerminator (loc, target), [ target ])
       | Assert assert_data_cpn ->
           (* `Assert { cond, expected, target, unwind }`: continue at `target` if `cond == expected`,
              otherwise panic (i.e. unwind). With -ignore_unwind_paths the panicking branch is
@@ -4249,7 +4264,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | AddUnchecked -> Ok (Ast.Unchecked Ast.Add)
       | SubUnchecked -> Ok (Ast.Unchecked Ast.Sub)
       | MulUnchecked -> Ok (Ast.Unchecked Ast.Mul)
+      | AddWithOverflow | SubWithOverflow | MulWithOverflow -> Error (`TrBinOp "A checked operator is translated by translate_rvalue")
       | Undefined _ -> Error (`TrBinOp "Unknown binary operator")
+
+    (* ch16 G-A. The operator of `AddWithOverflow`, `SubWithOverflow` or `MulWithOverflow`, if the operator is one of them. *)
+    let with_overflow_bin_op (bin_op_cpn : BinOpRd.t) =
+      let open BinOpRd in
+      match get bin_op_cpn with
+      | AddWithOverflow -> Some Ast.Add
+      | SubWithOverflow -> Some Ast.Sub
+      | MulWithOverflow -> Some Ast.Mul
+      | _ -> None
 
     let translate_un_op (un_op_cpn : UnOpRd.t) =
       let open UnOpRd in
@@ -5040,6 +5065,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                     (Ast.CallExpr (loc, "std::verifast::unevaluated_constant", [ ty ], [], [], Static))
                 in
                 Ok (`TrRvalueExpr (Ast.CallExpr (loc, Verifast0.rust_fn_instance_address, [], [], [ LitPat fn_item; LitPat unknown ], Static))))
+      | BinaryOp bin_op_data_cpn
+        when with_overflow_bin_op (BinaryOpDataRd.operator_get bin_op_data_cpn) <> None ->
+          (* ch16 G-A. `P = AddWithOverflow(a, b)` (also Sub, Mul), in a fn with `#[rustc_inherit_overflow_checks]`: P is the pair
+             (`a + b` wrapped to the type, whether `a + b` is outside the type). The verifier evaluates the two markers
+             (`#overflowing_result`, `#overflowing_flag`; see verifast1.ml) without an overflow check: the overflow `Assert`
+             that follows decides what an overflow does (a panic, or nothing in a build without overflow checks). *)
+          let open BinaryOpDataRd in
+          let operator = Option.get (with_overflow_bin_op (operator_get bin_op_data_cpn)) in
+          let* tmp_rvalue_binders, [ exprl; exprr ] =
+            translate_operands [ (operandl_get bin_op_data_cpn, loc); (operandr_get bin_op_data_cpn, loc) ]
+          in
+          let marker name = Ast.CallExpr (loc, name, [], [], [ LitPat (Ast.Operation (loc, operator, [ exprl; exprr ])) ], Static) in
+          let init_stmts_builder (lhs_place, lhs_place_is_mutable) =
+            tmp_rvalue_binders
+            @ List.mapi
+                (fun i value ->
+                  Ast.ExprStmt
+                    (AssignExpr
+                       ( loc,
+                         Select (loc, lhs_place, string_of_int i),
+                         (if lhs_place_is_mutable then Mutation else Initialization),
+                         value )))
+                [ marker "#overflowing_result"; marker "#overflowing_flag" ]
+          in
+          Ok (`TrRvalueAggregate init_stmts_builder)
       | BinaryOp bin_op_data_cpn ->
           let* operator, operandl, operandr =
             translate_binary_operation bin_op_data_cpn loc
@@ -7415,6 +7465,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               List.map (translate_to_vf_local_decl loc) (ret_place_decl :: local_decls)
             in
             let bblocks_cpn = basic_blocks_get_list body_cpn in
+            State.cleanup_bblock_indices :=
+              bblocks_cpn |> List.filter_map (fun bb ->
+                if BasicBlockRd.is_cleanup_get bb then
+                  Some (Stdint.Uint32.to_string (BasicBlockIdRd.index_get (BasicBlockRd.id_get bb)))
+                else None);
             if TranslatorArgs.track_raw_ref_mut then State.raw_ref_mut_ends := find_ref_mut_ends local_decls_cpn bblocks_cpn;
             (* See `State.closure_shared_scalar_params`. The first input of a closure body is its environment. *)
             if is_closure then begin

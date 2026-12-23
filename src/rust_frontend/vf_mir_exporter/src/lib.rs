@@ -91,7 +91,7 @@ enum PreprocessMode {
 pub fn run_compiler() -> std::process::ExitCode {
     rustc_driver::catch_with_exit_code(move || {
         let mut rustc_args: Vec<_> = std::env::args().collect();
-        rustc_args.push("-Coverflow_checks=off".to_owned());
+        // Overflow checks are turned off in `CompilerCalls::config`, after the setting of the build is read (ch16 G-A).
         // We must pass -Zpolonius so that the borrowck information is computed.
         //rustc_args.push("-Zpolonius".to_owned());
         // To have MIR dump annotated with lifetimes
@@ -426,9 +426,21 @@ struct CompilerCalls {
     preprocess_mode: PreprocessMode,
 }
 
+/// Whether the build that is verified has overflow checks (ch16 G-A; set in `CompilerCalls::config`).
+static BUILD_OVERFLOW_CHECKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl rustc_driver::Callbacks for CompilerCalls {
     // In this callback we override the mir_borrowck query.
     fn config(&mut self, config: &mut Config) {
+        // ch16 G-A. The MIR is built without overflow checks, so that `a + b` is MIR's `Add`, whose overflow VeriFast refuses
+        // (as it was with `-Coverflow_checks=off`, which this replaces). A fn with `#[rustc_inherit_overflow_checks]` still
+        // gets `AddWithOverflow` and an overflow `Assert`; whether the build executes that assert is the setting the
+        // build asks for, as rustc decides it (`Session::overflow_checks`: -C overflow-checks, else -C debug-assertions).
+        BUILD_OVERFLOW_CHECKS.store(
+            config.opts.cg.overflow_checks.unwrap_or(config.opts.debug_assertions),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        config.opts.cg.overflow_checks = Some(false);
         match &config.file_loader {
             None => {}
             Some(loader) => todo!(),
@@ -4622,6 +4634,10 @@ use rustc_span::RemapPathScopeComponents;
                 mir::BinOp::AddUnchecked => bin_op_cpn.set_add_unchecked(()),
                 mir::BinOp::SubUnchecked => bin_op_cpn.set_sub_unchecked(()),
                 mir::BinOp::MulUnchecked => bin_op_cpn.set_mul_unchecked(()),
+                // ch16 G-A: in a fn with `#[rustc_inherit_overflow_checks]`.
+                mir::BinOp::AddWithOverflow => bin_op_cpn.set_add_with_overflow(()),
+                mir::BinOp::SubWithOverflow => bin_op_cpn.set_sub_with_overflow(()),
+                mir::BinOp::MulWithOverflow => bin_op_cpn.set_mul_with_overflow(()),
                 _ => todo!(),
             }
         }
@@ -4820,13 +4836,19 @@ use rustc_span::RemapPathScopeComponents;
                 mir::TerminatorKind::Assert {
                     cond,
                     expected,
-                    msg: _,
+                    msg,
                     target,
                     unwind,
                 } => {
                     let mut assert_data_cpn = terminator_kind_cpn.init_assert();
                     Self::encode_operand(tcx, enc_ctx, cond, assert_data_cpn.reborrow().init_cond());
                     assert_data_cpn.set_expected(*expected);
+                    // ch16 G-A: as codegen does (`codegen_assert_terminator`), an optional overflow check is not executed in a
+                    // build without overflow checks.
+                    assert_data_cpn.set_omitted(
+                        msg.is_optional_overflow_check()
+                            && !crate::BUILD_OVERFLOW_CHECKS.load(std::sync::atomic::Ordering::Relaxed),
+                    );
                     Self::encode_basic_block_id(*target, assert_data_cpn.reborrow().init_target());
                     Self::encode_unwind_action(unwind, assert_data_cpn.reborrow().init_unwind_action());
                 }

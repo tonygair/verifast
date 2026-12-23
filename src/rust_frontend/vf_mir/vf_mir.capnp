@@ -732,6 +732,11 @@ struct Rvalue {
                 addUnchecked @17: Void; # Overflow is undefined behavior
                 subUnchecked @18: Void;
                 mulUnchecked @19: Void;
+                # The checked operators of a fn with `#[rustc_inherit_overflow_checks]` (ch16 G-A): the value is the pair
+                # (the result wrapped to the type, whether it overflowed).
+                addWithOverflow @20: Void;
+                subWithOverflow @21: Void;
+                mulWithOverflow @22: Void;
             }
         }
         operator @0: BinOp;
@@ -907,6 +912,10 @@ struct TerminatorKind {
         expected @1: Bool;
         target @2: BasicBlockId;
         unwindAction @3: UnwindAction;
+        # ch16 G-A: the assert is an overflow check that rustc leaves out of a build without overflow checks
+        # (AssertKind::is_optional_overflow_check), and this build has none (-C overflow-checks, or else
+        # -C debug-assertions, as rustc decides). Such an assert is not executed: the program goes on to `target`.
+        omitted @4: Bool;
     }
 
     union {

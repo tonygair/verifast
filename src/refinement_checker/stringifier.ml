@@ -87,6 +87,9 @@ let string_of_bin_op = function
   | AddUnchecked -> "+unchecked"
   | SubUnchecked -> "-unchecked"
   | MulUnchecked -> "*unchecked"
+  | AddWithOverflow -> "+with_overflow"
+  | SubWithOverflow -> "-with_overflow"
+  | MulWithOverflow -> "*with_overflow"
 
 let string_of_aggregate_kind = function
   | Array ty -> Printf.sprintf "array(%s)" (string_of_ty ty)

@@ -2559,10 +2559,11 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       in
       consume_loop_temporaries l h env temps $. fun h ->
       consume_asn rules [] h env ghostenv env pre true real_unit $. fun _ h ghostenv env _ ->
-      (* G1 step 3: the piece is left by a panic. The loop's variables are fresh, `old_x` are their values on entry. *)
-      begin match unwind_post with
-        Some u when unwind_paths_checked ->
-        execute_branch begin fun () ->
+      (* G1 step 3: the piece is left by a panic. The loop's variables are fresh, `old_x` are their values on entry.
+         `leave_by_panic u k`: U is produced on the frame, and the path after the panic goes on with `k h env` (env without
+         the old_x bindings). Used here for a panic whose path leaves the loop by `return unwinding()`, and at a jump out of the
+         body to a block of the path after a panic (ch16 G-B, see `is_unwind_label` below). *)
+      let leave_by_panic u k =
           (* The old_x bindings go at the front (as on the normal exit, G426): an earlier binding named old_x (a ghost local,
              a ?old_x pattern in the loop's req, or an enclosing loop's own old_x) must not hide them. *)
           (* Every assigned variable gets its own old_x here too, also one with no value at entry (bf40b28c). *)
@@ -2581,7 +2582,12 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           produce_loop_temporaries l h env_u temps $. fun h ->
           (* By position, as on the other exits (see remove_own_bindings). *)
           let env_u = remove_own_bindings ~own:own_u ~rest:rest_u env_u in
-          return_cont h tenv (List.filter (fun (x, _) -> List.mem_assoc x tenv) env_u) (Some (unwinding_term ()))
+          k h (List.filter (fun (x, _) -> List.mem_assoc x tenv) env_u)
+      in
+      begin match unwind_post with
+        Some u when unwind_paths_checked ->
+        execute_branch begin fun () ->
+          leave_by_panic u (fun h env_u -> return_cont h tenv env_u (Some (unwinding_term ())))
         end
       | _ -> ()
       end;
@@ -2686,7 +2692,27 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let tenv''' = remove_own_bindings ~own:old_xs_tenv ~rest:tenv' tenv''' in
         cont tenv''' ghostenv h env
       in
-      let lblenv = List.map (fun (lbl, cont) -> (lbl, fun blocks_done sizemap ttenv _ h' env' -> free_locals endBodyLoc h' ttenv env' !locals_to_free (fun h' _ -> exit_loop h' env' (cont blocks_done sizemap)))) lblenv in
+      (* ch16 G-B. A jump out of the body to a block that only the path after a panic reaches: in Rust, the MIR translator names
+         cleanup blocks and the blocks of `on_unwind` ghost steps `unwind_...` (see `unwind_label` in vf_mir_translator.ml; MIR's cleanup blocks
+         are entered only by an unwind edge, and lead only to cleanup blocks or out of the fn). If the loop has an
+         on_unwind_ens U, such a jump is a panic leaving the loop: as for `return unwinding()`, this pass consumes U (step 1),
+         and the path goes on at the target with U produced on the frame (as in step 3; the passes before this one are
+         covered by step 2). Without U, the jump is an exit like any other: the loop's `ens` is checked and produced. *)
+      let is_unwind_label lbl = dialect = Some Rust && String.starts_with ~prefix:"unwind_" lbl in
+      let lblenv =
+        List.map
+          begin fun (lbl, cont) ->
+            (lbl, fun blocks_done sizemap ttenv _ h' env' ->
+              free_locals endBodyLoc h' ttenv env' !locals_to_free $. fun h' _ ->
+              match unwind_post with
+                Some u when unwind_paths_checked && is_unwind_label lbl ->
+                execute_branch (fun () -> check_unwind_post u h' env');
+                leave_by_panic u (fun h env -> cont blocks_done sizemap tenv ghostenv h env)
+              | _ ->
+                exit_loop h' env' (cont blocks_done sizemap))
+          end
+          lblenv
+      in
       let return_cont h' tenv env retval =
         match unwind_post, retval with
           Some u, Some r when unwind_paths_checked && ctxt#query (ctxt#mk_eq r (unwinding_term ())) ->
@@ -2694,6 +2720,9 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           free_locals endBodyLoc h' tenv env !locals_to_free $. fun h' _ ->
           check_unwind_post u h' env
         | _ ->
+          (* G1 (approved design): without an on_unwind_ens, a panic that leaves the body by `return unwinding()` is refused.
+             (A jump to a cleanup block outside the loop is an exit like any other, through the loop's `ens`; see
+             `is_unwind_label`.) *)
           assert_false h' [] l "Returning out of a requires-ensures loop is not yet supported." None
       in
       with_context (Executing (h', env', l, "Evaluating loop condition")) $. fun () ->

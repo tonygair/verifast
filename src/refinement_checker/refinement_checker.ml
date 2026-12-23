@@ -3749,6 +3749,7 @@ let check_body_refines_body ?(is_specialized=false) ?named_fn bodies0 bodies1 de
         | Assert assert0, Assert assert1 ->
           check_operand_refines_operand 0 i_bb0#genv env0 span0 caller0 assert0.cond i_bb1#genv env1 span1 caller1 assert1.cond;
           if assert0.expected <> assert1.expected then error "The two assert terminators expect different values";
+          if assert0.omitted <> assert1.omitted then error "One assert terminator is executed and the other is not (an overflow check in a build without overflow checks)";
           let i_bb_target0 = i_bb0#sibling (Stdint.Uint32.to_int assert0.target.index) in
           let i_bb_target1 = i_bb1#sibling (Stdint.Uint32.to_int assert1.target.index) in
           (* Todo: follow unwind path *)
