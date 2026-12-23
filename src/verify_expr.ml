@@ -3466,6 +3466,18 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let variant_chunk =
         h |> List.find_opt (function Chunk ((g, true), [t'], _, a'::_, _) -> g == enum_variant_symb && unfold_inferred_type_deep t' = unfold_inferred_type_deep t && definitely_equal a' a | _ -> false)
       in
+      (* Ch16: for an Option<T>, a [f]Option_Some::<T>(a) chunk (std's open_points_to_Option_Some, bin/rust/std/lib.rsspec) owns
+         the discriminant of the Option at a, which is Some (index 1) as long as any fraction of it exists. *)
+      let option_some_chunk =
+        if variant_chunk <> None || i <> "std::option::Option" || not (List.mem_assoc "std::option::Option_Some" predfammap) then None else
+        let option_some_symb = get_pred_symb "std::option::Option_Some" in
+        h |> List.find_opt (function Chunk ((g, true), [t'], _, [a'], _) -> g == option_some_symb && [unfold_inferred_type_deep t'] = List.map unfold_inferred_type_deep targs && definitely_equal a' a | _ -> false)
+      in
+      let variant_chunk =
+        match option_some_chunk with
+          Some _ -> Some (Chunk ((enum_variant_symb, true), [t], real_unit, [a; ctxt#mk_intlit 1], None))
+        | None -> variant_chunk
+      in
       begin match variant_chunk with
         None -> eval_h h env (WFunCall (l, "#inductive_discriminant", [t], w::discrExprs, Static)) cont
       | Some (Chunk (_, _, _, [_; k], _)) ->

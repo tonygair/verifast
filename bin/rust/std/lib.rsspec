@@ -353,6 +353,23 @@ mod rt {
 
 }
 
+mod clone {
+
+    trait Clone {
+
+        // TRUSTED (Ch16 Cloned). Clone::clone is a safe trait fn, so every impl of it must meet the contract that VeriFast gives a
+        // safe fn with its signature `fn(&'a Self) -> Self`, as for Fn::call above: given a share of `*self` for a living 'a, it
+        // returns an owned Self. It may panic. The lifetime is named k here, bound by the caller's chunks: the lifetime of the
+        // reference that a body passes is erased in MIR, and VeriFast would take 'static for an unnamed 'a. For an impl, k is its 'a.
+        fn clone<'a>(self: &'a Self) -> Self;
+        //@ req thread_token(?t) &*& [?q]lifetime_token(?k) &*& [_](<Self>.share(k, t, self));
+        //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& <Self>.own(t, result);
+        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token(k);
+
+    }
+
+}
+
 mod cmp {
 
     enum Ordering {

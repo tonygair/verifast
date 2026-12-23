@@ -1,6 +1,6 @@
 // Run with -skip_specless_fns. Verified code relies on these skipped impls of library traits: on the contract of the trait's fn, if it has one,
 // and on Drop::drop when it drops a value. VeriFast does not check them, so it must list each of them, whatever the self type is (G381):
-// "8 impls of library trait fns skipped".
+// "9 impls of library trait fns skipped".
 #![allow(dead_code)]
 
 pub struct Even { v: u32 }
@@ -51,7 +51,7 @@ fn outer() {
     }
 }
 
-// Not listed: it has no contract, and no library fn with a contract calls it.
+// Listed: Clone::clone has a contract (bin/rust/std/lib.rsspec, Ch16), which generic code relies on.
 impl Clone for S {
     fn clone(&self) -> S { S { n: 0 } }
 }

@@ -136,6 +136,17 @@ fn reborrow_ref<T>(x: *T) -> *T;
 //@ ens [f]ref_initialized(x) &*& result == x;
 //@ on_unwind_ens false;
 
+// TRUSTED (Ch16 Cloned). A shared reborrow `&*r` of a local shared reference r (not a parameter: there create_ref is used), when
+// the proof has precreated a reference for the place. It is create_ref, the rule for `&*(r as *const T)`, plus a share of the
+// place for a lifetime k that is alive, which create_ref does not ask for. Why the share: for a local r, create_ref alone would
+// also accept a reference to a local whose block has ended, initialized from the memory that VeriFast keeps for it (G247, G339;
+// tests/rust/reborrow_shared_precreated.rs, dead_local). A share of the place for a living k shows that the memory is lent until
+// k ends; for a local whose block has ended, such a share already allows reading it, without any reborrow.
+fn create_ref_shared<T>(x: *T) -> *T;
+//@ req ref_precreated_token(x, ?p) &*& [?f]ref_initialized(p) &*& [_](<T>.share)(?k, ?t, x) &*& [?q]lifetime_token(k);
+//@ ens [f]ref_initialized(p) &*& [q]lifetime_token(k) &*& result == p &*& ref_origin(result) == ref_origin(x);
+//@ on_unwind_ens false;
+
 // A shared borrow of an UnsafeCell that is reached through a reference (`&self.v`) or is a local variable (or part of one). The compiler guarantees that it is there.
 fn create_ref_UnsafeCell(x: *_) -> *_;
 //@ req true;

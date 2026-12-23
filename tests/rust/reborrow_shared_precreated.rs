@@ -6,6 +6,8 @@
 // Nothing new is trusted: the verifier picks one of the two existing contracts of aliasing.rsspec. Not for a struct
 // with an UnsafeCell (G258), for which a raw pointer needs create_ref_cell_struct_raw. Only for r an immutable parameter:
 // for a local r it would accept a reborrow of a local whose block has ended (G247, G339; dead_local below).
+// Since Ch16, a local r with a precreated reference gets create_ref_shared (aliasing.rsspec, TRUSTED), which also asks for
+// a share of the place for a living lifetime: dead_local and local_copy below are refused by that (see ch16_clone_reborrow.rs).
 
 #![allow(dead_code)]
 
@@ -146,7 +148,8 @@ unsafe fn dead_local() -> u8
     r
 }
 
-// A local copy of a parameter is a local: the reborrow rule is used.
+// A local copy of a parameter is a local: create_ref_shared is used, which asks for a share of the place for a living
+// lifetime. Here the share was opened and all of the token is in the open borrow, so it is refused.
 unsafe fn local_copy<'b>(x: &'b u8) -> u8
 //@ req thread_token(?t) &*& [?q]lifetime_token('b) &*& [_](<u8>.share('b, t, x));
 //@ ens thread_token(t) &*& [q]lifetime_token('b);

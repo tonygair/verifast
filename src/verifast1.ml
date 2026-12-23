@@ -6013,6 +6013,12 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let (_, (_, (_, _, _, param_names_types, _))) = List.nth ctormap (int_of_big_int ctor_index) in
         let (_, tp) = List.nth param_names_types (int_of_big_int arg_index) in
         (WPureFunCall (l, g, [], [w_addr]), PtrType tp, None)
+      | PtrType (InductiveType ("std::option::Option", [tp])) | RustRefType (_, _, InductiveType ("std::option::Option", [tp]))
+          when eq_big_int ctor_index unit_big_int && eq_big_int arg_index zero_big_int && List.mem_assoc "std::option::Option_Some_0_ptr" purefuncmap ->
+        (* Ch16 (Fuse's `Some(ref mut iter)`): `&(P as Some).0` for `P: Option<T>` is `Option_Some_0_ptr::<T>(&P)`, the
+           address at which std's open_points_to_Option_Some puts the payload (bin/rust/std/lib.rsspec). This only names the
+           address; using the payload needs the chunks that lemma gives. *)
+        (WPureFunCall (l, "std::option::Option_Some_0_ptr", [tp], [w_addr]), PtrType tp, None)
       | _ -> static_error l "Taking the address of a field of a variant of a generic enum is not supported." None
       end
     | AddressOf (l, e) ->
@@ -6047,8 +6053,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (* PROTOTYPE (enum variant places): if the enum is a place whose address can be taken and whose variant
          fields can be split off (see open_enum_variant), also pass the place's address, so that the
          discriminant can be read from an enum_variant chunk when the fields are split off. *)
+      let is_split_option = is_rust && i = "std::option::Option" && List.mem_assoc "std::option::Option_Some" predfammap in
       let w_addr_opt =
-        if not is_rust || targs <> [] || not (List.mem_assoc (i ^ "#tag_apart_from_fields") purefuncmap) then None
+        if not is_split_option && (not is_rust || targs <> [] || not (List.mem_assoc (i ^ "#tag_apart_from_fields") purefuncmap)) then None
         else try let (w_addr, _, _) = check (AddressOf (l, e)) in Some w_addr with StaticError _ -> None
       in
       begin match w_addr_opt with

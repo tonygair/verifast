@@ -4884,6 +4884,22 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                         Ast.LitPat (with_outcome (call "create_ref"));
                         Ast.LitPat (with_outcome (call fn_name)) ],
                       Static )
+              | ("reborrow_ref" | "reborrow_ref_implicit")
+                when not (place_is_cell_struct_get ref_data_cpn)
+                     && (match place_expr with Ast.Deref (_, Ast.Var (_, _)) -> true | _ -> false) ->
+                  (* Ch16 (Cloned's `try_get_unchecked(..).clone()`): `&*r` for a local r, e.g. a call's result. As for a
+                     parameter, but with create_ref_shared (aliasing.rsspec), which also asks for a share of the place for a
+                     lifetime that is alive. A reference to a local whose block has ended (G339's shape) then needs a share
+                     of that local that outlived its block, which already allows reading it without any reborrow (G247). *)
+                  Ast.CallExpr
+                    ( loc,
+                      "#reborrow_ref_or_create_ref",
+                      [],
+                      [],
+                      [ Ast.LitPat (Ast.AddressOf (loc, place_expr));
+                        Ast.LitPat (with_outcome (call "create_ref_shared"));
+                        Ast.LitPat (with_outcome (call fn_name)) ],
+                      Static )
               | _ -> with_outcome (call fn_name)
             in
             Ok (`TrRvalueExpr expr)
