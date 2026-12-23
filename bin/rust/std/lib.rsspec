@@ -3263,6 +3263,8 @@ mod alloc {
         //@ ens thread_token(t) &*& Allocator::<&'a Self>(t, self, alloc_id);
         //@ on_unwind_ens thread_token(t) &*& Allocator::<&'a Self>(t, self, alloc_id);
         
+        // TRUSTED (Ch23 insert): on success the new block starts with the old block's bytes. std docs of Allocator::grow:
+        // "Bytes `0..old_layout.size()` are preserved from the original allocation." Every implementor promises it.
         unsafe fn grow<'a>(self: &'a Self, ptr: std::ptr::NonNull<u8>, old_layout: Layout, new_layout: Layout) -> std::result::Result<std::ptr::NonNull<[u8]>, AllocError>;
         /*@
         req thread_token(?t) &*&
@@ -3272,11 +3274,11 @@ mod alloc {
             old_layout.size() <= new_layout.size();
         @*/
         /*@
-        ens thread_token(t) &*& Allocator::<&'a Self>(t, self, alloc_id) &*& 
+        ens thread_token(t) &*& Allocator::<&'a Self>(t, self, alloc_id) &*&
             match result {
                 Result::Ok(new_ptr) =>
                     alloc_block_in(alloc_id, new_ptr.as_ptr() as *u8, new_layout) &*&
-                    array_at_lft_(alloc_id.lft, new_ptr.as_ptr() as *u8, new_layout.size(), _) &*&
+                    array_at_lft_(alloc_id.lft, new_ptr.as_ptr() as *u8, new_layout.size(), ?bs1) &*& take(old_layout.size(), bs1) == bs &*&
                     new_layout.size() <= new_ptr.len() &*&
                     is_valid_layout(new_ptr.len(), new_layout.align()) == true,
                 Result::Err(e) =>

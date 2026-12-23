@@ -692,6 +692,10 @@ verifast -ignore_unwind_paths -allow_dead_code own_mono_struct_fields.rs
 verifast -allow_should_fail -allow_dead_code own_mono_struct_fields_fail.rs
 verifast -ignore_unwind_paths -allow_dead_code struct_subtype.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code struct_subtype_fail.rs
+verifast -ignore_unwind_paths -allow_dead_code implied_type_outlives.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code implied_type_outlives_fail.rs
+verifast -ignore_unwind_paths -allow_dead_code allocator_grow_keeps.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code allocator_grow_keeps_fail.rs
 verifast -allow_should_fail -allow_dead_code char_cast_truncates.rs
 verifast -allow_should_fail -allow_dead_code assoc_type_sized_itself.rs
 verifast -allow_should_fail -allow_dead_code assoc_type_ghost_marks.rs
