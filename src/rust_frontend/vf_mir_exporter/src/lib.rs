@@ -33,6 +33,8 @@ extern crate rustc_ast;
 extern crate rustc_attr_ir;
 extern crate rustc_borrowck;
 extern crate rustc_driver;
+extern crate rustc_errors;
+extern crate rustc_expand;
 extern crate rustc_hir;
 extern crate rustc_hir_pretty;
 extern crate rustc_index;
@@ -42,12 +44,14 @@ extern crate rustc_lexer;
 extern crate rustc_lint_defs;
 extern crate rustc_metadata;
 extern crate rustc_middle;
+extern crate rustc_parse;
 extern crate rustc_session;
 extern crate rustc_span;
 extern crate rustc_trait_selection;
 
 mod array_to_slice;
 mod callee_bounds;
+mod cfg_removed;
 mod clause_lifetimes;
 mod comparison_text;
 mod constant_structs;
@@ -254,6 +258,7 @@ impl SourceFiles {
         &mut self,
         all_directives: &mut Vec<Box<preprocessor::GhostRange>>,
         all_ghost_ranges: &mut Vec<Box<preprocessor::GhostRange>>,
+        files_with_ghost_ranges: &mut Vec<std::sync::Arc<rustc_span::SourceFile>>,
         sm: &rustc_span::source_map::SourceMap,
     ) -> Helpers {
         let mut helpers = Helpers::default();
@@ -262,6 +267,9 @@ impl SourceFiles {
             let filename = rustc_span::FileName::Real(sm.path_mapping().to_real_filename(sm.working_dir(), &*source_file.path));
             let rustc_source_file = sm.get_source_file(&filename).unwrap();
             let start_pos = rustc_source_file.start_pos;
+            if !source_file.ghost_ranges.is_empty() {
+                files_with_ghost_ranges.push(rustc_source_file.clone());
+            }
             for mut directive in source_file.directives.drain(..) {
                 directive.set_span(start_pos);
                 all_directives.push(directive);
@@ -500,11 +508,16 @@ impl rustc_driver::Callbacks for CompilerCalls {
         trace!("Collecting MIR bodies");
         let mut directives = Vec::new();
         let mut ghost_ranges = Vec::new();
-        let helpers = self.source_files.lock().unwrap().export_data(
+        let mut files_with_ghost_ranges = Vec::new();
+        let mut helpers = self.source_files.lock().unwrap().export_data(
             &mut directives,
             &mut ghost_ranges,
+            &mut files_with_ghost_ranges,
             tcx.sess.source_map(),
         );
+        // The ghost ranges in code that `#[cfg]` removes belong to no compiled item: they are dropped here, before anything
+        // else sees them (see cfg_removed).
+        cfg_removed::drop_removed_ghost_ranges(tcx, &files_with_ghost_ranges, &mut ghost_ranges, &mut helpers.errors);
         // Collect definition ids of bodies.
         let mut visitor = HirVisitor {
             tcx,

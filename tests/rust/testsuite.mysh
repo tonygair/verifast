@@ -641,6 +641,12 @@ verifast -rustc_args "-C overflow-checks=on" -allow_dead_code cfg_overflow_check
 verifast -allow_dead_code cfg_overflow_checks_on.rs
 verifast -rustc_args "-C overflow-checks=off" -allow_dead_code cfg_overflow_checks_off.rs
 verifast -rustc_args "-C debug-assertions=off" -allow_dead_code cfg_overflow_checks_off.rs
+verifast -allow_dead_code cfg_removed_ghost.rs
+verifast -allow_dead_code -allow_should_fail cfg_removed_next_fn_refused.rs
+verifast -allow_dead_code cfg_removed_two_defs.rs
+verifast -rustc_args "--cfg kani" -allow_dead_code cfg_removed_two_defs.rs
+verifast -allow_dead_code -allow_should_fail cfg_removed_two_defs_refused.rs
+verifast -allow_dead_code -allow_should_fail cfg_removed_mod_pred_refused.rs
 verifast -allow_dead_code -allow_should_fail loop_inv_binding.rs
 verifast -allow_should_fail type_pred_defs_for_imported_structs.rs
 verifast -allow_should_fail duplicate_type_pred_defs.rs
