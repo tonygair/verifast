@@ -737,6 +737,11 @@ struct Rvalue {
                 addWithOverflow @20: Void;
                 subWithOverflow @21: Void;
                 mulWithOverflow @22: Void;
+                # A call of `intrinsics::wrapping_add` (sub, mul), which rustc's LowerIntrinsics made `Add` (Sub, Mul):
+                # the result wrapped to the type, never an overflow.
+                addWrapping @23: Void;
+                subWrapping @24: Void;
+                mulWrapping @25: Void;
             }
         }
         operator @0: BinOp;

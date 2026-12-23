@@ -90,6 +90,9 @@ let string_of_bin_op = function
   | AddWithOverflow -> "+with_overflow"
   | SubWithOverflow -> "-with_overflow"
   | MulWithOverflow -> "*with_overflow"
+  | AddWrapping -> "+wrapping"
+  | SubWrapping -> "-wrapping"
+  | MulWrapping -> "*wrapping"
 
 let string_of_aggregate_kind = function
   | Array ty -> Printf.sprintf "array(%s)" (string_of_ty ty)
