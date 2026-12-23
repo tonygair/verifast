@@ -3951,6 +3951,18 @@ use rustc_span::RemapPathScopeComponents;
             mut statement_kind_cpn: statement_kind_cpn::Builder<'_>,
         ) {
             match statement_kind {
+                // The assignment of a function item to a local of its type (a zero-sized value; see `fn_item_local`) changes nothing.
+                mir::StatementKind::Assign((lhs_place, mir::Rvalue::Use(mir::Operand::Constant(constant), _)))
+                    if Self::fn_item_local(enc_ctx, lhs_place).is_some_and(|ty| ty == constant.const_.ty()) =>
+                {
+                    statement_kind_cpn.set_nop(())
+                }
+                mir::StatementKind::Assign((lhs_place, mir::Rvalue::Use(mir::Operand::Copy(rhs_place) | mir::Operand::Move(rhs_place), _)))
+                    if Self::fn_item_local(enc_ctx, lhs_place).is_some()
+                        && Self::fn_item_local(enc_ctx, lhs_place) == Self::fn_item_local(enc_ctx, rhs_place) =>
+                {
+                    statement_kind_cpn.set_nop(())
+                }
                 mir::StatementKind::Assign((lhs_place, rhs_rval)) => {
                     let mut assign_data_cpn = statement_kind_cpn.init_assign();
                     let lhs_place_cpn = assign_data_cpn.reborrow().init_lhs_place();
@@ -4715,6 +4727,16 @@ use rustc_span::RemapPathScopeComponents;
             }
         }
 
+        /// The type of `place`, if it is a local itself (no projection) of a function item type (`FnDef`), in a body.
+        fn fn_item_local(enc_ctx: &EncCtx<'tcx, 'a>, place: &mir::Place<'tcx>) -> Option<ty::Ty<'tcx>> {
+            let EncKind::Body(body) = enc_ctx.mode else { return None };
+            if !place.projection.is_empty() {
+                return None;
+            }
+            let ty = body.local_decls[place.local].ty;
+            matches!(ty.kind(), ty::TyKind::FnDef(_, _)).then_some(ty)
+        }
+
         fn encode_operand(
             tcx: TyCtxt<'tcx>,
             enc_ctx: &mut EncCtx<'tcx, 'a>,
@@ -4722,6 +4744,21 @@ use rustc_span::RemapPathScopeComponents;
             operand_cpn: operand_cpn::Builder<'_>,
         ) -> Option<Span> {
             debug!("Encoding Operand {:?}", operand);
+            // A local of a function item type (`FnDef`) holds a zero-sized value, and its type names the function and its generic
+            // arguments: there is one value of that type. So reading the local is the function item itself, as a constant. This is
+            // what lets VeriFast translate `let f = g; f(x)`, which is the call `g(x)`. (The assignment to such a local is a no-op:
+            // see `fn_item_local`.)
+            if let mir::Operand::Copy(place) | mir::Operand::Move(place) = operand {
+                if let Some(ty) = Self::fn_item_local(enc_ctx, place) {
+                    let constant = mir::ConstOperand {
+                        span: enc_ctx.body().local_decls[place.local].source_info.span,
+                        user_ty: None,
+                        const_: mir::Const::Val(mir::ConstValue::ZeroSized, ty),
+                    };
+                    let constant_cpn = operand_cpn.init_constant();
+                    return Some(Self::encode_const_operand(tcx, enc_ctx, &constant, constant_cpn));
+                }
+            }
             match operand {
                 mir::Operand::Copy(place) => {
                     let place_cpn = operand_cpn.init_copy();
