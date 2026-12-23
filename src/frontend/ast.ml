@@ -70,6 +70,12 @@ let dummy_loc = DummyLoc
     VeriFast's types of the closures leave out (G200); these are held back too, and each must be a lifetime parameter of the caller. *)
 let rust_calls_holding_lifetimes: (loc * string list) list ref = ref []
 
+(** Set by the Rust frontend, under -skip_specless_fns: the calls (location, callee name as in the CallExpr) and fn item values
+    (location, name as in the Var) in the code of verified fn bodies that use a fn of the crate without a spec, which is not verified
+    and has no declaration. VeriFast refuses each, whatever the name would be looked up as: an item of a spec file with the same name
+    is not that fn (see `skipped_fn_paths` in the translator). *)
+let rust_uses_of_unverified_fns: (loc * string) list ref = ref []
+
 type quick_fix_kind =
   InsertTextAt of srcpos * string
 
