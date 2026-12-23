@@ -3,7 +3,7 @@
 // - its full borrow content is the elements of the slice (an array chunk), as for a `[T]` place;
 // - a shared reference to it can be made from a `&[u8]` (`&*(b as *const [u8] as *const S)`), by setting up the elements
 //   (open_ref_init_perm_slice, close_ref_initialized_slice);
-// - its share can be defined from the bytes, and a safe method can reborrow `&self` (reborrow_ref_implicit for an unsized T).
+// - its share can be defined from the bytes, and `&self` can be reborrowed (reborrow_ref_implicit for an unsized T).
 
 #[repr(transparent)]
 pub struct S {
@@ -112,10 +112,10 @@ lem init_ref_S(p: *S)
     open_ref_init_perm_S(p);
     open_ref_init_perm_slice(&(*p).inner);
     init_bytes_readonly(&(*p).inner as *u8, &(*x).inner as *u8, n);
-    close_ref_initialized_slice(&(*p).inner);
-    close_ref_initialized_S(p, 1);
     assert ptr_provenance_min_addr(ref_origin_provenance((p as pointer).provenance)) == ptr_provenance_min_addr(ref_origin_provenance((x as pointer).provenance));
     assert ptr_provenance_max_addr(ref_origin_provenance((p as pointer).provenance)) == ptr_provenance_max_addr(ref_origin_provenance((x as pointer).provenance));
+    close_ref_initialized_slice(&(*p).inner);
+    close_ref_initialized_S(p, 1);
     close [fr/2]S_bytes(p)();
     {
         pred Ctx() = readonly_end_tokens(&(*p).inner as *u8, &(*x).inner as *u8, n, fr/2) &*& [fr/2](&(*x).inner as *u8)[..n] |-> bs &*&
@@ -150,25 +150,13 @@ impl S {
         n
     }
 
-    // Safe, and it reborrows `&self` for the call: a new reference, set up from the share by init_ref_share (an unsized T for
-    // precreate_ref, init_ref_share and create_ref).
-    pub fn len2<'a>(&'a self) -> usize {
-        //@ let p = precreate_ref(self);
-        //@ produce_type_interp::<S>();
-        //@ init_ref_share::<S>('a, _t, p);
-        //@ leak type_interp::<S>();
-        //@ let fr = open_frac_borrow('a, ref_initialized_(p), _q_a/2);
-        //@ open [fr]ref_initialized_::<S>(p)();
-        let r = self.len/*@::<'a>@*/() /*@ on_unwind { close [fr]ref_initialized_::<S>(p)(); close_frac_borrow(fr, ref_initialized_(p)); } @*/;
-        //@ close [fr]ref_initialized_::<S>(p)();
-        //@ close_frac_borrow(fr, ref_initialized_(p));
-        r
-    }
+    // (A safe method that reborrows `&self` through init_ref_share is not possible: init_ref_share stays Sized-only, see
+    // unsized_tail_str_field.rs. A reborrow with the evidence at hand is reborrow_alive below.)
 }
 
 // From the bytes of a slice: `&*(b as *const [u8] as *const S)`. The new reference is set up from the bytes.
 unsafe fn from_bytes<'a>(b: &'a [u8]) -> &'a S
-//@ req [?f](b as *u8)[..b.len()] |-> ?bs;
+//@ req [?f](b as *u8)[..b.len()] |-> ?bs &*& slice_ptr_valid::<u8>(b as *u8, b.len()) == true;
 //@ ens [f/2](b as *u8)[..b.len()] |-> bs &*& [f/2](&(*result).inner as *u8)[..ptr_len(result)] |-> bs &*& ptr_len(result) == b.len() &*& ref_initialized(result);
 {
     //@ let x = b as *S;
@@ -176,6 +164,8 @@ unsafe fn from_bytes<'a>(b: &'a [u8]) -> &'a S
     //@ open_ref_init_perm_S(p);
     //@ open_ref_init_perm_slice(&(*p).inner);
     //@ init_bytes_readonly(&(*p).inner as *u8, &(*x).inner as *u8, b.len());
+    //@ assert ptr_provenance_min_addr(ref_origin_provenance((p as pointer).provenance)) == ptr_provenance_min_addr(ref_origin_provenance((x as pointer).provenance));
+    //@ assert ptr_provenance_max_addr(ref_origin_provenance((p as pointer).provenance)) == ptr_provenance_max_addr(ref_origin_provenance((x as pointer).provenance));
     //@ close_ref_initialized_slice(&(*p).inner);
     //@ close_ref_initialized_S(p, 1);
     //@ leak readonly_end_tokens(_, _, _, _);
@@ -184,7 +174,7 @@ unsafe fn from_bytes<'a>(b: &'a [u8]) -> &'a S
 
 // The metadata is the slice's length, not another number.
 unsafe fn from_bytes_wrong_len<'a>(b: &'a [u8]) -> &'a S
-//@ req [?f](b as *u8)[..b.len()] |-> ?bs;
+//@ req [?f](b as *u8)[..b.len()] |-> ?bs &*& slice_ptr_valid::<u8>(b as *u8, b.len()) == true;
 //@ ens ptr_len(result) == b.len() + 1; //~should_fail
 {
     //@ let x = b as *S;
@@ -192,6 +182,8 @@ unsafe fn from_bytes_wrong_len<'a>(b: &'a [u8]) -> &'a S
     //@ open_ref_init_perm_S(p);
     //@ open_ref_init_perm_slice(&(*p).inner);
     //@ init_bytes_readonly(&(*p).inner as *u8, &(*x).inner as *u8, b.len());
+    //@ assert ptr_provenance_min_addr(ref_origin_provenance((p as pointer).provenance)) == ptr_provenance_min_addr(ref_origin_provenance((x as pointer).provenance));
+    //@ assert ptr_provenance_max_addr(ref_origin_provenance((p as pointer).provenance)) == ptr_provenance_max_addr(ref_origin_provenance((x as pointer).provenance));
     //@ close_ref_initialized_slice(&(*p).inner);
     //@ close_ref_initialized_S(p, 1);
     //@ leak readonly_end_tokens(_, _, _, _);

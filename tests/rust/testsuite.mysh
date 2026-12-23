@@ -172,6 +172,9 @@ verifast -allow_should_fail -allow_dead_code ptr_cast_byte_sub.rs
 verifast -allow_should_fail -allow_dead_code ptr_cast_unsized_tail.rs
 verifast -allow_should_fail -allow_dead_code unsized_tail_struct.rs
 verifast -allow_should_fail -allow_dead_code unsized_tail_struct_casts.rs
+verifast -allow_should_fail -allow_dead_code unsized_tail_null_ref.rs
+verifast -allow_should_fail -allow_dead_code unsized_tail_cell_tail.rs
+[ "$(verifast -allow_dead_code unsized_tail_str_field.rs 2>&1 | grep -o 'unsized_tail_str_field.rs.31,30-31.: error: Type argument str for type parameter T must implement trait Sized' | head -n 1)" = $'unsized_tail_str_field.rs(31,30-31): error: Type argument str for type parameter T must implement trait Sized' ]
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code projection_field_sized.rs
 verifast -ignore_unwind_paths -allow_should_fail trait_default_fn_generics.rs
 verifast -ignore_unwind_paths -ignore_ref_creation trait_default_override.rs

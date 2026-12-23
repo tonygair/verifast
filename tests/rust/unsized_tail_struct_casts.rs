@@ -27,9 +27,9 @@ lem close_Bytes_fbc(t: thread_id_t, l: *Bytes)
     close Bytes_full_borrow_content(t, l)();
 }
 
-// The tail is the elements: as many as the metadata says, not one more.
+// The tail is the elements: as many as the metadata says, not one more (validity is given for the right length, so the array is what fails).
 lem Bytes_fbc_wrong_len(t: thread_id_t, l: *Bytes)
-    req (&(*l).inner as *u8)[..ptr_len(l) + 1] |-> ?bs &*& slice_ptr_valid::<u8>(&(*l).inner as *u8, ptr_len(l) + 1) == true;
+    req (&(*l).inner as *u8)[..ptr_len(l) + 1] |-> ?bs &*& slice_ptr_valid::<u8>(&(*l).inner as *u8, ptr_len(l)) == true;
     ens Bytes_full_borrow_content(t, l)();
 {
     close Bytes_own(t, Bytes { inner: slice_of_elems(bs) });

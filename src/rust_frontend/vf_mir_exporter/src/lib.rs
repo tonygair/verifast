@@ -4068,6 +4068,9 @@ use rustc_span::RemapPathScopeComponents;
             let (def, args) = match ty.kind() {
                 ty::TyKind::Adt(def, args) => (def, args),
                 ty::TyKind::Array(elem_ty, _) => return Self::is_or_has_unsafe_cell(tcx, typing_env, *elem_ty, unknown_types_count, seen),
+                // SOUNDNESS (attack A3c, 2026-12-23): a slice, as the last field of a struct (`struct C { inner: [MyCell] }`), has UnsafeCells if
+                // its elements do, as for an array. Without this, `&*x` for such a C was plain create_ref, which asks for no memory.
+                ty::TyKind::Slice(elem_ty) => return Self::is_or_has_unsafe_cell(tcx, typing_env, *elem_ty, unknown_types_count, seen),
                 ty::TyKind::Tuple(tys) => {
                     return tys.iter().any(|ty| Self::is_or_has_unsafe_cell(tcx, typing_env, ty, unknown_types_count, seen));
                 }

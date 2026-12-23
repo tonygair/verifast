@@ -150,13 +150,21 @@ lem open_ref_initialized_slice<T>(p: *[T]);
     req [?f]ref_initialized::<[T]>(p);
     ens [f]slice_ref_initialized::<T>(strip_pointer_metadata(p as pointer) as *T, p.len());
 
+// SOUNDNESS (attack A1, 2026-12-23): a reference is never null or misaligned, also an empty one, and the elements say nothing about the
+// address when there are none. So close_ref_initialized_slice asks for slice_ptr_valid, as create_slice_ref does. Then ref_initialized::<[T]>,
+// and ref_initialized of a struct whose last field is `[T]` (close_ref_initialized_S asks for the field's), always shows a valid address.
 lem close_ref_initialized_slice<T>(p: *[T]);
-    req [?f]slice_ref_initialized::<T>(strip_pointer_metadata(p as pointer) as *T, p.len());
+    req [?f]slice_ref_initialized::<T>(strip_pointer_metadata(p as pointer) as *T, p.len()) &*&
+        slice_ptr_valid::<T>(strip_pointer_metadata(p as pointer) as *T, p.len()) == true;
     ens [f]ref_initialized::<[T]>(p);
 
 @*/
 
 // UNSIZED TAIL (2026-12-23): `T: ?Sized`, as for precreate_ref. The pointer is returned as it is, metadata included.
+// Sound only because, for an unsized T, every lemma that makes ref_initialized::<T> shows a valid address (non-null, aligned:
+// close_ref_initialized_slice asks slice_ptr_valid), and, if T has an UnsafeCell, the place is not taken here (the exporter's
+// place_is_cell_struct looks into a slice tail, so create_ref_cell_struct_raw is used, which needs a Sized T and refuses). init_ref_share
+// stays Sized-only: str_share says nothing about the address of an empty str (attack A1c).
 fn create_ref<T: ?Sized>(x: *T) -> *T;
 //@ req ref_precreated_token(x, ?p) &*& [?f]ref_initialized(p);
 //@ ens [f]ref_initialized(p) &*& result == p &*& ref_origin(result) == ref_origin(x);
