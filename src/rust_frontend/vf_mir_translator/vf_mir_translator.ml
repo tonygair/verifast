@@ -3213,6 +3213,37 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       (fn_loc, "fn_outcome_result", [], [], [ LitPat call ], Static)
                 in
                 Ok (tmp_rvalue_binders, FnCallResult result)
+            (* `wrapping_byte_add` and `wrapping_byte_sub` are inherent methods of the raw pointer types, which std/lib.rsspec cannot
+               declare; their specs are those of `std::ptr::wrapping_byte_add` and `std::ptr::wrapping_byte_sub` there. Those are
+               declared for a Sized T only, so a call for an unsized pointee is refused (its metadata would have to be kept). *)
+            | "std::ptr::const_ptr::<impl *const T>::wrapping_byte_add"
+            | "std::ptr::mut_ptr::<impl *mut T>::wrapping_byte_add"
+            | "std::ptr::const_ptr::<impl *const T>::wrapping_byte_sub"
+            | "std::ptr::mut_ptr::<impl *mut T>::wrapping_byte_sub" ->
+                let [ Mir.GenArgType gen_arg_ty_info ] = substs in
+                let [ arg1; arg2 ] = args in
+                let callee =
+                  if String.ends_with ~suffix:"::wrapping_byte_add" fn_name then
+                    "std::ptr::wrapping_byte_add"
+                  else "std::ptr::wrapping_byte_sub"
+                in
+                let call =
+                  Ast.CallExpr
+                    ( fn_loc,
+                      callee,
+                      [ gen_arg_ty_info.vf_ty ],
+                      [],
+                      [ LitPat arg1; LitPat arg2 ],
+                      Static )
+                in
+                (* They never unwind (their specs have `on_unwind_ens false`) *)
+                let result =
+                  if TranslatorArgs.ignore_unwind_paths then call
+                  else
+                    Ast.CallExpr
+                      (fn_loc, "fn_outcome_result", [], [], [ LitPat call ], Static)
+                in
+                Ok (tmp_rvalue_binders, FnCallResult result)
             (* The inherent impl for slices of MaybeUninit, for which std/lib.rsspec cannot have an impl block with this name.
                In a no_std crate, rustc writes `core` here. *)
             | "<[std::mem::MaybeUninit<T>]>::assume_init_ref" | "<[core::mem::MaybeUninit<T>]>::assume_init_ref"

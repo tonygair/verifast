@@ -1267,6 +1267,21 @@ mod ptr {
     //@ ens result as pointer == ptr_add(p as pointer, -count);
     //@ on_unwind_ens false;
 
+    // TRUSTED. The specs of the methods `<*const T>::wrapping_byte_add`/`_sub` and `<*mut T>::wrapping_byte_add`/`_sub`, for a Sized T
+    // only (the MIR translator maps them to these names). core defines them as
+    // `self.cast::<u8>().wrapping_add(count).with_metadata_of(self)` (wrapping_sub for _sub). For a Sized T, `with_metadata_of`
+    // is the cast back to `*T`; the step is in bytes, also if T is zero-sized. They are safe, never UB, and keep the provenance;
+    // nothing is said about the limits of the result. Its address is given by ptr_wrapping_add_u8_address/_sub_ (prelude_core).
+    fn wrapping_byte_add<T>(p: *T, count: usize) -> *T;
+    //@ req true;
+    //@ ens result == ptr_wrapping_add(p as *u8, count) as *T;
+    //@ on_unwind_ens false;
+
+    fn wrapping_byte_sub<T>(p: *T, count: usize) -> *T;
+    //@ req true;
+    //@ ens result == ptr_wrapping_sub(p as *u8, count) as *T;
+    //@ on_unwind_ens false;
+
     // TRUSTED. The spec of the methods `<*const [T]>::get_unchecked` and `<*mut [T]>::get_unchecked_mut`, for a usize index only (the
     // MIR translator maps them to this name, and refuses the other index types). std docs: "Calling this method with an out-of-bounds
     // index or when `self` is not dereferenceable is undefined behavior even if the resulting pointer is not used." So the caller must
@@ -1390,6 +1405,17 @@ mod ptr {
         req *(p as *NonNull<T>) |-> ?nn;
         ens *p |-> nn.as_ptr();
 
+    // TRUSTED. The fractional twins of ptr_place_to_NonNull and NonNull_place_to_ptr (Ch18 S14), for a place read through a shared
+    // reference. The same argument: NonNull<T> is `repr(transparent)` over `*const T`. The fraction is passed through; no write
+    // permission is made.
+    lem ptr_place_to_NonNull_frac<T>(p: **T);
+        req [?f](*p |-> ?v) &*& v as usize != 0;
+        ens [f](*(p as *NonNull<T>) |-> ?nn) &*& nn.as_ptr() == v;
+
+    lem NonNull_place_to_ptr_frac<T>(p: **T);
+        req [?f](*(p as *NonNull<T>) |-> ?nn);
+        ens [f](*p |-> nn.as_ptr());
+
     @*/
 
     impl<T> NonNull<T> {
@@ -1417,6 +1443,14 @@ mod ptr {
         unsafe fn offset_from_unsigned(self: NonNull<T>, subtracted: NonNull<T>) -> usize;
         //@ req [?f]exists::<usize>(?n) &*& 0 < std::mem::size_of::<T>() &*& 0 <= n &*& n * std::mem::size_of::<T>() <= isize::MAX &*& self.as_ptr() == subtracted.as_ptr() + n &*& pointer_within_limits(self.as_ptr()) == true &*& pointer_within_limits(subtracted.as_ptr()) == true;
         //@ ens [f]exists::<usize>(n) &*& result == n;
+        //@ on_unwind_ens false;
+
+        // TRUSTED. "Reads the value from self without moving it. This leaves the memory in self unchanged." The body in core is
+        // `ptr::read(self.as_ptr())`, and the MIR translator reads `ptr::read(p)` as `*p`: this is that, a fraction of an
+        // initialized (so aligned) chunk, given back unchanged. Ownership of the value is not copied: `<T>.own` is separate.
+        unsafe fn read(self: NonNull<T>) -> T;
+        //@ req [?f](*self.as_ptr() |-> ?v);
+        //@ ens [f](*self.as_ptr() |-> v) &*& result == v;
         //@ on_unwind_ens false;
 
     }

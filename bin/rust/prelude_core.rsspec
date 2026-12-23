@@ -343,6 +343,16 @@ lem ptr_wrapping_sub_in_limits<T>(p: *T, n: usize);
     req pointer_within_limits(p) == true &*& pointer_within_limits(p - n) == true;
     ens ptr_wrapping_sub(p, n) == p - n;
 
+// The address of a byte step is the address plus or minus n, modulo 2^bits. For `*u8` only: a step of n bytes. SOUNDNESS (G279):
+// in ghost code an address or an n can be out of range; no real one is, so the lemmas require them in range.
+lem ptr_wrapping_add_u8_address(p: *u8, n: usize);
+    req 0 <= p as usize &*& p as usize <= usize::MAX &*& 0 <= n &*& n <= usize::MAX;
+    ens ptr_wrapping_add(p, n) as usize == (if p as usize + n <= usize::MAX { p as usize + n } else { p as usize + n - usize::MAX - 1 });
+
+lem ptr_wrapping_sub_u8_address(p: *u8, n: usize);
+    req 0 <= p as usize &*& p as usize <= usize::MAX &*& 0 <= n &*& n <= usize::MAX;
+    ens ptr_wrapping_sub(p, n) as usize == (if n <= p as usize { p as usize - n } else { p as usize + usize::MAX + 1 - n });
+
 lem points_to_bool_to_u8(p: *bool);
     req *p |-> ?b;
     ens *(p as *u8) |-> b;
