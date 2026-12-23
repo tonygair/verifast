@@ -1891,7 +1891,17 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let elemSize = sizeof_core l env elemTp in
       let elemCountTerm = eval_const_type l env elemCount in
       let arraySize = ctxt#mk_mul elemCountTerm elemSize in
-      ctxt#assert_term (mk_object_pointer_within_limits addr arraySize); (* Is this okay when arraySize == 0? *)
+      (* Is this okay when arraySize == 0? *)
+      let limits = mk_object_pointer_within_limits addr arraySize in
+      (* SOUNDNESS. Rust: VeriFast verifies a fn whatever rustc would say about its instantiations, so the type of a local can be
+         too big to be laid out, e.g. [u8; usize::MAX] (rustc refuses it: "too big for the target architecture"). For such a size,
+         a non-null address with room for the object after it does not exist, and assuming one gives `false`. So the limits are
+         assumed only of a size that fits in an isize: every size that rustc accepts does (on 64-bit targets they are below 2^61). *)
+      let fits = ctxt#mk_le arraySize max_intptr_term in
+      if dialect = Some Rust && not (ctxt#query fits) then
+        ctxt#assert_term (ctxt#mk_implies fits limits)
+      else
+        ctxt#assert_term limits;
       let assume_array_elem_type l env addr cont =
         let elem_type =
           let rec aux t =

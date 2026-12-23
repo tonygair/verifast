@@ -18,6 +18,8 @@ verifast -target LP64 -allow_should_fail -allow_dead_code const_param_sized.rs
 !verifast const_param_value_own_fix_mod.rs
 !verifast const_param_value_own_fn.rs
 verifast -allow_should_fail -allow_dead_code negative_array_length.rs
+verifast -target LP64 -ignore_unwind_paths -allow_should_fail -allow_dead_code array_local_too_big.rs
+verifast -target LP64 -ignore_unwind_paths -allow_should_fail -allow_dead_code array_local_limits.rs
 verifast -allow_should_fail -allow_dead_code atomic_from_ptr.rs
 verifast -target LP64 -ignore_unwind_paths -allow_should_fail -allow_dead_code vec_zero_size.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code box_zero_size.rs

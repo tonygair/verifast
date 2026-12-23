@@ -210,7 +210,9 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           | Some addr ->
             let coefpat = if isConstVar then TermPat real_half else real_unit_pat in
             match List.assoc x tenv with
-              RefType (StaticArrayType (elemTp, (LiteralConstType n as elemCount))) when dialect = Some Rust && not (heap_has_array_chunk h elemTp addr elemCount) ->
+              (* Each element needs its own chunk, so with more elements than chunks freeing them one by one must fail: then the RefType case below
+                 (consume the whole object) fails instead, without counting up to a length as big as usize::MAX (Z.to_int would overflow, or the loop not end). *)
+              RefType (StaticArrayType (elemTp, (LiteralConstType n as elemCount))) when dialect = Some Rust && not (heap_has_array_chunk h elemTp addr elemCount) && le_big_int (Z.to_big_int n) (big_int_of_int (List.length h)) ->
               (* The local's `array_` chunk is not there whole: its elements were taken out of it one by one (an
                  element write auto-opens it). Free the elements one by one instead, then the empty rest of the
                  array if it is there; this consumes exactly what closing `array_` from these chunks would. *)
