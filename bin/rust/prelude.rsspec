@@ -27,6 +27,17 @@ struct std_closure_<Id> {}
 struct std_opaque_closure_<Id, Args>;
 struct std_closure_args_<Arg, Args>;
 
+// The type of a verified closure that captures something, or that is inside an item with type or const parameters (2026-12-23). Id is as
+// for std_closure_, Args as for std_opaque_closure_ (so the closure at one instantiation of the items around it is not the closure at
+// another), and U1..UN are the types of its N captures, in rustc's order, with their lifetimes. Each capture is by reference (`&'k X` or
+// `&'k mut X`). Its ownership and sharing are those of its captures (below), and its body is verified against exactly that. Without
+// captures it owns nothing, like std_closure_.
+struct std_capturing_closure_0_<Id, Args> {}
+struct std_capturing_closure_1_<Id, Args, U1>(U1)
+struct std_capturing_closure_2_<Id, Args, U1, U2>(U1, U2)
+struct std_capturing_closure_3_<Id, Args, U1, U2, U3>(U1, U2, U3)
+struct std_capturing_closure_4_<Id, Args, U1, U2, U3, U4>(U1, U2, U3, U4)
+
 // The MIR translator translates the creation of such a closure into a call of this function.
 fn std_opaque_closure_value_<T>() -> T;
 //@ req true;
@@ -66,6 +77,28 @@ lem close_closure_own<Id>(t: thread_id_t);
     ens <std_closure_<Id>>.own(t, std_closure_::<Id> {});
 
 pred<T1, T2> <(T1, T2)>.share(k, t, l) = [_]shareable_place(k, l) &*& <T1>.share(k, t, &(*l).0) &*& <T2>.share(k, t, &(*l).1);
+
+// A verified closure that captures (see std_capturing_closure_N_): RustBelt's meaning of a closure type, the product of its captures' types.
+pred<Id, Args> <std_capturing_closure_0_<Id, Args>>.own(t, c) = true;
+pred<Id, Args> <std_capturing_closure_0_<Id, Args>>.share(k, t, l) = true;
+pred<Id, Args, U1> <std_capturing_closure_1_<Id, Args, U1>>.own(t, c) = <U1>.own(t, c.0);
+pred<Id, Args, U1, U2> <std_capturing_closure_2_<Id, Args, U1, U2>>.own(t, c) = <U1>.own(t, c.0) &*& <U2>.own(t, c.1);
+pred<Id, Args, U1, U2, U3> <std_capturing_closure_3_<Id, Args, U1, U2, U3>>.own(t, c) =
+    <U1>.own(t, c.0) &*& <U2>.own(t, c.1) &*& <U3>.own(t, c.2);
+pred<Id, Args, U1, U2, U3, U4> <std_capturing_closure_4_<Id, Args, U1, U2, U3, U4>>.own(t, c) =
+    <U1>.own(t, c.0) &*& <U2>.own(t, c.1) &*& <U3>.own(t, c.2) &*& <U4>.own(t, c.3);
+// Sharing a closure that captures is sharing its captures in place, as for a tuple. (VeriFast has no lemmas that read a reference
+// through the share of a reference type, so the body of an `Fn` closure, whose environment is shared, cannot yet read its captures:
+// such a closure is refused, which loses completeness only.)
+pred<Id, Args, U1> <std_capturing_closure_1_<Id, Args, U1>>.share(k, t, l) =
+    [_]shareable_place(k, l) &*& <U1>.share(k, t, &(*l).0);
+pred<Id, Args, U1, U2> <std_capturing_closure_2_<Id, Args, U1, U2>>.share(k, t, l) =
+    [_]shareable_place(k, l) &*& <U1>.share(k, t, &(*l).0) &*& <U2>.share(k, t, &(*l).1);
+pred<Id, Args, U1, U2, U3> <std_capturing_closure_3_<Id, Args, U1, U2, U3>>.share(k, t, l) =
+    [_]shareable_place(k, l) &*& <U1>.share(k, t, &(*l).0) &*& <U2>.share(k, t, &(*l).1) &*& <U3>.share(k, t, &(*l).2);
+pred<Id, Args, U1, U2, U3, U4> <std_capturing_closure_4_<Id, Args, U1, U2, U3, U4>>.share(k, t, l) =
+    [_]shareable_place(k, l) &*& <U1>.share(k, t, &(*l).0) &*& <U2>.share(k, t, &(*l).1) &*& <U3>.share(k, t, &(*l).2) &*&
+    <U4>.share(k, t, &(*l).3);
 
 // PROTOTYPE (enum variant places). `enum_variant(l, i)`: the enum at `l` is of variant `i` (the index of the
 // variant in the enum's declaration); this chunk owns the enum's tag and padding while the variant's fields are

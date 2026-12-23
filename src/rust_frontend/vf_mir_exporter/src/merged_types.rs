@@ -23,8 +23,8 @@
 //!
 //! VeriFast's type of a closure consists of a number for the closure's path (G230, G231) and, if its body is not verified, the type and
 //! const arguments of the items that it is in (G257). So it does not tell a closure apart from itself with other lifetime arguments of
-//! these items, but it does tell it apart from all other types, such as `()`. This check does not rely on the type and const arguments
-//! being there. See `closure_determines_output`.
+//! these items, but it does tell it apart from all other types, such as `()`. Since 2026-12-23 a verified closure's type has the type
+//! and const arguments too (std_capturing_closure_N_), and `closure_determines_output` relies on them being there.
 
 use crate::vf_mir_builder::VfMirCapnpBuilder;
 use rustc_hir::def::DefKind;
@@ -548,9 +548,10 @@ impl<'tcx> Checker<'tcx> {
     }
 
     /// Whether VeriFast's type of a closure determines its output type. VeriFast numbers the closures by their paths. These are unique
-    /// for the closures in the fns of this crate (see unique_path), but do not include the generic arguments of the fn (its types do in part: G257). So the fn (or
-    /// the impl that it is in) must not have type or const params, and the output type must not mention lifetimes, other than those of
-    /// the closure's own arguments. This also goes for a fn without lifetime params: the lifetimes of its local variables are not
+    /// for the closures in the fns of this crate (see unique_path), but do not include the generic arguments of the fn. VeriFast's type of
+    /// the closure has the type and const args of the fn and of the impl that it is in (G257, and std_capturing_closure_N_ since
+    /// 2026-12-23), but not their lifetime args. So the output type must not mention lifetimes, other than those of the closure's own
+    /// arguments. This also goes for a fn without lifetime params: the lifetimes of its local variables are not
     /// determined by the closure's path either (G357).
     fn closure_determines_output(&self, def_id: DefId, args: GenericArgsRef<'tcx>) -> bool {
         let tcx = self.tcx;
@@ -559,9 +560,9 @@ impl<'tcx> Checker<'tcx> {
             return false;
         }
         let closure = args.as_closure();
-        if closure.parent_args().iter().any(|arg| arg.as_region().is_none()) {
-            return false;
-        }
+        // The type and const args of the items around the closure are part of VeriFast's type of it, for a verified closure
+        // (std_capturing_closure_N_) as for one that is not (std_opaque_closure_, G257). Its lifetime args are not (G200): so the
+        // output must not mention them, nor a region of the body around it.
         !self.erase(closure.sig()).output().skip_binder().has_erased_regions()
     }
 

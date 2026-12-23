@@ -195,10 +195,19 @@ let rec parse_type = function%parser
     (_, Kwd "]")
   ] -> tp
 | [ (l, Int (n, _, _, _, _)) ] -> LiteralConstTypeExpr (l, Z.of_big_int n)
-| [ (l, Kwd "{"); (_, Ident "closure"); (_, Int (n, _, _, _, _)); (_, Kwd "}") ] ->
-  begin match !enclosing_fn_path with
-    Some path -> closure_id_type_expr l (Printf.sprintf "%s::{closure#%s}" path (string_of_big_int n))
-  | None -> raise (ParseException (l, "A closure can be named only in the body of the function that contains it"))
+| [ (l, Kwd "{"); (_, Ident "closure");
+    [%let which = function%parser
+       [ (_, Lexer.Int (n, _, _, _, _)) ] -> Some n
+     (* In the ghost code of a closure's own body, `{closure self}`: that closure (whose path ends with `::{closure#i}`). *)
+     | [ (_, (Kwd "self" | Ident "self")) ] -> None
+    ];
+    (_, Kwd "}") ] ->
+  begin match which, !enclosing_fn_path with
+    Some n, Some path -> closure_id_type_expr l (Printf.sprintf "%s::{closure#%s}" path (string_of_big_int n))
+  | None, Some path when (match String.rindex_opt path ':' with Some i -> String.starts_with ~prefix:"{closure#" (String.sub path (i + 1) (String.length path - i - 1)) | None -> false) ->
+    closure_id_type_expr l path
+  | None, _ -> raise (ParseException (l, "`{closure self}` can be used only in the body of a closure"))
+  | Some _, None -> raise (ParseException (l, "A closure can be named only in the body of the function that contains it"))
   end
 | [ (l, Kwd "<"); parse_type as t; (_, Kwd "as"); parse_type as trait; (_, Kwd ">"); (l, Kwd "::"); (_, Ident x) ] ->
   begin match trait with
@@ -1336,7 +1345,9 @@ and parse_decl = function%parser
 | [ parse_ghost_decl_block as ds ] -> ds
 in
 function%parser
-  [ [%let ds = rep parse_decl] ] -> List.flatten ds
+  (* As for a module: a struct that the file declares at the top and whose own it defines there (prelude.rsspec's
+     std_capturing_closure_N_) gets that definition instead of the abstract one. *)
+  [ [%let ds = rep parse_decl] ] -> drop_abstract_own_of_defined_structs (List.flatten ds)
 
 let flatten_module_decls ltop ilist ds =
   let rec iter lp pn ilist ds0 ds cont =

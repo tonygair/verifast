@@ -155,7 +155,8 @@ unsafe fn out_of_bounds<const N: usize>(p: *const u8) -> u8
     *p.add(N) //~should_fail
 }
 
-// A closure inside a generic function is not verified, so it cannot be passed (see closure_args.rs).
+// A closure inside a generic function is verified since 2026-12-23 (closure_capture/), with N in its type, but its ownership is not
+// closed here, so the call is refused (see closure_args.rs).
 unsafe fn in_closure<'a, const N: u64>(it: std::slice::Iter<'a, u8>) -> u64
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
 //@ ens thread_token(t) &*& [q]lifetime_token('a);

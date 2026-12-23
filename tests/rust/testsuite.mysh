@@ -704,6 +704,11 @@ verifast -allow_should_fail -allow_dead_code -skip_specless_fns -ignore_unwind_p
 verifast -allow_should_fail -allow_dead_code -skip_specless_fns closure_dead_lifetime/held_lifetimes.rs
 verifast -allow_should_fail -allow_dead_code -skip_specless_fns -ignore_unwind_paths closure_dead_lifetime/held_lifetimes.rs
 [ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/held_lifetimes_dyn.rs 2>&1 | grep -o 'Dynamic types are not yet supported' | head -n 1)" = $'Dynamic types are not yet supported' ]
+cd closure_capture
+  verifast -rustc_args "--edition 2021" -ignore_unwind_paths -allow_should_fail -allow_dead_code -skip_specless_fns pos.rs
+  verifast -rustc_args "--edition 2021" -ignore_unwind_paths -allow_should_fail -allow_assume -allow_dead_code -skip_specless_fns neg.rs
+  [ "$(verifast -rustc_args '--edition 2021' -ignore_unwind_paths -allow_assume -allow_dead_code -skip_specless_fns neg_output.rs 2>&1 | grep -o 'VeriFast might not tell the type' | head -n 1)" = $'VeriFast might not tell the type' ]
+cd ..
 verifast -allow_should_fail -allow_dead_code -skip_specless_fns nested_file_module_ghost/main.rs
 verifast -allow_should_fail -allow_dead_code -ignore_ref_creation -ignore_unwind_paths enum_variant_place.rs
 verifast -allow_should_fail -allow_dead_code -ignore_ref_creation -ignore_unwind_paths enum_variant_other_type.rs

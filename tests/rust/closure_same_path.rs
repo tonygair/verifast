@@ -1,6 +1,8 @@
 // SOUNDNESS (G221): rustc gives the fns `f` of these two impls the same path, `<T as Tr>::f`, since the second one is for a
-// struct named T, and so their closures. The first f is verified. Its closure is not (it is in a generic fn), so it may not
-// be passed. It was taken for the closure of the second f.
+// struct named T, and so their closures. The first f is verified. Its closure was not (it is in a generic fn), so it could not
+// be passed. It was taken for the closure of the second f. Since 2026-12-23 it is verified (closure_capture/), as a closure in a
+// generic item: its type, std_capturing_closure_0_<Id, Args>, is not the std_closure_ that the ghost argument names, and its
+// body's write is refused.
 
 #![feature(specialization)]
 #![allow(dead_code, incomplete_features)]
@@ -16,7 +18,9 @@ impl<T> Tr for T {
     {
         //@ close_closure_own::<{closure 0}>(t);
         //@ close u64_own(t, 0);
-        it.fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |acc, _x| { unsafe { *(8 as *mut u8) = 1; } acc }) //~should_fail
+        it.fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |acc, _x| { //~should_fail
+            unsafe { *(8 as *mut u8) = 1; } //~should_fail
+            acc })
     }
 }
 

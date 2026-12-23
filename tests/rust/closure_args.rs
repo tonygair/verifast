@@ -40,16 +40,20 @@ unsafe fn count_bytes_overflow()
     let _f = |acc: u64, _x: &u8| acc + 1; //~should_fail
 }
 
-// A closure that captures a variable is not verified, so it cannot be passed.
+// A closure that captures a variable (by reference) is verified since 2026-12-23 (closure_capture/), but its capture lifetime must be
+// named in the call's ghost generic arguments and held, and its ownership closed: without them the call is refused. (Its body is
+// refused too: the body of an `Fn` closure cannot yet read a capture through its shared environment; see prelude.rsspec.)
 unsafe fn count_bytes_capture<'a>(it: std::slice::Iter<'a, u8>, step: u64) -> u64
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
 //@ ens thread_token(t) &*& [q]lifetime_token('a);
 //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
 {
-    it.fold(0, |acc, _x| acc | step) //~should_fail
+    it.fold(0, |acc, _x| //~should_fail
+        acc | step) //~should_fail
 }
 
-// A closure inside a generic function is not verified, so it cannot be passed.
+// A closure inside a generic function is verified since 2026-12-23 (closure_capture/), but its ownership must be closed: without it the
+// call is refused.
 unsafe fn count_bytes_generic<'a, T>(it: std::slice::Iter<'a, u8>, _v: T) -> u64
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
 //@ ens thread_token(t) &*& [q]lifetime_token('a);

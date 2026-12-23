@@ -84,13 +84,15 @@ unsafe fn fold_local_type<'a>(it: std::slice::Iter<'a, u8>, init: Acc) -> Acc
     it.fold/*@::<'a, u8, Acc, std_closure_<{closure 0}>>@*/(init, |acc: Acc, _x: &u8| acc) //~should_fail
 }
 
-// A closure that captures a variable is not verified: refused, as before.
+// A closure that captures a variable: verified since 2026-12-23 (closure_capture/), but the call does not name and hold the capture's
+// lifetime, so it is refused. (Its body is refused too: an `Fn` closure cannot yet read a capture through its shared environment.)
 unsafe fn fold_capture<'a>(it: std::slice::Iter<'a, u8>, y: &'a u8) -> u64
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
 //@ ens thread_token(t) &*& [q]lifetime_token('a);
 //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
 {
-    it.fold(0, |acc, x: &u8| acc | (*x as u64) | (*y as u64)) //~should_fail
+    it.fold(0, |acc, x: &u8| //~should_fail
+        acc | (*x as u64) | (*y as u64)) //~should_fail
 }
 
 // A nested closure: the inner closure is verified, and passing it from the outer closure to code of this crate is refused.

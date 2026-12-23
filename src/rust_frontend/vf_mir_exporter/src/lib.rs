@@ -2917,10 +2917,17 @@ use rustc_span::RemapPathScopeComponents;
                 },
             );
 
-            if !is_closure {
-                let parent_params = generics.parent.map_or(&[][..], |parent| &tcx.generics_of(parent).own_params[..]);
+            {
+                // For a closure: the params of all the items that it is in (its type and const params are theirs, 2026-12-23).
+                let mut parent_params: Vec<&ty::GenericParamDef> = Vec::new();
+                let mut item = generics.parent;
+                while let Some(did) = item {
+                    let g = tcx.generics_of(did);
+                    parent_params.extend(g.own_params.iter());
+                    item = if is_closure { g.parent } else { None };
+                }
                 let int_const_params: Vec<(rustc_span::Symbol, ty::Ty<'tcx>)> = parent_params
-                    .iter()
+                    .into_iter()
                     .chain(generics.own_params.iter())
                     .filter(|param| matches!(param.kind, GenericParamDefKind::Const { .. }))
                     .map(|param| (param.name, tcx.type_of(param.def_id).skip_binder()))
@@ -2932,7 +2939,25 @@ use rustc_span::RemapPathScopeComponents;
                 });
             }
 
-            let clauses = tcx.clauses_of(def_id).clauses;
+            // A closure has the where-clauses of the items that it is in (fn, impl, enclosing closures): it exists only where they
+            // hold. Its own list is empty. The translator gives them to the closure's generated contract, whose type parameters are
+            // those of these items (a verified closure in a generic item, 2026-12-23).
+            let closure_clauses: Vec<(ty::Clause<'tcx>, rustc_span::Span)>;
+            let clauses: &[(ty::Clause<'tcx>, rustc_span::Span)] = if is_closure {
+                let mut all: Vec<(ty::Clause<'tcx>, rustc_span::Span)> = Vec::new();
+                let mut item = Some(def_id);
+                // Only those without free regions: the closure's contract has no lifetime parameters of these items (their
+                // lifetimes are left out of VeriFast's type of the closure, G200), so a clause that names one could not be
+                // stated. Leaving a clause out only gives the body less to assume.
+                while let Some(did) = item {
+                    all.extend(tcx.clauses_of(did).clauses.iter().copied().filter(|(clause, _)| !rustc_middle::ty::TypeVisitableExt::has_free_regions(clause)));
+                    item = tcx.generics_of(did).parent;
+                }
+                closure_clauses = all;
+                &closure_clauses
+            } else {
+                tcx.clauses_of(def_id).clauses
+            };
             trace!("Encoding clauses: {:?}", clauses);
             body_cpn
                 .reborrow()

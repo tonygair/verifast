@@ -2602,7 +2602,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           let k = mk_app lft_of_symb [typeid_of_core l typeid_env (GhostTypeParam x)] in
           if List.exists (fun (_, k') -> definitely_equal k' k) acc then acc else acc @ [(x, k)]
         | InferredType _ ->
-          static_error l "This call passes or calls a closure whose signature mentions a lifetime, so every lifetime in its generic arguments must be known; give them in a ghost generic argument list" None
+          static_error l "This call passes or calls a closure whose signature or captures mention a lifetime, so every lifetime in its generic arguments must be known; give them in a ghost generic argument list" None
         | t -> type_fold_open acc lifetimes_in t
       in
       let lifetimes = List.fold_left (fun acc (_, tp) -> lifetimes_in acc tp) [] own_tpenv in
@@ -2626,7 +2626,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let is_token = function Chunk ((g, true), _, _, [k'], _) -> g == lifetime_token_symb && definitely_equal k' k | _ -> false in
         begin match List.filter is_token h with
           [] ->
-          assert_false h env l (Printf.sprintf "This call passes or calls a closure whose signature mentions a lifetime. The caller must hold a part of the token of each lifetime in the generic arguments, and of each lifetime of the item around the closure that its signature names, for the whole call, but no part of lifetime_token(%s) is available" x) None
+          assert_false h env l (Printf.sprintf "This call passes or calls a closure whose signature or captures mention a lifetime. The caller must hold a part of the token of each lifetime in the generic arguments, and of each lifetime of the item around the closure that its signature names, for the whole call, but no part of lifetime_token(%s) is available" x) None
         | (Chunk (_, targs, coef, ts, size) as token)::_ ->
           let half = real_mul l real_half coef in
           let give_back h cont =
@@ -3439,7 +3439,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | WFunCall (l, "#verifast_call_with_closure_genargs", [], [], Static) ->
       assert_false h env l "Function calls that pass closures are not yet supported" None
     | WFunCall (l, "#verifast_call_with_lifetime_closure", [], [], Static) ->
-      assert_false h env l "This call passes or calls a closure whose signature mentions a lifetime. That is supported only for a call of a std function whose generic arguments name no type of this crate, in the item around the closure, and only if each lifetime that its signature takes from the items around it is known: written in the signature, or the closure is itself an argument of the call (the closure's contract gives it the tokens of these lifetimes, which nothing asks a caller of call_once, call_mut or call for)" None
+      assert_false h env l "This call passes or calls a closure whose signature mentions a lifetime. That is supported only for a call of a std function whose generic arguments name no type of this crate, in the item around the closure, and only if each lifetime that its signature takes from the items around it is known: written in the signature, or the closure is itself an argument of the call (the closure's contract gives it the tokens of these lifetimes, which nothing asks a caller of call_once, call_mut or call for). A closure whose captures, but not its signature, mention a lifetime may also be passed to a function of this crate" None
     | WFunCall (l, "#rust_write_empty_array", [], [w], Static) ->
       (* `P = []` or `P = [x; 0]`: no bytes are written, so no chunks are needed and none are made. P only has to be aligned (G225). *)
       begin match w with

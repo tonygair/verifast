@@ -38,6 +38,16 @@ let verified_closure_paths : string list ref = ref []
    checked by verify_call). Every other such call is rejected (see `translate_fn_call_rexpr`). *)
 let closures_with_lifetimes_paths : string list ref = ref []
 
+(* The closures of `closures_with_lifetimes_paths` whose signature (arguments and output, not the environment and not the captures)
+   mentions a lifetime. A verified closure that captures something (by reference) is in `closures_with_lifetimes_paths` because of
+   its captures' lifetimes. Those are in VeriFast's type of the closure (std_capturing_closure_N_), so they are among the lifetimes
+   in the generic arguments of every call that can reach it, which the caller holds; they are not chosen by the callee. A lifetime
+   of the signature can be: a callee whose body VeriFast verifies chooses the lifetimes of the arguments it passes to
+   `call_mut` etc. in its ghost generic arguments, and can choose one that it has ended (the `[_]share` stays). So a closure that
+   is in this list may be passed only to a std function (well-typed Rust), and one that is not, also to a function of this crate
+   (see `translate_fn_call_rexpr`). *)
+let closures_with_sig_lifetimes_paths : string list ref = ref []
+
 (* The names of the crates whose specs are given (std, and those of -extern_spec). The path of an item of this crate never
    starts with one of them (see `check_not_in_other_crate`). *)
 let spec_crate_names : string list ref = ref []
@@ -2251,7 +2261,32 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         let closure_ty name args =
           Ast.StructTypeExpr (loc, Some name, None, [], Rust_parser.closure_id_type_expr loc def_id :: args)
         in
+        let rec split_parent_args parent = function
+          | [ _kind; _sig; upvars ] -> Ok (List.rev parent, upvars)
+          | arg :: args -> split_parent_args (arg :: parent) args
+          | [] -> Ast.static_error loc "The type of a closure must have a kind, a signature and captures" None
+        in
+        (* The type and const arguments of the items that the closure is in, as the list `std_closure_args_<A, B>`, `()` at the end (G257) *)
+        let parent_type_args parent =
+          let* args =
+            ListAux.try_filter_map
+              (fun arg ->
+                let* arg = translate_generic_arg arg loc in
+                Ok (match arg with Mir.GenArgLifetime _ -> None | Mir.GenArgType { vf_ty } -> Some vf_ty | Mir.GenArgConst ty -> Some ty))
+              parent
+          in
+          Ok
+            ( args <> [],
+              List.fold_right
+                (fun arg args -> Ast.StructTypeExpr (loc, Some "std_closure_args_", None, [], [ arg; args ]))
+                args
+                (Ast.StructTypeExpr (loc, Some "std_tuple_0_", None, [], [])) )
+        in
         if List.mem def_id !verified_closure_paths then
+          let* parent, (upvars : D.generic_arg) = split_parent_args [] substs in
+          let upvar_tys = match upvars.kind with Type { kind = Tuple tys } -> tys | _ -> [] in
+          let* has_type_args, args = parent_type_args parent in
+          if upvar_tys = [] && not has_type_args then
           (* The closure captures nothing and is not inside an item with type or const parameters (see `closure_bodies_to_verify`), so it is a
              zero-sized value with trivial ownership, like `()`; sharing it (`&{closure}`, the environment of an `Fn`
              closure) gives nothing to read, so its sharing predicate is `True`. *)
@@ -2262,6 +2297,24 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               Mir.vf_ty;
               interp = { interp with own = (fun _ _ -> Ok (True loc)); shr = (fun _ _ _ -> Ok (True loc)) };
             }
+          else
+          (* A verified closure that captures something by reference, or is inside an item with type or const parameters (see
+             `closure_bodies_to_verify`): `std_capturing_closure_N_<Id, Args, U1, .., UN>`. Args (the type and const arguments of the
+             items it is in) keeps the closure apart from itself at another instantiation of those items, so a generic closure is
+             verified once, for all of them, and nothing about one instantiation is used for another. U1..UN are the types of its
+             captures, with their lifetimes: these are then in every generic argument list that mentions the closure, so a call that
+             passes it holds them (see `closures_with_lifetimes_paths`). Its ownership and sharing are those of its captures, one field
+             each (prelude.rsspec). Without captures it is zero-sized, like `std_closure_`. *)
+          let* upvar_vf_tys =
+            ListAux.try_map (fun ty -> let* { Mir.vf_ty } = translate_ty ty loc in Ok vf_ty) upvar_tys
+          in
+          let vf_ty =
+            closure_ty (Printf.sprintf "std_capturing_closure_%d_" (List.length upvar_tys)) (args :: upvar_vf_tys)
+          in
+          let interp = type_pred_ty_interp vf_ty loc in
+          if upvar_tys = [] then
+            Ok { Mir.vf_ty; interp = { interp with own = (fun _ _ -> Ok (True loc)); shr = (fun _ _ _ -> Ok (True loc)) } }
+          else Ok { Mir.vf_ty; interp }
         else
           (* The body is not verified, so the closure is not known to be a well-typed value: an opaque type, whose
              ownership cannot be made (G231). So it cannot be passed on in a way that lets the callee call it, and it
@@ -2895,7 +2948,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           | Ast.ManifestTypeExpr (_, Ast.StructType (sn, _))
             when sn = TrTyTuple.tuple0_name ->
               translate_unit_constant loc
-          | Ast.StructTypeExpr (_, Some "std_closure_", _, _, _) ->
+          | Ast.StructTypeExpr (_, Some ("std_closure_" | "std_capturing_closure_0_"), _, _, _) ->
               Ok (`TrTypedConstantScalar (Ast.CastExpr (loc, ty, InitializerList (loc, []))))
           | _ -> failwith "Todo: ConstValue::ZeroSized")
       | Slice _ -> failwith "Todo: ConstValue::Slice"
@@ -3138,7 +3191,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               not (List.mem "?" parent_lfts) && (parent_lfts = [] || List.for_all in_parent closures)
               && List.for_all is_this_call call_marks
             in
-            if call_loc <> Ast.DummyLoc && is_spec_crate_path name && List.for_all generic_arg_is_std_only (substs @ real_substs)
+            (* See `closures_with_sig_lifetimes_paths`: a closure whose only lifetimes are those of its captures may also be passed to a
+               function of this crate. The caller holds them all the same. *)
+            let only_capture_lifetimes = not (List.exists (fun c -> List.mem c !closures_with_sig_lifetimes_paths) closures) in
+            if call_loc <> Ast.DummyLoc
+               && (only_capture_lifetimes
+                   || (is_spec_crate_path name && List.for_all generic_arg_is_std_only (substs @ real_substs)))
                && parent_lfts_ok
             then `Held parent_lfts
             else `Refused
@@ -4365,13 +4423,30 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             tmp_rvalue_binders @ field_init_stmts
           in
           Ok (`TrRvalueAggregate init_stmts_builder)
+      | AggKindClosure (Ast.StructTypeExpr (_, Some name, _, _, _))
+        when String.starts_with ~prefix:"std_capturing_closure_" name && name <> "std_capturing_closure_0_" ->
+          (* A verified closure that captures: its value is that of its captures, one field each, as for a tuple. *)
+          let init_stmts_builder (lhs_place, lhs_place_is_mutable) =
+            tmp_rvalue_binders
+            @ List.mapi
+                (fun i init_expr ->
+                  Ast.ExprStmt
+                    (AssignExpr
+                       ( loc,
+                         Select (loc, lhs_place, string_of_int i),
+                         (if lhs_place_is_mutable then Mutation else Initialization),
+                         init_expr )))
+                operand_exprs
+          in
+          Ok (`TrRvalueAggregate init_stmts_builder)
       | AggKindClosure closure_ty ->
-          (* The captures are not modelled. The value of a verified closure, which has none, is the only one of its type;
-             that of another closure is unknown. *)
+          (* The captures of a closure whose body is not verified are not modelled: its value is unknown. The value of a verified
+             closure without captures is the only one of its type. *)
           let init_stmts_builder (lhs_place, lhs_place_is_mutable) =
             let value =
               match closure_ty with
-              | Ast.StructTypeExpr (_, Some "std_closure_", _, _, _) -> Ast.CastExpr (loc, closure_ty, InitializerList (loc, []))
+              | Ast.StructTypeExpr (_, Some ("std_closure_" | "std_capturing_closure_0_"), _, _, _) ->
+                  Ast.CastExpr (loc, closure_ty, InitializerList (loc, []))
               | _ -> result_of_outcome loc (Ast.CallExpr (loc, "std_opaque_closure_value_", [ closure_ty ], [], [], Static))
             in
             tmp_rvalue_binders
@@ -5945,7 +6020,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let* place, place_is_mutable = translate_place place_cpn loc in
           match place with
           | Ast.Var ((*loc*) _, id) -> Ok (Mir.VdiiPlace { id })
-          | _ -> failwith "Todo VarDebugInfoContents Place")
+          (* E.g. a capture in a verified closure body, a place `* ( * _1).0`: no local of its own, so no name to translate. *)
+          | _ -> Ok Mir.VdiiConstant)
       | Const constant_cpn -> Ok Mir.VdiiConstant
       | Undefined _ ->
           Error (`TrVarDebugInfoContents "Unknown variable debug info kind")
@@ -6970,14 +7046,22 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      the names, which become the lifetime parameters of the closure's generated contract. Giving every occurrence
      its own lifetime parameter quantifies over at least the lifetimes the closure's real signature allows, so
      the closure body is verified for every call the signature permits (at worst incompletely, never for fewer
-     cases). *)
+     cases).
+     The regions of the closure's captures (in the environment's type, see the Closure case) are named `'_closure_cap<i>`,
+     numbered in the order of the captures (outer reference first), so that ghost code in the body can name them. *)
   let name_closure_regions (inputs : D.ty list) (output : D.ty) =
     let names = ref [] in
+    let cap_names = ref [] in
     let fresh env =
       let name =
         if env then "'_closure_env" else Printf.sprintf "'_closure%d" (List.length !names)
       in
       if not (List.mem name !names) then names := !names @ [ name ];
+      ({ id = name } : D.region)
+    in
+    let fresh_cap () =
+      let name = Printf.sprintf "'_closure_cap%d" (List.length !cap_names) in
+      cap_names := !cap_names @ [ name ];
       ({ id = name } : D.region)
     in
     let rec rename env (ty : D.ty) : D.ty =
@@ -6995,6 +7079,35 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | Slice t -> { kind = Slice (rename false t) }
       | RawPtr p -> { kind = RawPtr { p with ty = rename false p.ty } }
       | Array a -> { kind = Array { a with elem_ty = rename false a.elem_ty } }
+      | Closure c -> (
+          (* The closure's own type (in the environment): the regions of its captures, the last of its generic arguments, get
+             names too, so that its body is verified for all of them. The lifetimes of the items around it are left out of
+             VeriFast's type of the closure (G200), so they are left as they are. *)
+          match List.rev c.substs with
+          | ({ kind = Type { kind = Tuple upvars } } : D.generic_arg) :: rest ->
+              let upvars = List.map rename_cap upvars in
+              { kind = Closure { c with substs = List.rev (({ kind = Type { kind = Tuple upvars } } : D.generic_arg) :: rest) } }
+          | _ -> ty)
+      | _ -> ty
+    (* In a capture's type: every erased region gets a `'_closure_cap<i>`, outer first. *)
+    and rename_cap (ty : D.ty) : D.ty =
+      let region (r : D.region) = if r.id = "'<erased>" then fresh_cap () else r in
+      let arg (a : D.generic_arg) : D.generic_arg =
+        match a.kind with
+        | Lifetime r -> { kind = Lifetime (region r) }
+        | Type t -> { kind = Type (rename_cap t) }
+        | Const _ -> a
+      in
+      match ty.kind with
+      | Ref r ->
+          let region' = region r.region in
+          let ty' = rename_cap r.ty in
+          { kind = Ref { r with region = region'; ty = ty' } }
+      | Adt a -> { kind = Adt { a with substs = List.map arg a.substs } }
+      | Tuple tys -> { kind = Tuple (List.map rename_cap tys) }
+      | Slice t -> { kind = Slice (rename_cap t) }
+      | RawPtr p -> { kind = RawPtr { p with ty = rename_cap p.ty } }
+      | Array a -> { kind = Array { a with elem_ty = rename_cap a.elem_ty } }
       | _ -> ty
     in
     let inputs =
@@ -7003,7 +7116,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | [] -> []
     in
     let output = rename false output in
-    (inputs, output, !names)
+    (inputs, output, !names @ !cap_names)
 
   (* If `sig_only`, the function's declaration has no body: it is declared, with its generated contract, but not
      verified (see -trust_fn). *)
@@ -7121,9 +7234,26 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         in
         let* gens, gens_loc =
           if is_closure then
-            (* A verified closure has no generic parameters of its own (see `closure_bodies_to_verify`); its
-               lifetime parameters are the named regions of its inputs and output. *)
-            Ok (List.map (fun r -> (r, Hir.GenParamLifetime)) closure_lft_params, fn_sig_loc)
+            (* A verified closure has no generic parameters of its own (see `closure_bodies_to_verify`). Its type and const
+               parameters are those of the items around it (its type's arguments other than lifetimes and the last three, as in
+               its environment's type), in that order; its lifetime parameters are the named regions of its inputs, output and
+               captures. *)
+            let parent_params =
+              let closure_substs =
+                match inputs with
+                | { kind = Ref { ty = { kind = Closure { substs } } } } :: _ | { kind = Closure { substs } } :: _ -> substs
+                | _ -> []
+              in
+              let n = List.length closure_substs in
+              closure_substs
+              |> List.filteri (fun i _ -> i < n - 3)
+              |> List.filter_map (fun (arg : D.generic_arg) ->
+                     match arg.kind with
+                     | Type { kind = Param x } -> Some (x, Hir.GenParamType)
+                     | Const { kind = Param { name } } -> Some (name, Hir.GenParamConst)
+                     | _ -> None)
+            in
+            Ok (parent_params @ List.map (fun r -> (r, Hir.GenParamLifetime)) closure_lft_params, fn_sig_loc)
           else translate_hir_generics hir_gens_cpn
         in
         let early_bound_generic_param_names =
@@ -7479,7 +7609,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      (environment reference plus untupled arguments; see the exporter). This makes the closure a semantically
      well-typed value of its type, so passing it to a function is sound, except if its arguments or output
      mention a lifetime (see `closures_with_lifetimes_paths`: such a closure may not be passed). Only closures for which the
-     translation of the closure type (an empty struct, see `translate_ty`) is exact are verified:
+     translation of the closure type (see `translate_ty`) is exact are verified.
+     Since 2026-12-23 these include closures that capture by reference (at most 4 captures, each of a type `&X` or `&mut X`),
+     and closures inside items with type or const parameters: their type is std_capturing_closure_N_<Id, Args, U1..UN>, with the
+     type and const arguments of the items around them (Args) and the types of their captures (Ui), so the two conditions below
+     are relaxed for them: their ownership is that of their captures (prelude.rsspec), not trivial; and their type is exact up to
+     the lifetime arguments of the items around them, as below (G200). The capture lifetimes are lifetime parameters of the
+     body's contract (`name_closure_regions`) and are held by every call that passes the closure (`closures_with_lifetimes_paths`).
+     Otherwise (std_closure_<Id>):
      - the closure captures nothing (its tupled upvar type is `()`), so it is zero-sized and its ownership
        is trivial;
      - the closure is not inside an item with type or const parameters: its type arguments are the lifetime
@@ -7525,10 +7662,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             | { kind = Ref { ty = { kind = Closure { substs } } } } | { kind = Closure { substs } } -> Some substs
             | _ -> None
           in
+          (* Captures by reference only (`&X`, `&mut X`), at most 4 (prelude.rsspec has std_capturing_closure_0_ to _4_). A capture
+             by value would make its drop that of the closure, and is not supported. *)
+          let is_ref_capture (ty : D.ty) = match ty.kind with Ref _ -> true | _ -> false in
           let rec are_supported (substs : D.generic_arg list) =
             match substs with
-            | [ { kind = Type _ }; { kind = Type _ }; { kind = Type { kind = Tuple [] } } ] -> true
-            | { kind = Lifetime _ } :: substs -> are_supported substs
+            | [ { kind = Type _ }; { kind = Type _ }; { kind = Type { kind = Tuple upvars } } ] ->
+                List.length upvars <= 4 && List.for_all is_ref_capture upvars
+            (* The type and const arguments of the items around it are in VeriFast's type of the closure (see translate_ty). *)
+            | { kind = Lifetime _ | Type { kind = Param _ } | Const { kind = Param _ } } :: substs -> are_supported substs
             | _ -> false
           in
           match closure_substs with
@@ -11595,6 +11737,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                let output = D.decode_ty (BodyRd.output_get body_cpn) in
                let _, _, lft_params = name_closure_regions inputs output in
                List.exists (fun r -> r <> "'_closure_env") lft_params)
+        |> List.map BodyRd.def_path_get;
+      closures_with_sig_lifetimes_paths :=
+        closure_bodies_cpn
+        |> List.filter (fun body_cpn ->
+               let inputs = BodyRd.inputs_get_list body_cpn |> List.map D.decode_ty in
+               let output = D.decode_ty (BodyRd.output_get body_cpn) in
+               (* Without the environment (and so without the captures) *)
+               let args = match inputs with _ :: args -> args | [] -> [] in
+               let _, _, lft_params = name_closure_regions (({ kind = Tuple [] } : D.ty) :: args) output in
+               lft_params <> [])
         |> List.map BodyRd.def_path_get;
       let body_tr_defs_ctx =
         {
