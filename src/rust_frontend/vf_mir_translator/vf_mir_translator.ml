@@ -1900,6 +1900,23 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              (extract_implicit_outlives_clauses_from_generic_arg regions)
     | _ -> []
 
+  (* The implied bounds on type parameters: `&'r X` is well formed only if `X: 'r`, so every type parameter P that
+     occurs in X outlives 'r (the Reference, "Implied bounds"; as for the region bounds above, nested references give
+     the bound for each enclosing region). Result: (r, P) pairs. Only where a type parameter can occur: ADT arguments,
+     tuples, slices and references. *)
+  and extract_implicit_type_outlives_clauses regions ty =
+    match ty with
+    | `Ref (r, mut, ty) -> extract_implicit_type_outlives_clauses (r :: regions) ty
+    | `Adt (name, kind, args) ->
+        args
+        |> Util.flatmap (function
+             | `Type ty -> extract_implicit_type_outlives_clauses regions ty
+             | _ -> [])
+    | `Tuple tys -> Util.flatmap (extract_implicit_type_outlives_clauses regions) tys
+    | `Slice ty -> extract_implicit_type_outlives_clauses regions ty
+    | `Param p -> List.map (fun r -> (r, p)) regions
+    | _ -> []
+
   (* Whether a closure whose body is not verified, a closure that may not be called (`closures_with_lifetimes_paths`),
      or a function item, occurs in a type *)
   and ty_has_unverified_fn ({ kind } : D.ty) =
@@ -6006,7 +6023,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
 
   (* freeze_tparams: the type parameters for which rustc guarantees `T: Freeze`. As for Send and Sync, the fact is a
      precondition: the fn's verified callers have to prove it. *)
-  let gen_contract ?(freeze_tparams : string list = []) (adt_defs : Mir.adt_def_tr list) (contract_loc : Ast.loc)
+  let gen_contract ?(freeze_tparams : string list = []) ?(type_outlives_clauses : (string * string) list = []) (adt_defs : Mir.adt_def_tr list) (contract_loc : Ast.loc)
       (lft_vars : string list) (outlives_clauses : (string * string) list)
       (send_tparams : string list) (sync_tparams : string list)
       (params : (Ast.loc * string * Mir.ty_info) list)
@@ -6113,10 +6130,32 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                True contract_loc;
              ] )
     in
+    (* Implied bounds on type parameters: `P: 'r` becomes `lifetime_inclusion('r, lft_of_type::<P>())`. As the region
+       bounds above, a precondition: verified callers prove it; rustc has checked it for every other caller. *)
+    let type_outlives_asns =
+      type_outlives_clauses
+      |> List.map @@ fun (r, tparam) ->
+         Operation
+           ( contract_loc,
+             Eq,
+             [
+               CallExpr
+                 ( contract_loc,
+                   "lifetime_inclusion",
+                   [],
+                   [],
+                   [
+                     LitPat (Rust_parser.expr_of_lft_param contract_loc r);
+                     LitPat (CallExpr (contract_loc, "lft_of_type", [ IdentTypeExpr (contract_loc, None, tparam) ], [], [], Static));
+                   ],
+                   Static );
+               True contract_loc;
+             ] )
+    in
     let send_asns = send_tparams |> List.map (mk_send_tparam_asn contract_loc) in
     let sync_asns = sync_tparams |> List.map (mk_sync_tparam_asn contract_loc) in
     let freeze_asns = freeze_tparams |> List.map (mk_freeze_tparam_asn contract_loc) in
-    let pre_lft_tks = pre_lft_tks @ outlives_asns @ send_asns @ sync_asns @ freeze_asns in
+    let pre_lft_tks = pre_lft_tks @ outlives_asns @ type_outlives_asns @ send_asns @ sync_asns @ freeze_asns in
     let post_lft_tks =
       List.map (fun lft_var -> lft_token_b lit_pat_b lft_var) lft_vars
     in
@@ -7183,7 +7222,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                     | Nothing -> []
                   else []
                 in
-                gen_contract ~freeze_tparams body_tr_defs_ctx.adt_defs fn_sig_loc
+                (* Not for a fn of a trait impl, nor a trait's default fn: their contracts have to follow from the trait
+                   fn's, whose generated contract (translate_trait_required_fn) does not have these facts. *)
+                let type_outlives_clauses =
+                  if implemented_trait_fn_get body_cpn <> "" || is_trait_fn_get body_cpn then []
+                  else
+                    output :: inputs
+                    |> Util.flatmap (fun ty_cpn -> ty_cpn |> decode_ty |> extract_implicit_type_outlives_clauses [])
+                    |> List.sort_uniq compare
+                in
+                gen_contract ~freeze_tparams ~type_outlives_clauses body_tr_defs_ctx.adt_defs fn_sig_loc
                   lft_param_names outlives_clauses send_tparams sync_tparams
                   param_decls
                   (ret_place_loc, ret_ty_info)
