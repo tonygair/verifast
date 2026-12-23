@@ -1111,6 +1111,29 @@ mod mem {
 
     //@ fix MaybeUninit_is_init<T>(m: MaybeUninit<T>) -> bool { m.inner() != none }
 
+    /*@
+
+    // The value that an initialized MaybeUninit<T> holds (definitions only; for one that is not initialized, some value).
+    fix MaybeUninit_value<T>(m: MaybeUninit<T>) -> T { unwrap_or_else(default_value::<T>(), m.inner()) }
+
+    // An initialized MaybeUninit<T> whose value is owned by thread t.
+    pred_ctor MaybeUninit_init_own<T>(t: thread_id_t)(m: MaybeUninit<T>) = m.inner() == some(?v) &*& <T>.own(t, v);
+
+    @*/
+
+    // TRUSTED. core/src/mem/maybe_uninit.rs (toolchain nightly-2026-09-25), `impl<T, const N: usize> [MaybeUninit<T>; N]`:
+    // "Transposes a `[MaybeUninit<T>; N]` into a `MaybeUninit<[T; N]>`." The body is `unsafe { intrinsics::transmute_unchecked(self) }`
+    // ("T and MaybeUninit<T> have the same layout", as size_of_MaybeUninit and align_of_MaybeUninit say): the result has the same
+    // bytes. So if every element holds a T, the result holds the array of those T. Otherwise nothing is said. No memory, no ownership.
+    impl<T, N> [MaybeUninit<T>; N] {
+
+        fn transpose(self: [std::mem::MaybeUninit<T>; N]) -> std::mem::MaybeUninit<[T; N]>;
+        //@ req true;
+        //@ ens if forall(Array_elems(self), MaybeUninit_is_init) { result.inner() == some(Array_of_elems(map(MaybeUninit_value, Array_elems(self)))) } else { true };
+        //@ on_unwind_ens false;
+
+    }
+
     // TRUSTED. The spec of `[MaybeUninit<T>]::assume_init_ref` (the MIR translator maps it to this name). Safety (std
     // docs): "it is up to the caller to guarantee that every `MaybeUninit<T>` in the slice really is in an initialized state." The body is
     // a cast and a reborrow: the same address and length. The caller must show that it can read the whole slice. It gets that permission
@@ -4133,6 +4156,26 @@ mod iter {
 }
 
 mod array {
+
+    // TRUSTED. core/src/array/iter.rs (toolchain nightly-2026-09-25), `impl<T, const N: usize> IntoIter<T, N>`:
+    // `pub const unsafe fn new_unchecked(buffer: [MaybeUninit<T>; N], initialized: Range<usize>) -> Self`. Its safety section:
+    // "The `buffer[initialized]` elements must all be initialized. The range must be canonical, with
+    // `initialized.start <= initialized.end`. The range must be in-bounds for the array, with `initialized.end <= N`."
+    // The req is exactly that, and the caller gives up ownership of those elements: the iterator owns them (its `next` yields
+    // them and its drop drops them). The body is `IndexRange::new_unchecked(initialized.start, initialized.end)`, then
+    // `PolymorphicIter { alive, data: buffer }` in a ManuallyDrop: it moves the buffer and does nothing else.
+    // Nothing is said about the elements the iterator yields; the iterator's `own` stays abstract.
+    impl<T, N> IntoIter<T, N> {
+
+        unsafe fn new_unchecked(buffer: [std::mem::MaybeUninit<T>; N], initialized: std::ops::Range<usize>) -> IntoIter<T, N>;
+        /*@
+        req thread_token(?t) &*& initialized.start <= initialized.end &*& initialized.end <= int_of_const(typeid(N)) &*&
+            foreach(take(initialized.end - initialized.start, drop(initialized.start, Array_elems(buffer))), std::mem::MaybeUninit_init_own::<T>(t));
+        @*/
+        //@ ens thread_token(t) &*& <IntoIter<T, N>>.own(t, result);
+        //@ on_unwind_ens false;
+
+    }
 
     // TRUSTED (Ch22). For `start_bytes.into_iter().map(|i| i as u8).sum::<u8>()` in Chars::advance_by.
     // "Creates a consuming iterator, that is, one that moves each value out of the array (from start to end)." Nothing is said about the values.
