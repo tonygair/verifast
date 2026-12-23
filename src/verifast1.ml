@@ -5318,6 +5318,19 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       if assoc_type_is_sized traitName assocTypeName then Some true else None
     | _ -> failwith ("sizedness_of_type: unexpected type " ^ string_of_type t)
 
+  (* Rust: whether a pointer to [t] has a length as its metadata: [t] is a slice or a str, or a struct whose unsized tail (its last
+     field, nested) is one. Rust compares such pointers by address and length. *)
+  let rec rust_slice_like_pointee t =
+    match unfold_inferred_type t with
+      ConstPointee t | CellType t | ManuallyDropType t -> rust_slice_like_pointee t
+    | Str | Slice _ -> true
+    | StructType (sn, targs) ->
+      begin match List.assoc_opt sn struct_sizedness_map with
+        Some (Either.Right i) -> rust_slice_like_pointee (List.nth targs i)
+      | _ -> false
+      end
+    | _ -> false
+
   (* Whether the pointees [t1] and [t2] both end in the same type parameter T, directly or as the (nested) last field of a struct:
      e.g. `T` and `ArcInner<T>`. Rust reference, Dynamically sized types: the metadata of a pointer to a struct is that of a pointer to its
      last field. So whatever T is, pointers to [t1] and [t2] have the same kind of metadata, and casting one to the other (which rustc

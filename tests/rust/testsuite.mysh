@@ -520,6 +520,7 @@ verifast -allow_should_fail -allow_dead_code maybe_uninit_uninit.rs
 verifast -allow_should_fail -allow_dead_code mem_forget.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code ptr_wrapping_arith.rs
 verifast -allow_should_fail -allow_dead_code wrapping_byte_arith.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code raw_ptr_eq_address.rs
 verifast -allow_should_fail -allow_dead_code nonnull_read.rs
 verifast -allow_should_fail -allow_dead_code ptr_place_to_nonnull_frac.rs
 verifast parser_test.rs

@@ -3783,7 +3783,31 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       eval_h_core (true, heapReadonly || not e2_safe) h env e1 $. fun h env v1 ->
       eval_h_core (true, heapReadonly || not e1_safe) h env e2 $. fun h env v2 ->
       begin match t with
-        (PtrType tp | RustRefType (_, _, tp)) when not pure && not assume_no_provenance && not (ctxt#query (ctxt#mk_or (ctxt#mk_eq (mk_ptr_address v1) int_zero_term) (ctxt#mk_eq (mk_ptr_address v2) int_zero_term))) ->
+        (* `==` and `!=` on Rust raw pointers in real code (MIR's BinOp::Eq/Ne). Rust compares a thin raw pointer by its address only,
+           and a wide one by its address and its metadata; never by provenance (the docs of `impl PartialEq for *const T`). So two pointers
+           into different allocations, e.g. one past the end of one and the start of the next, can compare equal, and `p != q` means that
+           the addresses (or the metadata) differ. The branching below reads `!=` only as "not the same VeriFast pointer", which loses
+           that: from `ptr != end` nothing follows about `end as usize - ptr as usize` (vec::IntoIter for a ZST). Equal addresses still
+           say nothing about the provenance.
+           - A pointer to a type that is known to be Sized: only the address is compared. Such a pointer has no metadata in Rust, and a
+             VeriFast value of that type need not say so (G392), so its metadata must not be compared.
+           - A pointer to a slice, a str, or a struct whose unsized tail is one: the address and the length (`ptr_len`, which is how the
+             translator reads MIR's PtrMetadata). Not the metadata term itself: two terms can stand for the same length.
+           - Any other pointee (a trait object, or a type parameter that is not known to be Sized): the branching below, which is sound
+             but knows less. Its metadata in VeriFast is not known to be what Rust compares.
+           References are unchanged. So is a comparison where one side is known to have address 0 (`is_null`, `p == null_mut()`): it
+           compares the terms, as before. That is the same thing for a real pointer, since VeriFast reads a real pointer with address 0
+           as the null pointer (prelude_core.rsspec, at ptr_wrapping_add_sub), and proofs use `result == (p == 0)`. *)
+        PtrType tp when is_rust && not pure && (let tp = unfold_inferred_type tp in tp <> Void && (sizedness_of_type tp = Some true || rust_slice_like_pointee tp))
+          && not (ctxt#query (ctxt#mk_or (ctxt#mk_eq (mk_ptr_address v1) int_zero_term) (ctxt#mk_eq (mk_ptr_address v2) int_zero_term))) ->
+        let addr_eq = ctxt#mk_eq (mk_ptr_address v1) (mk_ptr_address v2) in
+        let eq =
+          if sizedness_of_type tp = Some true then addr_eq else
+          let len v = mk_app (ptr_len_symb ()) [v] in
+          ctxt#mk_and addr_eq (ctxt#mk_eq (len v1) (len v2))
+        in
+        cont h env (if op = Eq then eq else ctxt#mk_not eq)
+      | (PtrType tp | RustRefType (_, _, tp)) when not pure && not assume_no_provenance && not (ctxt#query (ctxt#mk_or (ctxt#mk_eq (mk_ptr_address v1) int_zero_term) (ctxt#mk_eq (mk_ptr_address v2) int_zero_term))) ->
         branch
           begin fun () ->
             assume (ctxt#mk_eq (mk_ptr_address v1) (mk_ptr_address v2)) $. fun () ->
