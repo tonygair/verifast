@@ -336,6 +336,26 @@ mod cmp {
 
     @*/
 
+    // TRUSTED (Ch28 H2, for `*x >= *y` on Ch28's big numbers). The contracts of a safe function with these signatures: each
+    // reference is shared for its lifetime, and the tokens come back. `partial_cmp` has no default body: every impl's own
+    // `partial_cmp` is checked against this contract (or, with -skip_specless_fns, reported as skipped). `ge` is the default
+    // method; core (cmp.rs): `self.partial_cmp(other).is_some_and(Ordering::is_ge)`. It calls only Self's `partial_cmp`, with
+    // the same two references, so it meets the same contract when `partial_cmp` does. An impl that overrides `ge` is checked
+    // against this contract.
+    trait PartialOrd<Rhs> {
+
+        fn partial_cmp<'a, 'b>(self: &'a Self, other: &'b Rhs) -> std::option::Option<std::cmp::Ordering>;
+        //@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& [_](<Self>.share('a, t, self)) &*& [?qb]lifetime_token('b) &*& [_](<Rhs>.share('b, t, other));
+        //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qb]lifetime_token('b) &*& <std::option::Option<std::cmp::Ordering>>.own(t, result);
+        //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qb]lifetime_token('b);
+
+        fn ge<'a, 'b>(self: &'a Self, other: &'b Rhs) -> bool;
+        //@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& [_](<Self>.share('a, t, self)) &*& [?qb]lifetime_token('b) &*& [_](<Rhs>.share('b, t, other));
+        //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qb]lifetime_token('b);
+        //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qb]lifetime_token('b);
+
+    }
+
     // TRUSTED, approved by Tony 2026-12-11 15:19 (S3 and S4, for Ch28's `order_eq` and `order_lt`): comparing two `Ordering`s
     // reads both, leaves them as they were, and returns. Nothing about the answer.
     impl std::cmp::PartialEq<std::cmp::Ordering> for std::cmp::Ordering {
