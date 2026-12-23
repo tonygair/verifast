@@ -1214,8 +1214,38 @@ and parse_decl = function%parser
     [%let ds = function%parser
        [
          (_, Kwd "for"); (_, Ident x); (_, Kwd "="); parse_type as tp;
+         [%let more = rep (function%parser [ (_, Kwd ","); (_, Ident y); (_, Kwd "="); parse_type as tpy ] -> (y, tpy))];
          (_, Kwd "{"); [%let ds = rep parse_decl]; (_, Kwd "}")
        ] ->
+       if more <> [] then
+         (* `impl<Ps, X1, ..., Xn> for X1 = Type1, ..., Xn = Typen { fn f<X1, ..., Xn>(...); }` (n >= 2): a specification
+            of `f` for the calls whose generic arguments match Type1, ..., Typen. The other parameters Ps of the impl
+            (lifetimes and types that occur in the Types) are bound by the match and are the parameters of the specialized
+            function, followed by f's own lifetime parameters. A call whose arguments do not match uses f's own contract,
+            if any. *)
+         let binds = (x, tp) :: more in
+         let xs = List.map fst binds in
+         let rec distinct = function [] -> true | y :: ys -> not (List.mem y ys) && distinct ys in
+         if not (distinct xs) then raise (ParseException (l, "`impl<Ts> for X1 = Type1, ...`: the Xi must be distinct"));
+         if not (List.for_all (fun y -> List.mem (y, {sized=true}) tparams) xs) then
+           raise (ParseException (l, "`impl<Ts> for X1 = Type1, ...`: each Xi must be a parameter in Ts"));
+         let pattern_params = List.filter (fun (y, _) -> not (List.mem y xs)) tparams in
+         ds |> List.flatten |> List.concat_map begin function
+             Func (l, k, tparams', rt, g, ps, nonghost_callers_only, ft, co, terminates, body, isVirtual, overrides) ->
+             let is_lifetime (y, _) = String.starts_with ~prefix:"'" y in
+             if List.map fst (List.filter (fun p -> not (is_lifetime p)) tparams') <> xs then
+               raise (ParseException (l, "Inside an `impl<Ts> for X1 = Type1, ...` block, each function's type parameters must be exactly X1, ... (besides lifetime parameters), in that order"));
+             if List.exists (fun (y, _) -> List.mem_assoc y pattern_params) tparams' then
+               raise (ParseException (l, "Inside an `impl<Ts> for X1 = Type1, ...` block, a function's lifetime parameter must not have the name of a parameter of the impl"));
+             let g_specialized = g ^ "::<" ^ String.concat ", " (List.map (fun (_, t) -> string_of_type_expr t) binds) ^ ">" in
+             let lft_params = List.filter is_lifetime tparams' in
+             let spec_params = pattern_params @ lft_params in
+             let targs = tparams' |> List.map (fun ((y, _) as p) -> if is_lifetime p then IdentTypeExpr (l, None, y) else List.assoc y binds) in
+             [Func (l, k, spec_params, rt, g_specialized, ps, nonghost_callers_only, ft, co, terminates, body, isVirtual, overrides);
+              FuncSpecializationDecl (l, g, true, g_specialized, spec_params, targs)]
+           | _ -> raise (ParseException (l, "Only function declarations are supported in this form of impl"))
+           end
+       else begin
        if tparams <> [x, {sized=true}] then raise (ParseException (l, "`impl<Ts> for T = Type` where Ts is not exactly T is not yet supported"));
        ds |> List.flatten |> List.concat_map begin function
            Func (l, k, tparams', rt, g, ps, nonghost_callers_only, ft, co, terminates, body, isVirtual, overrides) ->
@@ -1229,6 +1259,7 @@ and parse_decl = function%parser
             FuncSpecializationDecl (l, g, true, g_specialized, lft_params, targs)]
          | _ -> raise (ParseException (l, "Only function declarations are supported in this form of impl"))
          end
+       end
      | [ [%let ds = parse_impl_rest l tparams ] ] -> ds
     ]
   ] -> ds

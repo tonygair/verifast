@@ -214,6 +214,66 @@ mod iter {
         iter: I,
     }
 
+    // TRUSTED (Ch28 H4, for the big numbers' `add` and `sub`): `for (a, b) in iter::zip(x, y)` with x a `&mut [T]` and y a
+    // `&[T]`. Only for this pair of argument types (the specialization below); a zip of other iterators may run their code.
+    // std (iter/adapters/zip.rs): `zip(a, b)` is `ZipImpl::new(a.into_iter(), b.into_iter())`; both slice iterators are
+    // TrustedRandomAccess, so it keeps `index = 0` and `len = min(a.len(), b.len())`, and `next` gives, while `index < len`,
+    // the pair of references to the elements at `index` of each, and increments `index`; after that it gives `None` and
+    // changes nothing (MAY_HAVE_SIDE_EFFECT is false for slice iterators). No code of T runs. As for `IterMut::next`: the
+    // elements still to come are asked for, because references to them are made, and given back unchanged; the caller gets
+    // no more permission than it had (the result is two pointers). `x` must be a valid slice (slice_ptr_valid); y's
+    // elements must be there.
+    struct Zip<A, B>;
+
+    /*@
+    // The pairs that a Zip of a slice IterMut and a slice Iter still has to yield: Zip_len(z) of them, the i-th made of the
+    // elements at Zip_a(z) + i and Zip_b(z) + i.
+    fix Zip_a<'a, 'b, T>(z: Zip<std::slice::IterMut<'a, T>, std::slice::Iter<'b, T>>) -> *T;
+    fix Zip_b<'a, 'b, T>(z: Zip<std::slice::IterMut<'a, T>, std::slice::Iter<'b, T>>) -> *T;
+    fix Zip_len<'a, 'b, T>(z: Zip<std::slice::IterMut<'a, T>, std::slice::Iter<'b, T>>) -> usize;
+    @*/
+
+    impl<'a, 'b, T, A, B> for A = &'a mut [T], B = &'b [T] {
+
+        fn zip<A, B>(a: &'a mut [T], b: &'b [T]) -> std::iter::Zip<std::slice::IterMut<'a, T>, std::slice::Iter<'b, T>>;
+        //@ req [?f](a as *T)[..a.len()] |-> ?va &*& slice_ptr_valid::<T>(a as *T, a.len()) == true &*& [?g](b as *T)[..b.len()] |-> ?vb;
+        /*@
+        ens [f](a as *T)[..a.len()] |-> va &*& [g](b as *T)[..b.len()] |-> vb &*&
+            std::iter::Zip_a(result) == a as *T &*& std::iter::Zip_b(result) == b as *T &*&
+            std::iter::Zip_len(result) == if a.len() < b.len() { a.len() } else { b.len() };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
+    impl<'a, 'b, T> std::iter::IntoIterator for std::iter::Zip<std::slice::IterMut<'a, T>, std::slice::Iter<'b, T>> {
+
+        // `impl<I: Iterator> IntoIterator for I` returns `self`.
+        fn into_iter(self: std::iter::Zip<std::slice::IterMut<'a, T>, std::slice::Iter<'b, T>>) -> std::iter::Zip<std::slice::IterMut<'a, T>, std::slice::Iter<'b, T>>;
+        //@ req true;
+        //@ ens result == self;
+        //@ on_unwind_ens false;
+
+    }
+
+    impl<'a, 'b, T> std::iter::Iterator for std::iter::Zip<std::slice::IterMut<'a, T>, std::slice::Iter<'b, T>> {
+
+        fn next<'c>(self: &'c mut std::iter::Zip<std::slice::IterMut<'a, T>, std::slice::Iter<'b, T>>) -> std::option::Option<(&'a mut T, &'b T)>;
+        //@ req *self |-> ?z &*& [?f](std::iter::Zip_a(z))[..std::iter::Zip_len(z)] |-> ?va &*& [?g](std::iter::Zip_b(z))[..std::iter::Zip_len(z)] |-> ?vb;
+        /*@
+        ens *self |-> ?z1 &*& [f](std::iter::Zip_a(z))[..std::iter::Zip_len(z)] |-> va &*& [g](std::iter::Zip_b(z))[..std::iter::Zip_len(z)] |-> vb &*&
+            match result {
+                Option::None => std::iter::Zip_len(z) == 0 &*& z1 == z,
+                Option::Some(p) => 0 < std::iter::Zip_len(z) &*&
+                    p.0 as *T == std::iter::Zip_a(z) &*& p.1 as *T == std::iter::Zip_b(z) &*&
+                    std::iter::Zip_a(z1) == std::iter::Zip_a(z) + 1 &*& std::iter::Zip_b(z1) == std::iter::Zip_b(z) + 1 &*&
+                    std::iter::Zip_len(z1) == std::iter::Zip_len(z) - 1
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
     // Approved 2026-12-15, S8 (bignum `Ord::cmp`): `iter().cloned().rev()` on a slice, and `cmp` of two of those, for T = u64 and T = u8 only.
     struct Cloned<I> {
         it: I,
@@ -441,6 +501,14 @@ mod num {
         //@ ens true;
         //@ on_unwind_ens false;
 
+        // TRUSTED (Ch28 H3, for the big numbers' `add` and `sub`): only that it returns, without touching memory, as for
+        // `carrying_mul`. Nothing is said about the result. std (uint_macros.rs): two `overflowing_add`s and an `|` of the two
+        // carries; it cannot panic.
+        fn carrying_add(self: u64, rhs: u64, carry: bool) -> (u64, bool);
+        //@ req true;
+        //@ ens true;
+        //@ on_unwind_ens false;
+
     }
 
     // TRUSTED, approved by Tony 2026-12-11 11:29 (for Ch28's `Big8x3::mul_small`, the u8 instance of the bignum macro): the u64
@@ -449,6 +517,12 @@ mod num {
     impl u8 {
 
         fn carrying_mul(self: u8, rhs: u8, carry: u8) -> (u8, u8);
+        //@ req true;
+        //@ ens true;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch28 H3): the u64 `carrying_add` spec above, word for word, with u8 (the u8 instance of the bignum macro).
+        fn carrying_add(self: u8, rhs: u8, carry: bool) -> (u8, bool);
         //@ req true;
         //@ ens true;
         //@ on_unwind_ens false;
