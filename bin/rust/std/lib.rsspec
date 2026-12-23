@@ -1270,8 +1270,10 @@ mod ptr {
     // TRUSTED. The specs of the methods `<*const T>::wrapping_byte_add`/`_sub` and `<*mut T>::wrapping_byte_add`/`_sub`, for a Sized T
     // only (the MIR translator maps them to these names). core defines them as
     // `self.cast::<u8>().wrapping_add(count).with_metadata_of(self)` (wrapping_sub for _sub). For a Sized T, `with_metadata_of`
-    // is the cast back to `*T`; the step is in bytes, also if T is zero-sized. They are safe, never UB, and keep the provenance;
-    // nothing is said about the limits of the result. Its address is given by ptr_wrapping_add_u8_address/_sub_ (prelude_core).
+    // is the cast back to `*T`; the step is in bytes, also if T is zero-sized. They are safe and never UB. SOUNDNESS: in Rust
+    // the result keeps the provenance, but this spec does not say so, and says nothing of the limits of the result: VeriFast takes
+    // every real pointer to be within the limits of its provenance, so "same provenance" would let a wrap out of bounds prove false.
+    // Its address is given by ptr_wrapping_add_u8_address/_sub_ (prelude_core).
     fn wrapping_byte_add<T>(p: *T, count: usize) -> *T;
     //@ req true;
     //@ ens result == ptr_wrapping_add(p as *u8, count) as *T;
