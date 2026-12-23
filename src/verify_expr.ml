@@ -3381,6 +3381,10 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         cont h env (get_unique_var_symb "empty_array" tp)
       | _ -> eval_h h env w cont
       end
+    | WFunCall (l, "#rust_repeat_array", [], [w; value], Static) ->
+      (* `[x; N]` with a const parameter N (see verifast1.ml): x is evaluated once; value is the array of N copies of it. *)
+      eval_h h env w $. fun h env v ->
+      cont h env (eval None (("#repeat_elem", v)::env) value)
     | WFunCall (l, "#verifast_unchecked_transmute", [], [], Static) ->
       assert_false h env l "This transmute is not supported: VeriFast cannot check that the result is a valid value of its type, or does not know which value it is" None
     | WFunCall (l, "#verifast_unsupported_unsizing", [], [StringLit (_, types)], Static) ->

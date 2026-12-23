@@ -4637,7 +4637,30 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           (* `[x; N]` with a literal length N: assign the (Copy) operand to each of the N elements, as for an
              array aggregate `[x, x, ..., x]`. *)
           let open RepeatData in
-          let* count_expr = translate_ty_const (D.decode_ty_const (count_get repeat_data_cpn)) loc in
+          let count_const = D.decode_ty_const (count_get repeat_data_cpn) in
+          begin match count_const.kind with
+          | Param { name } ->
+              (* `[x; N]` with a const parameter N (rustc requires x to be Copy or a constant). x is evaluated once; the array gets the
+                 value whose elements are N copies of it, Array_of_elems(repeat(nat_of_int(int_of_const(typeid(N))), x)), written as one
+                 value (see #rust_repeat_array in verifast1.ml and verify_expr.ml). Copying a value gives no ownership: a proof that needs
+                 the elements' `own` must still show it for each one. *)
+              let* tmp_rvalue_binders, operand_exprs =
+                translate_operands [ (operand_get repeat_data_cpn, loc) ]
+              in
+              let operand_expr = List.hd operand_exprs in
+              let len_ty = Ast.IdentTypeExpr (loc, None, name) in
+              let init_stmts_builder (lhs_place, lhs_place_is_mutable) =
+                tmp_rvalue_binders
+                @ [ Ast.ExprStmt
+                      (Ast.AssignExpr
+                         ( loc,
+                           lhs_place,
+                           (if lhs_place_is_mutable then Ast.Mutation else Ast.Initialization),
+                           Ast.CallExpr (loc, "#rust_repeat_array", [ len_ty ], [], [ LitPat operand_expr ], Static) )) ]
+              in
+              Ok (`TrRvalueAggregate init_stmts_builder)
+          | _ ->
+          let* count_expr = translate_ty_const count_const loc in
           let* count =
             match count_expr with
             | Ast.CastExpr (_, _, Ast.IntLit (_, n, _, _, _)) -> Ok (Big_int.int_of_big_int n)
@@ -4672,6 +4695,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                          operand_expr )))
           in
           Ok (`TrRvalueAggregate init_stmts_builder)
+          end
       | Ref ref_data_cpn ->
           let open RefData in
           let region_cpn = region_get ref_data_cpn in

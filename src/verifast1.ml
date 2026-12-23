@@ -6047,6 +6047,25 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (* Emitted by the Rust frontend for `e = []` and `e = [x; 0]`. *)
       let (w, t, _) = check e in
       (WFunCall (l, "#rust_write_empty_array", [], [w], Static), t, None)
+    | CallExpr (l, "#rust_repeat_array", [len_te], [], [LitPat e], Static) when is_rust && inAnnotation <> Some true ->
+      (* Emitted by the Rust frontend for `[x; N]` with a const parameter N: the array value whose elements are N copies of x,
+         Array_of_elems::<T, N>(repeat(nat_of_int(int_of_const(typeid(N))), x)). The pure functions are those of the spec files,
+         looked up by their names at the root (a crate cannot declare others there), so no crate function can stand for them. *)
+      let (w, t, _) = check e in
+      let n = check_pure_type ("", []) tparams Real len_te in
+      begin match n with
+        RealTypeParam _ | GhostTypeParam _ | BoundedGhostTypeParam _ -> () (* The translator emits this only for a ConstKind::Param of rustc. *)
+      | _ -> static_error l ("An array repeat expression whose length is not a const parameter or a literal is not supported: " ^ string_of_type n) None
+      end;
+      let pure_func g =
+        match try_assoc g purefuncmap with
+          Some _ -> g
+        | None -> static_error l (Printf.sprintf "Pure function %s, which `[x; N]` uses, is missing from the spec files" g) None
+      in
+      let count = WPureFunCall (l, pure_func "int_of_const", [], [TypeInfo (l, n)]) in
+      let elems = WPureFunCall (l, pure_func "repeat", [t], [WPureFunCall (l, pure_func "nat_of_int", [], [count]); WVar (l, "#repeat_elem", LocalVar)]) in
+      let value = WPureFunCall (l, pure_func "Array_of_elems", [t; n], [elems]) in
+      (WFunCall (l, "#rust_repeat_array", [], [w; value], Static), StaticArrayType (t, n), None)
     | CallExpr (l, "#reborrow_ref_or_create_ref", [], [], [LitPat e_place_addr; LitPat e_create; LitPat e_reborrow], Static) when is_rust ->
       (* Emitted by the Rust frontend for a shared reborrow `&*r` (see there): the address r of the place, and a call of create_ref
          and one of the reborrow rule, both for r. verify_expr.ml picks one of the two calls. *)
