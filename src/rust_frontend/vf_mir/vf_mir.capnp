@@ -883,6 +883,14 @@ struct TerminatorKind {
         # steps on the path where the call unwinds, run before the unwind action. See preprocessor.rs, GhostRangeKind::OnUnwind.
         onUnwindGhost @11: Option(Annotation);
         isAsRefOfCells @12: Bool; # A call of NonNull::<T>::as_ref, where T is or has an UnsafeCell, or is a slice of such elements
+        # A call of `<S as ExactSizeIterator>::len` that runs the trait's provided body, for a struct S of this crate. The exporter read
+        # that body in the MIR of the core library: it calls `<S as Iterator>::size_hint(self)` and, if the result r has
+        # `r.1 == Some(r.0)`, returns `r.0` and does nothing else. This is that call of size_hint, for the translator, which
+        # proves `r.1 == Some(r.0)`. Not used by the refinement checker. See provided_len.rs.
+        lenViaSizeHint @13: Option(Operand);
+        # If that len was called for `&mut S` (core's impl for `&mut I`, whose len is `(**self).len()`): `&**x`, for len's argument x.
+        # The call of size_hint gets this reference instead of x.
+        lenViaSizeHintArg @14: Option(Rvalue);
     }
 
     struct DropData {

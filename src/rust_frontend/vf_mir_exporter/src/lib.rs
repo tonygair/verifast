@@ -46,6 +46,7 @@ extern crate rustc_span;
 extern crate rustc_trait_selection;
 
 mod array_to_slice;
+mod provided_len;
 mod callee_bounds;
 mod clause_lifetimes;
 mod comparison_text;
@@ -4471,6 +4472,14 @@ use rustc_span::RemapPathScopeComponents;
                 } => {
                     let mut fn_call_data_cpn = terminator_kind_cpn.init_call();
                     fn_call_data_cpn.set_is_array_to_slice_coercion(crate::array_to_slice::is_replaceable_by_coercion(tcx, enc_ctx.body(), terminator_kind));
+                    if let Some(size_hint) = crate::provided_len::size_hint_call(tcx, enc_ctx.body(), terminator_kind, *fn_span) {
+                        let operand_cpn = fn_call_data_cpn.reborrow().init_len_via_size_hint().init_something();
+                        Self::encode_operand(tcx, enc_ctx, &size_hint.func, operand_cpn);
+                        if let Some(reborrow) = &size_hint.reborrowed_arg {
+                            let rvalue_cpn = fn_call_data_cpn.reborrow().init_len_via_size_hint_arg().init_something();
+                            Self::encode_rvalue(tcx, enc_ctx, *fn_span, reborrow, rvalue_cpn);
+                        }
+                    }
                     Self::encode_fn_call_data(
                         tcx,
                         enc_ctx,

@@ -2997,7 +2997,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | FnCallResult of Ast.expr
       | FnCallOutcome of Ast.expr (* 'returning(result)' or 'unwinding' *)
 
-    let translate_fn_call_rexpr (callee_cpn : OperandRd.t)
+    (* translate_rvalue, which is defined below; for the reborrow that a call of len for `&mut S` gives size_hint (provided_len.rs). *)
+    let translate_reborrow_ref : (RvalueRd.t -> Ast.loc -> Ast.expr) option ref = ref None
+
+    let translate_fn_call_rexpr ?(args_override : Ast.expr list option) (callee_cpn : OperandRd.t)
         (args_cpn : OperandRd.t list) (call_loc : Ast.loc) (fn_loc : Ast.loc)
         (ghost_generic_arg_list_opt_cpn : OptionRd.t) (real_substs : D.generic_arg list) (trait_args_unknown : bool) (bounds_unknown : bool) =
       let has_closure_substs =
@@ -3031,6 +3034,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       (* Todo @Nima: There should be a way to get separated source spans for args *)
       let args = List.map (fun arg_cpn -> (arg_cpn, fn_loc)) args_cpn in
       let* tmp_rvalue_binders, args =
+        match args_override with
+        | Some args -> Ok ([], args)
+        | None ->
         Rocq_writer.rocq_print_big_record_field TranslatorArgs.rocq_writer "args" @@ fun () ->
         translate_operands_core true args
       in
@@ -3636,7 +3642,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       Rocq_writer.rocq_print_application TranslatorArgs.rocq_writer "Call" @@ fun () ->
       Rocq_writer.rocq_print_argument TranslatorArgs.rocq_writer @@ fun () ->
       Rocq_writer.rocq_print_big_record TranslatorArgs.rocq_writer @@ fun () ->
-      let func_cpn = func_get fn_call_data_cpn in
+      (* A call of the provided `ExactSizeIterator::len` for a struct of this crate, which the exporter recognized (provided_len.rs): it is
+         the call of size_hint that the provided body starts with. Its result r must have `r.1 == Some(r.0)`, which is proved
+         here; then the provided body returns r.0 and does nothing else. *)
+      let len_via_size_hint =
+        match OptionRd.get (len_via_size_hint_get fn_call_data_cpn) with
+        | Nothing -> None
+        | Something ptr_cpn -> Some (VfMirRd.of_pointer ptr_cpn : OperandRd.t)
+        | Undefined _ -> None
+      in
+      let func_cpn = match len_via_size_hint with Some size_hint -> size_hint | None -> func_get fn_call_data_cpn in
       let fn_span_cpn = call_span_get fn_call_data_cpn in
       let* fn_loc = translate_span_data fn_span_cpn in
       (* SOUNDNESS (G258): the memory can be gone, and the contract of as_ref does not ask for it. *)
@@ -3649,11 +3664,26 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let ghost_generic_arg_list_opt_cpn =
         ghost_generic_arg_list_get fn_call_data_cpn
       in
+      (* For `&mut S`: size_hint is given `&**x`, made as the MIR statement `r = &**x` would be, before the call. *)
+      let reborrow_binders, args_override =
+        match len_via_size_hint, OptionRd.get (len_via_size_hint_arg_get fn_call_data_cpn) with
+        | Some _, Something ptr_cpn ->
+            let translate = match !translate_reborrow_ref with Some f -> f | None -> failwith "translate_reborrow_ref" in
+            let reborrow = translate (VfMirRd.of_pointer ptr_cpn : RvalueRd.t) fn_loc in
+            let x = "#len_reborrow" in
+            ([ Ast.DeclStmt (fn_loc, [ (fn_loc, None, x, Some reborrow, (ref false, ref None)) ]) ], Some [ Ast.Var (fn_loc, x) ])
+        | None, Something _ -> Ast.static_error fn_loc "A reborrow for len without its size_hint call" None
+        | _ -> ([], None)
+      in
       let* fn_call_tmp_rval_ctx, fn_call_rexpr =
-        translate_fn_call_rexpr func_cpn args_cpn loc fn_loc
-          ghost_generic_arg_list_opt_cpn (List.map D.decode_generic_arg (real_substs_get_list fn_call_data_cpn)) (trait_args_unknown_get fn_call_data_cpn)
+        translate_fn_call_rexpr ?args_override func_cpn args_cpn loc fn_loc
+          ghost_generic_arg_list_opt_cpn
+          (* The real generic args are those of len's call (for `&mut S`, Self is `&mut S`); size_hint's are in its operand. *)
+          (if len_via_size_hint <> None then [] else List.map D.decode_generic_arg (real_substs_get_list fn_call_data_cpn))
+          (trait_args_unknown_get fn_call_data_cpn)
           (bounds_unknown_get fn_call_data_cpn)
       in
+      let fn_call_tmp_rval_ctx = reborrow_binders @ fn_call_tmp_rval_ctx in
       (* T5, Approved 2026-12-15: the S of an `on_unwind` block for this call, on its unwinding branch (see `on_unwind_branch`). *)
       let on_unwind_stmts =
         match fn_call_rexpr with
@@ -3744,12 +3774,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               end
             end;
             let assignment e =
-              Ast.ExprStmt
-                (Ast.AssignExpr
-                   ( loc,
-                     dst,
-                     (if dst_is_mutable then Mutation else Initialization),
-                     e ))
+              let assign e =
+                Ast.ExprStmt
+                  (Ast.AssignExpr
+                     ( loc,
+                       dst,
+                       (if dst_is_mutable then Mutation else Initialization),
+                       e ))
+              in
+              match len_via_size_hint with
+              | None -> assign e
+              | Some _ ->
+                  (* `len(x)` is `{ let r = size_hint(x); r.0 }`, given that `r.1 == Some(r.0)`. *)
+                  let r = "#len_size_hint" in
+                  let field i = Ast.Select (loc, Ast.Var (loc, r), i) in
+                  let some_lower = Ast.CallExpr (loc, "std::option::Option::Some", [], [], [ Ast.LitPat (field "0") ], Ast.Static) in
+                  Ast.BlockStmt
+                    ( loc,
+                      [],
+                      [
+                        Ast.DeclStmt (loc, [ (loc, None, r, Some e, (ref false, ref None)) ]);
+                        Ast.PureStmt (loc, Ast.Assert (loc, Ast.ExprAsn (loc, Ast.Operation (loc, Ast.Eq, [ field "1"; some_lower ]))));
+                        assign (field "0");
+                      ],
+                      loc,
+                      ref [] )
             in
             let call_stmt =
               match fn_call_rexpr with
@@ -5000,6 +5049,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                    List.map (fun v -> Ast.LitPat v) (place_expr :: discriminant_values),
                    Static )))
       | Undefined _ -> Error (`TrRvalue "Unknown Rvalue kind")
+
+    let () =
+      translate_reborrow_ref :=
+        Some
+          (fun rvalue_cpn loc ->
+            match translate_rvalue rvalue_cpn loc with
+            | Ok (`TrRvalueExpr e) -> e
+            | _ -> Ast.static_error loc "The reborrow for len (`&**self`) could not be translated" None)
 
     let translate_statement_kind (statement_kind_cpn : StatementKindRd.t)
         (loc : Ast.loc) =
