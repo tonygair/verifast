@@ -3466,12 +3466,35 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let variant_chunk =
         h |> List.find_opt (function Chunk ((g, true), [t'], _, a'::_, _) -> g == enum_variant_symb && unfold_inferred_type_deep t' = unfold_inferred_type_deep t && definitely_equal a' a | _ -> false)
       in
-      (* Ch16: for an Option<T>, a [f]Option_Some::<T>(a) chunk (std's open_points_to_Option_Some, bin/rust/std/lib.rsspec) owns
-         the discriminant of the Option at a, which is Some (index 1) as long as any fraction of it exists. *)
+      (* Ch16 (Fuse): the discriminant of the Option<T> at a is read as Some (index 1) only if the heap holds both a fraction of
+         std's Option_Some::<T>(a) AND a fraction of a typed, initialized points_to::<T> chunk for the payload at
+         Option_Some_0_ptr::<T>(a), the two chunks that open_points_to_Option_Some gives (bin/rust/std/lib.rsspec).
+         SOUNDNESS: this answer is derivable from std's own lemmas: split both chunks to a common fraction g, close them with
+         close_points_to_Option_Some into [g] *a |-> Option::Some(v0), read the discriminant from that chunk as before, and open it
+         again. Option_Some alone is NOT enough: when T has a niche (NonNull, &T, &mut T, Box, NonZero, bool, char, an Option, many
+         enums, or a type parameter that may be one of them), Option<T> has no tag and its discriminant is the payload's own bytes,
+         which the holder of the payload chunk may rewrite (to None's bit pattern) or write while this read runs (a data race).
+         A fraction of the typed payload chunk means those bytes are a valid T, which is never None's niche value, and that no one
+         can write them while it is held. Only the generic points_to chunk counts: not points_to_ (maybe uninitialized), not the
+         payload's bytes, not its fields split off. *)
       let option_some_chunk =
         if variant_chunk <> None || i <> "std::option::Option" || not (List.mem_assoc "std::option::Option_Some" predfammap) then None else
-        let option_some_symb = get_pred_symb "std::option::Option_Some" in
-        h |> List.find_opt (function Chunk ((g, true), [t'], _, [a'], _) -> g == option_some_symb && [unfold_inferred_type_deep t'] = List.map unfold_inferred_type_deep targs && definitely_equal a' a | _ -> false)
+        match targs with
+          [tp] when List.mem_assoc "std::option::Option_Some_0_ptr" purefuncmap ->
+          let option_some_symb = get_pred_symb "std::option::Option_Some" in
+          let option_some = h |> List.find_opt (function Chunk ((g, true), [t'], _, [a'], _) -> g == option_some_symb && [unfold_inferred_type_deep t'] = List.map unfold_inferred_type_deep targs && definitely_equal a' a | _ -> false) in
+          begin match option_some with
+            None -> None
+          | Some _ ->
+            let (_, tparams, _, _, payload_ptr_symb) = List.assoc "std::option::Option_Some_0_ptr" purefuncmap in
+            let Some tpenv = zip tparams targs in
+            let targs_typeids = tpenv |> flatmap (fun (x, tp) -> if tparam_carries_typeid x then [typeid_of_core l env tp] else []) in
+            let payload_addr = mk_app payload_ptr_symb (targs_typeids @ [a]) in
+            match lookup_points_to_chunk_core h (generic_points_to_symb ()) [strip_cell_marks tp] payload_addr with
+              None -> None
+            | Some _ -> option_some
+          end
+        | _ -> None
       in
       let variant_chunk =
         match option_some_chunk with

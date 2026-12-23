@@ -1,7 +1,8 @@
 // Ch16 (Fuse's `match self.iter { Some(ref mut iter) => .. }` on an `Option<I>`, I generic). The address of the payload
 // `&(o as Some).0` of a generic Option<T> is std's `Option_Some_0_ptr::<T>(&o)`, at which open_points_to_Option_Some puts the
-// payload's points-to (bin/rust/std/lib.rsspec). While the Option is open, the [f]Option_Some::<T>(&o) chunk owns the
-// discriminant, so a discriminant read of the place is answered from it: Some.
+// payload's points-to (bin/rust/std/lib.rsspec). While the Option is open, a discriminant read of the place is answered Some
+// if a fraction of the [f]Option_Some::<T>(&o) chunk AND a fraction of the typed payload chunk are held (for a T with a niche,
+// the discriminant is the payload's bytes; see ch16_option_discr_niche.rs, _race.rs and _zero.rs).
 
 #![allow(dead_code)]
 

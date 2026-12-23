@@ -369,6 +369,10 @@ verifast -allow_should_fail -allow_dead_code init_ref_frozen.rs
 verifast -allow_should_fail -allow_dead_code init_ref_frozen_slice.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code reborrow_shared_precreated.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code ch16_option_some_place.rs
+verifast -allow_should_fail -allow_dead_code ch16_option_discr_niche.rs
+verifast -allow_should_fail -allow_dead_code -allow_assume ch16_option_discr_race.rs
+verifast -allow_should_fail -allow_dead_code ch16_option_discr_zero.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ch16_option_discr_zero.rs
 verifast -skip_specless_fns -allow_dead_code ch16_variant_place_other_generic_enum.rs | grep "error: Taking the address of a field of a variant of a generic enum is not supported."
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code ch16_share_copy.rs
 verifast -skip_specless_fns -allow_should_fail -allow_dead_code ch16_clone_reborrow.rs
