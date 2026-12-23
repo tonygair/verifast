@@ -551,6 +551,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code raw_slice_get_
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code call_contract.rs
 !verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/unused.rs
 !verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/local.rs
+!verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/local_impl.rs
 !verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/no_such_alt.rs
 !verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/two_calls.rs
 !verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/one_past_end.rs
