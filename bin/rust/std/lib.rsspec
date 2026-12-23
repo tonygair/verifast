@@ -3108,6 +3108,13 @@ mod alloc {
         req type_interp::<A>() &*& [_]Allocator_share(k, t, l, ?alloc_id) &*& lifetime_inclusion(k1, k) == true;
         ens type_interp::<A>() &*& [_]Allocator_share(k1, t, l, alloc_id);
     
+    // TRUSTED (issue 610, shared form). Allocator_upcast for a shared allocator, as share_subtype is own_mono for <T>.share:
+    // when A0 <: A1, &'k A0 <: &'k A1, and subtyping does nothing at run time, so the shared A0 allocator at l is a shared A1
+    // allocator at the same place, with the same alloc_id. One way only; it gives no is_subtype_of fact.
+    lem Allocator_share_upcast<A0, A1>(l: *A0);
+        req type_interp::<A0>() &*& type_interp::<A1>() &*& [_]Allocator_share::<A0>(?k, ?t, l, ?alloc_id) &*& is_subtype_of::<A0, A1>() == true;
+        ens type_interp::<A0>() &*& type_interp::<A1>() &*& [_]Allocator_share::<A1>(k, t, l as *A1, alloc_id);
+
     lem Allocator_sync<A>(t1: thread_id_t);
         req type_interp::<A>() &*& is_Sync(typeid(A)) == true &*& [_]Allocator_share::<A>(?k, ?t0, ?l, ?alloc_id);
         ens type_interp::<A>() &*& [_]Allocator_share::<A>(k, t1, l, alloc_id);

@@ -7933,7 +7933,34 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             (*body*),
             false (*virtual*),
             [] (*overrides*) );
-      ],
+      ]
+      (* TRUSTED, like S_upcast. The Reference (Subtyping and Variance): S<..0> is a subtype of S<..1> when each parameter is
+         related as its variance (computed by rustc, the same variances as the obligations here) says: covariant ones X0 <: X1
+         (lifetimes: 'x0 outlives 'x1), contravariant ones X1 <: X0, invariant ones equal (they are not split). Not generated
+         when a parameter is bivariant. Needed where an obligation of an enclosing struct calls this struct's S_share_upcast,
+         which asks for `is_subtype_of::<S<..0>, S<..1>>()` (RawVec's field `inner: RawVecInner<A>`). *)
+      @ (if List.exists (fun v -> v = VarianceRd.Bivariant) variances then []
+         else
+           [
+             Func
+               ( adt_def_loc,
+                 Lemma (false, None),
+                 vf_tparams,
+                 None,
+                 name ^ "_subtype",
+                 [],
+                 false,
+                 (None, None),
+                 Some
+                   ( List.fold_left (fun a1 a2 -> Sep (adt_def_loc, a1, a2)) (EmpAsn adt_def_loc) (lft_param_pres @ tparam_pres),
+                     ("result", ExprAsn (adt_def_loc, CallExpr (adt_def_loc, "is_subtype_of", [ tp0; tp1 ], [], [], Static))) ),
+                 false,
+                 Some
+                   ( [ ExprStmt (CallExpr (adt_def_loc, "#assume", [], [], [ LitPat (False adt_def_loc) ], Static)) ],
+                     adt_def_loc ),
+                 false,
+                 [] );
+           ]),
       (* The same obligation for a user-written `.share` (G132): `&S<..0>` is a subtype of `&S<..1>`, so safe code can turn
          the one into the other. A `.share` whose shared state is written is easily not covariant although `.own` is. *)
       let share_asn targs l =
