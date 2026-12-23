@@ -1121,7 +1121,7 @@ mod mem {
 
     @*/
 
-    // TRUSTED. core/src/mem/maybe_uninit.rs (toolchain nightly-2026-09-25), `impl<T, const N: usize> [MaybeUninit<T>; N]`:
+    // TRUSTED. core/src/mem/maybe_uninit.rs lines 1671-1689 (toolchain nightly-2026-09-25), `impl<T, const N: usize> [MaybeUninit<T>; N]`:
     // "Transposes a `[MaybeUninit<T>; N]` into a `MaybeUninit<[T; N]>`." The body is `unsafe { intrinsics::transmute_unchecked(self) }`
     // ("T and MaybeUninit<T> have the same layout", as size_of_MaybeUninit and align_of_MaybeUninit say): the result has the same
     // bytes. So if every element holds a T, the result holds the array of those T. Otherwise nothing is said. No memory, no ownership.
@@ -4160,7 +4160,7 @@ mod array {
     // TRUSTED. core/src/array/iter.rs (toolchain nightly-2026-09-25), `impl<T, const N: usize> IntoIter<T, N>`:
     // `pub const unsafe fn new_unchecked(buffer: [MaybeUninit<T>; N], initialized: Range<usize>) -> Self`. Its safety section:
     // "The `buffer[initialized]` elements must all be initialized. The range must be canonical, with
-    // `initialized.start <= initialized.end`. The range must be in-bounds for the array, with `initialized.end <= N`."
+    // `initialized.start <= initialized.end`. The range must be in-bounds for the buffer, with `initialized.end <= N`."
     // The req is exactly that, and the caller gives up ownership of those elements: the iterator owns them (its `next` yields
     // them and its drop drops them). The body is `IndexRange::new_unchecked(initialized.start, initialized.end)`, then
     // `PolymorphicIter { alive, data: buffer }` in a ManuallyDrop: it moves the buffer and does nothing else.
