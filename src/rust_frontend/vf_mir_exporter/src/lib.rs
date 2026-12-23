@@ -2810,6 +2810,8 @@ use rustc_span::RemapPathScopeComponents;
                 let sig_lifetimes = crate::named_closures::closure_sig_parent_lifetimes(tcx, def_id);
                 body_cpn.fill_closure_sig_parent_lifetimes(sig_lifetimes.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter());
             }
+            let fn_called_params = crate::named_closures::fn_called_type_params(tcx, def_id, body);
+            body_cpn.fill_fn_called_type_params(fn_called_params.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter());
             let only_called_params = crate::named_closures::only_called_type_params(tcx, def_id, body);
             body_cpn.fill_only_called_type_params(only_called_params.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter());
 

@@ -85,7 +85,8 @@ unsafe fn fold_local_type<'a>(it: std::slice::Iter<'a, u8>, init: Acc) -> Acc
 }
 
 // A closure that captures a variable: verified since 2026-12-23 (closure_capture/), but the call does not name and hold the capture's
-// lifetime, so it is refused. (Its body is refused too: an `Fn` closure cannot yet read a capture through its shared environment.)
+// lifetime, so it is refused. (Its body is refused too: the capture is `&&u8`, and VeriFast cannot yet read a reference through
+// the share of a reference type.)
 unsafe fn fold_capture<'a>(it: std::slice::Iter<'a, u8>, y: &'a u8) -> u64
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
 //@ ens thread_token(t) &*& [q]lifetime_token('a);

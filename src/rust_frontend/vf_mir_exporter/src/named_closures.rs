@@ -438,6 +438,107 @@ fn is_only_called<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, param: ty::Pa
     calls == 1
 }
 
+/// See `Body.fnCalledTypeParams` (2026-12-23). The type parameters P of a fn such that all that its body does with P, and with values of
+/// type P, is: have them as locals (arguments included) of type P; move them between such locals; borrow such a local (`&p`, `&mut p`)
+/// into a local of type `&P` or `&mut P`; give such a borrow, or such a local, as the first argument of `<P as Fn*<A>>::call*`, where A
+/// does not mention P; and drop such a local. No other local, call, statement or the result mentions P. So the fn calls a value of
+/// type P only directly, and hands neither P nor the value to any other fn (the translator then checks each of these calls: it holds
+/// the lifetimes in their generic arguments). Not for a fn with nested bodies (they have all of its type parameters).
+pub fn fn_called_type_params<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId, body: &mir::Body<'tcx>) -> Vec<String> {
+    if !tcx.def_kind(def_id).is_fn_like() || tcx.is_closure_like(def_id) || !tcx.nested_bodies_within(def_id.expect_local()).is_empty() {
+        return Vec::new();
+    }
+    let generics = tcx.generics_of(def_id);
+    let mut result = Vec::new();
+    for param_def in generics.own_params.iter() {
+        if !matches!(param_def.kind, ty::GenericParamDefKind::Type { .. }) {
+            continue;
+        }
+        let param = ty::ParamTy::for_def(param_def);
+        if is_fn_called(tcx, body, param) {
+            result.push(param.name.to_string());
+        }
+    }
+    result
+}
+
+fn is_fn_called<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, param: ty::ParamTy) -> bool {
+    let is_param = |ty: Ty<'tcx>| matches!(ty.kind(), ty::Param(p) if *p == param);
+    let is_ref_to_param = |ty: Ty<'tcx>| matches!(ty.kind(), ty::Ref(_, target, _) if is_param(*target));
+    let values: HashSet<mir::Local> = body.local_decls.iter_enumerated().filter(|(_, d)| is_param(d.ty)).map(|(l, _)| l).collect();
+    let refs: HashSet<mir::Local> = body.local_decls.iter_enumerated().filter(|(_, d)| is_ref_to_param(d.ty)).map(|(l, _)| l).collect();
+    if values.is_empty() || values.contains(&mir::RETURN_PLACE) || refs.contains(&mir::RETURN_PLACE) {
+        return false;
+    }
+    if body.local_decls.iter_enumerated().any(|(l, d)| !values.contains(&l) && !refs.contains(&l) && mentions(&d.ty, param.index)) {
+        return false;
+    }
+    let all: HashSet<mir::Local> = values.union(&refs).copied().collect();
+    let in_set = |set: &HashSet<mir::Local>, place: &mir::Place<'tcx>| place.as_local().is_some_and(|l| set.contains(&l));
+    for (block, data) in body.basic_blocks.iter_enumerated() {
+        for (statement_index, statement) in data.statements.iter().enumerate() {
+            match &statement.kind {
+                StatementKind::StorageLive(_) | StatementKind::StorageDead(_) => continue,
+                StatementKind::Assign(assign) => {
+                    let (lhs, rhs) = &**assign;
+                    match rhs {
+                        Rvalue::Use(Operand::Move(src), ..) if in_set(&values, lhs) && in_set(&values, src) => continue,
+                        Rvalue::Use(Operand::Move(src) | Operand::Copy(src), ..) if in_set(&refs, lhs) && in_set(&refs, src) => continue,
+                        Rvalue::Ref(_, _, src) if in_set(&refs, lhs) && in_set(&values, src) => continue,
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            let mut uses = UsesLocal { locals: &all, found: false };
+            uses.visit_statement(statement, mir::Location { block, statement_index });
+            if uses.found || mentions(&statement.kind, param.index) {
+                return false;
+            }
+        }
+        let terminator = data.terminator();
+        match &terminator.kind {
+            TerminatorKind::Call { func, args, destination, .. } if let Some((this_ty, args_ty)) = fn_trait_call_types(tcx, func) && is_param(this_ty) => {
+                let [this, closure_args] = &args[..] else { return false };
+                let this_ok = match &this.node {
+                    Operand::Move(place) => in_set(&values, place) || in_set(&refs, place),
+                    Operand::Copy(place) => in_set(&refs, place),
+                    _ => false,
+                };
+                if !this_ok || mentions(&args_ty, param.index) || mentions(&closure_args.node, param.index) || mentions(destination, param.index) {
+                    return false;
+                }
+                let mut uses = UsesLocal { locals: &all, found: false };
+                uses.visit_operand(&closure_args.node, mir::Location { block, statement_index: data.statements.len() });
+                if uses.found || destination.as_local().is_some_and(|l| all.contains(&l)) {
+                    return false;
+                }
+            }
+            TerminatorKind::Drop { place, .. } if in_set(&values, place) => {}
+            kind => {
+                let mut uses = UsesLocal { locals: &all, found: false };
+                uses.visit_terminator(terminator, mir::Location { block, statement_index: data.statements.len() });
+                if uses.found || mentions(kind, param.index) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// If this is `<T as FnOnce<U>>::call_once`, `<T as FnMut<U>>::call_mut` or `<T as Fn<U>>::call`: T and U
+fn fn_trait_call_types<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> Option<(Ty<'tcx>, Ty<'tcx>)> {
+    let Operand::Constant(constant) = func else { return None };
+    let ty::FnDef(def_id, args) = constant.const_.ty().kind() else { return None };
+    let trait_did = tcx.trait_of_assoc(*def_id)?;
+    if !tcx.is_fn_trait(trait_did) {
+        return None;
+    }
+    let args = args.no_bound_vars()?;
+    Some((args.type_at(0), args.type_at(1)))
+}
+
 /// If this is `<T as FnOnce<U>>::call_once`: T and U
 fn call_once_types<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> Option<(Ty<'tcx>, Ty<'tcx>)> {
     let Operand::Constant(constant) = func else { return None };

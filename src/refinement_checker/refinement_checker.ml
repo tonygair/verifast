@@ -586,7 +586,7 @@ let nonnull_ref_fn name mutability: string * body =
     generics=[{name="T"; kind=Type}; {name="'a"; kind=Lifetime}];
     clauses=[];
     freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
-    is_drop_fn=false; is_derived=false; closure_sig_parent_lifetimes=[];
+    is_drop_fn=false; is_derived=false; closure_sig_parent_lifetimes=[]; fn_called_type_params=[];
     visibility=Public;
   }
 
@@ -844,7 +844,7 @@ let fns_to_be_inlined: (string * body) list =
       ];
       clauses=[];
       freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
-      is_drop_fn=false; is_derived=false; closure_sig_parent_lifetimes=[];
+      is_drop_fn=false; is_derived=false; closure_sig_parent_lifetimes=[]; fn_called_type_params=[];
       visibility=Public;
     }
   );
@@ -943,7 +943,7 @@ let fns_to_be_inlined: (string * body) list =
     ];
     clauses=[];
     freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
-    is_drop_fn=false; is_derived=false; closure_sig_parent_lifetimes=[];
+    is_drop_fn=false; is_derived=false; closure_sig_parent_lifetimes=[]; fn_called_type_params=[];
     visibility=Public;
   }
   );
@@ -1183,7 +1183,7 @@ let fns_to_be_inlined: (string * body) list =
     ];
     clauses=[];
     freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
-    is_drop_fn=false; is_derived=false; closure_sig_parent_lifetimes=[];
+    is_drop_fn=false; is_derived=false; closure_sig_parent_lifetimes=[]; fn_called_type_params=[];
     visibility=Public;
   });
   ("std::result::Result::<T, E>::map_err",
@@ -1422,7 +1422,7 @@ let fns_to_be_inlined: (string * body) list =
     ];
     clauses=[];
     freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
-    is_drop_fn=false; is_derived=false; closure_sig_parent_lifetimes=[];
+    is_drop_fn=false; is_derived=false; closure_sig_parent_lifetimes=[]; fn_called_type_params=[];
     visibility=Public;
   });
   ("std::option::Option::<T>::map",
@@ -1639,7 +1639,7 @@ let fns_to_be_inlined: (string * body) list =
     ];
     clauses=[];
     freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
-    is_drop_fn=false; is_derived=false; closure_sig_parent_lifetimes=[];
+    is_drop_fn=false; is_derived=false; closure_sig_parent_lifetimes=[]; fn_called_type_params=[];
     visibility=Public;
   });
   "std::option::Option::<T>::unwrap_or_else",
@@ -1820,7 +1820,7 @@ let fns_to_be_inlined: (string * body) list =
     ];
     clauses=[];
     freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
-    is_drop_fn=false; is_derived=false; closure_sig_parent_lifetimes=[];
+    is_drop_fn=false; is_derived=false; closure_sig_parent_lifetimes=[]; fn_called_type_params=[];
     visibility=Public;
   }
 ]

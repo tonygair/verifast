@@ -2605,7 +2605,12 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           static_error l "This call passes or calls a closure whose signature or captures mention a lifetime, so every lifetime in its generic arguments must be known; give them in a ghost generic argument list" None
         | t -> type_fold_open acc lifetimes_in t
       in
-      let lifetimes = List.fold_left (fun acc (_, tp) -> lifetimes_in acc tp) [] own_tpenv in
+      (* `'<fn_trait_call>` (2026-12-23): a call `<P as Fn*<A>>::call*` in a fn that may be given a closure with signature lifetimes for
+         P. Hold the lifetimes in P and A, not the call's own lifetime parameter (that of the reference to the closure). *)
+      let is_fn_trait_call = List.mem "'<fn_trait_call>" closure_parent_lifetimes in
+      let closure_parent_lifetimes = List.filter (fun x -> x <> "'<fn_trait_call>") closure_parent_lifetimes in
+      let held_tpenv = if is_fn_trait_call then List.filter (fun (x, _) -> not (String.starts_with ~prefix:"'" x)) own_tpenv else own_tpenv in
+      let lifetimes = List.fold_left (fun acc (_, tp) -> lifetimes_in acc tp) [] held_tpenv in
       let lifetimes =
         List.fold_left
           (fun acc x ->
@@ -2624,8 +2629,17 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         h, give_back_all
       | (x, k)::lifetimes ->
         let is_token = function Chunk ((g, true), _, _, [k'], _) -> g == lifetime_token_symb && definitely_equal k' k | _ -> false in
+        (* For a call `<P as Fn*<A>>::call*` (see above): a fractured borrow of k that is open (`close_frac_borrow_token(_, _, q, k)`)
+           also shows that k is alive, and stays alive for the call: the part q of its token comes back only through close_frac_borrow,
+           which takes that chunk, and the call's spec (that of call_once, call_mut or call) does not take it. *)
+        let is_open_frac_borrow_of_k = function
+            Chunk ((g, true), _, _, [_; _; _; k'], _) ->
+            (try g == get_pred_symb "close_frac_borrow_token" with _ -> false) && definitely_equal k' k
+          | _ -> false
+        in
         begin match List.filter is_token h with
-          [] ->
+          [] when is_fn_trait_call && List.exists is_open_frac_borrow_of_k h -> hold h give_backs lifetimes
+        | [] ->
           assert_false h env l (Printf.sprintf "This call passes or calls a closure whose signature or captures mention a lifetime. The caller must hold a part of the token of each lifetime in the generic arguments, and of each lifetime of the item around the closure that its signature names, for the whole call, but no part of lifetime_token(%s) is available" x) None
         | (Chunk (_, targs, coef, ts, size) as token)::_ ->
           let half = real_mul l real_half coef in
@@ -3125,10 +3139,62 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         end
       | _ -> None
     in
+    (* Rust (2026-12-23): a read of a field of a verified closure whose captures are all shared references (std_shared_capturing_closure_N_,
+       prelude.rsspec), through its share, without a chunk for the field. This is the step `open_frac_borrow`, read, `close_frac_borrow`,
+       done here because a closure's body cannot always hold ghost code.
+       SOUNDNESS: it is taken only where the heap holds `[_]closure_value_(target, c)`, `[_]frac_borrow(k, mk_points_to(target, c))` and
+       a part of `lifetime_token(k)`: then open_frac_borrow would give a part of `*target |-> c`, so the field's value is c's. Nothing in
+       the heap changes. (Any number of closure_value_ chunks can be made, but only one c has the frac_borrow, since the points_to inside
+       it fixes the value.) Not in ghost code: open_frac_borrow is nonghost_callers_only. *)
+    let try_read_closure_field_through_share h env l target fparent tparams fname tp targs =
+      if dialect <> Some Rust || pure || not (String.starts_with ~prefix:"std_shared_capturing_closure_" fparent) then None else
+      begin try
+        let value_symb = get_pred_symb "closure_value_" in
+        let frac_borrow_symb = get_pred_symb "frac_borrow" in
+        let lifetime_token_symb = get_pred_symb "lifetime_token" in
+        let mk_points_to_symb =
+          match try_assoc "mk_points_to" predctormap with
+            Some (PredCtorInfo (_, _, _, _, _, _, symb)) -> symb
+          | None -> raise Not_found
+        in
+        let struct_tp = StructType (fparent, targs) in
+        let typeid = typeid_of_core l env struct_tp in
+        let values =
+          h |> flatmap begin function
+            Chunk ((g, true), _, _, [l'; c], _) when g == value_symb && definitely_equal l' target -> [c]
+          | _ -> []
+          end
+        in
+        let lifetimes =
+          h |> flatmap begin function Chunk ((g, true), [], _, [k], _) when g == lifetime_token_symb -> [k] | _ -> [] end
+        in
+        let has_frac_borrow c =
+          let p = mk_app mk_points_to_symb [typeid; target; c] in
+          h |> List.exists begin function
+            Chunk ((g, true), [], _, [k; p'], _) when g == frac_borrow_symb ->
+            definitely_equal p' p && List.exists (fun k' -> definitely_equal k' k) lifetimes
+          | _ -> false
+          end
+        in
+        match List.filter has_frac_borrow values with
+          c::_ ->
+          let (_, _, getters, _, _) = List.assoc fparent struct_accessor_map in
+          let getter = List.assoc fname getters in
+          let tp' = instantiate_type (List.combine tparams targs) tp in
+          Some (prover_convert_term (ctxt#mk_app getter [c]) tp tp')
+        | [] -> None
+      with Not_found | NoSuchPredicate _ -> None
+      end
+    in
     let rec read_lvalue h env lvalue cont =
       match lvalue with
         LValues.Var (l, x, scope) ->
         eval_h h env (WVar (l, x, scope)) cont
+      | LValues.Field (l, Some target, fparent, tparams, fname, tp, targs, _, _, f_symb, _)
+          when not (List.exists (function Chunk ((g, true), _, _, addr::_, _) -> g == f_symb && definitely_equal addr target | _ -> false) h)
+               && try_read_closure_field_through_share h env l target fparent tparams fname tp targs <> None ->
+        let Some value = try_read_closure_field_through_share h env l target fparent tparams fname tp targs in
+        cont h env value
       | LValues.Field (l, target, fparent, tparams, fname, tp, targs, fvalue, fghost, f_symb, _) ->
         begin match target with
           Some target ->

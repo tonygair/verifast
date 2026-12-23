@@ -1047,6 +1047,9 @@ struct Body {
     # (also if the closure names a lifetime of the items around it).
     # VeriFast's type of the closure leaves these out (G200). See closure_sig_parent_lifetimes in vf_mir_exporter/src/named_closures.rs.
     closureSigParentLifetimes @38: List(Text);
+    # The own type parameters that the body only calls, through Fn*::call*, and hands to no other fn (see fn_called_type_params in
+    # named_closures.rs). A verified closure whose signature mentions a lifetime may be passed to this fn for such a parameter.
+    fnCalledTypeParams @39: List(Text);
     visibility @22: Visibility;
 }
 

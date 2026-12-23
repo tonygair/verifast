@@ -48,6 +48,19 @@ let closures_with_lifetimes_paths : string list ref = ref []
    (see `translate_fn_call_rexpr`). *)
 let closures_with_sig_lifetimes_paths : string list ref = ref []
 
+(* 2026-12-23. For each fn of this crate whose body is verified in this run: its name (as calls name it, after specialization), the
+   names of its generic parameters in the order of the call's generic arguments (impl's, then its own early-bound ones), and those of
+   its type parameters that it only calls through Fn*::call* and hands to no other fn (the exporter's fnCalledTypeParams). A closure whose
+   signature mentions a lifetime may be passed to such a fn for such a parameter: every call of it there then holds the lifetimes in its
+   generic arguments (`current_fn_called_params`), as a std function's well-typed code would only call it with live ones. *)
+let fn_called_params_table : (string * (string list * string list)) list ref = ref []
+
+(* For fresh pattern names in the written-out share of std_shared_capturing_closure_N_ (see translate_ty) *)
+let closure_share_counter = ref 0
+
+(* While a body is translated: its fnCalledTypeParams. A call `<P as Fn*<A>>::call*` with such a P holds the lifetimes in P and A. *)
+let current_fn_called_params : string list ref = ref []
+
 (* The names of the crates whose specs are given (std, and those of -extern_spec). The path of an item of this crate never
    starts with one of them (see `check_not_in_other_crate`). *)
 let spec_crate_names : string list ref = ref []
@@ -2305,6 +2318,70 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              captures, with their lifetimes: these are then in every generic argument list that mentions the closure, so a call that
              passes it holds them (see `closures_with_lifetimes_paths`). Its ownership and sharing are those of its captures, one field
              each (prelude.rsspec). Without captures it is zero-sized, like `std_closure_`. *)
+          let shared_upvars =
+            List.filter_map (fun (ty : D.ty) -> match ty.kind with Ref { region; mutability = Not; ty } -> Some (region, ty) | _ -> None) upvar_tys
+          in
+          if upvar_tys <> [] && List.length shared_upvars = List.length upvar_tys then begin
+            (* 2026-12-23. Every capture is a shared reference `&'c X`: `std_shared_capturing_closure_N_<Id, Args, 'c1, X1, ..>`, whose
+               share (prelude.rsspec) fixes its value for the sharing lifetime, so that an `Fn` closure's body can read its captures through
+               its shared environment (see try_read_closure_field_through_share in verify_expr.ml). The share is written out here, as in
+               prelude.rsspec, when the capture lifetimes have names (as in the closure's own body), so that a generated contract holds its
+               chunks themselves. *)
+            let* pointees =
+              ListAux.try_map (fun ((_ : D.region), ty) -> let* { Mir.vf_ty } = translate_ty ty loc in Ok vf_ty) shared_upvars
+            in
+            let lfts = List.map (fun ((r : D.region), _) -> vf_ty_arg_of_region loc r.id) shared_upvars in
+            let vf_ty =
+              closure_ty (Printf.sprintf "std_shared_capturing_closure_%d_" (List.length upvar_tys))
+                (args :: List.concat (List.map2 (fun lft x -> [ lft; x ]) lfts pointees))
+            in
+            let interp = type_pred_ty_interp vf_ty loc in
+            let named = List.for_all (fun ((r : D.region), _) -> r.id <> "'<erased>" && not (String.starts_with ~prefix:"'<" r.id)) shared_upvars in
+            if not named then Ok { Mir.vf_ty; interp }
+            else
+              let shr k tid l =
+                incr closure_share_counter;
+                let cv = Printf.sprintf "_closure_value_%d" !closure_share_counter in
+                let dummy e = Ast.CoefAsn (loc, DummyPat, e) in
+                let call g targs args = Ast.CallExpr (loc, g, targs, [], List.map (fun e -> LitPat e) args, Static) in
+                let caps =
+                  List.mapi
+                    (fun i (((r : D.region), _), x) ->
+                      dummy
+                        (Ast.ExprCallExpr
+                           ( loc,
+                             Ast.TypePredExpr (loc, x, "share"),
+                             [ LitPat (Rust_parser.expr_of_lft_param loc r.id); LitPat tid; LitPat (Ast.Select (loc, Var (loc, cv), string_of_int i)) ] )))
+                    (List.combine shared_upvars pointees)
+                in
+                let asns =
+                  [
+                    dummy (call "shareable_place" [] [ k; l ]);
+                    dummy (Ast.CallExpr (loc, "closure_value_", [ vf_ty ], [], [ LitPat l; VarPat (loc, cv) ], Static));
+                    dummy (call "frac_borrow" [] [ k; call "mk_points_to" [ vf_ty ] [ l; Var (loc, cv) ] ]);
+                  ]
+                  @ caps
+                in
+                Ok (List.fold_left (fun a b -> Ast.Sep (loc, a, b)) (List.hd asns) (List.tl asns))
+              in
+              (* Its ownership, written out as in prelude.rsspec: the captures' shares, so that a read through a capture finds them. *)
+              let own tid v =
+                let caps =
+                  List.mapi
+                    (fun i (((r : D.region), _), x) ->
+                      Ast.CoefAsn
+                        ( loc,
+                          DummyPat,
+                          Ast.ExprCallExpr
+                            ( loc,
+                              Ast.TypePredExpr (loc, x, "share"),
+                              [ LitPat (Rust_parser.expr_of_lft_param loc r.id); LitPat tid; LitPat (Ast.Select (loc, v, string_of_int i)) ] ) ))
+                    (List.combine shared_upvars pointees)
+                in
+                Ok (List.fold_left (fun a b -> Ast.Sep (loc, a, b)) (List.hd caps) (List.tl caps))
+              in
+              Ok { Mir.vf_ty; interp = { interp with own; shr } }
+          end else
           let* upvar_vf_tys =
             ListAux.try_map (fun ty -> let* { Mir.vf_ty } = translate_ty ty loc in Ok vf_ty) upvar_tys
           in
@@ -3194,12 +3271,45 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             (* See `closures_with_sig_lifetimes_paths`: a closure whose only lifetimes are those of its captures may also be passed to a
                function of this crate. The caller holds them all the same. *)
             let only_capture_lifetimes = not (List.exists (fun c -> List.mem c !closures_with_sig_lifetimes_paths) closures) in
+            (* 2026-12-23 (see `fn_called_params_table`): a function of this crate, verified in this run, that only calls the
+               parameter for which it gets the closure, and hands it to no other fn. Each lifetime closure must be one whole generic
+               argument, for such a parameter, and occur in no other generic argument. *)
+            let fn_called_callee =
+              (* A call of a trait fn (even std's, as `Iterator::position`) resolves to the impl's fn of this crate, if any; only fns of
+                 this crate verified in this run are in the table. *)
+              let all_substs = if real_substs <> [] then real_substs else substs in
+              let fn_name = try translate_fn_name name all_substs with _ -> name in
+              let g, spec_substs = try Args.body_tr_defs_ctx.fn_specializer fn_name all_substs with _ -> (fn_name, all_substs) in
+              match List.assoc_opt g !fn_called_params_table with
+              | None -> false
+              | Some (param_names, fn_called) ->
+                  let indexed = List.mapi (fun i a -> (i, a)) spec_substs in
+                  closures
+                  |> List.for_all (fun c ->
+                         let is_c (a : D.generic_arg) = match a.kind with Type { kind = Closure { def_id } } -> def_id = c | _ -> false in
+                         let mentions_c a = List.mem c (lifetime_closures_in_generic_arg a) in
+                         match List.filter (fun (_, a) -> mentions_c a) indexed with
+                         | [ (i, a) ] when is_c a -> (
+                             match List.nth_opt param_names i with Some x -> List.mem x fn_called | None -> false)
+                         | _ -> false)
+            in
             if call_loc <> Ast.DummyLoc
-               && (only_capture_lifetimes
+               && (only_capture_lifetimes || fn_called_callee
                    || (is_spec_crate_path name && List.for_all generic_arg_is_std_only (substs @ real_substs)))
                && parent_lfts_ok
             then `Held parent_lfts
             else `Refused
+        (* 2026-12-23: `<P as Fn*<A>>::call*` in a fn that may be given a closure with signature lifetimes for P (see above): hold every
+           lifetime in P and A for the call (not that of the reference to the closure, which the closure's contract gets as its
+           environment's), so that the closure is called only with live ones, whatever the ghost generic arguments say. *)
+        | Constant {const = Val {ty = {kind = FnDef { id = { name }; substs }}}}
+          when (let n = canonicalize_item_name name in
+                String.starts_with ~prefix:"std::ops::" n
+                && List.exists (fun s -> String.ends_with ~suffix:s n) [ "::FnOnce::call_once"; "::FnMut::call_mut"; "::Fn::call" ])
+               && (match substs @ real_substs with
+                   | { kind = Type { kind = Param p } } :: _ -> List.mem p !current_fn_called_params
+                   | _ -> false) ->
+            `Held [ "'<fn_trait_call>" ]
         | _ -> `None
       in
       begin match lifetime_closure_call with
@@ -4424,7 +4534,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           in
           Ok (`TrRvalueAggregate init_stmts_builder)
       | AggKindClosure (Ast.StructTypeExpr (_, Some name, _, _, _))
-        when String.starts_with ~prefix:"std_capturing_closure_" name && name <> "std_capturing_closure_0_" ->
+        when (String.starts_with ~prefix:"std_capturing_closure_" name && name <> "std_capturing_closure_0_")
+             || String.starts_with ~prefix:"std_shared_capturing_closure_" name ->
           (* A verified closure that captures: its value is that of its captures, one field each, as for a tuple. *)
           let init_stmts_builder (lhs_place, lhs_place_is_mutable) =
             tmp_rvalue_binders
@@ -7214,6 +7325,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     match def_kind with
     | DefKind.Fn | DefKind.Closure ->
         let is_closure = def_kind = DefKind.Closure in
+        current_fn_called_params := (if is_closure then [] else fn_called_type_params_get_list body_cpn);
         let def_path = def_path_get body_cpn in
         let name = TrName.translate_def_path def_path in
         Rocq_writer.rocq_print_tuple Args.rocq_writer @@ fun () ->
@@ -11748,6 +11860,28 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                let _, _, lft_params = name_closure_regions (({ kind = Tuple [] } : D.ty) :: args) output in
                lft_params <> [])
         |> List.map BodyRd.def_path_get;
+      (* See `fn_called_params_table`. Only fns whose body is verified in this run (not skipped, not `assume_correct`, not -trust_fn). *)
+      fn_called_params_table :=
+        bodies_cpn
+        |> List.filter (fun body_cpn ->
+               BodyRd.DefKind.get (BodyRd.def_kind_get body_cpn) <> BodyRd.DefKind.Closure
+               && BodyRd.fn_called_type_params_get_list body_cpn <> []
+               && (match translate_contract (BodyRd.contract_get body_cpn) with
+                   | Ok (_, Some (_, assume_correct)) -> not assume_correct
+                   | _ -> false
+                   | exception _ -> false))
+        |> List.concat_map (fun body_cpn ->
+               let def_path = BodyRd.def_path_get body_cpn in
+               let name = TrName.translate_def_path def_path in
+               let param_names =
+                 List.map VfMirRd.GenericParamDef.name_get (BodyRd.impl_block_generics_get_list body_cpn @ BodyRd.generics_get_list body_cpn)
+               in
+               let entry = (param_names, BodyRd.fn_called_type_params_get_list body_cpn) in
+               let module_path = BodyRd.module_def_path_get body_cpn in
+               let names =
+                 if module_path <> "" && String.starts_with ~prefix:"<" def_path then [ name; module_path ^ "::" ^ name ] else [ name ]
+               in
+               List.map (fun n -> (n, entry)) names);
       let body_tr_defs_ctx =
         {
           adt_defs;

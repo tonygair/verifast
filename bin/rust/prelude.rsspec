@@ -38,6 +38,13 @@ struct std_capturing_closure_2_<Id, Args, U1, U2>(U1, U2)
 struct std_capturing_closure_3_<Id, Args, U1, U2, U3>(U1, U2, U3)
 struct std_capturing_closure_4_<Id, Args, U1, U2, U3, U4>(U1, U2, U3, U4)
 
+// The same, when every capture is a shared reference (2026-12-23): `&'c1 X1`, ... Its share fixes its value for the sharing lifetime (it has
+// no interior mutability), so that the body of an `Fn` closure, whose environment is shared, can read its captures.
+struct std_shared_capturing_closure_1_<Id, Args, 'c1, X1>(&'c1 X1)
+struct std_shared_capturing_closure_2_<Id, Args, 'c1, X1, 'c2, X2>(&'c1 X1, &'c2 X2)
+struct std_shared_capturing_closure_3_<Id, Args, 'c1, X1, 'c2, X2, 'c3, X3>(&'c1 X1, &'c2 X2, &'c3 X3)
+struct std_shared_capturing_closure_4_<Id, Args, 'c1, X1, 'c2, X2, 'c3, X3, 'c4, X4>(&'c1 X1, &'c2 X2, &'c3 X3, &'c4 X4)
+
 // The MIR translator translates the creation of such a closure into a call of this function.
 fn std_opaque_closure_value_<T>() -> T;
 //@ req true;
@@ -87,6 +94,33 @@ pred<Id, Args, U1, U2, U3> <std_capturing_closure_3_<Id, Args, U1, U2, U3>>.own(
     <U1>.own(t, c.0) &*& <U2>.own(t, c.1) &*& <U3>.own(t, c.2);
 pred<Id, Args, U1, U2, U3, U4> <std_capturing_closure_4_<Id, Args, U1, U2, U3, U4>>.own(t, c) =
     <U1>.own(t, c.0) &*& <U2>.own(t, c.1) &*& <U3>.own(t, c.2) &*& <U4>.own(t, c.3);
+// A value that the place l had when its share was made (see std_shared_capturing_closure_N_). Anyone can make one: what fixes the value is the
+// frac_borrow of mk_points_to(l, v) next to it.
+pred closure_value_<T>(l: *T, v: T) = true;
+
+// TRUSTED (2026-12-23): the meaning of a closure whose captures are all shared references. Owning one is owning its captures: for `&'c X`,
+// sharing X for 'c (as Shared_ref_own). Sharing one for k: its value v at l is fixed for k (a fractured borrow of `*l |-> v`; a closure has
+// no interior mutability), and so are its captures' shares, which are persistent. This is RustBelt's share for a type whose ownership is
+// persistent; share_full_borrow holds for it (fracture the borrow of `*l |-> v &*& own(v)`, and keep the persistent part).
+pred<Id, Args, 'c1, X1> <std_shared_capturing_closure_1_<Id, Args, 'c1, X1>>.own(t, c) = [_](<X1>.share('c1, t, c.0));
+pred<Id, Args, 'c1, X1, 'c2, X2> <std_shared_capturing_closure_2_<Id, Args, 'c1, X1, 'c2, X2>>.own(t, c) =
+    [_](<X1>.share('c1, t, c.0)) &*& [_](<X2>.share('c2, t, c.1));
+pred<Id, Args, 'c1, X1, 'c2, X2, 'c3, X3> <std_shared_capturing_closure_3_<Id, Args, 'c1, X1, 'c2, X2, 'c3, X3>>.own(t, c) =
+    [_](<X1>.share('c1, t, c.0)) &*& [_](<X2>.share('c2, t, c.1)) &*& [_](<X3>.share('c3, t, c.2));
+pred<Id, Args, 'c1, X1, 'c2, X2, 'c3, X3, 'c4, X4> <std_shared_capturing_closure_4_<Id, Args, 'c1, X1, 'c2, X2, 'c3, X3, 'c4, X4>>.own(t, c) =
+    [_](<X1>.share('c1, t, c.0)) &*& [_](<X2>.share('c2, t, c.1)) &*& [_](<X3>.share('c3, t, c.2)) &*& [_](<X4>.share('c4, t, c.3));
+pred<Id, Args, 'c1, X1> <std_shared_capturing_closure_1_<Id, Args, 'c1, X1>>.share(k, t, l) =
+    [_]shareable_place(k, l) &*& [_]closure_value_(l, ?c) &*& [_]frac_borrow(k, mk_points_to(l, c)) &*& [_](<X1>.share('c1, t, c.0));
+pred<Id, Args, 'c1, X1, 'c2, X2> <std_shared_capturing_closure_2_<Id, Args, 'c1, X1, 'c2, X2>>.share(k, t, l) =
+    [_]shareable_place(k, l) &*& [_]closure_value_(l, ?c) &*& [_]frac_borrow(k, mk_points_to(l, c)) &*&
+    [_](<X1>.share('c1, t, c.0)) &*& [_](<X2>.share('c2, t, c.1));
+pred<Id, Args, 'c1, X1, 'c2, X2, 'c3, X3> <std_shared_capturing_closure_3_<Id, Args, 'c1, X1, 'c2, X2, 'c3, X3>>.share(k, t, l) =
+    [_]shareable_place(k, l) &*& [_]closure_value_(l, ?c) &*& [_]frac_borrow(k, mk_points_to(l, c)) &*&
+    [_](<X1>.share('c1, t, c.0)) &*& [_](<X2>.share('c2, t, c.1)) &*& [_](<X3>.share('c3, t, c.2));
+pred<Id, Args, 'c1, X1, 'c2, X2, 'c3, X3, 'c4, X4> <std_shared_capturing_closure_4_<Id, Args, 'c1, X1, 'c2, X2, 'c3, X3, 'c4, X4>>.share(k, t, l) =
+    [_]shareable_place(k, l) &*& [_]closure_value_(l, ?c) &*& [_]frac_borrow(k, mk_points_to(l, c)) &*&
+    [_](<X1>.share('c1, t, c.0)) &*& [_](<X2>.share('c2, t, c.1)) &*& [_](<X3>.share('c3, t, c.2)) &*& [_](<X4>.share('c4, t, c.3));
+
 // Sharing a closure that captures is sharing its captures in place, as for a tuple. (VeriFast has no lemmas that read a reference
 // through the share of a reference type, so the body of an `Fn` closure, whose environment is shared, cannot yet read its captures:
 // such a closure is refused, which loses completeness only.)

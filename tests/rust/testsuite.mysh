@@ -707,6 +707,9 @@ verifast -allow_should_fail -allow_dead_code -skip_specless_fns -ignore_unwind_p
 cd closure_capture
   verifast -rustc_args "--edition 2021" -ignore_unwind_paths -allow_should_fail -allow_dead_code -skip_specless_fns pos.rs
   verifast -rustc_args "--edition 2021" -ignore_unwind_paths -allow_should_fail -allow_assume -allow_dead_code -skip_specless_fns neg.rs
+  verifast -rustc_args "--edition 2021" -ignore_unwind_paths -allow_should_fail -allow_dead_code -skip_specless_fns fn_read.rs
+  verifast -rustc_args "--edition 2021" -ignore_unwind_paths -allow_should_fail -allow_dead_code -skip_specless_fns local_callee.rs
+  verifast -rustc_args "--edition 2021" -ignore_unwind_paths -allow_should_fail -allow_assume -allow_dead_code -skip_specless_fns neg_local_callee.rs
   [ "$(verifast -rustc_args '--edition 2021' -ignore_unwind_paths -allow_assume -allow_dead_code -skip_specless_fns neg_output.rs 2>&1 | grep -o 'VeriFast might not tell the type' | head -n 1)" = $'VeriFast might not tell the type' ]
 cd ..
 verifast -allow_should_fail -allow_dead_code -skip_specless_fns nested_file_module_ghost/main.rs

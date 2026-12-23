@@ -41,7 +41,9 @@ unsafe fn dangling<'k>() -> &'k u8
     r
 }
 
-// Calls f through FnOnce::call_once, whose spec does not ask for 'k.
+// Calls f through FnOnce::call_once, whose spec does not ask for 'k. Since 2026-12-23 such a call is refused here too: F is a type
+// parameter that this fn only calls (fnCalledTypeParams), so a closure with signature lifetimes may be passed to it, and each call of
+// F must hold the lifetimes in its generic arguments; this fn holds no part of 'k.
 unsafe fn apply<'k, F: FnOnce<(&'k u8,), Output = u8>>(f: F, args: (&'k u8,)) -> u8
 //@ req thread_token(?t) &*& <F>.own(t, f) &*& [_](<u8>.share('k, t, args.0));
 //@ ens thread_token(t);
@@ -49,7 +51,7 @@ unsafe fn apply<'k, F: FnOnce<(&'k u8,), Output = u8>>(f: F, args: (&'k u8,)) ->
 {
     //@ close_ref_own::<'k, u8>(args.0);
     //@ close_tuple_1_own::<&'k u8>(t, args);
-    let v = f.call_once(args);
+    let v = f.call_once(args); //~should_fail
     //@ leak <u8>.own(t, v);
     v
 }
@@ -62,7 +64,7 @@ unsafe fn apply2<'k, F: FnOnce<(&'k u8, &'k u8), Output = u8>>(f: F, args: (&'k 
     //@ close_ref_own::<'k, u8>(args.0);
     //@ close_ref_own::<'k, u8>(args.1);
     //@ close_tuple_2_own::<&'k u8, &'k u8>(t, args);
-    let v = f.call_once(args);
+    let v = f.call_once(args); //~should_fail
     //@ leak <u8>.own(t, v);
     v
 }
@@ -113,7 +115,7 @@ unsafe fn apply_sugar<'k, F: FnOnce(&'k u8) -> u8>(f: F, r: &'k u8) -> u8
 {
     //@ close_ref_own::<'k, u8>(r);
     //@ close_tuple_1_own::<&'k u8>(t, std_tuple_1_::<&'k u8> { 0: r });
-    let v = f(r);
+    let v = f(r); //~should_fail
     //@ leak <u8>.own(t, v);
     v
 }
