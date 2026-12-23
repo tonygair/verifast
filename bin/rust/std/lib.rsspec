@@ -3759,6 +3759,12 @@ mod collections {
 mod vec {
 
     struct Vec<T, A>;
+
+    // Declared so that a struct of a verified crate can have a field of these types (e.g. alloc's BinaryHeap iterators); nothing is
+    // known about their values.
+    struct IntoIter<T, A>;
+
+    struct Drain<'a, T, A>;
     
     //@ pred Vec<T, A>(self: Vec<T, A>, capacity: usize, elems: list<T>); // This predicate does *not* assert ownership of the elements.
     //@ pred Vec_minus_buffer<T, A>(self: Vec<T, A>, capacity: usize, len: usize, buffer: *T);

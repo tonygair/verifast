@@ -6380,10 +6380,23 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                     [],
                     Static ) )))
     in
+    (* `impl<T> Drop for S<'_, T>`: the impl's lifetime is anonymous (the MIR exporter names it '_0, '_1, ...; see
+       anonymous_early_bound_lifetime_name). It is a parameter of the impl, like a named one, so it is accepted in the place of
+       the struct's lifetime parameter, if each such lifetime is used once. *)
+    let is_anon_lft x =
+      String.length x > 2 && String.sub x 0 2 = "'_" &&
+      String.for_all (fun c -> c >= '0' && c <= '9') (String.sub x 2 (String.length x - 2))
+    in
+    let anon_targs =
+      Util.flatmap (function Ast.IdentTypeExpr (_, None, x) when is_anon_lft x -> [ x ] | _ -> []) self_ty_targs
+    in
+    if List.length (List.sort_uniq compare anon_targs) <> List.length anon_targs then
+      raise (Ast.StaticError (limpl, "A drop function for a struct type that uses an anonymous lifetime twice is not yet supported", None));
     List.iter2
       (fun targ tparam ->
         match targ with
         | Ast.IdentTypeExpr (_, None, x) when x = tparam -> ()
+        | Ast.IdentTypeExpr (_, None, x) when is_anon_lft x && List.mem tparam lft_params -> ()
         | _ ->
             raise
               (Ast.StaticError
@@ -6393,8 +6406,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                    None )))
       self_ty_targs (lft_params @ tparams);
     if
-      self_lft_args
-      <> List.map (fun x -> TrName.lft_name_without_apostrophe x) lft_params
+      List.length self_lft_args <> List.length lft_params ||
+      not (List.for_all2 (fun a p -> a = TrName.lft_name_without_apostrophe p || is_anon_lft ("'" ^ a)) self_lft_args lft_params)
     then
       raise
         (Ast.StaticError
@@ -6411,7 +6424,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               ( ls,
                 post_na_token,
                 List.fold_right
-                  (fun ({ name; ty; loc } : Mir.field_def_tr) asn ->
+                  (fun ({ name; ty; loc; needs_drop } : Mir.field_def_tr) asn ->
                     match
                       let ty_interp = ty.interp in
                       let* points_to_asn =
@@ -6419,6 +6432,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                           (Read (loc, Var (loc, "self"), name))
                           (Some name)
                       in
+                      (* After `drop`, the drop glue drops each field that needs drop, with its ownership. A field that needs no drop
+                         (rustc's needs_drop: e.g. a `&mut`, a `ManuallyDrop<T>`, a `usize`) is not touched again, so its ownership
+                         would only be leaked: it is not asked for. (E.g. a guard whose `ManuallyDrop<T>` field has been written back
+                         into a slice, as alloc's binary_heap::Hole does, no longer owns that T.) *)
+                      if not needs_drop then Ok (Ast.Sep (loc, points_to_asn, asn)) else
                       let* own_asn = ty_interp.own tid (Var (loc, name)) in
                       Ok
                         (Ast.Sep
@@ -7911,6 +7929,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | IdentTypeExpr (_, None, x) -> state || List.mem_assoc x tparam_renaming
       | _ -> type_expr_fold_open mentions_tparam state te
     in
+    (* An invariant type parameter has the same name in both instantiations (see tparams01). *)
+    let rec mentions_renamed_tparam state te =
+      match te with
+      | IdentTypeExpr (_, None, x) -> state || (match List.assoc_opt x tparam_renaming with Some x1 -> x1 <> x | None -> false)
+      | _ -> type_expr_fold_open mentions_renamed_tparam state te
+    in
+    let rec mentions_invariant_tparam state te =
+      match te with
+      | IdentTypeExpr (_, None, x) -> state || (match List.assoc_opt x tparam_renaming with Some x1 -> x1 = x | None -> false)
+      | _ -> type_expr_fold_open mentions_invariant_tparam state te
+    in
     (* Not for structs: their last field can be unsized. *)
     let is_certainly_sized tparams te =
       match te with
@@ -7938,6 +7967,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                  `&W<U::A>` with `A: ?Sized`, it is a `ptr_cast`: the address stays the same, but nothing is known about the metadata. *)
               | _ -> CastExpr (l, PtrTypeExpr (l, rename te), value)
             end
+        (* A field whose type mentions an invariant type parameter and no other: its type is the same in both instantiations, up to
+           lifetimes, which VeriFast ignores when checking a value against the field type. So its value is taken unchanged. Before, it
+           was wrapped in `upcast::<T, T>`, about which nothing is known, so that e.g. a `ManuallyDrop<T>` field beside a `&'a mut [T]`
+           made the obligation unprovable. A field that mentions no type parameter is still wrapped in `upcast`, as before (the
+           lemmas upcast_usize etc. are for it). *)
+        | te when mentions_invariant_tparam false te && not (mentions_renamed_tparam false te) -> Select (l, Var (l, "v"), f)
         | _ ->
             CallExpr
               ( l,
