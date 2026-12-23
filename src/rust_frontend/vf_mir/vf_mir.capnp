@@ -1050,6 +1050,9 @@ struct Body {
     # The own type parameters that the body only calls, through Fn*::call*, and hands to no other fn (see fn_called_type_params in
     # named_closures.rs). A verified closure whose signature mentions a lifetime may be passed to this fn for such a parameter.
     fnCalledTypeParams @39: List(Text);
+    # For a closure whose output has regions: for each region occurrence of the output, the occurrence of the arguments ("a<n>") or of
+    # the captures ("c<n>") that it is tied to, from the borrow checker (see vf_mir_exporter/src/closure_ties.rs). Empty if it has none.
+    closureOutputTies @40: List(Text);
     visibility @22: Visibility;
 }
 

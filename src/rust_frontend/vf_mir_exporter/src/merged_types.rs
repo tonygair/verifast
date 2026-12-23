@@ -51,7 +51,16 @@ pub fn problem<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> Option<(Span,
     if let Err(message) = check_impl_fn_clauses(tcx, def_id) {
         return Some((tcx.def_span(def_id), message));
     }
-    let checker = Checker::new(tcx, ty::TypingEnv::post_analysis(tcx, def_id));
+    let mut checker = Checker::new(tcx, ty::TypingEnv::post_analysis(tcx, def_id));
+    // The calls whose callee's bounds callee_bounds.rs solves (`real_fn_args`, called for each call of a constant fn item; see
+    // encode_fn_call_data in lib.rs): only their where-clauses may rely on the ties of a closure's output.
+    for data in body.basic_blocks.iter() {
+        if let mir::TerminatorKind::Call { func, .. } = &data.terminator().kind {
+            if let Some((callee, args)) = func.const_fn_def() {
+                checker.checked_calls.insert((callee, checker.erase(args)));
+            }
+        }
+    }
     let mut visitor = BodyVisitor { body, checker, problem: None };
     visitor.visit_body(body);
     visitor.problem
@@ -278,6 +287,11 @@ struct Checker<'tcx> {
     // What has been checked, or is being checked
     seen_tys: HashSet<Ty<'tcx>>,
     seen_trait_refs: HashSet<ty::TraitRef<'tcx>>,
+    /// Whether the trait bound checked next is a where-clause of a called fn itself (or a Fn supertrait that such a bound on a closure
+    /// implies). Only there may a closure's `Fn*` bound rely on the ties of its output (see `closure_determines_output`).
+    direct: bool,
+    /// The (callee, generic args) of the calls of the body whose bounds callee_bounds.rs checks, lifetimes erased
+    checked_calls: HashSet<(DefId, GenericArgsRef<'tcx>)>,
 }
 
 impl<'tcx> Checker<'tcx> {
@@ -293,7 +307,7 @@ impl<'tcx> Checker<'tcx> {
             }
         }
         let typing_env = ty::TypingEnv::new(ty::ParamEnv::new(tcx, clauses), typing_env.typing_mode());
-        Checker { tcx, typing_env, seen_tys: HashSet::new(), seen_trait_refs: HashSet::new() }
+        Checker { tcx, typing_env, seen_tys: HashSet::new(), seen_trait_refs: HashSet::new(), direct: false, checked_calls: HashSet::new() }
     }
 
     fn erase<T: TypeFoldable<TyCtxt<'tcx>>>(&self, value: T) -> T {
@@ -353,8 +367,19 @@ impl<'tcx> Checker<'tcx> {
                 return Ok(());
             }
         }
+        let is_checked_call = self.checked_calls.contains(&(def_id, self.erase(args)));
+        // The callee's own where-clauses, erased and normalized where possible: an impl fn's where-clause that is one of them is checked too.
+        let mut own_clauses: Vec<ty::Clause<'tcx>> = Vec::new();
         for clause in tcx.clauses_of(def_id).instantiate(tcx, args).clauses {
-            self.check_clause(clause.skip_norm_wip(), depth + 1)?;
+            let erased = self.erase(clause.skip_norm_wip());
+            own_clauses.push(self.normalize(erased).unwrap_or(erased));
+        }
+        for clause in tcx.clauses_of(def_id).instantiate(tcx, args).clauses {
+            // The callee's own where-clauses, at a call: callee_bounds.rs checks these at the call, with the ties of closure outputs.
+            self.direct = is_checked_call;
+            let result = self.check_clause(clause.skip_norm_wip(), depth + 1);
+            self.direct = false;
+            result?;
         }
         // A call of a trait's fn can be verified with the spec of the impl's fn, which can have its own where-clauses.
         if trait_did.is_some() {
@@ -363,7 +388,13 @@ impl<'tcx> Checker<'tcx> {
                 if let ty::InstanceKind::Item(impl_fn) = instance.def {
                     if impl_fn != def_id && !tcx.is_closure_like(impl_fn) {
                         for clause in tcx.clauses_of(impl_fn).instantiate(tcx, instance.args).clauses {
-                            self.check_clause(clause.skip_norm_wip(), depth + 1)?;
+                            // The same bound as one of the trait fn's, which the call checks (rustc requires the impl fn's where-clauses to
+                            // follow from the trait fn's and the impl's).
+                            let erased = self.erase(clause.skip_norm_wip());
+                            self.direct = is_checked_call && own_clauses.contains(&self.normalize(erased).unwrap_or(erased));
+                            let result = self.check_clause(clause.skip_norm_wip(), depth + 1);
+                            self.direct = false;
+                            result?;
                         }
                     }
                 }
@@ -400,9 +431,12 @@ impl<'tcx> Checker<'tcx> {
     }
 
     fn check_clause(&mut self, clause: ty::Clause<'tcx>, depth: usize) -> Result<(), String> {
+        // `direct` is about this clause's own trait reference, not about the projections in its arguments (see check_trait_ref).
+        let direct = std::mem::replace(&mut self.direct, false);
         match self.erase(self.tcx.instantiate_bound_regions_with_erased(clause.kind())) {
             ty::ClauseKind::Trait(clause) => {
                 if clause.polarity == ty::ClausePolarity::Positive {
+                    self.direct = direct;
                     self.check_trait_ref(clause.trait_ref, depth)?;
                 }
             }
@@ -411,6 +445,7 @@ impl<'tcx> Checker<'tcx> {
                 for arg in term.args {
                     self.check_aliases(arg, depth)?;
                 }
+                self.direct = direct;
                 self.check_projection(term.expect_projection_def_id(), term.args, depth)?;
                 if let Some(ty) = clause.term.as_type() {
                     self.check_aliases(ty.into(), depth)?;
@@ -439,8 +474,24 @@ impl<'tcx> Checker<'tcx> {
     fn check_trait_ref(&mut self, trait_ref: ty::TraitRef<'tcx>, depth: usize) -> Result<(), String> {
         let tcx = self.tcx;
         let trait_did = trait_ref.def_id;
+        // Before anything else, as this may check other bounds.
+        let direct = std::mem::replace(&mut self.direct, false);
         if self.is_marker(trait_did) {
             return Ok(());
+        }
+        // A closure whose output's lifetimes are tied to its inputs' (closure_ties.rs): only a called fn's own where-clause may rely on its
+        // Fn* bound, since only there callee_bounds.rs makes the output's lifetimes those of the inputs. Checked before `seen_trait_refs`, so
+        // that a bound accepted at a call is refused where something else relies on it.
+        let tied_closure = tcx.is_fn_trait(trait_did)
+            && matches!(trait_ref.self_ty().kind(), ty::Closure(def_id, args) if self.closure_output_is_tied(*def_id, *args));
+        if tied_closure && !direct {
+            return Err(format!(
+                "The trait bound `{}: {}` is relied on here, not only by a where-clause of a called fn. VeriFast tells the output of this \
+                 closure apart only through the lifetimes of its arguments and captures, and checks that only at a call whose callee has the \
+                 bound as its own where-clause",
+                trait_ref.self_ty(),
+                trait_ref.print_only_trait_path()
+            ));
         }
         for arg in trait_ref.args {
             self.check_aliases(arg, depth)?;
@@ -535,7 +586,11 @@ impl<'tcx> Checker<'tcx> {
         // What the bound implies
         for clause in tcx.explicit_super_clauses_of(trait_did).iter_instantiated_copied(tcx, trait_ref.args) {
             let (clause, _) = clause.skip_norm_wip();
-            self.check_clause(clause, depth + 1)?;
+            // `C: FnMut<A>` implies `C: FnOnce<A>`, with the same output, checked at the same call.
+            self.direct = tied_closure && direct;
+            let result = self.check_clause(clause, depth + 1);
+            self.direct = false;
+            result?;
         }
         for item in &assoc_tys {
             let args = self.with_own_args(*item, trait_ref.args);
@@ -562,8 +617,17 @@ impl<'tcx> Checker<'tcx> {
         let closure = args.as_closure();
         // The type and const args of the items around the closure are part of VeriFast's type of it, for a verified closure
         // (std_capturing_closure_N_) as for one that is not (std_opaque_closure_, G257). Its lifetime args are not (G200): so the
-        // output must not mention them, nor a region of the body around it.
-        !self.erase(closure.sig()).output().skip_binder().has_erased_regions()
+        // output must not mention them, nor a region of the body around it. Since 2026-12-23 it may if each of its regions is tied to one
+        // of the closure's arguments or captures (closure_ties.rs): then VeriFast's output is the output with those lifetimes, which are
+        // in VeriFast's generic arguments of the trait and in its type of the closure, and the body is verified for it. Only where a
+        // call checks it (see `direct` in check_trait_ref).
+        !self.erase(closure.sig()).output().skip_binder().has_erased_regions() || self.closure_output_is_tied(def_id, args)
+    }
+
+    /// Whether the closure's output has regions, each tied to one of its arguments or captures (closure_ties.rs)
+    fn closure_output_is_tied(&self, def_id: DefId, args: GenericArgsRef<'tcx>) -> bool {
+        let closure = args.as_closure();
+        self.erase(closure.sig()).output().skip_binder().has_erased_regions() && crate::closure_ties::ties(def_id).is_some()
     }
 
     /// Whether the body has a where-clause for another trait reference that VeriFast does not tell apart from `trait_ref`, as in

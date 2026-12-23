@@ -159,6 +159,9 @@ fn solve<'tcx, T: TypeFoldable<TyCtxt<'tcx>> + Copy>(
     if vars.is_empty() {
         return Some(value);
     }
+    // 2026-12-23: a closure whose output's lifetimes are tied to its arguments' or captures' (closure_ties.rs) has them there, so that
+    // `<C as FnOnce<A>>::Output == U` ties U's lifetimes to A's or C's.
+    let open_value = crate::closure_ties::tie_closure_outputs(tcx, open_value)?;
 
     let ocx = ObligationCtxt::new(&infcx);
     let cause = ObligationCause::dummy();

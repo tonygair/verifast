@@ -710,7 +710,11 @@ cd closure_capture
   verifast -rustc_args "--edition 2021" -ignore_unwind_paths -allow_should_fail -allow_dead_code -skip_specless_fns fn_read.rs
   verifast -rustc_args "--edition 2021" -ignore_unwind_paths -allow_should_fail -allow_dead_code -skip_specless_fns local_callee.rs
   verifast -rustc_args "--edition 2021" -ignore_unwind_paths -allow_should_fail -allow_assume -allow_dead_code -skip_specless_fns neg_local_callee.rs
-  [ "$(verifast -rustc_args '--edition 2021' -ignore_unwind_paths -allow_assume -allow_dead_code -skip_specless_fns neg_output.rs 2>&1 | grep -o 'VeriFast might not tell the type' | head -n 1)" = $'VeriFast might not tell the type' ]
+  [ "$(verifast -rustc_args '--edition 2021' -ignore_unwind_paths -allow_assume -allow_dead_code -skip_specless_fns neg_output.rs 2>&1 | grep -o 'every lifetime in its generic arguments must be known' | head -n 1)" = $'every lifetime in its generic arguments must be known' ]
+  verifast -rustc_args "--edition 2021" -ignore_unwind_paths -allow_should_fail -allow_dead_code -skip_specless_fns output_tied.rs
+  verifast -rustc_args "--edition 2021" -ignore_unwind_paths -allow_should_fail -allow_dead_code -skip_specless_fns neg_output_tied.rs
+  [ "$(verifast -rustc_args '--edition 2021' -ignore_unwind_paths -allow_assume -allow_dead_code -skip_specless_fns neg_output_struct_bound.rs 2>&1 | grep -o 'not only by a where-clause of a called fn' | head -n 1)" = $'not only by a where-clause of a called fn' ]
+  [ "$(verifast -rustc_args '--edition 2021' -ignore_unwind_paths -allow_assume -allow_dead_code -skip_specless_fns neg_output_impl_bound.rs 2>&1 | grep -o 'not only by a where-clause of a called fn' | head -n 1)" = $'not only by a where-clause of a called fn' ]
 cd ..
 verifast -allow_should_fail -allow_dead_code -skip_specless_fns nested_file_module_ghost/main.rs
 verifast -allow_should_fail -allow_dead_code -ignore_ref_creation -ignore_unwind_paths enum_variant_place.rs

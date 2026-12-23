@@ -48,6 +48,7 @@ extern crate rustc_trait_selection;
 mod array_to_slice;
 mod callee_bounds;
 mod clause_lifetimes;
+mod closure_ties;
 mod comparison_text;
 mod constant_structs;
 mod exposed_macros;
@@ -442,8 +443,9 @@ impl rustc_driver::Callbacks for CompilerCalls {
             config.file_loader = Some(Box::from(RecordingFileLoader));
         }
 
-        // assert!(config.override_queries.is_none());
-        // config.override_queries = Some(override_queries);
+        // The ties of closure outputs need the borrow checker's region variables (see closure_ties.rs).
+        assert!(config.override_queries.is_none());
+        config.override_queries = Some(|_sess, providers| crate::closure_ties::override_mir_borrowck(providers));
     }
 
     // In this callback we trigger borrow checking of all functions and obtain
@@ -2809,6 +2811,9 @@ use rustc_span::RemapPathScopeComponents;
                 body_cpn.set_mapped_fn_problem(&crate::named_closures::mapped_closure_problem(tcx, def_id, body));
                 let sig_lifetimes = crate::named_closures::closure_sig_parent_lifetimes(tcx, def_id);
                 body_cpn.fill_closure_sig_parent_lifetimes(sig_lifetimes.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter());
+                let ties: Vec<String> =
+                    crate::closure_ties::ties(def_id).unwrap_or_default().into_iter().map(|tie| tie.to_text()).collect();
+                body_cpn.fill_closure_output_ties(ties.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter());
             }
             let fn_called_params = crate::named_closures::fn_called_type_params(tcx, def_id, body);
             body_cpn.fill_fn_called_type_params(fn_called_params.iter().map(|s| s.as_str()).collect::<Vec<_>>().into_iter());

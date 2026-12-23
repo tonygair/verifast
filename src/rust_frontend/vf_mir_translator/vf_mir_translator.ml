@@ -7160,9 +7160,25 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
      cases).
      The regions of the closure's captures (in the environment's type, see the Closure case) are named `'_closure_cap<i>`,
      numbered in the order of the captures (outer reference first), so that ghost code in the body can name them. *)
-  let name_closure_regions (inputs : D.ty list) (output : D.ty) =
+  (* 2026-12-23, `ties` (the exporter's closureOutputTies, see vf_mir_exporter/src/closure_ties.rs): for each region occurrence of the
+     output, the occurrence of the arguments ("a<n>", counted over the arguments after the environment, in this function's order) or of
+     the captures ("c<n>") that it is tied to. A tied occurrence gets that occurrence's name, not a fresh one, so the body is verified to
+     return a value of that lifetime. This is no assumption: a body that does not is refused. The exporter makes every call that relies
+     on the closure's Fn* bound give the output that lifetime (callee_bounds.rs). *)
+  let name_closure_regions ?(ties : string list = []) (inputs : D.ty list) (output : D.ty) =
     let names = ref [] in
     let cap_names = ref [] in
+    let arg_occurrences = ref [] in
+    let in_output = ref false in
+    let output_index = ref 0 in
+    let tied_name (tie : string) =
+      let n () = int_of_string (String.sub tie 1 (String.length tie - 1)) in
+      match tie.[0] with
+      | 'a' -> List.nth_opt !arg_occurrences (n ())
+      | 'c' -> List.nth_opt !cap_names (n ())
+      | _ -> None
+      | exception _ -> None
+    in
     let fresh env =
       let name =
         if env then "'_closure_env" else Printf.sprintf "'_closure%d" (List.length !names)
@@ -7176,7 +7192,23 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       ({ id = name } : D.region)
     in
     let rec rename env (ty : D.ty) : D.ty =
-      let region (r : D.region) = if r.id = "'<erased>" then fresh env else r in
+      let region (r : D.region) =
+        if !in_output then begin
+          let k = !output_index in
+          incr output_index;
+          match List.nth_opt ties k with
+          | Some tie when r.id = "'<erased>" -> (
+              match tied_name tie with
+              | Some name -> ({ id = name } : D.region)
+              | None -> failwith "A tie of a closure's output names no region of its arguments or captures")
+          | _ -> if r.id = "'<erased>" then fresh env else r
+        end
+        else begin
+          let r = if r.id = "'<erased>" then fresh env else r in
+          if not env then arg_occurrences := !arg_occurrences @ [ r.id ];
+          r
+        end
+      in
       let arg (a : D.generic_arg) : D.generic_arg =
         match a.kind with
         | Lifetime r -> { kind = Lifetime (region r) }
@@ -7226,6 +7258,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | env_ty :: args -> rename true env_ty :: List.map (rename false) args
       | [] -> []
     in
+    in_output := true;
     let output = rename false output in
     (inputs, output, !names @ !cap_names)
 
@@ -7342,7 +7375,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         let inputs = inputs_get_list body_cpn |> List.map D.decode_ty in
         let output = D.decode_ty (output_get body_cpn) in
         let inputs, output, closure_lft_params =
-          if is_closure then name_closure_regions inputs output else (inputs, output, [])
+          if is_closure then name_closure_regions ~ties:(closure_output_ties_get_list body_cpn) inputs output
+          else (inputs, output, [])
         in
         let* gens, gens_loc =
           if is_closure then
