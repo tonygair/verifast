@@ -3538,8 +3538,41 @@ use rustc_span::RemapPathScopeComponents;
             let ty_cpn = local_decl_cpn.reborrow().init_ty();
             Self::encode_ty(tcx, enc_ctx, local_decl.ty, ty_cpn);
 
+            local_decl_cpn.set_is_ref_for_guard(Self::is_ref_for_guard(enc_ctx.body(), local_decl_idx, local_decl));
+
             let src_info_cpn = local_decl_cpn.init_source_info();
             Self::encode_source_info(tcx, &local_decl.source_info, src_info_cpn);
+        }
+
+        /// Whether `local` is the reference that rustc makes for a binding of a match arm with a guard (BindingForm::RefForGuard).
+        /// rustc clears that mark before the MIR that is exported (run_runtime_cleanup_passes), so it is found again from the debug
+        /// info: a user variable of type `&T` with the same name and declaration span as another user variable, of type T (the
+        /// arm's own binding). The translator does not rely on this for soundness: it checks every condition that it needs of such
+        /// a local (find_guard_views); the mark only selects the locals that it looks at.
+        fn is_ref_for_guard(body: &mir::Body<'tcx>, local: mir::Local, local_decl: &mir::LocalDecl<'tcx>) -> bool {
+            if let mir::ClearCrossCrate::Set(info) = &local_decl.local_info {
+                if matches!(**info, mir::LocalInfo::User(mir::BindingForm::RefForGuard { .. })) {
+                    return true;
+                }
+            }
+            let ty::TyKind::Ref(_, pointee, mir::Mutability::Not) = local_decl.ty.kind() else { return false };
+            let named: Vec<(rustc_span::Symbol, mir::Local)> = body
+                .var_debug_info
+                .iter()
+                .filter_map(|vdi| match &vdi.value {
+                    mir::VarDebugInfoContents::Place(place) if place.projection.is_empty() => Some((vdi.name, place.local)),
+                    _ => None,
+                })
+                .collect();
+            named.iter().any(|&(name, l)| {
+                l == local
+                    && named.iter().any(|&(name2, l2)| {
+                        name2 == name
+                            && l2 != local
+                            && body.local_decls[l2].source_info.span == local_decl.source_info.span
+                            && body.local_decls[l2].ty == *pointee
+                    })
+            })
         }
 
         #[inline]

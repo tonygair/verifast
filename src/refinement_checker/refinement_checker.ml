@@ -511,7 +511,7 @@ let nonnull_ref_fn name mutability: string * body =
   let nonnull: Vf_mir_decoder.ty = {kind=Adt {id={name="std::ptr::NonNull"}; kind=StructKind; substs=[{kind=Type tparam}]}} in
   let raw_ptr mutability: Vf_mir_decoder.ty = {kind=RawPtr {mutability; ty=tparam}} in
   let reference ty: Vf_mir_decoder.ty = {kind=Ref {region={id="'<erased>"}; mutability; ty}} in
-  let local_decl (x, ty): local_decl = {id={name=x}; ty; mutability=Not; source_info={span}} in
+  let local_decl (x, ty): local_decl = {id={name=x}; ty; mutability=Not; source_info={span}; is_ref_for_guard=false} in
   let assign x rhs_rvalue: statement = {kind=Assign {lhs_place=place x; rhs_rvalue}; source_info={span}} in
   let block i statements kind: basic_block =
     {id={index=Stdint.Uint32.of_int i}; statements; terminator={kind; source_info={span}}; is_cleanup=false}
@@ -604,7 +604,7 @@ let array_as_mut_slice: body =
   let reference ty: Vf_mir_decoder.ty = {kind=Ref {region={id="'<erased>"}; mutability=Mut; ty}} in
   let array = reference {kind=Array {elem_ty={kind=Param "T"}; size={kind=Param {index=Stdint.Uint32.of_int 1; name="N"}}}} in
   let slice = reference {kind=Slice {kind=Param "T"}} in
-  let local_decl (x, ty): local_decl = {id={name=x}; ty; mutability=Not; source_info={span}} in
+  let local_decl (x, ty): local_decl = {id={name=x}; ty; mutability=Not; source_info={span}; is_ref_for_guard=false} in
   let coercion = Cast {kind=Unsize ""; operand=Move (place "self"); ty=slice; operand_ty=array; transmute_validity=Valid} in
   {body with
     fn_sig_span=span; def_path; module_def_path="std::array"; contract={annotations=[]; span}; span; imp_span=span;
@@ -635,12 +635,12 @@ let fns_to_be_inlined: (string * body) list =
     in
     let local_decls: local_decl list =
       [
-        {id={name="result"}; ty={kind=Param "T"}; mutability=Not; source_info={span}};
-        {id={name="self"}; ty={kind=Adt {id={name="std::boxed::Box"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}; {kind=Type {kind=Param "A"}}]}}; mutability=Not; source_info={span}};
-        {id={name="contents_ptr"}; ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}}}; mutability=Not; source_info={span}};
-        {id={name="ref_self"}; ty={kind=Ref {region={id="'<erased>"}; mutability=Mut; ty={kind=Adt {id={name="std::boxed::Box"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}; {kind=Type {kind=Param "A"}}]}}}}; mutability=Not; source_info={span}};
-        {id={name="drop_result"}; ty={kind=Tuple []}; mutability=Not; source_info={span}};
-        {id={name="contents_ptr2"}; ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}}}; mutability=Not; source_info={span}};
+        {id={name="result"}; ty={kind=Param "T"}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+        {id={name="self"}; ty={kind=Adt {id={name="std::boxed::Box"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}; {kind=Type {kind=Param "A"}}]}}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+        {id={name="contents_ptr"}; ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}}}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+        {id={name="ref_self"}; ty={kind=Ref {region={id="'<erased>"}; mutability=Mut; ty={kind=Adt {id={name="std::boxed::Box"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}; {kind=Type {kind=Param "A"}}]}}}}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+        {id={name="drop_result"}; ty={kind=Tuple []}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+        {id={name="contents_ptr2"}; ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}}}; mutability=Not; source_info={span}; is_ref_for_guard=false};
       ]
     in
     let basic_blocks: basic_block list =
@@ -858,9 +858,9 @@ let fns_to_be_inlined: (string * body) list =
   in
   let local_decls: local_decl list =
     [
-      {id={name="result"}; ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}}}; mutability=Not; source_info={span}};
-      {id={name="self"}; ty={kind=Ref {region={id="'<erased>"}; mutability=Not; ty={kind=Adt {id={name="std::boxed::Box"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}]}}}}; mutability=Not; source_info={span}};
-      {id={name="b"}; ty={kind=Adt {id={name="std::boxed::Box"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}]}}; mutability=Not; source_info={span}};
+      {id={name="result"}; ty={kind=RawPtr {mutability=Not; ty={kind=Param "T"}}}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="self"}; ty={kind=Ref {region={id="'<erased>"}; mutability=Not; ty={kind=Adt {id={name="std::boxed::Box"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}]}}}}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="b"}; ty={kind=Adt {id={name="std::boxed::Box"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}]}}; mutability=Not; source_info={span}; is_ref_for_guard=false};
     ]
   in
   let basic_blocks: basic_block list =
@@ -956,14 +956,14 @@ let fns_to_be_inlined: (string * body) list =
   in
   let local_decls: local_decl list =
     [
-      {id={name="result"}; ty={kind=Adt {id={name="std::result::Result"}; kind=StructKind; substs=[{kind=Type {kind=Param "U"}}; {kind=Type {kind=Param "E"}}]}}; mutability=Not; source_info={span}};
-      {id={name="self"}; ty={kind=Adt {id={name="std::result::Result"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}; {kind=Type {kind=Param "E"}}]}}; mutability=Not; source_info={span}};
-      {id={name="f"}; ty={kind=Param "F"}; mutability=Not; source_info={span}};
-      {id={name="discr"}; ty={kind=Int ISize}; mutability=Not; source_info={span}};
-      {id={name="payload"}; ty={kind=Param "T"}; mutability=Not; source_info={span}};
-      {id={name="error"}; ty={kind=Param "E"}; mutability=Not; source_info={span}};
-      (*{id={name="argsTuple"}; ty={kind=Tuple [{kind=Param "T"}]}; mutability=Not; source_info={span}};*)
-      {id={name="fResult"}; ty={kind=Param "U"}; mutability=Not; source_info={span}};
+      {id={name="result"}; ty={kind=Adt {id={name="std::result::Result"}; kind=StructKind; substs=[{kind=Type {kind=Param "U"}}; {kind=Type {kind=Param "E"}}]}}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="self"}; ty={kind=Adt {id={name="std::result::Result"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}; {kind=Type {kind=Param "E"}}]}}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="f"}; ty={kind=Param "F"}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="discr"}; ty={kind=Int ISize}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="payload"}; ty={kind=Param "T"}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="error"}; ty={kind=Param "E"}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      (*{id={name="argsTuple"}; ty={kind=Tuple [{kind=Param "T"}]}; mutability=Not; source_info={span}; is_ref_for_guard=false};*)
+      {id={name="fResult"}; ty={kind=Param "U"}; mutability=Not; source_info={span}; is_ref_for_guard=false};
     ]
   in
   let basic_blocks: basic_block list =
@@ -1195,14 +1195,14 @@ let fns_to_be_inlined: (string * body) list =
   in
   let local_decls: local_decl list =
     [
-      {id={name="result"}; ty={kind=Adt {id={name="std::result::Result"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}; {kind=Type {kind=Param "F"}}]}}; mutability=Not; source_info={span}};
-      {id={name="self"}; ty={kind=Adt {id={name="std::result::Result"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}; {kind=Type {kind=Param "E"}}]}}; mutability=Not; source_info={span}};
-      {id={name="op"}; ty={kind=Param "O"}; mutability=Not; source_info={span}};
-      {id={name="discr"}; ty={kind=Int ISize}; mutability=Not; source_info={span}};
-      {id={name="payload"}; ty={kind=Param "T"}; mutability=Not; source_info={span}};
-      {id={name="error"}; ty={kind=Param "E"}; mutability=Not; source_info={span}};
-      (*{id={name="argsTuple"}; ty={kind=Tuple [{kind=Param "T"}]}; mutability=Not; source_info={span}};*)
-      {id={name="opResult"}; ty={kind=Param "F"}; mutability=Not; source_info={span}};
+      {id={name="result"}; ty={kind=Adt {id={name="std::result::Result"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}; {kind=Type {kind=Param "F"}}]}}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="self"}; ty={kind=Adt {id={name="std::result::Result"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}; {kind=Type {kind=Param "E"}}]}}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="op"}; ty={kind=Param "O"}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="discr"}; ty={kind=Int ISize}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="payload"}; ty={kind=Param "T"}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="error"}; ty={kind=Param "E"}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      (*{id={name="argsTuple"}; ty={kind=Tuple [{kind=Param "T"}]}; mutability=Not; source_info={span}; is_ref_for_guard=false};*)
+      {id={name="opResult"}; ty={kind=Param "F"}; mutability=Not; source_info={span}; is_ref_for_guard=false};
     ]
   in
   let basic_blocks: basic_block list =
@@ -1434,13 +1434,13 @@ let fns_to_be_inlined: (string * body) list =
   in
   let local_decls: local_decl list =
     [
-      {id={name="result"}; ty={kind=Adt {id={name="std::option::Option"}; kind=StructKind; substs=[{kind=Type {kind=Param "U"}}]}}; mutability=Not; source_info={span}};
-      {id={name="self"}; ty={kind=Adt {id={name="std::option::Option"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}]}}; mutability=Not; source_info={span}};
-      {id={name="f"}; ty={kind=Param "F"}; mutability=Not; source_info={span}};
-      {id={name="discr"}; ty={kind=Int ISize}; mutability=Not; source_info={span}};
-      {id={name="payload"}; ty={kind=Param "T"}; mutability=Not; source_info={span}};
-      (*{id={name="argsTuple"}; ty={kind=Tuple [{kind=Param "T"}]}; mutability=Not; source_info={span}};*)
-      {id={name="fResult"}; ty={kind=Param "U"}; mutability=Not; source_info={span}};
+      {id={name="result"}; ty={kind=Adt {id={name="std::option::Option"}; kind=StructKind; substs=[{kind=Type {kind=Param "U"}}]}}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="self"}; ty={kind=Adt {id={name="std::option::Option"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}]}}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="f"}; ty={kind=Param "F"}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="discr"}; ty={kind=Int ISize}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="payload"}; ty={kind=Param "T"}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      (*{id={name="argsTuple"}; ty={kind=Tuple [{kind=Param "T"}]}; mutability=Not; source_info={span}; is_ref_for_guard=false};*)
+      {id={name="fResult"}; ty={kind=Param "U"}; mutability=Not; source_info={span}; is_ref_for_guard=false};
     ]
   in
   let basic_blocks: basic_block list =
@@ -1651,10 +1651,10 @@ let fns_to_be_inlined: (string * body) list =
   in
   let local_decls: local_decl list =
     [
-      {id={name="result"}; ty={kind=Param "T"}; mutability=Not; source_info={span}};
-      {id={name="self"}; ty={kind=Adt {id={name="std::option::Option"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}]}}; mutability=Not; source_info={span}};
-      {id={name="f"}; ty={kind=Param "F"}; mutability=Not; source_info={span}};
-      {id={name="discr"}; ty={kind=Int ISize}; mutability=Not; source_info={span}};
+      {id={name="result"}; ty={kind=Param "T"}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="self"}; ty={kind=Adt {id={name="std::option::Option"}; kind=StructKind; substs=[{kind=Type {kind=Param "T"}}]}}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="f"}; ty={kind=Param "F"}; mutability=Not; source_info={span}; is_ref_for_guard=false};
+      {id={name="discr"}; ty={kind=Int ISize}; mutability=Not; source_info={span}; is_ref_for_guard=false};
     ]
   in
   let basic_blocks: basic_block list =
@@ -1865,9 +1865,9 @@ let option_map_or_err: body =
     output=result_ty;
     inputs=[List.hd map.inputs; result_ty];
     local_decls=[
-      {id={name="result"}; ty=result_ty; mutability=Not; source_info={span}};
+      {id={name="result"}; ty=result_ty; mutability=Not; source_info={span}; is_ref_for_guard=false};
       find_local "self";
-      {id={name="default"}; ty=result_ty; mutability=Not; source_info={span}};
+      {id={name="default"}; ty=result_ty; mutability=Not; source_info={span}; is_ref_for_guard=false};
       find_local "discr";
       find_local "payload";
     ];

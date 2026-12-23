@@ -2488,6 +2488,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          the address of a local of this body, so a reborrow `&*x` of such a parameter is never one of a local of this body whose
          block has ended (G247, G339). *)
       let immutable_params : string list ref = ref []
+
+      (* Match guards (see find_guard_views): the MIR names of the guard's reference bindings (`_g = &P`) that are translated as a
+         copy of P's value, and, for the other guard bindings, why not. *)
+      let guard_views : string list ref = ref []
+      let guard_view_refusals : (string * string) list ref = ref []
       (* In a verified closure body: the parameters of type `&'r T`, with T a bool, char or integer type, as (parameter, 'r
          without its apostrophe, the name of T's full borrow content). A closure has no place for ghost code (often it is in
          the arguments of a macro, such as `debug_assert!`), so a read `*x` of such a parameter in an assignment is wrapped in
@@ -2571,6 +2576,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let translate_to_vf_local_decl loc
         ({ mutability = mut; id; ty = (lazy ty_info) } : Mir.local_decl) =
       let ty = ty_info.vf_ty in
+      let ty =
+        (* A guard's reference binding `&T` that find_guard_views made a copy of the value: a variable of type T *)
+        if List.exists (fun g -> translate_local_decl_id_ g = id) !State.guard_views then
+          match ty with
+          | Ast.RustRefTypeExpr (_, _, Shared, pointee_ty) -> pointee_ty
+          | _ -> Ast.static_error loc "A match guard's binding is not a shared reference" None
+        else ty
+      in
       Ast.DeclStmt
         ( loc,
           [
@@ -2693,7 +2706,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       in
       iter elems
 
-    let translate_place ?(value_read = false) (place_cpn : PlaceRd.t) (loc : Ast.loc) :
+    let translate_place ?(value_read = false) ?(view_use = `None) (place_cpn : PlaceRd.t) (loc : Ast.loc) :
         (Ast.expr * bool (* the place is mutable *), _) result =
       let open PlaceRd in
       Rocq_writer.rocq_print_tuple TranslatorArgs.rocq_writer @@ fun () ->
@@ -2711,6 +2724,19 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               Rocq_writer.rocq_print_small_list_element TranslatorArgs.rocq_writer @@ fun () ->
                 decode_place_element loc pe_cpn
       in
+      if List.mem (LocalDeclIdRd.name_get id_cpn) !State.guard_views then
+        (* A guard's reference binding g that find_guard_views made a copy of P's value: `*g` is that value, and `( *g).f` its field.
+           Only a read of the value, and the variable's own name (debug info), are translated; any other use (a reborrow `&*g`,
+           g itself as an argument, a write) is refused here, so a place in a context that find_guard_views did not foresee cannot
+           be translated wrongly. *)
+        match view_use, place_elems with
+        | `Read, Deref :: elems -> Ok (translate_projection ~value_read loc (List.rev elems) (Ast.Var (loc, id)) false)
+        | `Name, [] -> Ok (Ast.Var (loc, id), false)
+        | _ ->
+            Ast.static_error loc
+              "This use of a match guard's binding is not supported: in the guard, only reads of the bound value are"
+              None
+      else
       Ok
         (translate_projection ~value_read loc (List.rev place_elems)
            (Ast.Var (loc, id))
@@ -2924,12 +2950,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | Copy place_cpn ->
           Rocq_writer.rocq_print_application TranslatorArgs.rocq_writer "Copy" @@ fun () ->
           Rocq_writer.rocq_print_argument TranslatorArgs.rocq_writer @@ fun () ->
-          let* place, place_is_mutable = translate_place ~value_read:true place_cpn loc in
+          let* place, place_is_mutable = translate_place ~value_read:true ~view_use:`Read place_cpn loc in
           Ok (`TrOperandCopy place)
       | Move place_cpn ->
           Rocq_writer.rocq_print_application TranslatorArgs.rocq_writer "Move" @@ fun () ->
           Rocq_writer.rocq_print_argument TranslatorArgs.rocq_writer @@ fun () ->
-          let* place, place_is_mutable = translate_place place_cpn loc in
+          let* place, place_is_mutable = translate_place ~view_use:`Read place_cpn loc in
           Ok (`TrOperandMove (place, place_is_mutable))
       | Constant constant_cpn ->
           Rocq_writer.rocq_print_application TranslatorArgs.rocq_writer "Constant" @@ fun () ->
@@ -4367,6 +4393,240 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
        r can't point to those. (It is not enough that the borrow is the only use of r: r can be moved from a variable
        that a raw pointer was made from, or ghost code can end r and the memory be written before the borrow. See round 68's whole_moved.rs and
        whole_ended.rs.) *)
+    (* Match guards. For an arm `PAT if GUARD => ..`, rustc binds each variable of PAT, in GUARD, to a reference g = &P to the
+       matched place P (a local marked isRefForGuard), and makes the arm's own binding (a copy or move of P) only after GUARD holds.
+       For borrow checking it also takes "fake" shallow borrows of the scrutinee, so that GUARD cannot change what was matched;
+       the MIR that VeriFast reads is after borrow checking, where those borrows are gone (CleanupPostBorrowck makes them Nops).
+       VeriFast cannot take the address of an enum's payload, so such a g is translated as a variable holding a copy of P's value,
+       and a read `*g` (or `( *g).f`) as that variable (or its field). That is the value a read through g gives, if P's memory is
+       not written between the borrow and the read. This function finds the guard bindings for which this holds. It does not
+       rely on the borrow checker; it checks:
+       (1) every assignment to g is `g = &P`, a shared borrow, with no Deref in P: P is in a local r of this body;
+       (2) no other borrow or raw pointer of r or a part of it is made anywhere in the body (except by other guard bindings
+           that are copies too), so nothing can write r but a MIR statement that names r;
+       (3) on no path from `g = &P` to a statement that mentions g (until g is assigned again or goes out of scope) is there a
+           write of a place that may overlap P: an assignment, a call's destination, a drop, StorageLive/StorageDead of r.
+           A statement or terminator that VeriFast cannot see into (SetDiscriminant, CopyNonOverlapping, an unknown kind, a
+           terminator with unknown successors) makes g not a copy.
+       Any use of g other than a read of its value is refused when translated (translate_place), so g's address is never
+       needed and no use of g can tell the copy from the place.
+       A guard binding that fails a condition keeps the ordinary translation of `&P`; the reason is returned with it. *)
+    let find_guard_views (local_decls_cpn : LocalDeclRd.t list) (bblocks_cpn : BasicBlockRd.t list) :
+        string list * (string * string) list =
+      let local_of place = LocalDeclIdRd.name_get (PlaceRd.local_get place) in
+      let elems_of place = List.map PlaceElementRd.get (PlaceRd.projection_get_list place) in
+      let has_deref place = List.exists (function PlaceElementRd.Deref -> true | _ -> false) (elems_of place) in
+      let candidates =
+        local_decls_cpn
+        |> List.filter LocalDeclRd.is_ref_for_guard_get
+        |> List.map (fun decl -> LocalDeclIdRd.name_get (LocalDeclRd.id_get decl))
+      in
+      if candidates = [] then ([], [])
+      else
+        let refusals = ref [] in
+        let refuse g reason = if not (List.mem_assoc g !refusals) then refusals := (g, reason) :: !refusals in
+        let is_view g = List.mem g candidates && not (List.mem_assoc g !refusals) in
+        let block_index id_cpn = Stdint.Uint32.to_int (BasicBlockIdRd.index_get id_cpn) in
+        let blocks = Hashtbl.create 16 in
+        List.iter (fun b -> Hashtbl.replace blocks (block_index (BasicBlockRd.id_get b)) b) bblocks_cpn;
+        let stmts_of b = Array.of_list (BasicBlockRd.statements_get_list b) in
+        let kind_of s = StatementKindRd.get (StatementRd.kind_get s) in
+        (* (1) The borrow sites: (g, block, statement index, P). *)
+        let sites = ref [] in
+        bblocks_cpn
+        |> List.iter (fun b ->
+               let bi = block_index (BasicBlockRd.id_get b) in
+               stmts_of b
+               |> Array.iteri (fun i s ->
+                      match kind_of s with
+                      | Assign data ->
+                          let lhs = StatementKindRd.AssignData.lhs_place_get data in
+                          let g = local_of lhs in
+                          if List.mem g candidates then begin
+                            match RvalueRd.get (StatementKindRd.AssignData.rhs_rvalue_get data) with
+                            | Ref ref_data
+                              when elems_of lhs = []
+                                   && (match RvalueRd.RefData.BorrowKind.get (RvalueRd.RefData.bor_kind_get ref_data) with
+                                       | Shared -> true
+                                       | _ -> false) ->
+                                let p = RvalueRd.RefData.place_get ref_data in
+                                if has_deref p then refuse g "the matched place is reached through a pointer"
+                                else sites := (g, bi, i, p) :: !sites
+                            | _ -> refuse g "the binding is assigned other than by a shared borrow"
+                          end
+                      | _ -> ());
+               match TerminatorKindRd.get (TerminatorRd.kind_get (BasicBlockRd.terminator_get b)) with
+               | Call data ->
+                   let g = local_of (FnCallDataRd.destination_get data) in
+                   if List.mem g candidates then refuse g "the binding is a call's destination"
+               | _ -> ());
+        let site_at bi i = List.exists (fun (g, bi', i', _) -> bi = bi' && i = i' && is_view g) !sites in
+        (* (2) No other borrow or raw pointer of the matched variable r. Repeated: a refused binding's `&P` is an ordinary borrow. *)
+        let rec check_roots () =
+          let roots = !sites |> List.filter (fun (g, _, _, _) -> is_view g) |> List.map (fun (g, _, _, p) -> (g, local_of p)) in
+          let changed = ref false in
+          bblocks_cpn
+          |> List.iter (fun b ->
+                 let bi = block_index (BasicBlockRd.id_get b) in
+                 stmts_of b
+                 |> Array.iteri (fun i s ->
+                        match kind_of s with
+                        | Assign data -> (
+                            let borrowed =
+                              match RvalueRd.get (StatementKindRd.AssignData.rhs_rvalue_get data) with
+                              | Ref d -> Some (RvalueRd.RefData.place_get d)
+                              | RawPtr d -> Some (RvalueRd.RawPtrData.place_get d)
+                              | _ -> None
+                            in
+                            match borrowed with
+                            | Some q when (not (has_deref q)) && not (site_at bi i) ->
+                                roots
+                                |> List.iter (fun (g, r) ->
+                                       if r = local_of q && is_view g then begin
+                                         refuse g "a borrow or raw pointer of the matched variable is made elsewhere in the function";
+                                         changed := true
+                                       end)
+                            | _ -> ())
+                        | _ -> ()));
+          if !changed then check_roots ()
+        in
+        check_roots ();
+        (* (3) No write of a place that may overlap P between `g = &P` and a use of g. w and p are places of r; p has no Deref. *)
+        let overlaps w p =
+          let rec go we pe =
+            match (we, pe) with
+            | [], _ | _, [] -> true
+            | PlaceElementRd.Deref :: _, _ -> false (* w is behind a pointer stored in r: not r's own memory *)
+            | PlaceElementRd.Field fw :: we', PlaceElementRd.Field fp :: pe' ->
+                Stdint.Uint32.to_int (PlaceElementRd.FieldData.index_get fw)
+                = Stdint.Uint32.to_int (PlaceElementRd.FieldData.index_get fp)
+                && go we' pe'
+            | PlaceElementRd.Downcast vw :: we', PlaceElementRd.Downcast vp :: pe'
+              when Stdint.Uint32.to_int vw = Stdint.Uint32.to_int vp ->
+                go we' pe'
+            | _ -> true (* another variant, an index: may overlap *)
+          in
+          go (elems_of w) (elems_of p)
+        in
+        let exception Unknown in
+        let operand_places op = match OperandRd.get op with Copy p | Move p -> [ p ] | _ -> [] in
+        let rvalue_places rv =
+          let open RvalueRd in
+          match get rv with
+          | Use op -> operand_places op
+          | Repeat d -> operand_places (RepeatData.operand_get d)
+          | Ref d -> [ RefData.place_get d ]
+          | RawPtr d -> [ RawPtrData.place_get d ]
+          | Cast d -> operand_places (CastData.operand_get d)
+          | BinaryOp d -> operand_places (BinaryOpData.operandl_get d) @ operand_places (BinaryOpData.operandr_get d)
+          | UnaryOp d -> operand_places (UnaryOpData.operand_get d)
+          | Aggregate d -> List.concat_map operand_places (AggregateData.operands_get_list d)
+          | Discriminant d -> [ DiscriminantData.place_get d ]
+          | ThreadLocalRef -> []
+          | Undefined _ -> raise Unknown
+        in
+        (* The places that an rvalue moves from: a move counts as a write (the place's value is no longer there). *)
+        let moved_places op = match OperandRd.get op with Move p -> [ p ] | _ -> [] in
+        let rvalue_moved rv =
+          let open RvalueRd in
+          match get rv with
+          | Use op -> moved_places op
+          | Repeat d -> moved_places (RepeatData.operand_get d)
+          | Cast d -> moved_places (CastData.operand_get d)
+          | BinaryOp d -> moved_places (BinaryOpData.operandl_get d) @ moved_places (BinaryOpData.operandr_get d)
+          | UnaryOp d -> moved_places (UnaryOpData.operand_get d)
+          | Aggregate d -> List.concat_map moved_places (AggregateData.operands_get_list d)
+          | Ref _ | RawPtr _ | Discriminant _ | ThreadLocalRef -> []
+          | Undefined _ -> raise Unknown
+        in
+        let mentions g places =
+          places
+          |> List.exists (fun place ->
+                 local_of place = g
+                 || elems_of place
+                    |> List.exists (function
+                         | PlaceElementRd.Index data -> LocalDeclIdRd.name_get (PlaceElementRd.IndexData.local_get data) = g
+                         | _ -> false))
+        in
+        let unwind_succ ua = match UnwindActionRd.get ua with Cleanup id -> [ block_index id ] | _ -> [] in
+        let check_site (g, bi0, i0, p) =
+          let r = local_of p in
+          let writes_p w = local_of w = r && overlaps w p in
+          let visited = Hashtbl.create 16 in
+          let rec scan bi start dirty =
+            match Hashtbl.find_opt blocks bi with
+            | None -> raise Unknown
+            | Some b ->
+                let stmts = stmts_of b in
+                let rec stmt i dirty =
+                  if i >= Array.length stmts then terminator dirty
+                  else
+                    match kind_of stmts.(i) with
+                    | Nop -> stmt (i + 1) dirty
+                    | StorageLive x | StorageDead x ->
+                        let x = LocalDeclIdRd.name_get x in
+                        if x = g then () (* g is dead: this path ends *)
+                        else stmt (i + 1) (dirty || x = r)
+                    | Assign data ->
+                        let lhs = StatementKindRd.AssignData.lhs_place_get data in
+                        let read = rvalue_places (StatementKindRd.AssignData.rhs_rvalue_get data) in
+                        let read = if local_of lhs = g then read else lhs :: read in
+                        if dirty && mentions g read then raise Exit;
+                        if local_of lhs = g then () (* g is assigned again: that is another site *)
+                        else stmt (i + 1) (dirty || List.exists writes_p (lhs :: rvalue_moved (StatementKindRd.AssignData.rhs_rvalue_get data)))
+                    | PlaceMention q ->
+                        if dirty && mentions g [ q ] then raise Exit;
+                        stmt (i + 1) dirty
+                    | Assume op ->
+                        if dirty && mentions g (operand_places op) then raise Exit;
+                        stmt (i + 1) dirty
+                    | _ -> raise Unknown
+                and terminator dirty =
+                  let open TerminatorKindRd in
+                  let succ, read, written =
+                    match get (TerminatorRd.kind_get (BasicBlockRd.terminator_get b)) with
+                    | Goto id -> ([ block_index id ], [], [])
+                    | SwitchInt d ->
+                        (List.map block_index (SwitchIntData.targets_get_list d), operand_places (SwitchIntData.discr_get d), [])
+                    | UnwindResume | UnwindTerminate | Return | Unreachable -> ([], [], [])
+                    | Call d ->
+                        let target =
+                          match OptionRd.get (FnCallData.target_get d) with
+                          | Nothing -> []
+                          | Something ptr -> [ block_index (VfMirRd.of_pointer ptr) ]
+                        in
+                        ( target @ unwind_succ (FnCallData.unwind_action_get d),
+                          operand_places (FnCallData.func_get d) @ List.concat_map operand_places (FnCallData.args_get_list d),
+                          (* A moved argument's place may be used by the callee for the parameter, and written *)
+                          FnCallData.destination_get d :: List.concat_map moved_places (FnCallData.args_get_list d) )
+                    | Drop d ->
+                        ( block_index (DropData.target_get d) :: unwind_succ (DropData.unwind_action_get d),
+                          [ DropData.place_get d ],
+                          [ DropData.place_get d ] )
+                    | Assert d ->
+                        ( block_index (AssertData.target_get d) :: unwind_succ (AssertData.unwind_action_get d),
+                          operand_places (AssertData.cond_get d),
+                          [] )
+                    | _ -> raise Unknown
+                  in
+                  if dirty && mentions g read then raise Exit;
+                  let dirty = dirty || List.exists writes_p written in
+                  succ |> List.iter (fun s -> if not (Hashtbl.mem visited (s, dirty)) then begin
+                    Hashtbl.replace visited (s, dirty) ();
+                    scan s 0 dirty
+                  end)
+                in
+                stmt start dirty
+          in
+          try scan bi0 (i0 + 1) false with
+          | Exit -> refuse g "the matched place may be written before the binding is used"
+          | Unknown -> refuse g "the guard has a statement that VeriFast does not see into"
+        in
+        List.iter (fun ((g, _, _, _) as site) -> if is_view g then (try check_site site with Unknown -> refuse g "the guard has a statement that VeriFast does not see into")) !sites;
+        (* A binding with no borrow site has nothing to copy. *)
+        List.iter (fun g -> if not (List.exists (fun (g', _, _, _) -> g' = g) !sites) then refuse g "the binding is never borrowed") candidates;
+        (List.filter is_view candidates, !refusals)
+
     let find_ref_mut_ends (local_decls_cpn : LocalDeclRd.t list) (bblocks_cpn : BasicBlockRd.t list) : (string * string) list =
       let uses = Hashtbl.create 100 in
       let assignments = Hashtbl.create 100 in
@@ -4929,7 +5189,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | Aggregate agg_data_cpn -> translate_aggregate agg_data_cpn loc
       | Discriminant discriminant_data_cpn ->
           let place_cpn = DiscriminantData.place_get discriminant_data_cpn in
-          let* place_expr, place_is_mutable = translate_place place_cpn loc in
+          let* place_expr, place_is_mutable = translate_place ~view_use:`Read place_cpn loc in
           let (discriminant_ty: D.ty), size =
             match DiscriminantData.discriminant_ty_get discriminant_data_cpn |> D.decode_integer_type with
               Signed intTy ->
@@ -4977,6 +5237,37 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | Assign assign_data_cpn -> (
           Rocq_writer.rocq_print_application TranslatorArgs.rocq_writer "Assign" @@ fun () ->
           let lhs_place_cpn = AssignData.lhs_place_get assign_data_cpn in
+          let lhs_local = LocalDeclIdRd.name_get (PlaceRd.local_get lhs_place_cpn) in
+          let guard_view_place =
+            match RvalueRd.get (AssignData.rhs_rvalue_get assign_data_cpn) with
+            | Ref ref_data_cpn when PlaceRd.projection_get_list lhs_place_cpn = [] -> (
+                let place_cpn = RvalueRd.RefData.place_get ref_data_cpn in
+                if List.mem lhs_local !State.guard_views then Some place_cpn
+                else
+                  match List.assoc_opt lhs_local !State.guard_view_refusals with
+                  | Some reason
+                    when List.exists (fun e -> match PlaceElementRd.get e with PlaceElementRd.Downcast _ -> true | _ -> false)
+                           (PlaceRd.projection_get_list place_cpn) ->
+                      (* The ordinary translation of `&P` cannot take the address of an enum's payload: say why the copy was not made. *)
+                      Ast.static_error loc ("A match guard's binding of an enum's payload is not supported here: " ^ reason) None
+                  | _ -> None)
+            | _ -> None
+          in
+          match guard_view_place with
+          | Some place_cpn ->
+              (* `_g = &P`, for a guard's reference binding g that find_guard_views made a copy of P: `g = P`. The Ref is still
+                 translated for the Rocq trace, and its result dropped. *)
+              let* lhs_place, _ =
+                Rocq_writer.rocq_print_argument TranslatorArgs.rocq_writer @@ fun () ->
+                translate_place ~view_use:`Name lhs_place_cpn loc
+              in
+              let* _ =
+                Rocq_writer.rocq_print_argument TranslatorArgs.rocq_writer @@ fun () ->
+                translate_rvalue (AssignData.rhs_rvalue_get assign_data_cpn) loc
+              in
+              let* value, _ = translate_place ~value_read:true place_cpn loc in
+              Ok [ Ast.ExprStmt (Ast.AssignExpr (loc, lhs_place, Initialization, value)) ]
+          | None ->
           let* lhs_place, lhs_place_is_mutable =
             Rocq_writer.rocq_print_argument TranslatorArgs.rocq_writer @@ fun () ->
             translate_place lhs_place_cpn loc
@@ -5810,7 +6101,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let open VarDebugInfoContentsRd in
       match get vdic_cpn with
       | Place place_cpn -> (
-          let* place, place_is_mutable = translate_place place_cpn loc in
+          let* place, place_is_mutable = translate_place ~view_use:`Name place_cpn loc in
           match place with
           | Ast.Var ((*loc*) _, id) -> Ok (Mir.VdiiPlace { id })
           | _ -> failwith "Todo VarDebugInfoContents Place")
@@ -7111,6 +7402,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               (ty, id))
             param_decls
         in
+        (* Set for the body below (find_guard_views); none until then. *)
+        State.guard_views := [];
+        State.guard_view_refusals := [];
         (* See State.immutable_params. *)
         State.immutable_params :=
           param_decls |> List.filter_map (fun (_, mutability, id, _) -> match mutability with Mir.Not -> Some id | Mir.Mut -> None);
@@ -7247,10 +7541,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       ],
                       closing_cbrace_loc )))
           else
+            let bblocks_cpn = basic_blocks_get_list body_cpn in
+            (* See find_guard_views: before the declarations, whose types it changes *)
+            let views, refusals = find_guard_views local_decls_cpn bblocks_cpn in
+            State.guard_views := views;
+            State.guard_view_refusals := refusals;
             let vf_local_decls =
               List.map (translate_to_vf_local_decl loc) (ret_place_decl :: local_decls)
             in
-            let bblocks_cpn = basic_blocks_get_list body_cpn in
             if TranslatorArgs.track_raw_ref_mut then State.raw_ref_mut_ends := find_ref_mut_ends local_decls_cpn bblocks_cpn;
             (* See `State.closure_shared_scalar_params`. The first input of a closure body is its environment. *)
             if is_closure then begin

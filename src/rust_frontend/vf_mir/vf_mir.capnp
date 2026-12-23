@@ -477,6 +477,11 @@ struct LocalDecl {
     id @1: LocalDeclId;
     ty @2: Ty;
     sourceInfo @3: SourceInfo;
+    # The `&T` local that rustc makes for a binding of a match arm with a guard: in the guard, the binding is this reference to the
+    # matched place (`_g = &P`), and the arm's own binding is made only after the guard holds (rustc: BindingForm::RefForGuard;
+    # found from the debug info, see is_ref_for_guard in the exporter). The translator checks itself what it needs of such a
+    # local (find_guard_views): this mark only selects the locals that it looks at.
+    isRefForGuard @4: Bool;
 }
 
 struct PlaceKind {
