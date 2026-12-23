@@ -3463,7 +3463,11 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       eval_h h env w_addr $. fun h env a ->
       let enum_variant_symb = get_pred_symb "enum_variant" in
       (* SOUNDNESS (G418): the chunk must be for the enum type that is read. Through a cast, the same address can be read as another enum. *)
+      (* SOUNDNESS (attack 2 on ch16-adapters, EV3): only a non-generic enum whose tag is apart from its fields answers from an
+         enum_variant chunk, as before 7587a9b8. An Option place passes its address here too (is_split_option), but only for the
+         Option_Some lookup below; an enum_variant chunk for a generic enum is not believed. *)
       let variant_chunk =
+        if targs <> [] || not (List.mem_assoc (i ^ "#tag_apart_from_fields") purefuncmap) then None else
         h |> List.find_opt (function Chunk ((g, true), [t'], _, a'::_, _) -> g == enum_variant_symb && unfold_inferred_type_deep t' = unfold_inferred_type_deep t && definitely_equal a' a | _ -> false)
       in
       (* Ch16 (Fuse): the discriminant of the Option<T> at a is read as Some (index 1) only if the heap holds both a fraction of
