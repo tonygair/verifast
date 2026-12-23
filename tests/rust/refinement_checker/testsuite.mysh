@@ -250,6 +250,9 @@ begin_parallel
   !refinement-checker nested-const-block-generic_orig.rs nested-const-block-generic_verified_bad.rs
   !refinement-checker nested-extern_orig.rs nested-extern_verified_bad.rs
   refinement-checker nested-const-block_orig.rs nested-const-block_verified.rs
+  refinement-checker nested-const-block-anon_orig.rs nested-const-block-anon_verified.rs
+  !refinement-checker nested-const-block-anon_orig.rs nested-const-block-anon_verified_bad.rs
+  !refinement-checker nested-const-block-anon_orig.rs nested-const-block-anon-value_verified_bad.rs
   refinement-checker nested-fn-panic_orig.rs nested-fn-panic_verified.rs
   !refinement-checker nested-const-block-shadow_orig.rs nested-const-block-shadow_verified_bad.rs
   !refinement-checker nested-const-block-params_orig.rs nested-const-block-params_verified_bad.rs

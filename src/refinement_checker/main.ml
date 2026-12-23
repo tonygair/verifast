@@ -251,8 +251,9 @@ let find_independent_nested_item path =
           other.item_path = path || List.mem path other.enclosing_fns ||
           (* A type alias can have the same path as a fn: types and fns have different namespaces. *)
           List.mem other.item_kind ["Fn"; "AssocFn"] && List.mem other.item_path item.enclosing_fns ||
-          (* These have no name. *)
-          List.mem other.item_kind ["ConstBlock"; "Closure"])
+          (* These have no name. An AnonConst is a const argument or an array length, e.g. the `N` of `[x; N]` or of `[T; N]`: no
+             name can refer to it. (What is declared inside one is a nested item of these fns itself, and is checked here as such.) *)
+          List.mem other.item_kind ["ConstBlock"; "Closure"; "AnonConst"])
       in
       if is_independent then Some item else None
     | _ -> None
