@@ -66,6 +66,25 @@ fn region(attrs: &[ast::Attribute], span: Span) -> Span {
 struct RemovedVisitor<'a, 'b> {
     strip: &'a rustc_expand::config::StripUnconfigured<'a>,
     removed: &'b mut Vec<Removed>,
+    refused: &'b mut Vec<(Span, &'static str)>,
+}
+
+/// SOUNDNESS: a ghost command written right after a block-like statement (`#[cfg(kani)] { .. } //@ assert false;` before a
+/// closing brace) gets a ghost-tail tag, so rustc reads `{ .. }.VeriFast_ghost_tail_n()`: the ghost command is part of that
+/// statement, and a `#[cfg]` that removes the statement removes the ghost command too, though it was written after it, in
+/// kept code. Such a removed node (whose outermost expression is a ghost-tail call) is refused.
+const GHOST_TAIL_OF_REMOVED: &str = "A ghost command right after code that `#[cfg]` removes is not supported here: VeriFast would remove it together with that code. Put it before the removed code, or put a statement between them";
+
+/// If `expr` is a call of a ghost-tail method (the tag of a ghost command after it), the span of the method name.
+fn ghost_tail_call(expr: &ast::Expr) -> Option<Span> {
+    match &expr.kind {
+        ast::ExprKind::MethodCall(call)
+            if call.seg.ident.name.as_str().starts_with(crate::preprocessor::VF_GHOST_TAIL_PREFIX) =>
+        {
+            Some(call.seg.ident.span)
+        }
+        _ => None,
+    }
 }
 
 impl<'a, 'b> RemovedVisitor<'a, 'b> {
@@ -102,17 +121,33 @@ impl<'ast, 'a, 'b> Visitor<'ast> for RemovedVisitor<'a, 'b> {
         }
     }
     fn visit_stmt(&mut self, stmt: &'ast ast::Stmt) {
-        if !self.removes(stmt.attrs(), stmt.span, false) {
+        if self.removes(stmt.attrs(), stmt.span, false) {
+            let tail = match &stmt.kind {
+                ast::StmtKind::Expr(expr) | ast::StmtKind::Semi(expr) => ghost_tail_call(expr),
+                _ => None,
+            };
+            if let Some(span) = tail {
+                self.refused.push((span, GHOST_TAIL_OF_REMOVED));
+            }
+        } else {
             visit::walk_stmt(self, stmt);
         }
     }
     fn visit_expr(&mut self, expr: &'ast ast::Expr) {
-        if !self.removes(&expr.attrs, expr.span, false) {
+        if self.removes(&expr.attrs, expr.span, false) {
+            if let Some(span) = ghost_tail_call(expr) {
+                self.refused.push((span, GHOST_TAIL_OF_REMOVED));
+            }
+        } else {
             visit::walk_expr(self, expr);
         }
     }
     fn visit_arm(&mut self, arm: &'ast ast::Arm) {
-        if !self.removes(&arm.attrs, arm.span, false) {
+        if self.removes(&arm.attrs, arm.span, false) {
+            if let Some(span) = arm.body.as_deref().and_then(ghost_tail_call) {
+                self.refused.push((span, GHOST_TAIL_OF_REMOVED));
+            }
+        } else {
             visit::walk_arm(self, arm);
         }
     }
@@ -150,8 +185,13 @@ impl<'ast, 'a, 'b> Visitor<'ast> for RemovedVisitor<'a, 'b> {
 }
 
 /// The regions that `#[cfg]` removes from the given files (those that the preprocessor read, as rustc's SourceMap has
-/// them). A file whose text does not parse as a module (e.g. one that `include!` reads as an expression) gives none.
-pub fn removed_regions<'tcx>(tcx: TyCtxt<'tcx>, files: &[Arc<rustc_span::SourceFile>]) -> Vec<Removed> {
+/// them), and the refused shapes found there (see `GHOST_TAIL_OF_REMOVED`). A file whose text does not parse as a module
+/// (e.g. one that `include!` reads as an expression) gives none.
+pub fn removed_regions<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    files: &[Arc<rustc_span::SourceFile>],
+    refused: &mut Vec<(Span, &'static str)>,
+) -> Vec<Removed> {
     let sess = tcx.sess;
     let strip = rustc_expand::config::StripUnconfigured {
         sess,
@@ -196,7 +236,7 @@ pub fn removed_regions<'tcx>(tcx: TyCtxt<'tcx>, files: &[Arc<rustc_span::SourceF
             removed.push(Removed { span: whole_file, is_bodyless_fn: false });
             continue;
         }
-        let mut visitor = RemovedVisitor { strip: &strip, removed: &mut removed };
+        let mut visitor = RemovedVisitor { strip: &strip, removed: &mut removed, refused: &mut *refused };
         for item in &krate.items {
             visitor.visit_item(item);
         }
@@ -292,7 +332,8 @@ pub fn drop_removed_ghost_ranges<'tcx>(
     ghost_ranges: &mut Vec<Box<crate::preprocessor::GhostRange>>,
     preprocessor_errors: &mut Vec<(Span, &'static str)>,
 ) {
-    let removed = removed_regions(tcx, files);
+    let mut refused = Vec::new();
+    let removed = removed_regions(tcx, files, &mut refused);
     let region_of = |span: Span, end_of_preceding_token: Option<BytePos>| {
         removed.iter().position(|r| r.holds(span, end_of_preceding_token))
     };
@@ -303,6 +344,7 @@ pub fn drop_removed_ghost_ranges<'tcx>(
     used.sort_unstable();
     used.dedup();
     if used.is_empty() {
+        preprocessor_errors.extend(refused);
         return;
     }
     let mut hir_spans = HirSpans { tcx, spans: Vec::new() };
@@ -335,4 +377,6 @@ pub fn drop_removed_ghost_ranges<'tcx>(
     };
     ghost_ranges.retain(|gr| !gr.span().is_some_and(|span| in_used(span, gr.end_of_preceding_token_pos())));
     preprocessor_errors.retain(|(span, _)| !used.iter().any(|index| removed[*index].span.contains(*span)));
+    // Reported like the preprocessor's errors (they are in removed regions, so they are added after the above).
+    preprocessor_errors.extend(refused);
 }
