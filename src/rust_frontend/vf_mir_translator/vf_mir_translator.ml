@@ -3789,7 +3789,29 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   true
               | [] -> false
           in
-          if ignore_ref_creation then
+          if ignore_ref_creation && place_is_promoted_empty_array_get ref_data_cpn then
+            (* `&mut []` (2026-12-23, g330-mut): the borrow of rustc's promoted empty array (is_promoted_empty_array in the MIR exporter).
+               promoted_empty_array_ref (bin/rust/aliasing.rsspec) gives the same pointer, and that it is non-null and aligned for the
+               element type. *)
+            match (D.decode_ty (place_ty_get ref_data_cpn)).kind with
+            | Array { elem_ty } ->
+                let* array_ty_info = translate_decoded_ty (D.decode_ty (place_ty_get ref_data_cpn)) loc in
+                let* elem_ty_info = translate_decoded_ty elem_ty loc in
+                let call =
+                  Ast.CallExpr
+                    ( loc,
+                      "promoted_empty_array_ref",
+                      [ array_ty_info.vf_ty; elem_ty_info.vf_ty ],
+                      [],
+                      [ LitPat (Ast.AddressOf (loc, place_expr)) ],
+                      Static )
+                in
+                Ok
+                  (`TrRvalueExpr
+                     (if TranslatorArgs.ignore_unwind_paths then call
+                      else Ast.CallExpr (loc, "fn_outcome_result", [], [], [ LitPat call ], Static)))
+            | _ -> Ok (`TrRvalueExpr (Ast.AddressOf (loc, place_expr)))
+          else if ignore_ref_creation then
             Ok (`TrRvalueExpr (Ast.AddressOf (loc, place_expr)))
           else
             let place_ty =

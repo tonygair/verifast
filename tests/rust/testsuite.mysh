@@ -427,6 +427,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_symbol.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_concat.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_include.rs
+verifast -allow_should_fail -allow_dead_code -skip_specless_fns promoted_empty_array.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_path.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_handed_on.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code macro_exposes_std_name.rs

@@ -84,6 +84,16 @@ fn create_ref_mut<T>(x: *T) -> *T;
 //@ ens *result |-> v &*& ref_mut_end_token(result, x);
 //@ on_unwind_ens false;
 
+// TRUSTED (2026-12-23, g330-mut; proposal, not yet approved). The MIR translator calls this, and only this, for `&mut []`: the
+// borrow of rustc's promoted empty array (is_promoted_empty_array in the MIR exporter); no Rust code can name it. A is the array
+// type [T; 0]. The result is the same pointer, and, like every reference, it is non-null and aligned for T (Rust's validity invariant
+// for references; the array has T's alignment), and within the limits of its provenance: it is the start of rustc's zero-sized
+// allocation for the constant, and a pointer to a zero-sized allocation is in bounds at its start. It has no bytes, so it gives no permission.
+fn promoted_empty_array_ref<A, T>(x: *A) -> *A;
+//@ req true;
+//@ ens result == x &*& x as usize != 0 &*& x as usize % std::mem::align_of::<T>() == 0 &*& pointer_within_limits(x) == true;
+//@ on_unwind_ens false;
+
 fn reborrow_ref_mut_implicit<T>(x: *T) -> *T;
 //@ req true;
 //@ ens result == x;
