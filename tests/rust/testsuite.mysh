@@ -691,6 +691,10 @@ verifast -ignore_unwind_paths -ignore_ref_creation -allow_should_fail -allow_dea
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_alive_ptr_len.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code whole_slice_ptr_len.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_searcher_std_specs.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code memchr_first.rs
+verifast -allow_should_fail -allow_dead_code memchr_first.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code memchr_naive_body.rs
+verifast -allow_assume -allow_should_fail -allow_dead_code c_strlen_contract.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_chars_as_str.rs
 verifast -allow_should_fail -allow_dead_code own_mono_param_free_fields.rs
 verifast -allow_should_fail -allow_dead_code char_cast_truncates.rs

@@ -2370,14 +2370,16 @@ mod slice {
 
     mod memchr {
 
-        // Only bounds and equality are said: a returned index is in bounds and holds `x`.
+        // core's memchr (library/core/src/slice/memchr.rs): the index of the FIRST byte equal to `x`, or None if no byte is.
+        // TRUSTED. Its byte-by-byte path (memchr_naive) is proved against this contract in tests/rust/memchr_naive_body.rs;
+        // the word-at-a-time path (memchr_aligned's run-time branch) is not: see that file.
         fn memchr<'a>(x: u8, text: &'a [u8]) -> std::option::Option<usize>;
         //@ req [?f](text as *u8)[..text.len()] |-> ?bs;
         /*@
         ens [f](text as *u8)[..text.len()] |-> bs &*&
             match result {
-                Option::None => true,
-                Option::Some(i) => i < text.len() &*& nth(i, bs) == x
+                Option::None => !mem(x, bs),
+                Option::Some(i) => 0 <= i &*& i < text.len() &*& nth(i, bs) == x &*& !mem(x, take(i, bs))
             };
         @*/
         //@ on_unwind_ens false;

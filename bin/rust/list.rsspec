@@ -70,6 +70,14 @@ lem_auto reverse_reverse<t>(xs: list<t>);
     req true;
     ens reverse(reverse(xs)) == xs;
 
+// A definition only (as in VeriFast's C list.gh): no lemma about it is assumed.
+fix mem<t>(x: t, xs: list<t>) -> bool {
+    match xs {
+        nil => false,
+        cons(x0, xs0) => x0 == x || mem(x, xs0)
+    }
+}
+
 fix nth<t>(k: i32, xs: list<t>) -> t {
     match xs {
         nil => default_value,
