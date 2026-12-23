@@ -761,6 +761,8 @@ cd purely_unsafe
   verifast arrays.rs
   verifast -allow_should_fail -allow_dead_code array_elems_of_elems.rs
   verifast -allow_assume std_thread.rs
+  verifast -allow_should_fail -allow_dead_code fn_ptr_nested_ens.rs
+  verifast fn_ptr_nested_ens_ok.rs
   verifast -allow_should_fail -allow_dead_code nonmut_let_immut.rs
   verifast struct_exprs.rs
   verifast -allow_should_fail -allow_dead_code array_field_aggregate.rs
