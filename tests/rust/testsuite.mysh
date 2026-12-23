@@ -548,6 +548,15 @@ verifast -allow_should_fail -allow_dead_code range_inclusive_nonzero.rs
 verifast -allow_should_fail -allow_dead_code slice_index_generic.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code raw_slice_get_unchecked.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code raw_slice_get_unchecked_range.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code call_contract.rs
+!verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/unused.rs
+!verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/local.rs
+!verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/no_such_alt.rs
+!verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/two_calls.rs
+!verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/one_past_end.rs
+!verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/one_no_element.rs
+!verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/shared_no_token.rs
+!verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/shared_no_share.rs
 verifast -ignore_unwind_paths -allow_should_fail raw_slice_range_to_refused.rs
 verifast -ignore_unwind_paths -allow_should_fail raw_slice_range_from_refused.rs
 verifast -ignore_unwind_paths -allow_should_fail raw_slice_range_to_inclusive_refused.rs

@@ -21,6 +21,13 @@ let explicit_drop_fn_paths : string list ref = ref []
 (* Def paths of the closures whose bodies are verified in this run (see `closure_bodies_to_verify`) *)
 let verified_closure_paths : string list ref = ref []
 
+(* A contract chosen per call (`//~contract_f__alt` on the line of a call of the std function `f`): for each such directive, the
+   locations of the calls that it changed. Each directive must change exactly one call (see `contract_directive_for_call`). *)
+let contract_directive_uses : (Ast.loc * Ast.loc list ref) list ref = ref []
+
+(* The MIR exporter keeps only letters and `_` of a directive, so the alternative's name follows `contract_` directly. *)
+let contract_directive_prefix = "contract_"
+
 let string_contains (s : string) (sub : string) =
   let n = String.length s and m = String.length sub in
   let rec go i = i + m <= n && (String.sub s i m = sub || go (i + 1)) in
@@ -2671,6 +2678,51 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | FnCallResult of Ast.expr
       | FnCallOutcome of Ast.expr (* 'returning(result)' or 'unwinding' *)
 
+    (* The items of a crate with a spec file (std, core, alloc), as the translator names them. The crate's own items have no crate
+       prefix, and one whose path starts with `std` is refused (check_not_in_other_crate). `<[T]>::f` is an inherent fn of a slice, which
+       only core can define; a trait fn of a slice (`<[T] as Tr>::f`) is not one of these. *)
+    let is_spec_crate_path (s : string) =
+      List.exists (fun prefix -> String.starts_with ~prefix s) [ "std::"; "core::"; "alloc::"; "<[std::"; "<[core::" ]
+      && not (string_contains s " as ")
+
+    (* `//~contract_f__alt` on the line where a call of `f` starts: the call uses the contract of `f__alt`, a function declared next to
+       `f` in the same spec file. Returns the directive's location and the alternative's full name. *)
+    let contract_directive_for_call (call_loc : Ast.loc) (fn_name : string) : (Ast.loc * string) option =
+      let (path, line, _), _ = Ast.lexed_loc call_loc in
+      let prefix, last =
+        match String.rindex_opt fn_name ':' with
+        | Some i -> (String.sub fn_name 0 (i + 1), String.sub fn_name (i + 1) (String.length fn_name - i - 1))
+        | None -> ("", fn_name)
+      in
+      let plen = String.length contract_directive_prefix in
+      let is_ident_char c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c = '_' in
+      let matching =
+        Args.body_tr_defs_ctx.directives |> List.filter_map (fun ({ Mir.span; raw } : Mir.annot) ->
+          if not (String.starts_with ~prefix:contract_directive_prefix raw) then None
+          else
+            let (path', line', _), _ = Ast.lexed_loc span in
+            if path' <> path || line' <> line then None
+            else
+              let alt = String.sub raw plen (String.length raw - plen) in
+              if String.length alt > String.length last + 2 && String.starts_with ~prefix:(last ^ "__") alt
+                 && String.for_all is_ident_char alt
+              then Some (span, alt)
+              else None)
+      in
+      match matching with
+      | [] -> None
+      | [ (span, alt) ] ->
+          let uses =
+            match List.assoc_opt span !contract_directive_uses with
+            | Some uses -> uses
+            | None -> Ast.static_error span "//~contract_: internal error: the directive was not registered" None
+          in
+          if not (List.mem call_loc !uses) then uses := call_loc :: !uses;
+          if List.length !uses > 1 then
+            Ast.static_error span "//~contract_: the directive matches more than one call on its line; put the calls on separate lines" None;
+          Some (span, prefix ^ alt)
+      | (span, _) :: _ -> Ast.static_error span "//~contract_: more than one directive matches this call" None
+
     let translate_fn_call_rexpr (callee_cpn : OperandRd.t)
         (args_cpn : OperandRd.t list) (call_loc : Ast.loc) (fn_loc : Ast.loc)
         (ghost_generic_arg_list_opt_cpn : OptionRd.t) (real_substs : D.generic_arg list) (trait_args_unknown : bool) (bounds_unknown : bool) =
@@ -2781,7 +2833,21 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   { kind = Lifetime { id = "'erased" } })
           in
           let fn_name, substs_cpn =
-            Args.body_tr_defs_ctx.fn_specializer fn_name substs_cpn
+            match contract_directive_for_call call_loc fn_name with
+            | None -> Args.body_tr_defs_ctx.fn_specializer fn_name substs_cpn
+            | Some (directive_loc, alt_fn_name) ->
+                (* SOUNDNESS: another contract may be chosen only for a function whose contract is trusted text in a spec file. For a
+                   function with a body in this crate, the body is verified against its own contract only, and a call that used another
+                   one would not be covered. So the callee, and the impl that a trait fn resolves to, must be outside this crate, and the
+                   alternative must be a function of the same crate and path (a spec file's `f__alt`; the verifier refuses the call if
+                   there is none). A trait fn whose impl is not known is refused, as are calls with unknown trait args or bounds, which
+                   are checked by name below. *)
+                let refuse msg = Ast.static_error directive_loc (Printf.sprintf "//~contract_: %s" msg) None in
+                if trait_args_unknown || bounds_unknown then refuse "not for a call whose trait arguments or bounds are not known";
+                let resolved, _ = Args.body_tr_defs_ctx.fn_specializer fn_name substs_cpn in
+                if not (is_spec_crate_path fn_name && is_spec_crate_path resolved) then
+                  refuse (Printf.sprintf "the callee %s (%s) is not a function of a crate with a spec file" fn_name resolved);
+                Args.body_tr_defs_ctx.fn_specializer alt_fn_name substs_cpn
           in
           (* Soundness (G242): the impl that runs is checked against the trait fn's contract only for the lifetimes for which the
              trait is implemented. *)
@@ -2891,9 +2957,20 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             (* What canonicalize_item_name makes of both *)
             | "std::mem::<impl [MaybeUninit<T>]>::assume_init_ref" ->
                 translate_regular_fn_call substs "std::mem::slice_assume_init_ref"
+            (* The same, with the contract chosen by //~contract_assume_init_ref__shared *)
+            | "<[std::mem::MaybeUninit<T>]>::assume_init_ref__shared" | "<[core::mem::MaybeUninit<T>]>::assume_init_ref__shared"
+            | "std::mem::<impl [MaybeUninit<T>]>::assume_init_ref__shared" ->
+                translate_regular_fn_call substs "std::mem::slice_assume_init_ref__shared"
             (* Soundness: only for a usize index. For the other index types the result is a slice. *)
             | "std::ptr::const_ptr::<impl *const [T]>::get_unchecked"
-            | "std::ptr::mut_ptr::<impl *mut [T]>::get_unchecked_mut" -> (
+            | "std::ptr::mut_ptr::<impl *mut [T]>::get_unchecked_mut"
+            (* With the contract chosen by //~contract_get_unchecked__one or get_unchecked_mut__one *)
+            | "std::ptr::const_ptr::<impl *const [T]>::get_unchecked__one"
+            | "std::ptr::mut_ptr::<impl *mut [T]>::get_unchecked_mut__one" -> (
+                let target =
+                  if String.ends_with ~suffix:"__one" fn_name then "std::ptr::slice_get_unchecked_usize__one"
+                  else "std::ptr::slice_get_unchecked_usize"
+                in
                 match (substs, args) with
                 | ( [
                       Mir.GenArgType elem_ty_info;
@@ -2904,7 +2981,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                     let call =
                       Ast.CallExpr
                         ( fn_loc,
-                          "std::ptr::slice_get_unchecked_usize",
+                          target,
                           [ elem_ty_info.vf_ty ],
                           [],
                           [ LitPat arg1; LitPat arg2 ],
@@ -10239,8 +10316,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let* directives = ListAux.try_map translate_annotation directives_cpn in
       let vf_mir_translator_directives, vf_directives =
         directives
-        |> List.partition (fun { Mir.raw } -> raw = "ignore_ref_creation")
+        |> List.partition (fun { Mir.raw } -> raw = "ignore_ref_creation" || String.starts_with ~prefix:contract_directive_prefix raw)
       in
+      contract_directive_uses :=
+        vf_mir_translator_directives |> List.filter_map (fun ({ Mir.span; raw } : Mir.annot) ->
+          if String.starts_with ~prefix:contract_directive_prefix raw then Some (span, ref []) else None);
       vf_directives
       |> List.iter (fun ({ span; raw } : Mir.annot) ->
              Args.report_should_fail raw (Ast.lexed_loc span));
@@ -10780,6 +10860,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             (fun () -> translate_body body_tr_defs_ctx body_cpn)
       in
       Rocq_writer.rocq_print Args.rocq_writer ".\n";
+      (* A //~contract_ directive that changed no call is refused: the proof would claim a choice that was not made. *)
+      !contract_directive_uses |> List.iter (fun (span, uses) ->
+        if !uses = [] then
+          Ast.static_error span "//~contract_: the directive matches no call of a function `f` of a crate with a spec file on its line, \
+            where it names `f__alt`" None);
       let body_sig_opts, body_decls, debug_infos =
         ListAux.split3 bodies_tr_res
       in
