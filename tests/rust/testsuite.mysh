@@ -690,6 +690,8 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code str_chars_as_s
 verifast -allow_should_fail -allow_dead_code own_mono_param_free_fields.rs
 verifast -ignore_unwind_paths -allow_dead_code own_mono_struct_fields.rs
 verifast -allow_should_fail -allow_dead_code own_mono_struct_fields_fail.rs
+verifast -ignore_unwind_paths -allow_dead_code struct_subtype.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code struct_subtype_fail.rs
 verifast -allow_should_fail -allow_dead_code char_cast_truncates.rs
 verifast -allow_should_fail -allow_dead_code assoc_type_sized_itself.rs
 verifast -allow_should_fail -allow_dead_code assoc_type_ghost_marks.rs
