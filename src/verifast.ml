@@ -3954,9 +3954,16 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     verify_return_stmt (pn, ilist) [] [] tparams boxes in_pure_context leminfo funcmap predinstmap sizemap tenv ghostenv h env false close_brace_loc None [] return_cont (fun _ _ _ -> assert false)
 
   and verify_func pn ilist gs lems boxes predinstmap funcmap tparams env l k tparams'_with_bounds rt g ps const_params nonghost_callers_only pre pre_tenv post terminates ss closeBraceLoc =
-    if startswith g "vf__" then static_error l "The name of a user-defined function must not start with 'vf__'." None;
-    (* The calls in this body look up their held lifetimes by this name (see `Ast.rust_calls_holding_lifetimes`). *)
+    (* The calls in this body look up their held lifetimes by this name (see `Ast.rust_calls_holding_lifetimes`). A local lemma
+       is verified by a nested verify_func in the middle of its enclosing body, so the enclosing body's name is put back when this
+       one is done, also when it raises. *)
+    let saved_verifying_fn = !Ast.rust_verifying_fn in
     Ast.rust_verifying_fn := Some g;
+    Fun.protect ~finally:(fun () -> Ast.rust_verifying_fn := saved_verifying_fn) @@ fun () ->
+    verify_func_core pn ilist gs lems boxes predinstmap funcmap tparams env l k tparams'_with_bounds rt g ps const_params nonghost_callers_only pre pre_tenv post terminates ss closeBraceLoc
+
+  and verify_func_core pn ilist gs lems boxes predinstmap funcmap tparams env l k tparams'_with_bounds rt g ps const_params nonghost_callers_only pre pre_tenv post terminates ss closeBraceLoc =
+    if startswith g "vf__" then static_error l "The name of a user-defined function must not start with 'vf__'." None;
     Rocq_writer.rocq_print_big_list_element rocq_writer @@ fun () ->
     Rocq_writer.rocq_print_tuple rocq_writer @@ fun () ->
     Rocq_writer.rocq_print_tuple_element rocq_writer begin fun () ->
