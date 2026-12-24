@@ -4803,6 +4803,31 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                         Ast.LitPat (with_outcome (call "create_ref"));
                         Ast.LitPat (with_outcome (call fn_name)) ],
                       Static )
+              | "reborrow_slice_ref" | "reborrow_str_ref" ->
+                  (* SOUNDNESS (reborrow-req). `&*x`, for a shared slice or str x: the elements have to be there. The verifier picks the
+                     contract by what the proof holds (verify_expr.ml, #reborrow_unsized): a part of the memory; else, for a slice,
+                     slice_alive or whole_slice (std/lib.rsspec), elems_or_empty, or the array_share of the elements; else the share.
+                     Each of them is in aliasing.rsspec, rust_belt/aliasing.rsspec or std/lib.rsspec; this only picks one.
+                     For a slice whose elements are or have UnsafeCells (placeIsCellStruct, from the exporter): only the memory. A share
+                     of such a type need not keep any memory (G258), so the share forms (and slice_alive's and whole_slice's shared
+                     cases) do not show that the elements are there. *)
+                  let alts =
+                    if fn_name = "reborrow_slice_ref" then
+                      if place_is_cell_struct_get ref_data_cpn then
+                        [ "reborrow_slice_ref"; "std::slice::reborrow_slice_ref_elems" ]
+                      else
+                        [ "reborrow_slice_ref"; "std::slice::reborrow_slice_ref_alive"; "std::slice::reborrow_slice_ref_whole";
+                          "std::slice::reborrow_slice_ref_elems"; "reborrow_slice_ref_array_share"; "reborrow_slice_ref_shared" ]
+                    else [ "reborrow_str_ref"; "reborrow_str_ref_shared" ]
+                  in
+                  Ast.CallExpr
+                    ( loc,
+                      "#reborrow_unsized",
+                      [],
+                      [],
+                      Ast.LitPat (Ast.AddressOf (loc, place_expr))
+                      :: List.map (fun f -> Ast.LitPat (with_outcome (call f))) alts,
+                      Static )
               | _ -> with_outcome (call fn_name)
             in
             Ok (`TrRvalueExpr expr)

@@ -6070,6 +6070,14 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let (w_create, _, _) = check e_create in
       let (w_reborrow, t, _) = check e_reborrow in
       (WFunCall (l, "#reborrow_ref_or_create_ref", [], [w_place_addr; w_create; w_reborrow], Static), t, None)
+    | CallExpr (l, "#reborrow_unsized", [], [], LitPat e_place_addr :: alts, Static) when is_rust && alts <> [] ->
+      (* Emitted by the Rust frontend for a shared reborrow `&*x` of a slice or a str (see there): x, and one call per contract.
+         verify_expr.ml picks one of the calls. *)
+      let (w_place_addr, t_place_addr, _) = check e_place_addr in
+      let ws = alts |> List.map (function LitPat e -> check e | _ -> static_error l "#reborrow_unsized: bad argument" None) in
+      let (_, t, _) = List.hd ws in
+      (* The type of x is passed on, for its element type (see verify_expr.ml). *)
+      (WFunCall (l, "#reborrow_unsized", [t_place_addr], w_place_addr :: List.map (fun (w, _, _) -> w) ws, Static), t, None)
     | CallExpr (l, "#rust_neg", [], [], [LitPat e], Static) when is_rust ->
       (* Emitted by the Rust frontend for `-e`. Rust has no integer promotion: -e has e's type. *)
       let (w, t, _) = check e in

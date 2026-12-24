@@ -1386,7 +1386,9 @@ mod mem {
     // back, and the result gives no new access, nor ownership of a T.
     unsafe fn slice_assume_init_ref<T, 'a>(s: &'a [MaybeUninit<T>]) -> &'a [T];
     //@ req [?f](s as *MaybeUninit<T>)[..s.len()] |-> ?ms &*& 0 < f &*& forall(ms, MaybeUninit_is_init) == true;
-    //@ ens [f](s as *MaybeUninit<T>)[..s.len()] |-> ms &*& result as *T == s as *T &*& result.len() == s.len();
+    // SOUNDNESS (reborrow-req): the last conjunct says what `result as *T == s as *T` says (the body is a cast), in a form that also
+    // holds where T is known (a generic cast is an opaque term there), so that the caller can reborrow the result while it holds the elements.
+    //@ ens [f](s as *MaybeUninit<T>)[..s.len()] |-> ms &*& result as *T == s as *T &*& result.len() == s.len() &*& strip_pointer_metadata(result as pointer) == strip_pointer_metadata(s as pointer);
     //@ on_unwind_ens false;
 
     struct Alignment;
@@ -2248,6 +2250,20 @@ mod slice {
 
     @*/
 
+    // SOUNDNESS (reborrow-req). A shared reborrow `&*x` of a slice (see reborrow_slice_ref in aliasing.rsspec), for a proof that holds
+    // slice_alive of x: the evidence, of G338, that x is not a reference to freed memory. It gives the same back.
+    fn reborrow_slice_ref_alive<T>(x: &'static [T]) -> &'static [T];
+    //@ req [?f]slice_alive::<T>(x as *T, x.len(), ?e);
+    //@ ens [f]slice_alive::<T>(x as *T, x.len(), e) &*& result == x;
+    //@ on_unwind_ens false;
+
+    // SOUNDNESS (reborrow-req). The same, for a proof that holds a part of elems_or_empty of x: the elements, if there are any.
+    fn reborrow_slice_ref_elems<T>(x: &'static [T]) -> &'static [T];
+    //@ req [?f]elems_or_empty::<T>(x as *T, x.len(), ?vs);
+    //@ ens [f]elems_or_empty::<T>(x as *T, x.len(), vs) &*& result == x;
+    //@ on_unwind_ens false;
+
+
     impl<T> [T] {
 
         // Approved 2026-12-15 (statics, for Ch28's `div_rem_small`). `s.iter_mut()`. std (slice/mod.rs): `IterMut::new(self)`;
@@ -2447,6 +2463,13 @@ mod slice {
         };
 
     @*/
+
+    // SOUNDNESS (reborrow-req). A shared reborrow `&*x` of a slice (see reborrow_slice_ref in aliasing.rsspec), for a proof that holds
+    // whole_slice of x (as for `&x[..n]`): a part of the elements, or the share with a part of the lifetime's token. It gives the same back.
+    fn reborrow_slice_ref_whole<T>(x: &'static [T]) -> &'static [T];
+    //@ req [?f]whole_slice::<T>(x as *T, x.len(), ?a);
+    //@ ens [f]whole_slice::<T>(x as *T, x.len(), a) &*& result == x;
+    //@ on_unwind_ens false;
 
     impl<T> std::ops::Index<std::ops::RangeFrom<usize>> for [T] {
 
@@ -2757,9 +2780,11 @@ mod str {
             // TRUSTED, approved by Tony 2026-12-12 (Ch22 remainder; item 10 of 10: this contract of `haystack`).
             // "Getter for the underlying string to be searched in. Will always return the same &str." With any part of the
             // reference, on the thread that holds it: safe Rust calls it while other `&` exist, and from another thread if `Self: Sync`.
+            // SOUNDNESS (reborrow-req; changes the approved contract, for Tony): it also gives the share of the result for 'a, which is what
+            // the safe signature promises for a returned `&'a str` (<&'a str>.own), so that the caller can reborrow it.
             fn haystack<'b>(self: &'b Self) -> &'a str;
             //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [?f]Searcher_ref::<'a, Self>(t, self, ?id, ?haystack, ?hb, ?front, ?back);
-            //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [f]Searcher_ref::<'a, Self>(t, self, id, haystack, hb, front, back) &*& result == haystack;
+            //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& [f]Searcher_ref::<'a, Self>(t, self, id, haystack, hb, front, back) &*& result == haystack &*& [_]str_share('a, t, result);
 
             // "Every returned Some((a, b)) must satisfy a <= b <= self.haystack().len(), and both endpoints must lie on
             // UTF-8 character boundaries. Matched ranges must be returned in forward order, without revisiting

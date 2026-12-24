@@ -7,3 +7,27 @@ fn reborrow_ref_implicit<T>(x: *T) -> *T;
 //@ req [_]frac_borrow(?k, ref_initialized_(x)) &*& [?q]lifetime_token(k);
 //@ ens [q]lifetime_token(k) &*& result == x;
 //@ on_unwind_ens false;
+
+// SOUNDNESS (reborrow-req). The other contracts of a shared reborrow `&*x` of a slice or a str (see reborrow_slice_ref in ../aliasing.rsspec),
+// for a proof that holds a share of x instead of a part of its memory, with a part of the token of the share's lifetime k. The first is for
+// the share as safe functions get it, the second for the part of its body that says so (array_share), as proofs often keep it.
+// WHY TRUE, AND WHERE NOT: for an element type without UnsafeCell, a share at k keeps the memory locked while k is alive (G373), so these
+// show the elements are there. For an element type that is or has an UnsafeCell, a share need not keep any memory and can be made at a fresh
+// lifetime after the memory is freed (G258, the open hole: init_ref_share). The translator offers these two only where the exporter does not
+// see a cell in the element type (placeIsCellStruct), but it counts a type parameter as cell-free, so generic `&[T]` code instantiated with a
+// cell type reaches G258 through them (attack 2026-12-24, b10). That route exists without these contracts (init_ref_share); closing G258
+// closes it here too. Restricting these to element types known to be cell-free would refuse every slice reborrow in generic safe code.
+fn reborrow_slice_ref_shared<T>(x: &'static [T]) -> &'static [T];
+//@ req [_](<[T]>.share)(?k, ?t, x) &*& [?q]lifetime_token(k);
+//@ ens [q]lifetime_token(k) &*& result == x;
+//@ on_unwind_ens false;
+
+fn reborrow_slice_ref_array_share<T>(x: &'static [T]) -> &'static [T];
+//@ req [_]array_share::<T>(?k, ?t, x as *T, x.len()) &*& [?q]lifetime_token(k);
+//@ ens [q]lifetime_token(k) &*& result == x;
+//@ on_unwind_ens false;
+
+fn reborrow_str_ref_shared(x: &'static str) -> &'static str;
+//@ req [_]str_share(?k, ?t, x) &*& [?q]lifetime_token(k);
+//@ ens [q]lifetime_token(k) &*& result == x;
+//@ on_unwind_ens false;

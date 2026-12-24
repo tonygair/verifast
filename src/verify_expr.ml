@@ -3374,6 +3374,153 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         h |> List.exists (function Chunk ((g, true), _, _, x'::_, _) -> g == ref_precreated_token_symb && definitely_equal x' x | _ -> false)
       in
       eval_h h env (if precreated then w_create else w_reborrow) cont
+    | WFunCall (l, "#reborrow_unsized", [x_tp], w_place_addr :: alts, Static) when alts <> [] ->
+      (* SOUNDNESS (reborrow-req). A shared reborrow `&*x` of a slice or a str (see the Rust frontend). The calls are the contracts that the
+         translator allows for x (fewer for a slice of elements that are or have an UnsafeCell); the first one is for a proof that holds a part
+         of the memory at x. This picks one by name and by what the heap holds: slice_alive, whole_slice, elems_or_empty or the array_share of the
+         elements, each for x's element pointer and length; else the first if some chunk is at x's element pointer; else the last. All are
+         trusted contracts of aliasing.rsspec, rust_belt/aliasing.rsspec or std/lib.rsspec, and each asks for evidence that the memory is there;
+         this only picks one. x is a pure expression (the argument of all calls), so evaluating it here changes nothing. *)
+      eval_h h env w_place_addr $. fun _ _ x ->
+      let thin = mk_app (strip_pointer_metadata_symb ()) [x] in
+      let len = mk_app (ptr_len_symb ()) [x] in
+      (* A chunk of predicate g whose address argument (at pos) is x's element pointer and whose length argument (the next one) is x's
+         length. *)
+      let has_chunk g pos =
+        h |> List.exists (function
+          Chunk ((g', true), _, _, args, _) when g' == g ->
+            begin match List.nth_opt args pos, List.nth_opt args (pos + 1) with
+              Some a, Some n -> definitely_equal a thin && definitely_equal n len
+            | _ -> false
+            end
+        | _ -> false)
+      in
+      let n = List.length alts in
+      (* SOUNDNESS (reborrow-req, covering memory). x's element type, from x's type (u8 for a str). *)
+      let elem_tp =
+        match unfold_inferred_type x_tp with
+          PtrType p | RustRefType (_, _, p) ->
+          begin match unfold_inferred_type p with
+            Slice t -> (match unfold_inferred_type t with InferredType _ -> None | t -> Some t)
+          | Str -> Some u8Type
+          | _ -> None
+          end
+        | _ -> None
+      in
+      (* The index of the call of the contract with this name, if the translator gave it. *)
+      let alt_named name =
+        let rec name_of w = match w with
+            WFunCall (_, g, _, _, _) -> g
+          | WPureFunCall (_, "fn_outcome_result", _, [w']) -> name_of w'
+          | _ -> ""
+        in
+        let rec find i = function [] -> None | w :: ws -> if name_of w = name then Some i else find (i + 1) ws in
+        find 0 alts
+      in
+      (* Whether the proof holds a part of memory that covers all of x's bytes: an array or points-to chunk, initialized or not (any element
+         or pointee type), with the same provenance, starting at or before x's element pointer and ending at or after x's last byte. While a
+         part of it is held, the memory cannot be freed, so the reborrow is valid; nothing is consumed or produced, which is the same as
+         taking a part and giving it back. ref_initialized and slice_ref_initialized count only for a plain type (see `plain`): for a type
+         whose fields are all UnsafeCells, close_ref_initialized_S asks for no memory (G258), so such a chunk can be made after the memory
+         is freed (attack 2026-12-24, a1-a5). *)
+      let covered () =
+        match elem_tp with
+          None -> false
+        | Some et ->
+          (* The size of a type, or None if VeriFast cannot take it; an array's from its element's. *)
+          let rec size_of t =
+            match unfold_inferred_type t with
+              StaticArrayType (e, sz) ->
+              let count = match unfold_inferred_type sz with
+                  LiteralConstType k -> Some (ctxt#mk_intlit_of_string (Z.to_string k))
+                | _ -> (try Some (mk_app (int_of_const_symb ()) [typeid_of_core l env sz]) with _ -> None)
+              in
+              begin match count, size_of e with Some c, Some s -> Some (ctxt#mk_mul c s) | _ -> None end
+            (* As size_of_MaybeUninit in std/lib.rsspec says. *)
+            | StructType ("std::mem::MaybeUninit", [t]) -> size_of t
+            | t -> (try Some (sizeof_core l env t) with _ -> None)
+          in
+          match size_of et with None -> false | Some et_size ->
+          let x_bytes = ctxt#mk_mul len et_size in
+          (* A reborrow of a slice of no bytes needs no memory (a retag of 0 bytes; x itself is a valid, aligned reference). *)
+          ctxt#query (ctxt#mk_eq len int_zero_term) || ctxt#query (ctxt#mk_eq x_bytes int_zero_term) ||
+          let x_addr = mk_ptr_address thin in
+          (* A type in which no UnsafeCell can be: a scalar, a pointer or reference, an array of such, or a struct (or tuple) with a body
+             whose fields, with the type arguments put in, are all such. NOT an UnsafeCell (CellType), an enum, a struct without a body, or
+             a type parameter (it can be instantiated with an UnsafeCell). For such a type, ref_initialized is made only from its memory:
+             init_ref_* take a fraction of it, and close_ref_initialized_S asks for the memory of every field when no field is a cell
+             (G373, G258). So it is evidence that the memory is there, as for reborrow_ref. Decided by VeriFast from the chunk's type,
+             not by the proof. *)
+          let rec plain t =
+            match unfold_inferred_type t with
+              Bool | Int _ | RustChar | Float | Double | PtrType _ | RustRefType _ -> true
+            | StaticArrayType (e, _) -> plain e
+            | StructType (sn, targs) ->
+              begin match try_assoc sn structmap with
+                Some (_, _, Some _, _, _) -> List.for_all (fun (_, ft) -> plain ft) (struct_real_fields sn targs)
+              | _ -> false
+              end
+            | _ -> false
+          in
+          let ref_initialized_symb = get_pred_symb "ref_initialized" in
+          let slice_ref_initialized_symb = get_pred_symb "slice_ref_initialized" in
+          (* An array, possibly uninitialized (array_: the memory is there; a retag does not read it), or slice_ref_initialized of a plain
+             element type. *)
+          (* std::slice::elems_or_empty(p, n, vs) is p[..n] |-> vs when n > 0, and covers nothing otherwise. *)
+          let elems_or_empty_symb = try Some (get_pred_symb "std::slice::elems_or_empty") with _ -> None in
+          let arraylike g t =
+            g == array_symb () || g == array__symb () || (g == slice_ref_initialized_symb && plain t)
+            || (match elems_or_empty_symb with Some s -> g == s | None -> false)
+          in
+          let single g t =
+            g == generic_points_to_symb () || g == generic_points_to__symb () || (g == ref_initialized_symb && plain t)
+          in
+          h |> List.exists (function
+              (* The same place and count, elements of the same size (e.g. MaybeUninit<T> and T): no multiplication to reason about. *)
+              Chunk ((g, true), [t], _, p::count::_, _) when arraylike g t &&
+                (match size_of t with
+                   Some s ->
+                   ctxt#query (ctxt#mk_and (ctxt#mk_eq (mk_ptr_provenance thin) (mk_ptr_provenance p))
+                     (ctxt#mk_and (ctxt#mk_eq (mk_ptr_address p) x_addr)
+                        (ctxt#mk_and (ctxt#mk_le len count) (ctxt#mk_eq s et_size))))
+                 | None -> false) -> true
+            | Chunk ((g, true), targs, _, p::args, _) ->
+              let bytes =
+                match targs, args with
+                  [t], count::_ when arraylike g t -> (match size_of t with Some s -> Some (ctxt#mk_mul count s) | None -> None)
+                | [t], _ when single g t -> size_of t
+                | _ -> None
+              in
+              begin match bytes with
+                None -> false
+              | Some bytes ->
+                let p_addr = mk_ptr_address p in
+                ctxt#query (ctxt#mk_and (ctxt#mk_eq (mk_ptr_provenance thin) (mk_ptr_provenance p))
+                  (ctxt#mk_and (ctxt#mk_le p_addr x_addr)
+                     (ctxt#mk_le (ctxt#mk_add x_addr x_bytes) (ctxt#mk_add p_addr bytes))))
+              end
+            | _ -> false)
+      in
+      if covered () then cont h env x else
+      let by_chunk name pred pos =
+        match alt_named name with Some i when has_chunk (get_pred_symb pred) pos -> Some i | _ -> None
+      in
+      let first_some = List.fold_left (fun acc o -> match acc with Some _ -> acc | None -> Lazy.force o) None in
+      let pick =
+        if has_chunk (array_symb ()) 0 then 0
+        else match first_some [
+            lazy (by_chunk "std::slice::reborrow_slice_ref_alive" "std::slice::slice_alive" 0);
+            lazy (by_chunk "std::slice::reborrow_slice_ref_whole" "std::slice::whole_slice" 0);
+            lazy (by_chunk "std::slice::reborrow_slice_ref_elems" "std::slice::elems_or_empty" 0);
+            lazy (by_chunk "reborrow_slice_ref_array_share" "array_share" 2) ] with
+          Some i -> i
+        | None ->
+        (* Some other chunk at the element pointer, e.g. the first element of an array that the proof has opened: VeriFast may close
+           the array again when the first contract asks for it. *)
+          if h |> List.exists (function Chunk (_, _, _, a::_, _) -> definitely_equal a thin | _ -> false) then 0
+          else n - 1
+      in
+      eval_h h env (List.nth alts pick) cont
     | WFunCall (l, "#verifast_call_with_closure_genargs", [], [], Static) ->
       assert_false h env l "Function calls that pass closures are not yet supported" None
     | WFunCall (l, "#rust_write_empty_array", [], [w], Static) ->

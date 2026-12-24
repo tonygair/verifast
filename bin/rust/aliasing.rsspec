@@ -240,10 +240,17 @@ ens (result as *T)[..x.len()] |-> vs &*& result.len() == x.len() &*& slice_mut_e
 @*/
 //@ on_unwind_ens false;
 
+// SOUNDNESS (reborrow-req). `&*x`, for a shared slice x, is the same pointer (a no-op at run time), but Rust's aliasing model retags it, so the
+// elements have to be there. There are three contracts; the verifier picks one by what the proof holds (verify_expr.ml, #reborrow_unsized). Each
+// gives back what it takes, and none gives any new permission. This one is for a proof that holds a part of the elements: as long as it does,
+// the memory cannot be freed. As create_slice_ref_for_len asks.
 fn reborrow_slice_ref<T>(x: &'static [T]) -> &'static [T];
-//@ req true; // TODO
-//@ ens result == x;
+//@ req [?f](x as *T)[..x.len()] |-> ?vs;
+//@ ens [f](x as *T)[..x.len()] |-> vs &*& result == x;
 //@ on_unwind_ens false;
+
+// (No contract takes slice_ref_initialized as the evidence: for elements whose fields are all UnsafeCells it can be made with no
+// memory (G258; attack 2026-12-24, a5).)
 
 // SOUNDNESS (G249). The bytes have to be there, and be valid UTF-8. An empty string has no bytes to show that its address is not null.
 // The postcondition says nothing about the new pointer, so a proof cannot read through it. str::from_utf8_unchecked on a slice does not have this limit.
@@ -252,7 +259,9 @@ fn create_str_ref(x: &'static str) -> &'static str;
 //@ ens [f](x as *u8)[..x.len()] |-> bs &*& result.len() == x.len();
 //@ on_unwind_ens false;
 
+// SOUNDNESS (reborrow-req). As reborrow_slice_ref, for a proof that holds a part of the bytes (a string literal gives that). The bytes need not
+// be shown to be valid UTF-8 here: x is already a `&str`. For a proof that holds the share of the string instead, see reborrow_str_ref_shared.
 fn reborrow_str_ref(x: &'static str) -> &'static str;
-//@ req true; // TODO
-//@ ens result == x;
+//@ req [?f](x as *u8)[..x.len()] |-> ?bs;
+//@ ens [f](x as *u8)[..x.len()] |-> bs &*& result == x;
 //@ on_unwind_ens false;
