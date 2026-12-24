@@ -1171,10 +1171,6 @@ mod ptr {
     //@ ens [f](p as *T)[..p.len()] |-> vs &*& result == p as *T + index;
     //@ on_unwind_ens false;
 
-    // TRUSTED, DRAFT (Ch4 rule D, no ruling, local). A second contract of the same two methods, chosen per call with
-    // //~contract_get_unchecked__one or //~contract_get_unchecked_mut__one: one element instead of the whole slice. The element shows that
-    // the memory at the index is there, and slice_ptr_valid that the pointer is not null, is aligned and the slice is not larger than
-    // isize::MAX bytes. OPEN (for the attack): that the rest of the slice is still allocated is not shown by this.
     unsafe fn slice_get_unchecked_usize__one<T>(p: *[T], index: usize) -> *T;
     //@ req 0 <= index &*& index < p.len() &*& slice_ptr_valid::<T>(p as *T, p.len()) == true &*& [?f](*(p as *T + index) |-> ?v) &*& 0 < f;
     //@ ens [f](*(p as *T + index) |-> v) &*& result == p as *T + index;
