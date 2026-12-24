@@ -233,6 +233,12 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let key = storage_key x is_const in
     (key, state)::env
 
+  (* A new address for local x (of type RefType t in tenv), made as its declaration makes one (DeclStmt: `PtrType t`), so that it gets the same
+     facts: within limits, and for a Sized t no metadata. *)
+  let new_local_addr x tenv =
+    let tp = match try_assoc x tenv with Some (RefType t) -> PtrType t | _ -> PtrType Void in
+    get_unique_var_symb_non_ghost (x ^ "_addr") tp
+
   (* h_after, with the chunks that were in h_before in the order that they had there. Taking a chunk out of the heap changes the order of the others, and a proof
      can depend on it: where more than one chunk matches, the first is used. Each chunk is moved, never copied, so this is a permutation of h_after. *)
   let keep_heap_order h_before h_after =
@@ -766,7 +772,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         (* If x is alive, its old memory is freed first. *)
         free_locals l h tenv env [x, is_const] $. fun h env ->
         let t = match List.assoc x tenv with RefType t -> t | _ -> assert false in
-        let addr = get_unique_var_symb_non_ghost (x ^ "_addr") (PtrType Void) in
+        let addr = new_local_addr x tenv in
         (* The new memory goes to the end of the heap, as if x had been declared at the start of the body. *)
         produce_c_object l (if is_const then real_half else real_unit) addr t eval_h Uninitialized true true [] env $. fun h_new env ->
         cont (h @ h_new) (set_storage_state x is_const storage_live ((x, addr)::env))
@@ -3653,7 +3659,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                   begin fun env (x, is_const, state, same_addr) ->
                     let env = set_storage_state x is_const state env in
                     if same_addr then env else
-                    (x, get_unique_var_symb_non_ghost (x ^ "_addr") (PtrType Void))::env
+                    (x, new_local_addr x tenv)::env
                   end
                   env !recorded
             in
