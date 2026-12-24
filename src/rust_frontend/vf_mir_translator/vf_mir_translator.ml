@@ -6,6 +6,22 @@ module LocAux = Src_loc_aux
 
 module DecoderAux = Decoder_aux
 
+(* SOUNDNESS (a specless fn with the name of a spec item). Under -skip_specless_fns: the def paths of this crate's fns without a
+   spec, which are not verified. The code of a fn body calls a fn by its path, and VeriFast looks the path up by name. A skipped
+   fn has no declaration, so the name can be that of an item declared in a spec file (a crate-root `fn reborrow_ref_mut_implicit`,
+   as the prelude's; `ptr_len`, a pure function of the translator; the prelude's lemma `assume`), or reach one by VeriFast's lookup
+   (`std::x` for `core::x`), and the call would get that item's trusted contract, for a body that nobody checked. So each call of
+   such a fn, and each use of it as a value, in a verified body, known by the callee's def path (not by the name it is looked up
+   by), is recorded in `uses_of_skipped_fns` with the name that the translation uses (in the CallExpr or the Var). Those of fns
+   that the translator declares itself (a trait fn, or an impl fn that inherits a trait fn's contract) are dropped at the end, and
+   VeriFast refuses the others (Ast.rust_uses_of_unverified_fns). Translator-made calls (create_ref, ...) are not recorded: they
+   are not calls of the crate's fns. *)
+let skipped_fn_paths : string list ref = ref []
+let uses_of_skipped_fns : (Ast.loc * string * string) list ref = ref []
+let record_use_of_fn loc (emitted_name : string) (def_paths : string list) =
+  List.filter (fun p -> List.mem p !skipped_fn_paths) def_paths
+  |> List.iter (fun p -> uses_of_skipped_fns := (loc, emitted_name, p) :: !uses_of_skipped_fns)
+
 module IntAux = struct
   module Make (StdintMod : sig
     type t
@@ -2561,6 +2577,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let fn_name, substs_cpn =
             Args.body_tr_defs_ctx.fn_specializer fn_name substs_cpn
           in
+          (* The callee by its def path (see `skipped_fn_paths`) *)
+          record_use_of_fn call_loc fn_name [ fn_def_ty_cpn.id.name ];
           (* Soundness (G242): the impl that runs is checked against the trait fn's contract only for the lifetimes for which the
              trait is implemented. *)
           if trait_args_unknown && canonicalize_item_name fn_name = canonicalize_item_name fn_def_ty_cpn.id.name then
@@ -3999,6 +4017,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               (*Todo @Nima: We need a better design (refactor) for passing different results of operand translation*)
           | `TrTypedConstantFn fn_def_ty_cpn ->
               let fn_name = fn_def_ty_cpn.id.name in
+              record_use_of_fn loc (Verifast0.rust_fn_item_prefix ^ fn_name) [ fn_name ];
               (* The prefix keeps a local variable with the same name from being taken for the fn. *)
               let fn_item = Ast.Var (loc, Verifast0.rust_fn_item_prefix ^ fn_name) in
               let is_lifetime (arg : D.generic_arg) = match arg.kind with Lifetime _ -> true | Type _ | Const _ -> false in
@@ -9814,6 +9833,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let skipped_specless_body_names =
         skipped_specless_bodies |> List.map (fun body_cpn -> TrName.translate_def_path (BodyRd.def_path_get body_cpn))
       in
+      skipped_fn_paths := List.map BodyRd.def_path_get skipped_specless_bodies;
+      uses_of_skipped_fns := [];
+      if List.mem "skipped_fns" Args.verbose_flags then
+        skipped_specless_body_names |> List.iter (fun g -> Printf.printf "Skipped (no spec; -skip_specless_fns): %s\n" g);
       (* Those in trait impls: their names, the trait fn's path, whether that is Drop::drop, and whether the impl is derived *)
       let skipped_specless_impl_fns =
         skipped_specless_bodies |> List.filter_map (fun body_cpn ->
@@ -10069,6 +10092,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let inherited_names =
         trait_impl_prototypes |> List.filter_map (function Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _) -> Some g | _ -> None)
       in
+      (* See `skipped_fn_paths`. A skipped fn that the translator declares (a trait fn, or an impl fn's prototype with the contract it
+         inherits) is called by that declaration: the program declares it, so VeriFast refuses it if a spec file declares the same name
+         (G248). VeriFast refuses each other use of a skipped fn, whatever its name would be looked up as. *)
+      let declared_skipped_fns =
+        inherited_names
+        @ (traits_decls |> List.filter_map (function Ast.Func (_, _, _, _, g, _, _, _, _, _, _, _, _) -> Some g | _ -> None))
+      in
+      Ast.rust_uses_of_unverified_fns :=
+        List.rev !uses_of_skipped_fns |> List.filter_map (fun (loc, emitted_name, def_path) ->
+          if List.mem def_path declared_skipped_fns || List.mem emitted_name declared_skipped_fns then None
+          else Some (loc, emitted_name));
       (* A safe default method of a safe trait, with an explicit spec. Its body is checked against the spec, but safe code, possibly in
          another crate, can override it, and is only known to satisfy the generated contract. So, as for a required fn (see
          translate_trait_required_fn), the explicit spec must follow from the generated contract (G155). We check this by verifying

@@ -5263,6 +5263,16 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (GhostTypeParam x | BoundedGhostTypeParam (x, _)), (GhostTypeParam y | BoundedGhostTypeParam (y, _)) -> x = y
     | _ -> false
 
+  (* SOUNDNESS (a specless fn with the name of a spec item): see Ast.rust_uses_of_unverified_fns. *)
+  let refuse_use_of_unverified_fn l g =
+    static_error l
+      (Printf.sprintf
+         "This uses %s, a function of this crate without a spec. With -skip_specless_fns it is not verified, so verified code cannot call \
+          it or use it as a value (nor by the contract of an item of a spec file with the same name: that is not this function's \
+          contract). Give it a spec."
+         g)
+      None
+
   (* SOUNDNESS (G248). Rust: the pure functions and constructors of the spec files that the MIR translator uses in the code of fn bodies, e.g. `returning` for
      each return. A fn at the root of the crate with such a name would take its place there, so it is refused (see funcmap1). Code of fn bodies that uses a pure
      function that is not listed here is refused as well, so that this list stays complete. *)
@@ -5429,6 +5439,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | Var (l, x) when is_rust && String.starts_with ~prefix:rust_fn_item_prefix x ->
       let n = String.length rust_fn_item_prefix in
       let g = String.sub x n (String.length x - n) in
+      if List.mem (l, x) !Ast.rust_uses_of_unverified_fns then refuse_use_of_unverified_fn l g;
       if not (List.mem_assoc g all_funcnameterms) then static_error l ("No such function: " ^ g) None;
       (WVar (l, g, FuncName), PtrType Void, None)
     | CallExpr (_, g, [], [], [LitPat fn_item; LitPat unknown], Static) when is_rust && g = rust_fn_instance_address ->
@@ -5982,6 +5993,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let is_rust_code = is_rust && inAnnotation <> Some true in
       let (callee_pn, callee_ilist) = if is_rust_code then ("", []) else (pn, ilist) in
       let func_call () =
+        if is_rust_code && List.mem (l, g) !Ast.rust_uses_of_unverified_fns then refuse_use_of_unverified_fn l g;
         match if is_rust_code then None else try_assoc g tenv |> Option.map unfold_inferred_type with
           Some (PtrType (FuncType ftn)) ->
           let (_, gh, tparams, rt, ftxmap, xmap, pre, post, terminates, ft_predfammap, ft_typeid) =
