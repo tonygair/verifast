@@ -514,7 +514,12 @@ impl HelperText {
 
 /// Soundness: for rustc without VeriFast, the uses of helpers are not there. Going by the tokens, refuse the uses
 /// - in the arguments of a macro or of an attribute, or in a pattern of a macro_rules: which tokens there are can matter,
-/// - that follow an attribute: the attribute would be that of the use instead of that of the code after it,
+/// - that follow an outer attribute: the attribute would be that of the use instead of that of the code after it,
+/// - that are a statement tag (`crate::VeriFast_ghost_command();`) after a token other than `;`, `{`, `}` or the `]` of an
+///   inner attribute, except `return`, `break` or `continue` (with a label or not) right before a `;` or a closing brace:
+///   in the body of a macro_rules, the token before the tag can be the end of an attribute that comes in through a
+///   variable (`$(#[$a])* //@ assert true;`, or `$h $a` with the tts `#` and `[cfg(kani)]`), which is not seen as an
+///   attribute here,
 /// - that are not tokens at all, but e.g. part of a string literal.
 /// What the uses do where they are is checked in `rewrite_check`.
 fn check_uses(output: &str, uses: &[HelperUse]) -> Vec<(HelperUse, &'static str)> {
@@ -525,16 +530,23 @@ fn check_uses(output: &str, uses: &[HelperUse]) -> Vec<(HelperUse, &'static str)
         Opaque,     // The arguments of a macro or of an attribute, or a pattern of a macro_rules
         MacroRules, // The rules of a macro_rules
     }
+    #[derive(Clone, Copy, PartialEq)]
+    enum Attribute {
+        No,
+        Outer, // `#[..]`
+        Inner, // `#![..]`
+    }
     // Idents that are not the name of a macro if a `!` follows. (As a raw identifier, they can be.)
     const KEYWORDS: [&str; 13] =
         ["if", "return", "match", "while", "in", "break", "else", "let", "mut", "as", "move", "const", "yield"];
     let mut errors = Vec::new();
     let mut uses = uses.iter().peekable();
-    let mut groups: Vec<(Group, bool)> = Vec::new(); // With whether the group is that of an attribute
+    let mut groups: Vec<(Group, Attribute)> = Vec::new(); // With the attribute that the group is that of, if any
     // The last three tokens, not counting whitespace and comments; whether the last one is a name.
     let mut last: [&str; 3] = ["", "", ""];
     let mut last_is_name = [false; 3];
-    let mut after_attribute = false;
+    // The attribute that the last token ends, if any.
+    let mut after_attribute = Attribute::No;
     let mut pos = rustc_lexer::strip_shebang(output).unwrap_or(0);
     for token in rustc_lexer::tokenize(&output[pos..], rustc_lexer::FrontmatterAllowed::No) {
         let start = pos;
@@ -548,24 +560,40 @@ fn check_uses(output: &str, uses: &[HelperUse]) -> Vec<(HelperUse, &'static str)
                 token.kind,
                 TokenKind::Whitespace | TokenKind::LineComment { .. } | TokenKind::BlockComment { .. }
             );
+            let is_statement_tag = output[start..].starts_with(VF_GHOST_CMD_TAG);
+            let is_jump = matches!(last[2], "return" | "break" | "continue")
+                || (last[2].starts_with('\'') && matches!(last[1], "break" | "continue"));
+            let is_statement_start = matches!(last[2], ";" | "{" | "}")
+                || after_attribute == Attribute::Inner
+                || (is_jump && u.is_before_end);
             if is_comment {
                 errors.push((*u, "VeriFast cannot handle this ghost command or allocation: it is not where VeriFast takes it to be"));
             } else if groups.iter().any(|(group, _)| *group == Group::Opaque)
                 || groups.last().is_some_and(|(group, _)| *group == Group::MacroRules)
             {
                 errors.push((*u, "Ghost commands and allocations are not supported in the arguments of a macro"));
-            } else if after_attribute {
+            } else if after_attribute == Attribute::Outer {
                 errors.push((*u, "Ghost commands are not supported between an attribute and the code that it is for"));
+            } else if is_statement_tag && !is_statement_start {
+                errors.push((*u, "Ghost commands are only supported where a statement can start: after `;`, `{`, `}` or an inner attribute"));
             }
         }
         match token.kind {
             TokenKind::Whitespace | TokenKind::LineComment { .. } | TokenKind::BlockComment { .. } => continue,
             _ => {}
         }
-        after_attribute = false;
+        after_attribute = Attribute::No;
         match text {
             "(" | "[" | "{" => {
-                let is_attribute = text == "[" && (last[2] == "#" || (last[1] == "#" && last[2] == "!"));
+                let attribute = if text != "[" {
+                    Attribute::No
+                } else if last[2] == "#" {
+                    Attribute::Outer
+                } else if last[1] == "#" && last[2] == "!" {
+                    Attribute::Inner
+                } else {
+                    Attribute::No
+                };
                 // In the rules of a macro, the name of another one can be `${concat(..)}` or a repetition such as `$($x)*`.
                 let is_macro = last[2] == "!" && (last_is_name[1] || matches!(last[1], "}" | "*" | "+" | "?"));
                 let is_macro_rules = last_is_name[2] && last[1] == "!" && last[0] == "macro_rules";
@@ -575,14 +603,14 @@ fn check_uses(output: &str, uses: &[HelperUse]) -> Vec<(HelperUse, &'static str)
                         if last[1] == "=" && last[2] == ">" { Group::Code } else { Group::Opaque }
                     }
                     _ if is_macro_rules => Group::MacroRules,
-                    _ if is_attribute || is_macro || is_decl_macro => Group::Opaque,
+                    _ if attribute != Attribute::No || is_macro || is_decl_macro => Group::Opaque,
                     _ => Group::Code,
                 };
-                groups.push((group, is_attribute));
+                groups.push((group, attribute));
             }
             ")" | "]" | "}" => {
-                if let Some((_, is_attribute)) = groups.pop() {
-                    after_attribute = is_attribute;
+                if let Some((_, attribute)) = groups.pop() {
+                    after_attribute = attribute;
                 }
             }
             _ => {}
