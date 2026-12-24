@@ -318,7 +318,9 @@ unsafe fn second_half(p: *mut u8) -> usize
     let x = std::ptr::slice_from_raw_parts_mut(p.add(1), 1) as *const str;
     let s = &*x;
     //@ array_join(p);
-    s.len()
+    // `s.len()` reborrows s, which asks for evidence that its byte is there; create_str_ref says nothing about the new pointer (G249),
+    // so the bytes at p + 1 cannot be shown to be its. Refused since reborrow-req.
+    s.len() //~should_fail
 }
 
 // An empty string at a made-up address that is not null.

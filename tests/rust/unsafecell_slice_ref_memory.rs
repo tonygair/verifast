@@ -59,7 +59,9 @@ unsafe fn live(x: *mut [S])
     //@ close slice_ref_initialized::<S>(r, 1);
     //@ close [f]array_::<S>(p + 1, 0, _);
     //@ close [f]array_::<S>(p, 1, _);
-    let _r: &[S] = &*x;
+    // Since reborrow-req: the assignment reborrows the new reference, and for it the proof holds only slice_ref_initialized::<S>, which
+    // for elements that are UnsafeCells shows no memory (G258); the memory is at p, under another provenance. Refused.
+    let _r: &[S] = &*x; //~should_fail
     //@ open [f]array_::<S>(p, 1, _);
     //@ open [f]array_::<S>(p + 1, 0, _);
     //@ leak ref_init_perm(_, _) &*& slice_ref_initialized(_, _);
@@ -92,7 +94,8 @@ unsafe fn with_fraction(x: *const [S])
 //@ ens slice_ref_initialized::<S>(r, x.len()) &*& [1/3](x as *S)[..x.len()] |-?-> _;
 {
     //@ array_to_array_(x as *S);
-    let _r: &[S] = &*x;
+    // Since reborrow-req: refused, as in `live` (the new reference's only evidence is slice_ref_initialized::<S>).
+    let _r: &[S] = &*x; //~should_fail
 }
 
 // The memory of all elements but the last one.

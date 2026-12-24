@@ -24,9 +24,10 @@ unsafe fn set_s<'a>(x: *mut S<'a>, v: &'a str)
     (*x).s = v;
 }
 
+// Copying a `&str` out of a place reborrows it, which asks for evidence that its bytes are there.
 unsafe fn swap_s<'a>(x: *mut S<'a>, y: *mut S<'a>)
-//@ req (*x).s |-> ?vx &*& (*y).s |-> ?vy;
-//@ ens (*x).s |-> vy &*& (*y).s |-> vx;
+//@ req (*x).s |-> ?vx &*& (*y).s |-> ?vy &*& [?fx](vx as *u8)[..vx.len()] |-> ?bsx &*& [?fy](vy as *u8)[..vy.len()] |-> ?bsy;
+//@ ens (*x).s |-> vy &*& (*y).s |-> vx &*& [fx](vx as *u8)[..vx.len()] |-> bsx &*& [fy](vy as *u8)[..vy.len()] |-> bsy;
 {
     let t = (*x).s;
     (*x).s = (*y).s;

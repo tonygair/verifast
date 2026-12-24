@@ -23,16 +23,18 @@ fn empty<'a>(s: &'a str) -> bool
     r
 }
 
+// `s.as_bytes()` reborrows s, which asks for evidence that the bytes are there.
 unsafe fn bytes(s: &str) -> *const u8
-//@ req true;
-//@ ens result == s as *u8;
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs;
+//@ ens [f](s as *u8)[..s.len()] |-> bs &*& result == s as *u8;
 {
     s.as_bytes() as *const [u8] as *const u8
 }
 
-fn bytes_len(s: &str) -> usize
-//@ req true;
-//@ ens result == s.len();
+// `s.as_bytes().len()` reborrows s and the slice it returns, which asks for evidence that the bytes are there.
+unsafe fn bytes_len(s: &str) -> usize
+//@ req [?f](s as *u8)[..s.len()] |-> ?bs;
+//@ ens [f](s as *u8)[..s.len()] |-> bs &*& result == s.len();
 {
     s.as_bytes().len()
 }

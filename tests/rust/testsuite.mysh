@@ -947,6 +947,12 @@ cd safe_abstraction
   verifast -ignore_unwind_paths -ignore_ref_creation -allow_assume arc.rs
   verifast str.rs
   verifast -allow_should_fail -allow_dead_code str_reborrow.rs
+  verifast -allow_should_fail -allow_dead_code slice_reborrow.rs
+  cd ../reborrow_req_attack
+  verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code a1_cell.rs
+  verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code a3_generic_cell.rs
+  verifast -allow_should_fail -allow_dead_code a4_freed.rs
+  cd ../safe_abstraction
   verifast -ignore_unwind_paths test_division.rs
   verifast test_const_generics.rs
   verifast test_const_generics_structs.rs

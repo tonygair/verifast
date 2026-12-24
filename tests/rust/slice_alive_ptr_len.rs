@@ -33,7 +33,9 @@ unsafe fn freed_slice_ref<'a>() -> &'a [u8]
         //@ close array::<u8>(q, 1, _);
         //@ end_slice_mut::<u8>(q, p, 1);
         dealloc(p, layout);
-        s
+        // Returning `s` reborrows it, and its byte is gone: since reborrow-req this is refused. The functions below still get such a
+        // reference from this contract, as code that made one some other way would have it.
+        s //~should_fail
     }
 }
 

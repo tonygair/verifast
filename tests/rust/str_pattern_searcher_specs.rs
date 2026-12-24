@@ -52,6 +52,10 @@ unsafe fn new_searcher<'a, P: Pattern>(p: P, s: &'a str) -> P::Searcher<'a>
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& std::str::pattern::is_honest_pattern(typeid(P)) == true &*& <P>.own(t, p) &*& exists::<list<u8>>(?hb) &*& [_]frac_borrow('a, mk_array(s as *u8, s.len(), hb)) &*& is_valid_utf8(hb) == true;
 //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& std::str::pattern::Searcher_state::<'a, <P as std::str::pattern::Pattern<'a>>::Searcher>(t, result, s, hb, 0, s.len());
 {
+    // Passing `s` reborrows it, which asks for its share (or its bytes) and a part of the lifetime's token.
+    //@ close exists::<list<u8>>(hb);
+    //@ close str_share('a, t, s);
+    //@ leak str_share('a, t, s);
     p.into_searcher/*@::<P, 'a>@*/(s)
 }
 
@@ -59,6 +63,9 @@ unsafe fn make_searcher<'a, P: Pattern>(p: P, s: &'a str)
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& std::str::pattern::is_honest_pattern(typeid(P)) == true &*& <P>.own(t, p) &*& exists::<list<u8>>(?hb) &*& [_]frac_borrow('a, mk_array(s as *u8, s.len(), hb)) &*& is_valid_utf8(hb) == true;
 //@ ens thread_token(t) &*& [q]lifetime_token('a);
 {
+    //@ close exists::<list<u8>>(hb);
+    //@ close str_share('a, t, s);
+    //@ leak str_share('a, t, s);
     let m = new_searcher/*@::<P, 'a>@*/(p, s);
     //@ leak std::str::pattern::Searcher_state(_, _, _, _, _, _);
     let _m = std::mem::ManuallyDrop::new(m);
@@ -81,6 +88,9 @@ unsafe fn new_searcher_of_liar<'a, S: for<'b> Searcher<'b>>(p: Liar<S>, s: &'a s
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <Liar<S>>.own(t, p) &*& exists::<list<u8>>(?hb) &*& [_]frac_borrow('a, mk_array(s as *u8, s.len(), hb)) &*& is_valid_utf8(hb) == true;
 //@ ens true;
 {
+    //@ close exists::<list<u8>>(hb);
+    //@ close str_share('a, t, s);
+    //@ leak str_share('a, t, s);
     make_searcher/*@::<Liar<S>, 'a>@*/(p, s); //~should_fail
 }
 

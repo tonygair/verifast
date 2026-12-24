@@ -79,8 +79,8 @@ unsafe fn through_slice() -> u8
     //@ ref_init_perm_inv::<[u8; 2]>();
     //@ init_ref_readonly(r0, 1/2);
     let s: &[u8] = &d;
+    let p = s.as_ptr() as *mut u8; // `s.as_ptr()` reborrows s, so before r0 is ended.
     //@ end_ref_readonly(r0);
-    let p = s.as_ptr() as *mut u8;
     //@ open_points_to(&d);
     p.write(8); //~should_fail
     0

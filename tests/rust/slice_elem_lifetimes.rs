@@ -16,9 +16,10 @@ unsafe fn set<'a, 'b>(s: &'b mut [&'a u8], x: &'a u8)
     s[0] = x;
 }
 
+// A reborrow asks for evidence that the elements are there.
 unsafe fn reborrow_slice<'a, 'b>(s: &'b [&'a u8]) -> &'b [&'a u8]
-//@ req true;
-//@ ens result == s;
+//@ req [?f](s as *&'a u8)[..s.len()] |-> ?vs;
+//@ ens [f](s as *&'a u8)[..s.len()] |-> vs &*& result == s;
 {
     &*s
 }
