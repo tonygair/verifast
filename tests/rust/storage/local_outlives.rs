@@ -95,6 +95,29 @@ unsafe fn ok_loop(n: u8) -> u8
     acc
 }
 
+// The same in a loop with a requires/ensures spec, which also assigns a variable of its own (`i`, so it has an `old_i`).
+unsafe fn ok_spec_loop(n: u8)
+//@ req true;
+//@ ens true;
+//@ on_unwind_ens false;
+{
+    let mut i = 0u8;
+    loop {
+        /*@
+        req true;
+        ens true;
+        @*/
+        if i >= n { break; }
+        let s = i;
+        //@ let sp = precreate_ref(&s);
+        //@ init_ref_readonly(sp, 1/2);
+        let r = &*(&raw const s);
+        let _v = *r;
+        //@ end_ref_readonly(sp);
+        i = i + 1;
+    }
+}
+
 // The holder dies with the local.
 unsafe fn ok_holder_inside() -> u8
 //@ req true;
