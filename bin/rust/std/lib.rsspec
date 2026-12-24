@@ -2466,7 +2466,7 @@ mod slice {
                 SharedPart(k, t, q) => thread_token(t) &*& [q]lifetime_token(k) &*& [_](<[T]>.share)(k, t, result)
             };
         @*/
-        // MERGED 2026-12-17, needs Tony's approval of the combination: the two cases of 03cb6de2 (approved 2026-12-11) with the
+        // MERGED 2026-12-17, combination approved by Tony 2026-12-24 17:39 (combined slice index rule): the two cases of 03cb6de2 (approved 2026-12-11) with the
         // condition of 156ffe53 (it panics only when the range is out of bounds) on both.
         /*@
         on_unwind_ens
@@ -2497,7 +2497,7 @@ mod slice {
                 SharedPart(k, t, q) => thread_token(t) &*& [q]lifetime_token(k) &*& [_](<[T]>.share)(k, t, result)
             };
         @*/
-        // MERGED 2026-12-17, needs Tony's approval of the combination: the two cases of 03cb6de2 (approved 2026-12-11) with the
+        // MERGED 2026-12-17, combination approved by Tony 2026-12-24 17:39 (combined slice index rule): the two cases of 03cb6de2 (approved 2026-12-11) with the
         // condition of 156ffe53 (it panics only when the range is out of bounds) on both.
         /*@
         on_unwind_ens
