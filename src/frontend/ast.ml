@@ -76,6 +76,12 @@ let rust_calls_holding_lifetimes: (loc * string list) list ref = ref []
     is not that fn (see `skipped_fn_paths` in the translator). *)
 let rust_uses_of_unverified_fns: (loc * string) list ref = ref []
 
+(** Set by the Rust frontend: the calls (location, callee name as in the CallExpr) and fn item values (location, name as in the Var)
+    in the code of verified fn bodies that use a fn of the crate that is declared in an `extern` block. No spec file describes such
+    a fn, so VeriFast refuses each whose name it would look up as an item of a spec file (see `local_foreign_fn_paths` in the
+    translator). *)
+let rust_uses_of_foreign_fns: (loc * string) list ref = ref []
+
 type quick_fix_kind =
   InsertTextAt of srcpos * string
 

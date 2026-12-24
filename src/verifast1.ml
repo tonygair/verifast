@@ -5345,6 +5345,29 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       (GhostTypeParam x | BoundedGhostTypeParam (x, _)), (GhostTypeParam y | BoundedGhostTypeParam (y, _)) -> x = y
     | _ -> false
 
+  (* SOUNDNESS (a foreign fn with the name of a spec item): see Ast.rust_uses_of_foreign_fns. `x` is the name as recorded, `g` the
+     name that is looked up, by the same lookup as the use's. *)
+  let check_use_of_foreign_fn (pn, ilist) l x g =
+    if List.mem (l, x) !Ast.rust_uses_of_foreign_fns then begin
+      let spec_decl =
+        match resolve2 (pn, ilist) l g funcmap0 with
+          Some (g', FuncInfo (_, _, l0, _, _, _, _, _, _, _, _, _, _, _, _, _)) -> Some (g', l0)
+        | None ->
+        match resolve Ghost (pn, ilist) l g purefuncmap0 with
+          Some (g', (l0, _, _, _, _)) -> Some (g', l0)
+        | None -> None
+      in
+      match spec_decl with
+        None -> ()
+      | Some (g', l0) ->
+        static_error l
+          (Printf.sprintf
+             "This uses %s, a function of this crate that is declared in an extern block. %s, at %s, is declared in a spec file: it is \
+              not this function, and its contract says nothing about the function that is linked. Rename the foreign function."
+             g g' (string_of_loc l0))
+          None
+    end
+
   (* SOUNDNESS (a specless fn with the name of a spec item): see Ast.rust_uses_of_unverified_fns. *)
   let refuse_use_of_unverified_fn l g =
     static_error l
@@ -5525,6 +5548,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let n = String.length rust_fn_item_prefix in
       let g = String.sub x n (String.length x - n) in
       if List.mem (l, x) !Ast.rust_uses_of_unverified_fns then refuse_use_of_unverified_fn l g;
+      check_use_of_foreign_fn ("", []) l x g;
       if not (List.mem_assoc g all_funcnameterms) then static_error l ("No such function: " ^ g) None;
       (WVar (l, g, FuncName), PtrType Void, None)
     | CallExpr (_, g, [], [], [LitPat fn_item; LitPat unknown], Static) when is_rust && g = rust_fn_instance_address ->
@@ -6163,6 +6187,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let (callee_pn, callee_ilist) = if is_rust_code then ("", []) else (pn, ilist) in
       let func_call () =
         if is_rust_code && List.mem (l, g) !Ast.rust_uses_of_unverified_fns then refuse_use_of_unverified_fn l g;
+        if is_rust_code then check_use_of_foreign_fn (callee_pn, callee_ilist) l g g;
         match if is_rust_code then None else try_assoc g tenv |> Option.map unfold_inferred_type with
           Some (PtrType (FuncType ftn)) ->
           let (_, gh, tparams, rt, ftxmap, xmap, pre, post, terminates, ft_predfammap, ft_typeid) =

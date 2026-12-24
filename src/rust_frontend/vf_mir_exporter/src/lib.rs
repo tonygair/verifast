@@ -1254,6 +1254,15 @@ use rustc_span::RemapPathScopeComponents;
                 error_cpn.set_message(message);
                 Self::encode_span_data(tcx, &span.data(), error_cpn.init_span());
             });
+            // SOUNDNESS: see VfMir.localForeignFns, and `local_foreign_fn_paths` in the translator.
+            let local_foreign_fns: Vec<String> = tcx
+                .hir_crate_items(())
+                .definitions()
+                .map(|def_id| def_id.to_def_id())
+                .filter(|def_id| tcx.def_kind(*def_id) == hir::def::DefKind::Fn && tcx.is_foreign_item(*def_id))
+                .map(|def_id| super::unique_path_core(tcx, def_id))
+                .collect();
+            vf_mir_cpn.fill_local_foreign_fns(local_foreign_fns.iter().map(|s| s.as_str()));
             msg_cpn
         }
 

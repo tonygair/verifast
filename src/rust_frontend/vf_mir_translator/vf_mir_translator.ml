@@ -72,7 +72,18 @@ let local_root_names : string list ref = ref []
    recorded: they are not calls of the crate's fns. *)
 let skipped_fn_paths : string list ref = ref []
 let uses_of_skipped_fns : (Ast.loc * string * string) list ref = ref []
+(* SOUNDNESS (a foreign fn with the name of a spec item). The def paths of this crate's fns that are declared in an `extern` block
+   (VfMir.localForeignFns). Such a fn has no body and no spec, so the translator declares nothing for it, and a call of it is looked
+   up by its path, as above: a root `fn reborrow_str_ref` in an `extern` block got the prelude's trusted contract for the
+   translator's own reborrow, whatever the linked symbol does. No spec file describes a fn of this crate: the spec files declare the
+   translator's helpers, the items of std (`std::`) and of the crates of -extern_spec files, and none of these is a foreign fn of this
+   crate. So each use of one, by its def path, is recorded in Ast.rust_uses_of_foreign_fns, and VeriFast refuses it if the name it
+   is looked up by is declared in a spec file. With and without -skip_specless_fns. *)
+let local_foreign_fn_paths : string list ref = ref []
+let uses_of_foreign_fns : (Ast.loc * string) list ref = ref []
 let record_use_of_fn loc (emitted_name : string) (def_paths : string list) =
+  if List.exists (fun p -> List.mem p !local_foreign_fn_paths) def_paths then
+    uses_of_foreign_fns := (loc, emitted_name) :: !uses_of_foreign_fns;
   List.filter (fun p -> List.mem p !skipped_fn_paths) def_paths
   |> List.iter (fun p -> uses_of_skipped_fns := (loc, emitted_name, p) :: !uses_of_skipped_fns)
 
@@ -11263,6 +11274,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             let* loc = translate_span_data span_cpn in
             Ast.static_error loc "VeriFast knows the items of the standard library by their paths, which start with std:: or core::. This gives such a path to another item, or another path to the standard library's items." None
       in
+      local_foreign_fn_paths := VfMirRd.VfMir.local_foreign_fns_get_list vf_mir_cpn;
+      uses_of_foreign_fns := [];
       (* SOUNDNESS (G375): so are all other items. *)
       let* () =
         match VfMirRd.VfMir.same_paths_get_list vf_mir_cpn with
@@ -11909,6 +11922,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         List.rev !uses_of_skipped_fns |> List.filter_map (fun (loc, emitted_name, def_path) ->
           if List.mem def_path declared_skipped_fns || List.mem emitted_name declared_skipped_fns then None
           else Some (loc, emitted_name));
+      (* See `local_foreign_fn_paths` *)
+      Ast.rust_uses_of_foreign_fns := List.rev !uses_of_foreign_fns;
       (* A safe default method with an explicit spec. Its body is checked against the spec, but safe code, possibly in another crate,
          can override it, and is only known to satisfy the generated contract. So, as for a required fn (see
          translate_trait_required_fn), the explicit spec must follow from the generated contract (G155); if the trait is unsafe, only

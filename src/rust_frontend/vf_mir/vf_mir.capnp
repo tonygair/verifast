@@ -1247,6 +1247,8 @@ struct VfMir {
     # The names that contain `__VeriFast_` and that this crate has after macro expansion, or that a `use m::*` can give it. For the refinement checker.
     verifastNames @26: List(Text);
     samePaths @27: List(RewriteError); # Different items with the same path. See same_paths.rs.
+    # The paths (as in FnDefTy.id) of the fns of this crate that are declared in an `extern` block. No spec file describes them.
+    localForeignFns @29: List(Text);
 }
 
 struct ConstantStruct {
