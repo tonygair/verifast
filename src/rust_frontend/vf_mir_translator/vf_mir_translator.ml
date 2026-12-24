@@ -4850,13 +4850,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                owned_box in a copy of alloc). rustc's ElaborateBoxDerefs makes it `copy (b.0) as *const T (BoxDerefTransmute)`. The
                Box of the compiler's own alloc has a Unique<T> in field 0 and is dealt with below, by the spec of
                std::boxed::Box::as_mut_ptr; a Box whose field 0 is another struct is not that Box, and the spec is for another type.
-               Here the value is read from the field: `(b.0).pointer.as_ptr()`, by the spec of NonNull::<T>::as_ptr (std/lib.rsspec:
-               its result is the NonNull's pointer, and it never unwinds). rustc requires field 0 of the Box to be a chain of
-               repr(transparent) structs that ends in the raw pointer (it builds the path b.0.0.0 itself), and NonNull<T> is
-               repr(transparent) over *const T. VeriFast checks that b.0 has a field `pointer` and that it is a NonNull. *)
+               Here the value is read from the field: `NonNull::as_ptr((b.0).pointer)`, the pure function of std/lib.rsspec that gives
+               the pointer of a NonNull (it is in rust_translator_pure_funcs, verifast1.ml, for this use; a call of the method
+               NonNull::<T>::as_ptr has another name). rustc requires field 0 of the Box to be a chain of repr(transparent) structs that
+               ends in the raw pointer (it builds the path b.0.0.0 itself), and NonNull<T> is repr(transparent) over *const T.
+               VeriFast checks that b.0 has a field `pointer` and that it is a NonNull. *)
             let id = translate_local_decl_id_ local.name in
             let pointer = Ast.Select (loc, Ast.Select (loc, Ast.Var (loc, id), "0"), "pointer") in
-            Ok (`TrRvalueExpr (result_of_outcome loc (Ast.CallExpr (loc, "std::ptr::NonNull::<T>::as_ptr", [], [], [ LitPat pointer ], Static))))
+            Ok (`TrRvalueExpr (Ast.CallExpr (loc, "std::ptr::NonNull::as_ptr", [], [], [ LitPat pointer ], Static)))
           | {operand=Copy {local; projection=[BoxAsNonNull _]}} ->
             let id = translate_local_decl_id_ local.name in
             let e =
