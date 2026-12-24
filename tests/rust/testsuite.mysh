@@ -556,8 +556,12 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code call_contract.
 !verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/two_calls.rs
 !verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/one_past_end.rs
 !verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/one_no_element.rs
-!verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/shared_no_token.rs
-!verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/shared_no_share.rs
+!verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/mod_alloc.rs
+!verifast -ignore_unwind_paths call_contract_bad/mod_alloc_ub.rs
+!verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/enum_impl.rs
+!verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/generic_impl.rs
+!verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/len_past_alloc.rs
+!verifast -ignore_unwind_paths -allow_dead_code call_contract_bad/r3_cell_share.rs
 verifast -ignore_unwind_paths -allow_should_fail raw_slice_range_to_refused.rs
 verifast -ignore_unwind_paths -allow_should_fail raw_slice_range_from_refused.rs
 verifast -ignore_unwind_paths -allow_should_fail raw_slice_range_to_inclusive_refused.rs

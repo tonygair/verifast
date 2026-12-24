@@ -25,6 +25,12 @@ let verified_closure_paths : string list ref = ref []
    locations of the calls that it changed. Each directive must change exactly one call (see `contract_directive_for_call`). *)
 let contract_directive_uses : (Ast.loc * Ast.loc list ref) list ref = ref []
 
+(* The first segments of the def paths of this crate's modules and fn bodies (all of them, also those skipped), for the check that a
+   //~contract_ directive is not on a call of this crate's own fn *)
+let contract_local_root_names : string list ref = ref []
+
+let first_path_segment (p : string) = match String.index_opt p ':' with Some i -> String.sub p 0 i | None -> p
+
 (* The MIR exporter keeps only letters and `_` of a directive, so the alternative's name follows `contract_` directly. *)
 let contract_directive_prefix = "contract_"
 
@@ -2678,12 +2684,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | FnCallResult of Ast.expr
       | FnCallOutcome of Ast.expr (* 'returning(result)' or 'unwinding' *)
 
-    (* The items of a crate with a spec file (std, core, alloc), as the translator names them. The crate's own items have no crate
-       prefix, and one whose path starts with `std` is refused (check_not_in_other_crate). `<[T]>::f` is an inherent fn of a slice, which
-       only core can define; a trait fn of a slice (`<[T] as Tr>::f`) is not one of these. *)
-    let is_spec_crate_path (s : string) =
-      List.exists (fun prefix -> String.starts_with ~prefix s) [ "std::"; "core::"; "alloc::"; "<[std::"; "<[core::" ]
-      && not (string_contains s " as ")
+    (* SOUNDNESS (attack 23 Dec: a crate module named `alloc` passed a check by path prefix, and a crate fn with a body got another fn's
+       contract; a std trait fn on an enum or a type parameter was not resolved to its impl). So a contract is chosen per call only for
+       the callees listed here, each with its alternatives: inherent methods of primitive types, which only core can define (rustc
+       refuses an inherent impl on a primitive type in any other crate, E0390), so no crate can have a fn with that def path, and no
+       trait fn, whose impl could be this crate's. Each alternative is trusted text in std/lib.rsspec. *)
+    let contract_alternatives = [
+      ("std::ptr::const_ptr::<impl *const [T]>::get_unchecked", "std::ptr::const_ptr::<impl *const [T]>::get_unchecked__one");
+      ("std::ptr::mut_ptr::<impl *mut [T]>::get_unchecked_mut", "std::ptr::mut_ptr::<impl *mut [T]>::get_unchecked_mut__one");
+    ]
 
     (* `//~contract_f__alt` on the line where a call of `f` starts: the call uses the contract of `f__alt`, a function declared next to
        `f` in the same spec file. Returns the directive's location and the alternative's full name. *)
@@ -2838,15 +2847,20 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             | Some (directive_loc, alt_fn_name) ->
                 (* SOUNDNESS: another contract may be chosen only for a function whose contract is trusted text in a spec file. For a
                    function with a body in this crate, the body is verified against its own contract only, and a call that used another
-                   one would not be covered. So the callee, and the impl that a trait fn resolves to, must be outside this crate, and the
-                   alternative must be a function of the same crate and path (a spec file's `f__alt`; the verifier refuses the call if
-                   there is none). A trait fn whose impl is not known is refused, as are calls with unknown trait args or bounds, which
-                   are checked by name below. *)
+                   one would not be covered. So the callee is known by its def path from rustc (not by the name it is looked up by), it
+                   must be one of `contract_alternatives` with that alternative, the call must not be routed to another fn, and the
+                   first segment of the def path must not be a module, trait or fn of this crate. *)
                 let refuse msg = Ast.static_error directive_loc (Printf.sprintf "//~contract_: %s" msg) None in
                 if trait_args_unknown || bounds_unknown then refuse "not for a call whose trait arguments or bounds are not known";
+                let def_path = fn_def_ty_cpn.id.name in
+                let root = first_path_segment def_path in
+                if List.mem root !contract_local_root_names then
+                  refuse (Printf.sprintf "the callee %s is in this crate (its path starts with `%s`, an item of this crate)" def_path root);
+                if not (List.mem (fn_name, alt_fn_name) contract_alternatives) then
+                  refuse (Printf.sprintf "%s is not a listed alternative of the callee %s" alt_fn_name fn_name);
                 let resolved, _ = Args.body_tr_defs_ctx.fn_specializer fn_name substs_cpn in
-                if not (is_spec_crate_path fn_name && is_spec_crate_path resolved) then
-                  refuse (Printf.sprintf "the callee %s (%s) is not a function of a crate with a spec file" fn_name resolved);
+                if resolved <> fn_name then
+                  refuse (Printf.sprintf "the call of %s is routed to %s" fn_name resolved);
                 Args.body_tr_defs_ctx.fn_specializer alt_fn_name substs_cpn
           in
           (* Soundness (G242): the impl that runs is checked against the trait fn's contract only for the lifetimes for which the
@@ -2957,10 +2971,6 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             (* What canonicalize_item_name makes of both *)
             | "std::mem::<impl [MaybeUninit<T>]>::assume_init_ref" ->
                 translate_regular_fn_call substs "std::mem::slice_assume_init_ref"
-            (* The same, with the contract chosen by //~contract_assume_init_ref__shared *)
-            | "<[std::mem::MaybeUninit<T>]>::assume_init_ref__shared" | "<[core::mem::MaybeUninit<T>]>::assume_init_ref__shared"
-            | "std::mem::<impl [MaybeUninit<T>]>::assume_init_ref__shared" ->
-                translate_regular_fn_call substs "std::mem::slice_assume_init_ref__shared"
             (* Soundness: only for a usize index. For the other index types the result is a slice. *)
             | "std::ptr::const_ptr::<impl *const [T]>::get_unchecked"
             | "std::ptr::mut_ptr::<impl *mut [T]>::get_unchecked_mut"
@@ -10338,6 +10348,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       module_decls |> List.iter (function
           Ast.ModuleDecl (loc, name, _, _) -> check_not_in_other_crate loc name
         | _ -> ());
+      contract_local_root_names :=
+        module_decls |> List.filter_map (function Ast.ModuleDecl (_, name, _, _) -> Some (first_path_segment name) | _ -> None);
       let module_imports_map =
         let rec iter moduleName module_decls =
           List.concat_map
@@ -10616,6 +10628,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         | Some module_path -> (module_path ^ "::" ^ g, substs)
         | None -> (g, substs)
       in
+      contract_local_root_names :=
+        !contract_local_root_names @ List.map (fun body_cpn -> first_path_segment (BodyRd.def_path_get body_cpn)) bodies_cpn;
       let skipped_specless_bodies =
         if not Args.skip_specless_fns then [] else
         bodies_cpn |> List.filter (fun body_cpn -> Capnp.Array.is_empty (ContractRd.annotations_get (BodyRd.contract_get body_cpn)))

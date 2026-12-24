@@ -38,15 +38,7 @@ unsafe fn get_whole<T>(s: *const [T], i: usize) -> *const T
     unsafe { s.get_unchecked(i) }
 }
 
-// assume_init_ref__shared: a shared T, not a fixed value. `&*m` is a reborrow of the shared reference that `m` points to.
-unsafe fn shared_ref<'a, T>(m: *const MaybeUninit<T>) -> &'a T
-//@ req thread_token(?t) &*& [_](<T>.share)(?k, t, m as *T) &*& [?q]lifetime_token(k) &*& [?g]ref_initialized(m);
-//@ ens thread_token(t) &*& [q]lifetime_token(k) &*& result == m as *T &*& [g]ref_initialized(result) &*& std::mem::ref_MaybeUninit_token::<T>(m, g);
-{
-    //@ reborrow_ref_(m);
-    unsafe { (&*m).assume_init_ref() } //~contract_assume_init_ref__shared
-}
-
+// assume_init_ref has only its own contract: the shared form (Ch4 R3) was withdrawn after the attack of 23 Dec.
 unsafe fn shared_ref_without<'a, T>(m: *const MaybeUninit<T>) -> &'a T
 //@ req thread_token(?t) &*& [_](<T>.share)(?k, t, m as *T) &*& [?q]lifetime_token(k) &*& [?g]ref_initialized(m);
 //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& result == m as *T &*& [g]ref_initialized(result) &*& std::mem::ref_MaybeUninit_token::<T>(m, g);

@@ -995,15 +995,6 @@ mod mem {
         //@ ens [f](*self |-> m) &*& result == self as *T &*& [g]ref_initialized(result) &*& ref_MaybeUninit_token::<T>(self, g);
         //@ on_unwind_ens false;
 
-        // TRUSTED, DRAFT (Ch4 rule R3, no ruling, local). A second contract, chosen per call with //~contract_assume_init_ref__shared: the
-        // T is shared for k (as for a T with a Cell, which has no fixed value), instead of a fixed value. That it is initialized is what the
-        // share says. The whole thread token and a live k say that no borrow inside the T is open in this thread, so its memory is there.
-        // OPEN (for the attack): a share defined by the program; the same memory shared as two types; a T that other threads can use.
-        unsafe fn assume_init_ref__shared<'a>(self: &'a MaybeUninit<T>) -> &'a T;
-        //@ req thread_token(?t) &*& [_](<T>.share)(?k, t, self as *T) &*& [?q]lifetime_token(k) &*& [?g]ref_initialized(self);
-        //@ ens thread_token(t) &*& [q]lifetime_token(k) &*& result == self as *T &*& [g]ref_initialized(result) &*& ref_MaybeUninit_token::<T>(self, g);
-        //@ on_unwind_ens false;
-
         // The result is the same pointer, as for every `&mut` expression: the MIR translator does not track the
         // creation of mutable references ("ignore &mut E for now"). Full permission is required all the same.
         unsafe fn assume_init_mut<'a>(self: &'a mut MaybeUninit<T>) -> &'a mut T;
