@@ -3830,6 +3830,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
 
   and verify_func pn ilist gs lems boxes predinstmap funcmap tparams env l k tparams'_with_bounds rt g ps const_params nonghost_callers_only pre pre_tenv post terminates ss closeBraceLoc =
     if startswith g "vf__" then static_error l "The name of a user-defined function must not start with 'vf__'." None;
+    (* The calls in this body look up their held lifetimes by this name (see `Ast.rust_calls_holding_lifetimes`). *)
+    Ast.rust_verifying_fn := Some g;
     Rocq_writer.rocq_print_big_list_element rocq_writer @@ fun () ->
     Rocq_writer.rocq_print_tuple rocq_writer @@ fun () ->
     Rocq_writer.rocq_print_tuple_element rocq_writer begin fun () ->
