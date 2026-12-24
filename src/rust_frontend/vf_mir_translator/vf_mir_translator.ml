@@ -4688,10 +4688,22 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           let (path, line, _), _ = Ast.lexed_loc loc in
           let is_tracked_slice = is_tracked_raw_slice_ref_mut ref_data_cpn in
           let is_tracked = is_tracked_slice || is_tracked_raw_ref_mut ref_data_cpn in
-          let ignore_ref_creation =
+          (* SOUNDNESS (rawderef-ref, 2026-12-24). An untracked `&mut E`, where E is reached through a raw pointer (`&mut *p`, or a `&mut` to a field of *p), was only
+             the address of E, so `&mut *p` verified for a null, dangling or misaligned p, and for a freed block. Making such a reference is undefined
+             behavior, also if it is never used. It is now a call of check_ref_mut_raw (or of the slice or str form, in aliasing.rsspec), which asks for a
+             fraction of E's memory and gives it back: nothing moves, as before. Not with -ignore_ref_creation, and not for rustc's own `&mut []`
+             (place_is_promoted_empty_array, as in is_tracked_raw_ref_mut). An ignore_ref_creation directive (which needs -allow_ignore_ref_creation)
+             still turns it off. *)
+          let is_checked_raw_ref_mut =
             bor_kind = Mut && not is_tracked
+            && not TranslatorArgs.ignore_ref_creation
+            && place_through_raw_ptr_get ref_data_cpn
+            && not (place_is_promoted_empty_array_get ref_data_cpn)
+          in
+          let ignore_ref_creation =
+            bor_kind = Mut && not is_tracked && not is_checked_raw_ref_mut
             ||
-            not is_tracked && not place_is_mutable && place_does_not_need_drop
+            not is_tracked && not is_checked_raw_ref_mut && not place_is_mutable && place_does_not_need_drop
             ||
             (* ignore &mut E for now, unless -track_raw_ref_mut *)
             if TranslatorArgs.ignore_ref_creation then true
@@ -4740,6 +4752,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               match (place_ty, bor_kind, place_kind, is_implicit) with
               | _ when is_tracked_slice -> "create_slice_ref_mut"
               | _ when is_tracked -> "create_ref_mut"
+              | `Str, _, _, _ when is_checked_raw_ref_mut -> "check_str_ref_mut_raw"
+              | `Slice _, _, _, _ when is_checked_raw_ref_mut -> "check_slice_ref_mut_raw"
+              | _ when is_checked_raw_ref_mut -> "check_ref_mut_raw"
               | `Str, Shared, SharedRef, _ -> "reborrow_str_ref"
               | `Str, Shared, _, _ -> "create_str_ref"
               | `Slice _, Shared, SharedRef, _ -> "reborrow_slice_ref"

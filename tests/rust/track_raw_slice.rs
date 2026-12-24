@@ -499,9 +499,10 @@ unsafe fn gap_borrowed_after_end(s: *mut [u8])
 }
 
 unsafe fn gap_ref_behind_raw<'a>(h: *mut Holder<'a>)
-//@ req (*h).r |-> ?r &*& (r as *u8)[..r.len()] |-> ?vs &*& r.len() == 1;
+//@ req (*h).r |-> ?r &*& (r as *u8)[..r.len()] |-> ?vs &*& r.len() == 1 &*& slice_ptr_valid::<u8>(r as *u8, 1) == true;
 //@ ens true;
 {
+    // rawderef-ref (2026-12-24): each `&mut` here now needs the elements and a valid slice pointer (check_slice_ref_mut_raw); the overlap is the gap.
     let a = &mut *(*h).r;
     let b = &mut *(*h).r;
     fill(b);
@@ -510,9 +511,10 @@ unsafe fn gap_ref_behind_raw<'a>(h: *mut Holder<'a>)
 }
 
 unsafe fn gap_str(s: *mut str)
-//@ req true;
+//@ req (s as *u8)[..s.len()] |-> ?bs &*& (0 < s.len() || s as *u8 as usize != 0);
 //@ ens true;
 {
+    // rawderef-ref (2026-12-24): with `req true`, the first `&mut *s` is now refused (check_str_ref_mut_raw); the overlap is the gap.
     let a = &mut *s;
     let b = &mut *s;
     std::process::abort();
