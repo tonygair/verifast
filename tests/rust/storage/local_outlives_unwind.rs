@@ -22,12 +22,12 @@ unsafe fn round_local(pp: *mut *const u8, n: u8)
         /*@
         req *pp |-> _;
         ens *pp |-> _;
-        on_unwind_ens *pp |-> ?q &*& *q |-> 5;
+        on_unwind_ens *pp |-> ?q &*& *q |-> 5; //~should_fail
         @*/
         if i >= n { break; }
         let mut s = 5u8;
         *pp = &raw const s;
-        may_panic(true); //~should_fail
+        may_panic(true);
         i += 1;
     }
 }
@@ -43,10 +43,10 @@ unsafe fn round_block_local(pp: *mut *const u8, n: u8)
         /*@
         req *pp |-> _;
         ens *pp |-> _;
-        on_unwind_ens *pp |-> ?q &*& *q |-> 5;
+        on_unwind_ens *pp |-> ?q &*& *q |-> 5; //~should_fail
         @*/
         if i >= n { break; }
-        { let mut s = 5u8; *pp = &raw const s; may_panic(i == 3); } //~should_fail
+        { let mut s = 5u8; *pp = &raw const s; may_panic(i == 3); }
         i += 1;
     }
 }
