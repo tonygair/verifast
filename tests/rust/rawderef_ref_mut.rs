@@ -55,6 +55,14 @@ unsafe fn ok_generic<T>(p: *mut T) -> *mut T
     &mut *p as *mut T
 }
 
+// A place of a generic `T: ?Sized`, with its memory (the Rc::get_mut_unchecked shape).
+unsafe fn ok_unsized_generic<T: ?Sized>(p: *mut T) -> *mut T
+//@ req *p |-> ?v;
+//@ ens *p |-> v &*& result == p;
+{
+    &mut *p as *mut T
+}
+
 unsafe fn ok_slice(x: *mut u8)
 //@ req x[..2] |-> ?vs &*& slice_ptr_valid::<u8>(x, 2) == true;
 //@ ens x[..2] |-> vs;
@@ -102,6 +110,13 @@ unsafe fn bad_field(p: *mut Pair)
 }
 
 unsafe fn bad_generic<T>(p: *mut T) -> *mut T
+//@ req true;
+//@ ens result == p;
+{
+    &mut *p as *mut T //~should_fail
+}
+
+unsafe fn bad_unsized_generic<T: ?Sized>(p: *mut T) -> *mut T
 //@ req true;
 //@ ens result == p;
 {
