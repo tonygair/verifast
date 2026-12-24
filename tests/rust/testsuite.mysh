@@ -696,6 +696,9 @@ verifast -ignore_unwind_paths -allow_dead_code implied_type_outlives.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code implied_type_outlives_fail.rs
 verifast -ignore_unwind_paths -allow_dead_code allocator_grow_keeps.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code allocator_grow_keeps_fail.rs
+verifast -allow_should_fail -allow_dead_code allocator_grow_keeps_fail2.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume implied_type_outlives_shapes_fail.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code -allow_assume may_dangle_implied_bound_fail.rs
 verifast -allow_should_fail -allow_dead_code char_cast_truncates.rs
 verifast -allow_should_fail -allow_dead_code assoc_type_sized_itself.rs
 verifast -allow_should_fail -allow_dead_code assoc_type_ghost_marks.rs
