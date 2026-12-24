@@ -1,6 +1,6 @@
 // MIR temporaries that a loop body uses, in a loop whose invariant or specification cannot name them
-// (verifast#1044 item 1(a)). VeriFast ignores StorageLive/StorageDead (#947), so the storage of such a
-// temporary exists at the loop head; it is treated as if the invariant contained `t |-?-> _`.
+// (verifast#1044 item 1(a)). Such a temporary has no storage at the loop head: it begins at its StorageLive and
+// ends at its StorageDead (#947).
 
 // The example of verifast#1044: a temporary used inside the loop body.
 fn count(n: usize)
@@ -24,7 +24,7 @@ fn desugared(n: usize) -> usize
 {
     let mut k = 0;
     loop {
-        //@ inv iter |-?-> _ &*& 0 <= k &*& k <= 3;
+        //@ inv 0 <= k &*& k <= 3;
         if k >= 3 { return k; }
         let mut iter = IntoIterator::into_iter(0..n);
         loop {
@@ -70,10 +70,10 @@ fn given_away_inv(n: usize)
 {
     let mut i = 0;
     loop {
-        //@ inv 0 <= i; //~should_fail
+        //@ inv 0 <= i;
         if i >= n { break; }
         unsafe { eat(&mut 0u8); }
-        i += 1;
+        i += 1; //~should_fail
     }
 }
 
@@ -83,13 +83,13 @@ fn given_away_spec(n: usize)
 {
     let mut i = 0;
     loop {
-        /*@ //~should_fail
+        /*@
         req 0 <= i;
         ens true;
         @*/
         if i >= n { break; }
         unsafe { eat(&mut 0u8); }
-        i += 1;
+        i += 1; //~should_fail
     }
 }
 
@@ -131,10 +131,10 @@ unsafe fn half_owned_temp_given_away(n: usize)
     let mut i = 0;
     let v = 7u8;
     loop {
-        //@ inv 0 <= i &*& [1/2](v) |-> 7; //~should_fail
+        //@ inv 0 <= i &*& [1/2](v) |-> 7;
         if i >= n { break; }
         keep(&&v);
-        i += 1;
+        i += 1; //~should_fail
     }
 }
 
