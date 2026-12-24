@@ -33,6 +33,16 @@ mod verifast {
     //@ req true;
     //@ ens true;
     //@ on_unwind_ens false;
+
+    // TRUSTED (Ch28 K1). The MIR translator translates a use of an associated const `<X as Tr>::C` that rustc leaves unevaluated
+    // to a call to this function, instead of unevaluated_constant, only if: Tr is a trait of the verified crate that no other crate
+    // can reach (rustc's effective visibilities), so every impl of Tr is in this crate; and in every impl of Tr, C's type is a
+    // primitive integer type, bool or a float type (exporter: owned_assoc_consts). For every such type own is `true`
+    // (rust_belt/general.rsspec, std::f16::F16), so the value, whatever it is, is owned. Nothing is said about the value.
+    fn unevaluated_constant_owned<T>() -> T;
+    //@ req true;
+    //@ ens <T>.own(currentThread, result);
+    //@ on_unwind_ens false;
     
 }
 

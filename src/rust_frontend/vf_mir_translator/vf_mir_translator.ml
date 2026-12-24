@@ -26,6 +26,10 @@ let slice_len_temp_pending : bool ref = ref false
 (* Def paths of the closures whose bodies are verified in this run (see `closure_bodies_to_verify`) *)
 let verified_closure_paths : string list ref = ref []
 
+(* K1: VfMir.ownedAssocConsts (vf_mir.capnp). A use of such a const that rustc leaves unevaluated is translated to
+   std::verifast::unevaluated_constant_owned, which gives its own. *)
+let owned_assoc_consts : string list ref = ref []
+
 (* Def paths of the verified closures whose arguments or output mention a lifetime (other than that of the environment
    reference). SOUNDNESS: the contract generated for such a closure gives its body [q]lifetime_token('r) for each such
    lifetime 'r, but nothing that can call a closure asks its caller for these tokens: `Fn::call`, `FnMut::call_mut` and
@@ -2944,7 +2948,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           Ok (`TrTypedConstantScalar (Ast.CallExpr (loc, "std::mem::MAX_SLICE_LEN", [ty.Mir.vf_ty], [], [], Static)))
         | _ ->
           let* ty_info = translate_decoded_ty ty loc in
-          let expr = Ast.CallExpr (loc, "std::verifast::unevaluated_constant", [ty_info.vf_ty], [], [], Static) in
+          (* K1: see owned_assoc_consts. Not for a promoted part of a fn (its path ends in `{promoted#i}`, which is never in the list). *)
+          let callee =
+            if List.mem def !owned_assoc_consts then "std::verifast::unevaluated_constant_owned"
+            else "std::verifast::unevaluated_constant"
+          in
+          let expr = Ast.CallExpr (loc, callee, [ty_info.vf_ty], [], [], Static) in
           Ok (`TrTypedConstantScalar (result_of_outcome loc expr))
         end
       | Undefined _ -> Error (`TrConstantKind "Unknown ConstantKind")
@@ -7362,11 +7371,30 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                      let param = Ast.IdentTypeExpr (fn_sig_loc, None, name_get param_cpn) in
                      Ok (Ast.ExprStmt (CallExpr (fn_sig_loc, "#produce_const_param_limits", [ param; ty.vf_ty ], [], [], Static))))
             in
+            (* TRUSTED (Ch28 C1). `is_Copy(typeid(X)) == true` for each type X of Body.copyTys (vf_mir.capnp): a type parameter or
+               projection that rustc proves `Copy` from the fn's bounds. Only the body of a real fn can rely on this, as for
+               #produce_const_param_limits: its type arguments are those of a real instantiation, which rustc checked against the
+               bounds. What the fact gives: own_Copy_dup (rust_belt/general.rsspec). *)
+            let* copy_stmts =
+              copy_tys_get_list body_cpn
+              |> ListAux.try_map (fun ty_cpn ->
+                     let* ty = translate_decoded_ty (D.decode_ty ty_cpn) fn_sig_loc in
+                     let fact =
+                       Ast.Operation
+                         ( fn_sig_loc,
+                           Eq,
+                           [
+                             CallExpr (fn_sig_loc, "is_Copy", [], [], [ LitPat (Typeid (fn_sig_loc, TypeExpr ty.vf_ty)) ], Static);
+                             True fn_sig_loc;
+                           ] )
+                     in
+                     Ok (Ast.PureStmt (fn_sig_loc, ExprStmt (CallExpr (fn_sig_loc, "#assume", [], [], [ LitPat fact ], Static)))))
+            in
             Ok
               (mk_fn_decl contract
                  (Some
                     ( body_tr_defs_ctx.concrete_projection_eq_stmts
-                      @ projection_clause_stmts @ vf_local_decls @ merged_types_stmts @ const_param_stmts @ vf_bblocks,
+                      @ projection_clause_stmts @ vf_local_decls @ merged_types_stmts @ const_param_stmts @ copy_stmts @ vf_bblocks,
                       closing_cbrace_loc )))
         in
         let body_sig_opt =
@@ -11491,6 +11519,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let closure_bodies_cpn = closure_bodies_to_verify bodies_cpn closure_bodies_cpn in
       let bodies_cpn = bodies_cpn @ closure_bodies_cpn in
       verified_closure_paths := List.map BodyRd.def_path_get closure_bodies_cpn;
+      owned_assoc_consts := VfMirRd.VfMir.owned_assoc_consts_get_list vf_mir_cpn;
       closures_with_lifetimes_paths :=
         closure_bodies_cpn
         |> List.filter (fun body_cpn ->

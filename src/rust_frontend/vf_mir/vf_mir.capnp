@@ -1008,6 +1008,11 @@ struct Body {
     # `impl<U: Freeze> Tr for U`. Computed from rustc's data, not from the traits' names.
     # Empty for a fn that implements a trait fn of another crate, or one that has a default body.
     freezeTparams @27: List(Text);
+    # C1. The types in the types of this fn's locals (its parameters included) that have a type parameter in them (a type parameter,
+    # a projection, or a tuple, array, raw pointer or ADT with one) and no lifetimes, for which rustc proves `Copy` from the fn's
+    # bounds (type_is_copy_modulo_regions in the body's typing env).
+    # Empty for a closure.
+    copyTys @38: List(Ty);
     implementedTraitFn @28: Text; # The path of the trait fn that this fn of a trait impl implements; "" for other fns
     isTraitFn @12: Bool;
     isDropFn @13: Bool; # Implements std::ops::Drop::drop
@@ -1226,6 +1231,9 @@ struct VfMir {
     # The names that contain `__VeriFast_` and that this crate has after macro expansion, or that a `use m::*` can give it. For the refinement checker.
     verifastNames @26: List(Text);
     samePaths @27: List(RewriteError); # Different items with the same path. See same_paths.rs.
+    # K1. The paths of the associated consts of this crate's traits that no other crate can reach (rustc's effective visibilities), for
+    # which, in every impl of the trait in this crate, the const's type is a primitive integer type, bool or a float type.
+    ownedAssocConsts @28: List(Text);
 }
 
 struct ConstantStruct {

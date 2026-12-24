@@ -476,6 +476,29 @@ lem Sync::sync<T>(k: lifetime_t, t0: thread_id_t, t1: thread_id_t, l: *T);
 // bound on the type parameter of a function, which rustc never lets `UnsafeCell<_>` satisfy.
 fix is_Freeze(type_id: *_) -> bool;
 
+// Copy (Ch28 C1).
+//
+// `is_Copy(typeid(T)) == true` means: rustc's `T: Copy` holds. The only facts are those that the MIR translator gives at the start
+// of the body of a real fn, for each type parameter or projection in the types of its locals that rustc proves `Copy` from the fn's
+// bounds (Body.copyTys in vf_mir.capnp). No lemma gives it for a concrete type.
+fix is_Copy(type_id: *_) -> bool;
+
+// TRUSTED (Ch28 C1). The ownership of a value of a Copy type can be duplicated.
+// Why this holds: safe code can make a second owned copy of any value of a Copy type without giving up the first: put it in a
+// local x, take `let r = &x;`, copy `*r` out (twice if it likes), and then use x again when r is dead. VeriFast has to allow that
+// program, so for every Copy type T its own must survive it: the share that `&x` makes from `<T>.own(t, v)`, and the copy out of
+// a share, which gives `<T>.own(t, v)` for the value read. This lemma gives the same result without the round trip. Case by case
+// (the audit, BUILD_vf_ch28-c1k1_2026-12-24.md): own is `true` or pure for the primitive types, raw pointers, fn items, fn
+// pointers and closures without captures; a dummy-fraction share for `&T`; `false` for `!`; the own of the fields for tuples,
+// arrays and enums, which are Copy only if the fields are; for a struct of the verified crate, the fields' own, or `false` (only
+// private fields), or a user-defined own only together with a user-defined share and the proof obligation S_copy (the MIR
+// translator refuses a Copy struct with a user own and no user share); abstract (not definable) for the std types declared in
+// std/lib.rsspec, whose specs only make it with `req true` lemmas or as the result of a safe fn. VeriFast's typeid does not tell
+// `UnsafeCell<U>` and `ManuallyDrop<U>` from U, but their own is U's, so the lemma is true for them too.
+lem own_Copy_dup<T>(t: thread_id_t, v: T);
+    req is_Copy(typeid(T)) == true &*& <T>.own(t, v);
+    ens <T>.own(t, v) &*& <T>.own(t, v);
+
 pred share_Freeze_end_token<T>(k: lifetime_t, t: thread_id_t, l: *T, v: T);
 
 // TRUSTED (T8). For T with is_Freeze(typeid(T)), owning `*l |-> v` and `T.own(t, v)` can be split for lifetime k

@@ -1555,6 +1555,9 @@ use rustc_span::RemapPathScopeComponents;
                 Self::encode_span_data(tcx, &span.data(), span_cpn);
             });
 
+            let owned_assoc_consts = Self::owned_assoc_consts(tcx);
+            vf_mir_cpn.fill_owned_assoc_consts(owned_assoc_consts.iter().map(|x| x.as_str()));
+
             let mut enc_ctx = EncCtx::new(self.tcx, EncKind::Other, LinkedList::new(), Vec::new());
             vf_mir_cpn.fill_trait_impls(&self.trait_impls, |mut trait_impl_cpn, trait_impl| {
                 trace!("Encoding trait impl");
@@ -2690,6 +2693,52 @@ use rustc_span::RemapPathScopeComponents;
         /// - trait_did is the Freeze lang item, or
         /// - trait_did is a trait of this crate that is not `pub` (so no other crate can implement it), it is not an auto
         ///   trait, and its only impl is a positive blanket impl `impl<U: Freeze> Tr for U`, with the bound on U itself.
+        /// K1: the associated consts `C` of the traits `Tr` of this crate that no other crate can reach (so that no other crate
+        /// can implement Tr), for which, in every impl of Tr, C's type is a primitive integer type, bool or a float type (whose
+        /// own is `true` in VeriFast). See VfMir.ownedAssocConsts in vf_mir.capnp.
+        fn owned_assoc_consts(tcx: TyCtxt<'tcx>) -> Vec<String> {
+            use rustc_hir::def::DefKind;
+            let effective_vis = tcx.effective_visibilities(());
+            let mut paths = Vec::new();
+            for local_did in tcx.hir_crate_items(()).definitions() {
+                if tcx.def_kind(local_did) != DefKind::Trait || effective_vis.is_reachable(local_did) {
+                    continue;
+                }
+                let trait_did = local_did.to_def_id();
+                if tcx.trait_is_auto(trait_did) {
+                    continue;
+                }
+                let impls: Vec<rustc_hir::def_id::DefId> = tcx.all_impls(trait_did).collect();
+                if impls
+                    .iter()
+                    .any(|impl_did| !impl_did.is_local() || tcx.impl_polarity(*impl_did) != ty::ImplPolarity::Positive)
+                {
+                    continue;
+                }
+                for item in tcx.associated_items(trait_did).in_definition_order() {
+                    if item.kind.as_def_kind() != DefKind::AssocConst {
+                        continue;
+                    }
+                    if !tcx.generics_of(item.def_id).own_params.is_empty() {
+                        continue;
+                    }
+                    let all_primitive = impls.iter().all(|impl_did| {
+                        let trait_ref = tcx.impl_trait_ref(*impl_did).skip_binder();
+                        let typing_env = ty::TypingEnv::post_analysis(tcx, *impl_did);
+                        let ty = tcx.type_of(item.def_id).instantiate(tcx, trait_ref.args);
+                        match tcx.try_normalize_erasing_regions(typing_env, ty) {
+                            Ok(ty) => matches!(ty.kind(), ty::Int(_) | ty::Uint(_) | ty::Bool | ty::Float(_)),
+                            Err(_) => false,
+                        }
+                    });
+                    if all_primitive {
+                        paths.push(crate::identity::recorded_path(tcx, item.def_id));
+                    }
+                }
+            }
+            paths
+        }
+
         fn trait_implies_freeze(tcx: TyCtxt<'tcx>, trait_did: rustc_hir::def_id::DefId) -> bool {
             let Some(freeze_did) = tcx.lang_items().freeze_trait() else { return false };
             // An `unsafe impl Freeze for M {}` is a claim that VeriFast does not check: M can have an UnsafeCell. So there are
@@ -2961,6 +3010,41 @@ use rustc_span::RemapPathScopeComponents;
                 }
             }
             body_cpn.fill_freeze_tparams(freeze_tparams.iter().map(|x| x.as_str()));
+
+            // C1: see Body.copyTys in vf_mir.capnp. rustc's own answer, from the bounds of the fn (and of its impl or trait).
+            let copy_tys: Vec<ty::Ty<'tcx>> = if is_closure {
+                Vec::new()
+            } else {
+                use ty::TypeVisitableExt;
+                let typing_env = body.typing_env(tcx);
+                let mut tys: Vec<ty::Ty<'tcx>> = Vec::new();
+                for local_decl in body.local_decls.iter() {
+                    for arg in local_decl.ty.walk() {
+                        let ty::GenericArgKind::Type(ty) = arg.kind() else { continue };
+                        // A type with a type parameter in it (a parameter, a projection, or a tuple, array or ADT of them). Not a
+                        // closure, fn item or opaque type, whose typeid is not that of one Rust type (see translate_ty).
+                        let generic = ty.has_param()
+                            && match ty.kind() {
+                                ty::Param(_) | ty::Tuple(_) | ty::Array(..) | ty::Adt(..) | ty::RawPtr(..) | ty::Ref(..) => true,
+                                ty::Alias(_, alias) => matches!(alias.kind, ty::AliasTyKind::Projection { .. }),
+                                _ => false,
+                            };
+                        if !generic || tys.contains(&ty) || ty.has_escaping_bound_vars() {
+                            continue;
+                        }
+                        if ty.walk().any(|a| matches!(a.kind(), ty::GenericArgKind::Lifetime(_))) {
+                            continue;
+                        }
+                        if tcx.type_is_copy_modulo_regions(typing_env, ty) {
+                            tys.push(ty);
+                        }
+                    }
+                }
+                tys
+            };
+            body_cpn.reborrow().fill_copy_tys(&copy_tys, |ty_cpn, ty| {
+                Self::encode_ty(tcx, enc_ctx, *ty, ty_cpn);
+            });
 
             if !is_closure {
                 let contract_cpn = body_cpn.reborrow().init_contract();

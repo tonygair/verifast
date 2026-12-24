@@ -687,6 +687,14 @@ verifast -allow_should_fail -allow_dead_code ops_traits_generic.rs
 !verifast float_op_add.rs
 !verifast float_op_to_int.rs
 !verifast float_f128.rs
+verifast -ignore_unwind_paths -allow_dead_code copy_dup.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code copy_dup_neg.rs
+!verifast -ignore_unwind_paths -allow_assume -allow_dead_code copy_dup_struct_own.rs
+!verifast -ignore_unwind_paths -allow_assume -allow_dead_code copy_dup_struct_own2.rs
+!verifast -ignore_unwind_paths -allow_dead_code copy_dup_enum_own.rs
+verifast -ignore_unwind_paths -allow_dead_code owned_assoc_consts.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code owned_assoc_consts_pub.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code owned_assoc_consts_neg.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code outcome_thin_pointer.rs
 verifast -allow_should_fail -allow_dead_code outcome_thin_pointer.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code outcome_thin_pointer_not_call.rs
