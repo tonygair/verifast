@@ -1,7 +1,8 @@
-// -wrapping_arithmetic with the paths after a panic checked is allowed only for a build without overflow checks, as rustc
-// decides it from the rustc arguments (every form of -C overflow-checks, argfiles, the last one wins, else
-// -C debug-assertions, which follows the opt-level). In such a build inc(255) wraps to 0 and does not unwind, so this
-// verifies. In a build with overflow checks inc(255) panics, so VeriFast must refuse the run (testsuite.mysh: `!verifast`).
+// -wrapping_arithmetic with the paths after a panic checked is allowed only for a run whose rustc arguments turn overflow
+// checks off explicitly: the last -C overflow-checks, as rustc parses it (every spelling of off, --codegen, argfiles), is off.
+// In such a build inc(255) wraps to 0 and does not unwind, so this verifies. In a build with overflow checks inc(255) panics,
+// so VeriFast must refuse the run (testsuite.mysh: `!verifast`). A build without overflow checks only by default (-O, an
+// opt-level of 1 or more, -C debug-assertions=off) is refused as well, though inc(255) wraps there too.
 
 // The contract says that inc never unwinds.
 unsafe fn inc(n: u8) -> u8

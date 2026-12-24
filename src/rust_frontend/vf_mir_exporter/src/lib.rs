@@ -430,6 +430,10 @@ struct CompilerCalls {
 /// Whether the build that is verified has overflow checks (ch16 G-A; set in `CompilerCalls::config`).
 static BUILD_OVERFLOW_CHECKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether the rustc arguments turn overflow checks off explicitly: the last `-C overflow-checks` that rustc parsed says off
+/// (set in `CompilerCalls::config`, before the MIR's own setting replaces it).
+static OVERFLOW_CHECKS_OFF_EXPLICITLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl rustc_driver::Callbacks for CompilerCalls {
     // In this callback we override the mir_borrowck query.
     fn config(&mut self, config: &mut Config) {
@@ -439,6 +443,9 @@ impl rustc_driver::Callbacks for CompilerCalls {
         // build asks for, as rustc decides it (`Session::overflow_checks`: -C overflow-checks, else -C debug-assertions).
         let build_overflow_checks = config.opts.cg.overflow_checks.unwrap_or(config.opts.debug_assertions);
         BUILD_OVERFLOW_CHECKS.store(build_overflow_checks, std::sync::atomic::Ordering::Relaxed);
+        // `Some(false)` only if an `-C overflow-checks` was given and the last one is off (rustc's own parse: every spelling
+        // of off, `--codegen`, argfiles); `None` when it was not given, whatever the opt-level or -C debug-assertions.
+        OVERFLOW_CHECKS_OFF_EXPLICITLY.store(config.opts.cg.overflow_checks == Some(false), std::sync::atomic::Ordering::Relaxed);
         config.opts.cg.overflow_checks = Some(false);
         // `cfg(overflow_checks)` is that of the build, not that of the MIR: rustc sets it from the session's setting,
         // which is now off, so it is added here as a `--cfg` when the build has overflow checks.
@@ -1188,6 +1195,7 @@ use rustc_span::RemapPathScopeComponents;
             vf_mir_cpn.set_pointer_width(compiler.sess.target.pointer_width.try_into().unwrap());
             // rustc's own setting for the build (see `CompilerCalls::config`); the OCaml side's -wrapping_arithmetic gate uses it.
             vf_mir_cpn.set_build_without_overflow_checks(!crate::BUILD_OVERFLOW_CHECKS.load(std::sync::atomic::Ordering::Relaxed));
+            vf_mir_cpn.set_overflow_checks_off_explicitly(crate::OVERFLOW_CHECKS_OFF_EXPLICITLY.load(std::sync::atomic::Ordering::Relaxed));
             let tcx = self.tcx;
             vf_mir_cpn.fill_std_lookalikes(&Self::std_lookalikes(tcx), |span_cpn, span| {
                 Self::encode_span_data(tcx, &span.data(), span_cpn);

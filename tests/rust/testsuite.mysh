@@ -554,9 +554,15 @@ verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C overflow-checks
 verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "--codegen overflow-checks=off" wrapping_gate.rs
 verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "--codegen=overflow-checks=no" wrapping_gate.rs
 verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C overflow-checks=on -C overflow-checks=off" wrapping_gate.rs
-verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-O" wrapping_gate.rs
-verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C opt-level=0 -C opt-level=3" wrapping_gate.rs
-verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C debug-assertions=off" wrapping_gate.rs
+verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C overflow-checks=no" wrapping_gate.rs
+verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C overflow-checks=n" wrapping_gate.rs
+verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C overflow-checks=false" wrapping_gate.rs
+verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-Coverflow-checks=off" wrapping_gate.rs
+verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-Coverflow-checks=no" wrapping_gate.rs
+verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-Coverflow-checks=n" wrapping_gate.rs
+verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-Coverflow-checks=false" wrapping_gate.rs
+verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C overflow_checks=off" wrapping_gate.rs
+verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-O -C overflow-checks=off" wrapping_gate.rs
 verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C debug-assertions=on -C overflow-checks=off" wrapping_gate.rs
 verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "@wrapping_gate_off.args" wrapping_gate.rs
 verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C overflow-checks=on @wrapping_gate_off.args" wrapping_gate.rs
@@ -572,6 +578,16 @@ verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C overflow-checks
 !verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C opt-level=3 -C opt-level=0" wrapping_gate.rs
 !verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C debug-assertions=off -C overflow-checks=on" wrapping_gate.rs
 !verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C debug-assertions=off @wrapping_gate_on.args" wrapping_gate.rs
+!verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C overflow-checks=off -C overflow-checks=on" wrapping_gate.rs
+!verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-Coverflow-checks=no -Coverflow-checks=yes" wrapping_gate.rs
+!verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-O" wrapping_gate.rs
+!verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C opt-level=1" wrapping_gate.rs
+!verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C opt-level=2" wrapping_gate.rs
+!verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C opt-level=3" wrapping_gate.rs
+!verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C opt-level=s" wrapping_gate.rs
+!verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C opt-level=0 -C opt-level=3" wrapping_gate.rs
+!verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-C debug-assertions=off" wrapping_gate.rs
+!verifast -skip_specless_fns -wrapping_arithmetic -rustc_args "-O -C debug-assertions=off" wrapping_gate.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code enum_lifetime_args.rs
 verifast -allow_should_fail -allow_dead_code neg_small.rs
 verifast -allow_should_fail -allow_dead_code slice_len_limits.rs

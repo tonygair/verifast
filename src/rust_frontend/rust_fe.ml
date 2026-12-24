@@ -237,13 +237,16 @@ module Make (Args : RUST_FE_ARGS) = struct
     match get_vf_mir_rd rustc_args rs_file_path with
     | Ok vf_mir_rd ->
       (* The MIR is that of a build without overflow checks, so it has no unwind edge at an operation that overflows.
-         Approved 2026-12-15: with the paths after a panic checked, -wrapping_arithmetic is allowed only for a build
-         without overflow checks. In such a build + - * << >> and negation wrap and never panic, so the MIR verified has
-         every unwind edge that the build has. The success message names the build. Whether the build has overflow
-         checks is rustc's own decision from the rustc arguments (all their forms, argfiles, last one wins, the default
-         from -C debug-assertions and the opt-level), which the exporter reports; it is not parsed again here. *)
-      if Args.wrapping_arithmetic && not Args.ignore_unwind_paths && not (VfMirRd.VfMir.build_without_overflow_checks_get vf_mir_rd) then
-        raise (Parser.CompilationError "-wrapping_arithmetic requires -ignore_unwind_paths, or a build without overflow checks (e.g. -C overflow-checks=off in -rustc_args): this build has overflow checks (as rustc decides from -C overflow-checks, else -C debug-assertions, which follows the opt-level), so an overflow panics, and the unwinding from there is not verified");
+         Approved 2026-12-15 (and 2026-12-24: only this explicit form): with the paths after a panic checked,
+         -wrapping_arithmetic is allowed only for a run whose rustc arguments turn overflow checks off explicitly, with
+         -C overflow-checks=off (the last -C overflow-checks wins). In such a build + - * << >> and negation wrap and never
+         panic, so the MIR verified has every unwind edge that the build has. The success message names the build. Both
+         facts are rustc's own, from the options it parsed (all their forms, argfiles, last one wins), which the exporter
+         reports; they are not parsed again here. A build without overflow checks only by default (-O, an opt-level,
+         -C debug-assertions=off) is refused. *)
+      if Args.wrapping_arithmetic && not Args.ignore_unwind_paths
+         && not (VfMirRd.VfMir.overflow_checks_off_explicitly_get vf_mir_rd && VfMirRd.VfMir.build_without_overflow_checks_get vf_mir_rd) then
+        raise (Parser.CompilationError "-wrapping_arithmetic requires -ignore_unwind_paths, or -C overflow-checks=off in -rustc_args (the last -C overflow-checks, as rustc reads it): this run does not turn overflow checks off explicitly (a build without them only from -O, an opt-level or -C debug-assertions=off is not enough), so an overflow may panic, and the unwinding from there is not verified");
       let targetTriple = VfMirRd.VfMir.target_triple_get vf_mir_rd in
       let pointerWidth = VfMirRd.VfMir.pointer_width_get vf_mir_rd in
       let Some data_model = Args.data_model_opt in

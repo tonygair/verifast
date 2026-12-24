@@ -1220,6 +1220,10 @@ struct VfMir {
     # else -C debug-assertions, which follows the opt-level). The MIR itself is always built without overflow checks.
     # Negative, so that a message without the field (default false) means a build with overflow checks: that fails closed.
     buildWithoutOverflowChecks @29: Bool;
+    # Whether the rustc arguments say so explicitly: the last -C overflow-checks that rustc parsed is off (any spelling rustc
+    # reads as off). False when no -C overflow-checks is given, e.g. a build without checks from -O or -C debug-assertions=off.
+    # A message without the field reads false: that fails closed too.
+    overflowChecksOffExplicitly @30: Bool;
     bodies @1: List(Body);
     ghostDeclBatches @2: List(Annotation);
     modules @6: List(Module);
