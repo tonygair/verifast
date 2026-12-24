@@ -358,6 +358,9 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code freeze_enum_ru
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code enum_share_read.rs
 !verifast -ignore_unwind_paths -allow_dead_code enum_share_user_pred.rs
 !verifast -ignore_unwind_paths -allow_dead_code enum_share_user_own.rs
+!verifast -ignore_unwind_paths -allow_dead_code enum_share_attack_a5_stale_read.rs
+!verifast -ignore_unwind_paths -allow_dead_code enum_share_attack_a5u_unit_struct.rs
+!verifast -ignore_unwind_paths -allow_dead_code enum_share_attack_a3_nested.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code same_type_path.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code same_type_path_blocks.rs
 verifast -allow_should_fail -allow_dead_code init_ref_frozen.rs

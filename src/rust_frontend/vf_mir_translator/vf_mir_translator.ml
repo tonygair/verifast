@@ -11350,7 +11350,13 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         let decoded = List.map D.decode_adt_def adt_defs_cpn in
         let candidates =
           decoded |> List.filter (fun (d : D.adt_def) ->
-            (match d.kind with D.StructKind -> true | _ -> false) && d.is_local && d.hir_generics.params = [] && d.is_freeze && not d.is_packed)
+            (match d.kind with D.StructKind -> true | _ -> false) && d.is_local && d.hir_generics.params = [] && d.is_freeze && not d.is_packed
+            (* SOUNDNESS (enum-share attack a1/a3/a5): a struct without fields has only public fields vacuously, yet a program may define its
+               own (and then it need not be pure). So it has to have fields, and the program must define neither its own nor its share. *)
+            && List.exists (fun (v : D.variant_def) -> v.fields <> []) d.variants
+            && (let sn = TrName.translate_def_path (translate_adt_def_id d.id) in
+                user_provided_type_pred_defs_for_name sn ghost_decls "own" = []
+                && user_provided_type_pred_defs_for_name sn ghost_decls "share" = []))
         in
         let rec fix known =
           let field_ok (fd : D.variant_def_field_def) =
