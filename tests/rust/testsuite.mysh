@@ -203,6 +203,8 @@ verifast -ignore_unwind_paths drop_impl_elided_lifetime.rs
 verifast -allow_should_fail -allow_dead_code slice_iter_specs.rs
 verifast -allow_should_fail -allow_dead_code slice_iter_next.rs
 verifast -allow_should_fail -allow_dead_code slice_iter_own.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_alive_freed_cell.rs
+verifast -allow_dead_code slice_alive_frac_borrowed.rs
 verifast -allow_should_fail -allow_dead_code slice_as_chunks.rs
 verifast -allow_should_fail -allow_dead_code nonzero_own.rs
 verifast -rustc_args "--edition 2021" -skip_specless_fns -ignore_unwind_paths -allow_should_fail -allow_dead_code iter_map_sum.rs

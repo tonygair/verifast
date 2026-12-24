@@ -19,14 +19,16 @@ unsafe fn empty_const<T>(s: *const [T]) -> bool
 }
 
 // Not the spec for raw slices: a method of the slice itself.
-fn empty_slice<'a, T>(s: &'a [T]) -> bool
-//@ req [?q]lifetime_token('a) &*& [_](<[T]>.share)('a, ?t, s);
+// (At u8: for a T in general, the share does not show that the memory is there; see std::slice::elems_frac_borrowed.)
+fn empty_slice<'a>(s: &'a [u8]) -> bool
+//@ req [?q]lifetime_token('a) &*& [_](<[u8]>.share)('a, ?t, s);
 //@ ens [q]lifetime_token('a) &*& result == (s.len() == 0);
 //@ on_unwind_ens false;
 {
-    //@ close std::slice::slice_alive::<T>(s as *T, s.len(), std::slice::SliceShared('a, t, q));
+    //@ std::slice::elems_frac_borrowed_from_share_u8('a, t, s);
+    //@ close std::slice::slice_alive::<u8>(s as *u8, s.len(), std::slice::SliceShared('a, t, q));
     let r = s.is_empty();
-    //@ open std::slice::slice_alive::<T>(s as *T, s.len(), _);
+    //@ open std::slice::slice_alive::<u8>(s as *u8, s.len(), _);
     r
 }
 

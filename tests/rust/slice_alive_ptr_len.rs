@@ -122,6 +122,7 @@ unsafe fn a9_share_of_other<'a>(s: &'a [u8], other: &'a [u8])
 //@ req [_](<[u8]>.share)('a, ?t, other) &*& [?q]lifetime_token('a) &*& s as *u8 != other as *u8;
 //@ ens true;
 {
+    //@ std::slice::elems_frac_borrowed_from_share_u8('a, t, other);
     //@ close std::slice::slice_alive::<u8>(s as *u8, s.len(), std::slice::SliceShared('a, t, q)); //~should_fail
     let _it = s.iter();
 }
@@ -131,6 +132,7 @@ unsafe fn a10_share_of_shorter<'a>(s: &'a [u8], short: &'a [u8])
 //@ req [_](<[u8]>.share)('a, ?t, short) &*& [?q]lifetime_token('a) &*& s as *u8 == short as *u8 &*& short.len() < s.len();
 //@ ens true;
 {
+    //@ std::slice::elems_frac_borrowed_from_share_u8('a, t, short);
     //@ close std::slice::slice_alive::<u8>(s as *u8, s.len(), std::slice::SliceShared('a, t, q)); //~should_fail
     let _it = s.iter();
 }
@@ -140,6 +142,7 @@ unsafe fn a11_share_no_token<'a>(s: &'a [u8])
 //@ req [_](<[u8]>.share)('a, ?t, s);
 //@ ens true;
 {
+    //@ std::slice::elems_frac_borrowed_from_share_u8('a, t, s);
     //@ close std::slice::slice_alive::<u8>(s as *u8, s.len(), std::slice::SliceShared('a, t, 1/2)); //~should_fail
     let _it = s.iter();
 }
@@ -241,6 +244,7 @@ unsafe fn a22_end_lifetime_while_lent<'a>(s: &'a [u8])
 //@ req [_](<[u8]>.share)('a, ?t, s) &*& lifetime_token('a);
 //@ ens true;
 {
+    //@ std::slice::elems_frac_borrowed_from_share_u8('a, t, s);
     //@ close std::slice::slice_alive::<u8>(s as *u8, s.len(), std::slice::SliceShared('a, t, 1/2));
     let _it = s.iter();
     //@ end_lifetime('a); //~should_fail
@@ -259,6 +263,7 @@ unsafe fn a23_wrong_element_type(s: &[u16])
 // C2 (control): the shared case for a safe caller, as Ch18 and Ch28 do it.
 fn c2_shared<'a>(s: &'a [u8]) -> bool {
     //@ assert [_](<[u8]>.share)('a, ?t, s) &*& [?q]lifetime_token('a);
+    //@ std::slice::elems_frac_borrowed_from_share_u8('a, t, s);
     //@ close std::slice::slice_alive::<u8>(s as *u8, s.len(), std::slice::SliceShared('a, t, q));
     let e = s.is_empty();
     //@ open std::slice::slice_alive::<u8>(s as *u8, s.len(), _);
