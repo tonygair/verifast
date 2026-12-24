@@ -4110,7 +4110,7 @@ where
     //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('_0) &*& *self |-> ?self1 &*& <ExtractIf<'_0, T, F, A>>.own(t, self1);
     {
         loop { //while let Some(mut node) = self.it {
-            //@ inv thread_token(t) &*& [q]lifetime_token('_0) &*& *self |-> ?self1 &*& <ExtractIf<'_0, T, F, A>>.own(t, self1) &*& node |-> _;
+            //@ inv thread_token(t) &*& [q]lifetime_token('_0) &*& *self |-> ?self1 &*& <ExtractIf<'_0, T, F, A>>.own(t, self1);
             //@ open_points_to(self);
             if let Some(mut node) = self.it {
                 unsafe {
