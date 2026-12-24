@@ -36,6 +36,14 @@ lem ilog_intro_false()
     std::num::is_ilog_intro(10, 1000, 2); //~should_fail
 }
 
+// ilog_pow(10, 258) is not 10^258 (the definition holds below 256), so is_ilog asks r < 255: 258 is no logarithm of 100.
+lem ilog_intro_large()
+    req true;
+    ens true;
+{
+    std::num::is_ilog_intro(10, 100, 258); //~should_fail
+}
+
 lem ilog_elim_bound(n: i32)
     req std::num::is_ilog(2, n, 3) == true;
     ens 8 <= n &*& n < 16;

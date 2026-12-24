@@ -387,12 +387,13 @@ mod num {
     // a definition: a new symbol and the two lemmas that define it (each way of the equivalence), so that the prover does not expand
     // the powers where a proof only passes the fact on.
     fix is_ilog(b: i32, n: i32, r: i32) -> bool;
+    // ilog_pow is b^r only for r < 256, so is_ilog also says r < 255 (r + 1 < 256): every logarithm here is at most 127.
     lem is_ilog_intro(b: i32, n: i32, r: i32);
-        req 0 <= r && ilog_pow(b, r) <= n && n < ilog_pow(b, r + 1);
+        req 0 <= r && r < 255 && ilog_pow(b, r) <= n && n < ilog_pow(b, r + 1);
         ens is_ilog(b, n, r) == true;
     lem is_ilog_elim(b: i32, n: i32, r: i32);
         req is_ilog(b, n, r) == true;
-        ens 0 <= r && ilog_pow(b, r) <= n && n < ilog_pow(b, r + 1);
+        ens 0 <= r && r < 255 && ilog_pow(b, r) <= n && n < ilog_pow(b, r + 1);
 
     @*/
 
