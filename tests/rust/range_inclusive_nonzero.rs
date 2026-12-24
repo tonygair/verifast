@@ -72,9 +72,16 @@ unsafe fn nonzero(n: usize) -> usize
     NonZero::new(n).unwrap().into()
 }
 
-// Nothing is known about zero, except that there is no NonZero for it.
+// Since Ch30, NonZero::new is None exactly when the value is 0.
 unsafe fn nonzero_is_some(n: usize) -> bool
 //@ req n != 0;
+//@ ens result == true;
+{
+    match NonZero::new(n) { Some(_) => true, None => false }
+}
+
+unsafe fn nonzero_of_zero_is_some(n: usize) -> bool
+//@ req n == 0;
 //@ ens result == true; //~should_fail
 {
     match NonZero::new(n) { Some(_) => true, None => false }
