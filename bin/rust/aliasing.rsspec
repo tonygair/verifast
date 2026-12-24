@@ -84,6 +84,27 @@ fn create_ref_mut<T>(x: *T) -> *T;
 //@ ens *result |-> v &*& ref_mut_end_token(result, x);
 //@ on_unwind_ens false;
 
+// SOUNDNESS (rawderef-ref, 2026-12-24). An untracked `&mut E`, where E is reached through a raw pointer (`&mut *p`, `&mut (*p).f`; not with
+// -track_raw_ref_mut, -track_ref_mut or -ignore_ref_creation). A reference must not be null, dangling or misaligned, also if it is never used, so the
+// caller has to show that E's memory is there, with a fraction of it, as for create_ref_UnsafeCell_raw. Nothing moves: the new reference is E's address,
+// as before. The slice and str forms ask for the memory of the elements, with their values (as create_slice_ref_mut does; an array_ chunk can be
+// turned into one with array__to_array only if the values are there), and for a valid slice pointer (an empty one may be dangling, not null or
+// misaligned), as create_slice_ref_for_len and create_str_ref do.
+fn check_ref_mut_raw<T>(x: *T) -> *T;
+//@ req [?f](*x |-?-> ?v);
+//@ ens [f](*x |-?-> v) &*& result == x;
+//@ on_unwind_ens false;
+
+fn check_slice_ref_mut_raw<T>(x: &'static [T]) -> &'static [T];
+//@ req [?f](x as *T)[..x.len()] |-> ?vs &*& slice_ptr_valid::<T>(x as *T, x.len()) == true;
+//@ ens [f](x as *T)[..x.len()] |-> vs &*& result == x;
+//@ on_unwind_ens false;
+
+fn check_str_ref_mut_raw(x: &'static str) -> &'static str;
+//@ req [?f](x as *u8)[..x.len()] |-> ?bs &*& (0 < x.len() || x as *u8 as usize != 0);
+//@ ens [f](x as *u8)[..x.len()] |-> bs &*& result == x;
+//@ on_unwind_ens false;
+
 fn reborrow_ref_mut_implicit<T>(x: *T) -> *T;
 //@ req true;
 //@ ens result == x;
