@@ -7223,12 +7223,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   else []
                 in
                 (* Not for a fn of a trait impl, nor a trait's default fn: their contracts have to follow from the trait
-                   fn's, whose generated contract (translate_trait_required_fn) does not have these facts. *)
+                   fn's, whose generated contract (translate_trait_required_fn) does not have these facts.
+                   SOUNDNESS (G255): nor for a type parameter marked #[may_dangle] in a drop, or in a fn that such a drop
+                   can reach: its lifetimes can be over when the fn runs (rustc does not check the bound there). *)
                 let type_outlives_clauses =
                   if implemented_trait_fn_get body_cpn <> "" || is_trait_fn_get body_cpn then []
                   else
+                    let may_dangle = may_dangle_type_params_get_list body_cpn in
                     output :: inputs
                     |> Util.flatmap (fun ty_cpn -> ty_cpn |> decode_ty |> extract_implicit_type_outlives_clauses [])
+                    |> List.filter (fun (_, tparam) -> not (List.mem tparam may_dangle))
                     |> List.sort_uniq compare
                 in
                 gen_contract ~freeze_tparams ~type_outlives_clauses body_tr_defs_ctx.adt_defs fn_sig_loc
