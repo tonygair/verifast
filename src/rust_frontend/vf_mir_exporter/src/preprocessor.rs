@@ -516,10 +516,20 @@ impl HelperText {
 /// - in the arguments of a macro or of an attribute, or in a pattern of a macro_rules: which tokens there are can matter,
 /// - that follow an outer attribute: the attribute would be that of the use instead of that of the code after it,
 /// - that are a statement tag (`crate::VeriFast_ghost_command();`) after a token other than `;`, `{`, `}` or the `]` of an
-///   inner attribute, except `return`, `break` or `continue` (with a label or not) right before a `;` or a closing brace:
+///   inner attribute, except `return`, `break` or `continue` (without a label) right before a `;` or a closing brace:
 ///   in the body of a macro_rules, the token before the tag can be the end of an attribute that comes in through a
 ///   variable (`$(#[$a])* //@ assert true;`, or `$h $a` with the tts `#` and `[cfg(kani)]`), which is not seen as an
 ///   attribute here,
+/// - in or right after a `${..}` (a metavariable expression of a macro): `${ignore($x)}` expands to nothing, so in
+///   `#[cfg(kani)] ${ignore($x)} //@ assert true;` the attribute is that of the use after expansion, although the token
+///   before the use is a `}`. In the body of a macro, every other token is either copied as it is, or is part of a
+///   variable (`$x`, `$crate`, `$$`), which ends in a name or a `$`, or of a repetition (`$(..)*`), which ends in `*`,
+///   `+` or `?`, and these are refused for a statement tag by the rule above. So the token before a statement tag that
+///   is let through is still the token before it after expansion,
+/// - in an inline `const { .. }` block or in the length of an array `[x; ..]`: that code is not part of the fn's body,
+///   so VeriFast would not run the ghost command at all,
+/// - right after `break 'label` or `continue 'label`: the use would be that of the label, after the jump, so VeriFast
+///   would not run the ghost command at all,
 /// - that are not tokens at all, but e.g. part of a string literal.
 /// What the uses do where they are is checked in `rewrite_check`.
 fn check_uses(output: &str, uses: &[HelperUse]) -> Vec<(HelperUse, &'static str)> {
@@ -529,6 +539,8 @@ fn check_uses(output: &str, uses: &[HelperUse]) -> Vec<(HelperUse, &'static str)
         Code,
         Opaque,     // The arguments of a macro or of an attribute, or a pattern of a macro_rules
         MacroRules, // The rules of a macro_rules
+        MetaVarExpr, // `${..}`
+        Const,       // An inline `const { .. }`, or an array `[x; ..]` once its `;` is seen
     }
     #[derive(Clone, Copy, PartialEq)]
     enum Attribute {
@@ -541,12 +553,15 @@ fn check_uses(output: &str, uses: &[HelperUse]) -> Vec<(HelperUse, &'static str)
         ["if", "return", "match", "while", "in", "break", "else", "let", "mut", "as", "move", "const", "yield"];
     let mut errors = Vec::new();
     let mut uses = uses.iter().peekable();
-    let mut groups: Vec<(Group, Attribute)> = Vec::new(); // With the attribute that the group is that of, if any
+    // With the attribute that the group is that of, if any, and whether it is a `[..]`
+    let mut groups: Vec<(Group, Attribute, bool)> = Vec::new();
     // The last three tokens, not counting whitespace and comments; whether the last one is a name.
     let mut last: [&str; 3] = ["", "", ""];
     let mut last_is_name = [false; 3];
     // The attribute that the last token ends, if any.
     let mut after_attribute = Attribute::No;
+    // Whether the last token ends a `${..}`.
+    let mut after_meta_var_expr = false;
     let mut pos = rustc_lexer::strip_shebang(output).unwrap_or(0);
     for token in rustc_lexer::tokenize(&output[pos..], rustc_lexer::FrontmatterAllowed::No) {
         let start = pos;
@@ -561,17 +576,22 @@ fn check_uses(output: &str, uses: &[HelperUse]) -> Vec<(HelperUse, &'static str)
                 TokenKind::Whitespace | TokenKind::LineComment { .. } | TokenKind::BlockComment { .. }
             );
             let is_statement_tag = output[start..].starts_with(VF_GHOST_CMD_TAG);
-            let is_jump = matches!(last[2], "return" | "break" | "continue")
-                || (last[2].starts_with('\'') && matches!(last[1], "break" | "continue"));
+            let is_jump = matches!(last[2], "return" | "break" | "continue");
             let is_statement_start = matches!(last[2], ";" | "{" | "}")
                 || after_attribute == Attribute::Inner
                 || (is_jump && u.is_before_end);
             if is_comment {
                 errors.push((*u, "VeriFast cannot handle this ghost command or allocation: it is not where VeriFast takes it to be"));
-            } else if groups.iter().any(|(group, _)| *group == Group::Opaque)
-                || groups.last().is_some_and(|(group, _)| *group == Group::MacroRules)
+            } else if groups.iter().any(|(group, _, _)| *group == Group::Opaque)
+                || groups.last().is_some_and(|(group, _, _)| *group == Group::MacroRules)
             {
                 errors.push((*u, "Ghost commands and allocations are not supported in the arguments of a macro"));
+            } else if after_meta_var_expr || groups.iter().any(|(group, _, _)| *group == Group::MetaVarExpr) {
+                errors.push((*u, "Ghost commands are not supported in or right after a `${..}` of a macro: it can expand to nothing"));
+            } else if groups.iter().any(|(group, _, _)| *group == Group::Const) {
+                errors.push((*u, "Ghost commands are not supported in a `const { .. }` block or an array length: VeriFast does not verify that code as part of the function"));
+            } else if last[2].starts_with('\'') && matches!(last[1], "break" | "continue") {
+                errors.push((*u, "Ghost commands are not supported right after `break 'label` or `continue 'label`: VeriFast would not run them"));
             } else if after_attribute == Attribute::Outer {
                 errors.push((*u, "Ghost commands are not supported between an attribute and the code that it is for"));
             } else if is_statement_tag && !is_statement_start {
@@ -583,6 +603,7 @@ fn check_uses(output: &str, uses: &[HelperUse]) -> Vec<(HelperUse, &'static str)
             _ => {}
         }
         after_attribute = Attribute::No;
+        after_meta_var_expr = false;
         match text {
             "(" | "[" | "{" => {
                 let attribute = if text != "[" {
@@ -599,18 +620,29 @@ fn check_uses(output: &str, uses: &[HelperUse]) -> Vec<(HelperUse, &'static str)
                 let is_macro_rules = last_is_name[2] && last[1] == "!" && last[0] == "macro_rules";
                 let is_decl_macro = last_is_name[2] && last[1] == "macro";
                 let group = match groups.last() {
-                    Some((Group::MacroRules, _)) => {
+                    Some((Group::MacroRules, _, _)) => {
                         if last[1] == "=" && last[2] == ">" { Group::Code } else { Group::Opaque }
                     }
                     _ if is_macro_rules => Group::MacroRules,
                     _ if attribute != Attribute::No || is_macro || is_decl_macro => Group::Opaque,
+                    _ if text == "{" && last[2] == "$" => Group::MetaVarExpr,
+                    _ if text == "{" && last[2] == "const" => Group::Const,
                     _ => Group::Code,
                 };
-                groups.push((group, attribute));
+                groups.push((group, attribute, text == "["));
             }
             ")" | "]" | "}" => {
-                if let Some((_, attribute)) = groups.pop() {
+                if let Some((group, attribute, _)) = groups.pop() {
                     after_attribute = attribute;
+                    after_meta_var_expr = group == Group::MetaVarExpr;
+                }
+            }
+            ";" => {
+                // In code, a `;` right in a `[..]` is that of an array `[x; n]`: what follows is the length.
+                if let Some(top) = groups.last_mut() {
+                    if top.0 == Group::Code && top.2 {
+                        top.0 = Group::Const;
+                    }
                 }
             }
             _ => {}
