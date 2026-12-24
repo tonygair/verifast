@@ -479,8 +479,9 @@ fix is_Freeze(type_id: *_) -> bool;
 // Copy (Ch28 C1).
 //
 // `is_Copy(typeid(T)) == true` means: rustc's `T: Copy` holds. The only facts are those that the MIR translator gives at the start
-// of the body of a real fn, for each type parameter or projection in the types of its locals that rustc proves `Copy` from the fn's
-// bounds (Body.copyTys in vf_mir.capnp). No lemma gives it for a concrete type.
+// of the body of a real fn, for each type with a type parameter in it and no lifetimes (a parameter, a projection, or a tuple, array,
+// raw pointer or ADT of them) among the types of its locals that rustc proves `Copy` from the fn's bounds (Body.copyTys in
+// vf_mir.capnp). No lemma gives it for a concrete type.
 fix is_Copy(type_id: *_) -> bool;
 
 // TRUSTED (Ch28 C1). The ownership of a value of a Copy type can be duplicated.
