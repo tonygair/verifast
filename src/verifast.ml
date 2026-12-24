@@ -194,49 +194,87 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     in
     iter h
 
+  (* SOUNDNESS (G247, verifast#947). Rust: the life of a local whose storage is in memory. MIR says where it begins (StorageLive) and ends (StorageDead),
+     for each local that does not live for the whole function. For each of these whose storage is in memory, the environment has a variable that programs
+     cannot name, "#storage:m:x" or, for an immutable local, "#storage:c:x". Its value is one of these three terms:
+     - storage_dead: x has no memory;
+     - storage_live: x has memory, at the address that the environment has for x;
+     - storage_dying: after a StorageDead, until the next step of the program. Ghost code in between can still give back the memory: it is not part of
+       the program, so the memory is given up at the same moment of the program.
+     StorageLive gives new memory at a new address. At the head of a loop, nothing is known about the address of a dead local. *)
+  let storage_dead = ctxt#mk_intlit 0
+  let storage_live = ctxt#mk_intlit 1
+  let storage_dying = ctxt#mk_intlit 2
+  let storage_prefix = "#storage:"
+  let storage_key x is_const = storage_prefix ^ (if is_const then "c:" else "m:") ^ x
+
+  (* [(x, is_const, state)] *)
+  let storage_locals env =
+    if dialect <> Some Rust then [] else
+    let n = String.length storage_prefix in
+    let seen = Hashtbl.create 10 in
+    env |> List.filter_map begin fun (key, state) ->
+      if String.length key > 0 && key.[0] = '#' && String.starts_with ~prefix:storage_prefix key && not (Hashtbl.mem seen key) then begin
+        Hashtbl.add seen key ();
+        Some (String.sub key (n + 2) (String.length key - n - 2), key.[n] = 'c', state)
+      end else
+        None
+    end
+
+  let storage_state x env =
+    match try_assoc (storage_key x false) env with
+      Some state -> Some state
+    | None -> try_assoc (storage_key x true) env
+
+  let set_storage_state x is_const state env =
+    let key = storage_key x is_const in
+    (key, state)::List.filter (fun (y, _) -> y <> key) env
+
+  (* h_after, with the chunks that were in h_before in the order that they had there. Taking a chunk out of the heap changes the order of the others, and a proof
+     can depend on it: where more than one chunk matches, the first is used. Each chunk is moved, never copied, so this is a permutation of h_after. *)
+  let keep_heap_order h_before h_after =
+    let rec take_out chunk seen rest =
+      match rest with
+        [] -> None
+      | chunk'::rest when chunk' == chunk -> Some (List.rev_append seen rest)
+      | chunk'::rest -> take_out chunk (chunk'::seen) rest
+    in
+    let rec iter kept rest h_before =
+      match h_before with
+        [] -> rest @ List.rev kept
+      | chunk::h_before ->
+        match take_out chunk [] rest with
+          Some rest -> iter (chunk::kept) rest h_before
+        | None -> iter kept rest h_before
+    in
+    iter [] h_after h_before
+
   let rec verify_stmt (pn,ilist) blocks_done lblenv tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env s tcont return_cont econt =
     let l = stmt_loc s in
     if not (is_transparent_stmt s) then begin !stats#stmtExec l; reportStmtExec l end;
     let break_label () = if pure then "#ghostBreak" else "#break" in
     let continue_label () = if pure then "#ghostContinue" else "#continue" in
     let free_locals closeBraceLoc h tenv env locals cont =
-      let rec free_locals_core h locals =
-        match locals with
-          [] -> cont h env
-        | (x, isConstVar)::locals ->
-          match try_assoc x env with
-            None ->
-            free_locals_core h locals
-          | Some addr ->
-            let coefpat = if isConstVar then TermPat real_half else real_unit_pat in
-            match List.assoc x tenv with
-              RefType (StaticArrayType (elemTp, (LiteralConstType n as elemCount))) when dialect = Some Rust && not (heap_has_array_chunk h elemTp addr elemCount) ->
-              (* The local's `array_` chunk is not there whole: its elements were taken out of it one by one (an
-                 element write auto-opens it). Free the elements one by one instead, then the empty rest of the
-                 array if it is there; this consumes exactly what closing `array_` from these chunks would. *)
-              let n = Z.to_int n in
-              let rec free_elems h i =
-                if i >= n then begin
-                  let rest = mk_ptr_add_ closeBraceLoc env addr (ctxt#mk_intlit n) elemTp in
-                  let h = remove_empty_array_chunk h elemTp rest in
-                  free_locals_core h locals
-                end else
-                  let elem = mk_ptr_add_ closeBraceLoc env addr (ctxt#mk_intlit i) elemTp in
-                  consume_points_to_chunk_ rules h env [] [] [] closeBraceLoc elemTp real_unit coefpat elem RegularPointsTo dummypat true $. fun _ h _ _ _ _ _ ->
-                  free_elems h (i + 1)
-              in
-              free_elems h 0
-            | StaticArrayType (elemTp, elemCount) as t ->
-              consume_c_object_core_core closeBraceLoc coefpat addr t h env true true $. fun _ h _ ->
-              free_locals_core h locals
-            | RefType t -> (* free locals of which the address is taken *)
-              let verify_dtor_call = verify_dtor_call (pn, ilist) leminfo funcmap predinstmap sizemap tenv ghostenv h env addr (Some x) in
-              consume_cxx_object closeBraceLoc coefpat addr t verify_dtor_call true h env @@ fun h env -> 
-              free_locals_core h locals
-      in
-      match locals with
-        [] -> cont h env
-      | _ -> with_context (Executing (h, env, closeBraceLoc, "Freeing locals.")) (fun _ -> free_locals_core h locals)
+      free_locals (pn,ilist) leminfo funcmap predinstmap sizemap ghostenv closeBraceLoc h tenv env locals cont
+    in
+    let end_dying_storage l h tenv env cont =
+      end_dying_storage (pn,ilist) leminfo funcmap predinstmap sizemap ghostenv l h tenv env cont
+    in
+    (* The locals without storage at the head of a loop. The loop can give them a new address, so they are treated as variables that the loop assigns. *)
+    let dead_locals env = storage_locals env |> List.filter_map (fun (x, _, state) -> if state == storage_dead then Some x else None) in
+    (* A StorageLive or StorageDead can only be skipped for a local that is not in memory. *)
+    let check_not_in_memory l x =
+      match try_assoc x tenv with
+        Some (RefType _) -> static_error l (Printf.sprintf "Internal error: the storage of local variable '%s' is not tracked here." x) None
+      | _ -> ()
+    in
+    (* At the end of the loop body, the same locals must have storage as at the loop head, at the same address. (xs: the variables with a new value at the loop head) *)
+    let check_loop_storage l xs h env_head env =
+      storage_locals env_head |> List.iter begin fun (x, _, state) ->
+        if not (match storage_state x env with Some state' -> state' == state | None -> false)
+           || state != storage_dead && not (List.mem x xs) && not (definitely_equal (List.assoc x env) (List.assoc x env_head)) then
+          ignore (assert_false h env l (Printf.sprintf "The storage of local variable '%s' is not the same at the end of the loop body as at the loop head." x) None)
+      end
     in
     let rec check_block_declarations ss =
       let rec check_after_initial_declarations ss = 
@@ -707,7 +745,36 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | ExprStmt (CallExpr (l, "#static_error", [], [], [LitPat (StringLit (_, message))], Static)) when dialect = Some Rust ->
       (* Emitted by the Rust frontend at the start of a body that cannot be verified soundly *)
       static_error l message None
-    | ExprStmt (CallExpr (l, "#produce_const_param_limits", [param; tp], [], [], Static)) when dialect = Some Rust ->
+    | ExprStmt (CallExpr (l, "#storage_local", [], [], [LitPat (Var (_, x)); LitPat is_const], Static)) when dialect = Some Rust ->
+      (* Emitted by the Rust frontend at the start of a body, for each local for which the body has a StorageLive. The declaration of x has produced its
+         memory; this takes it away again. *)
+      begin match try_assoc x tenv with
+        Some (RefType _) ->
+        let is_const = match is_const with True _ -> true | _ -> false in
+        free_locals l h tenv env [x, is_const] $. fun h' env ->
+        let h = keep_heap_order h h' in
+        tcont sizemap ((storage_key x is_const, intType)::tenv) ghostenv h (set_storage_state x is_const storage_dead env)
+      | _ -> cont h env
+      end
+    | ExprStmt (CallExpr (l, "#storage_live", [], [], [LitPat (Var (_, x))], Static)) when dialect = Some Rust ->
+      begin match List.find_opt (fun (y, _, _) -> y = x) (storage_locals env) with
+        None -> check_not_in_memory l x; cont h env
+      | Some (_, is_const, _) ->
+        (* If x is alive, its old memory is freed first. *)
+        free_locals l h tenv env [x, is_const] $. fun h env ->
+        let t = match List.assoc x tenv with RefType t -> t | _ -> assert false in
+        let addr = get_unique_var_symb_non_ghost (x ^ "_addr") (PtrType Void) in
+        (* The new memory goes to the end of the heap, as if x had been declared at the start of the body. *)
+        produce_c_object l (if is_const then real_half else real_unit) addr t eval_h Uninitialized true true [] env $. fun h_new env ->
+        cont (h @ h_new) (set_storage_state x is_const storage_live ((x, addr)::List.filter (fun (y, _) -> y <> x) env))
+      end
+    | ExprStmt (CallExpr (l, "#storage_dead", [], [], [LitPat (Var (_, x))], Static)) when dialect = Some Rust ->
+      begin match List.find_opt (fun (y, _, _) -> y = x) (storage_locals env) with
+        Some (_, is_const, state) when state == storage_live -> cont h (set_storage_state x is_const storage_dying env)
+      | Some _ -> cont h env
+      | None -> check_not_in_memory l x; cont h env
+      end
+    | ExprStmt (CallExpr (l, "#produce_const_param_limits",[param; tp], [], [], Static)) when dialect = Some Rust ->
       (* Emitted by the Rust frontend at the start of a real fn's body, for a const parameter of an integer type *)
       let param = check_pure_type (pn,ilist) tparams Real param in
       let tp = check_pure_type (pn,ilist) tparams Real tp in
@@ -2386,6 +2453,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let e = check_condition (pn,ilist) tparams tenv e in
       (* In Rust, a local array that the loop assigns as a whole also gets a new address at the loop head. *)
       let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType (StaticArrayType (_, _))) when is_rust -> true | Some (RefType _) -> false | _ -> true) xs in
+      let xs = if pure then xs else list_remove_dups (xs @ dead_locals env) in
       let (p, tenv') = check_asn (pn,ilist) tparams tenv p in
       let dec = (match dec with None -> None | Some(e) -> Some(check_expr_t_pure tenv' e intt)) in
       consume_loop_temporaries l h env temps $. fun h ->
@@ -2400,6 +2468,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let return_cont h'' tenv env retval = return_cont (h'' @ h) tenv env retval in
       let bs = List.map (fun x -> (x, get_unique_var_symb_ x (List.assoc x tenv) (List.mem x ghostenv))) (List.filter (fun x -> List.mem_assoc x env) xs) in
       let env = bs @ env in
+      let env_head = env in
       produce_asn env [] [] ghostenv env p real_unit None None $. fun h' ghostenv' env' ->
       produce_loop_temporaries l h' env' temps $. fun h' ->
       begin fun cont ->
@@ -2436,6 +2505,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           econt
       end $. fun h' env ->
       let env = List.filter (fun (x, _) -> List.mem_assoc x tenv) env in
+      end_dying_storage endBodyLoc h' tenv env $. fun h' env ->
+      check_loop_storage endBodyLoc xs h' env_head env;
       consume_loop_temporaries endBodyLoc h' env temps $. fun h' ->
       consume_asn rules [] h' env ghostenv env p true real_unit $. fun _ h''' _ env''' _ ->
       begin fun cont ->
@@ -2470,6 +2541,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let temps = rust_loop_temporaries h tenv env [e] (ss @ final_ss) [pre; post] in
       let e = check_condition (pn,ilist) tparams tenv e in
       let xs = List.filter (fun x -> match try_assoc x tenv with None -> false | Some (RefType (StaticArrayType (_, _))) when is_rust -> true | Some (RefType _) -> false | _ -> true) xs in
+      let xs = if pure then xs else list_remove_dups (xs @ dead_locals env) in
       (* SOUNDNESS: inside the body, the loop's own `old_x` is a ghost name (in ghostenv), and ghost code may assign a
          variable whose name is in ghostenv. If a non-ghost variable named old_x is in scope, ghost code in the body could
          then assign that real variable, and on the way out of the loop it would keep the ghost value, while at run time
@@ -2551,6 +2623,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       let old_xs_env = old_bindings_from bs in
       let env' = bs @ env' in
       let env_before_pre = env' in
+      let env_head = env' in
       produce_asn env [] [] ghostenv' env' pre real_unit None None $. fun h' ghostenv' env' ->
       (* SOUNDNESS: the names this pass's `requires` binds (its pattern variables), with their values at the start of the pass. *)
       let pre_bound = List.filter (fun (x, _) -> not (List.mem_assoc x env_before_pre)) env' in
@@ -2593,7 +2666,29 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       in
       let xs_ss_after = block_assigned_variables ss_after in
       let exit_loop h' env' cont =
+        end_dying_storage endBodyLoc h' tenv env' $. fun h' env' ->
+        (* The locals that came to life in this round of the loop, and whose storage ends after the loop. The postcondition is also that of the other rounds, so
+           it is not about them. Their storage goes round the postcondition, and its contents are forgotten. *)
+        let storage' = storage_locals env' in
+        let new_locals =
+          storage' |> List.filter (fun (x, _, state) -> state == storage_live && (match storage_state x env_head with Some state' -> state' == storage_dead | None -> false))
+        in
+        let env'_without_new = List.fold_left (fun env (x, is_const, _) -> set_storage_state x is_const storage_dead env) env' new_locals in
+        check_loop_storage endBodyLoc xs h' env_head env'_without_new;
+        free_locals endBodyLoc h' tenv env' (List.map (fun (x, is_const, _) -> (x, is_const)) new_locals) $. fun h' _ ->
         execute_branch (fun () -> check_post h' env');
+        let cont tenv ghostenv h env =
+          let rec iter h env new_locals =
+            match new_locals with
+              [] -> cont tenv ghostenv h env
+            | (x, is_const, _)::new_locals ->
+              let t = match List.assoc x tenv with RefType t -> t | _ -> assert false in
+              let addr = List.assoc x env' in
+              produce_c_object l (if is_const then real_half else real_unit) addr t eval_h Uninitialized true true h env $. fun h env ->
+              iter h (set_storage_state x is_const storage_live ((x, addr)::List.filter (fun (y, _) -> y <> x) env)) new_locals
+          in
+          iter h env new_locals
+        in
         (* SOUNDNESS: the values the loop's variables have on the way out are read from the environment of the pass
            WITHOUT this loop's own `old_x`: a ghost local named old_x that the loop assigns then has its own value, not
            the loop's old_x (x at the start of the pass). Found by the attack on the old_x fix. *)
@@ -2661,6 +2756,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           econt
       end $. fun h' tenv''' env' ->
       begin match recursiveCallLoc with Some l -> reportStmtExec l | None -> () end;
+      end_dying_storage endBodyLoc h' tenv''' env' $. fun h' env' ->
+      check_loop_storage endBodyLoc xs h' env_head env';
       (* SOUNDNESS: the back edge: the next pass's `requires` and `decreases` are checked without this pass's `old_x`. *)
       let env'' = List.filter (fun (x, _) -> List.mem_assoc x tenv) (strip_own_old env') in
       consume_loop_temporaries endBodyLoc h' env'' temps $. fun h' ->
@@ -3254,11 +3351,69 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     match ss with
       [] -> cont sizemap tenv ghostenv h env
     | s::ss ->
+      begin fun cont ->
+        match s with
+          (* Not steps of the program. (At a jump to the head of a loop, see WhileStmt and goto_block.) *)
+          PureStmt _ | NoopStmt _ | BlockStmt _ | LabelStmt _ | GotoStmt _ | DeclStmt _
+        | ExprStmt (CallExpr (_, "#storage_dead", _, _, _, _)) -> cont h env
+        | _ when pure -> cont h env
+        | _ -> end_dying_storage (pn,ilist) leminfo funcmap predinstmap sizemap ghostenv (stmt_loc s) h tenv env cont
+      end $. fun h env ->
       with_context (Executing (h, env, stmt_loc s, "Executing statement")) (fun _ ->
         verify_stmt (pn,ilist) blocks_done lblenv tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env s (fun sizemap tenv ghostenv h env ->
           verify_cont (pn,ilist) blocks_done lblenv tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env ss cont return_cont econt
         ) return_cont econt
       )
+  and
+    free_locals (pn,ilist) leminfo funcmap predinstmap sizemap ghostenv closeBraceLoc h tenv env locals cont =
+      let rec free_locals_core h locals =
+        match locals with
+          [] -> cont h env
+        | (x, isConstVar)::locals ->
+          match try_assoc x env with
+            None ->
+            free_locals_core h locals
+          | Some _ when (match storage_state x env with Some state -> state == storage_dead | None -> false) ->
+            free_locals_core h locals
+          | Some addr ->
+            let coefpat = if isConstVar then TermPat real_half else real_unit_pat in
+            match List.assoc x tenv with
+              RefType (StaticArrayType (elemTp, (LiteralConstType n as elemCount))) when dialect = Some Rust && not (heap_has_array_chunk h elemTp addr elemCount) ->
+              (* The local's `array_` chunk is not there whole: its elements were taken out of it one by one (an
+                 element write auto-opens it). Free the elements one by one instead, then the empty rest of the
+                 array if it is there; this consumes exactly what closing `array_` from these chunks would. *)
+              let n = Z.to_int n in
+              let rec free_elems h i =
+                if i >= n then begin
+                  let rest = mk_ptr_add_ closeBraceLoc env addr (ctxt#mk_intlit n) elemTp in
+                  let h = remove_empty_array_chunk h elemTp rest in
+                  free_locals_core h locals
+                end else
+                  let elem = mk_ptr_add_ closeBraceLoc env addr (ctxt#mk_intlit i) elemTp in
+                  consume_points_to_chunk_ rules h env [] [] [] closeBraceLoc elemTp real_unit coefpat elem RegularPointsTo dummypat true $. fun _ h _ _ _ _ _ ->
+                  free_elems h (i + 1)
+              in
+              free_elems h 0
+            | StaticArrayType (elemTp, elemCount) as t ->
+              consume_c_object_core_core closeBraceLoc coefpat addr t h env true true $. fun _ h _ ->
+              free_locals_core h locals
+            | RefType t -> (* free locals of which the address is taken *)
+              let verify_dtor_call = verify_dtor_call (pn, ilist) leminfo funcmap predinstmap sizemap tenv ghostenv h env addr (Some x) in
+              consume_cxx_object closeBraceLoc coefpat addr t verify_dtor_call true h env @@ fun h env ->
+              free_locals_core h locals
+      in
+      begin match locals with
+        [] -> cont h env
+      | _ -> with_context (Executing (h, env, closeBraceLoc, "Freeing locals.")) (fun _ -> free_locals_core h locals)
+      end
+  and
+    (* Takes the memory of the locals whose storage has ended. See storage_dying. *)
+    end_dying_storage (pn,ilist) leminfo funcmap predinstmap sizemap ghostenv l h tenv env cont =
+      match storage_locals env |> List.filter (fun (_, _, state) -> state == storage_dying) with
+        [] -> cont h env
+      | dying ->
+        free_locals (pn,ilist) leminfo funcmap predinstmap sizemap ghostenv l h tenv env (List.map (fun (x, is_const, _) -> (x, is_const)) dying) $. fun h' env ->
+        cont (keep_heap_order h h') (List.fold_left (fun env (x, is_const, _) -> set_storage_state x is_const storage_dead env) env dying)
   and
     check_backedge_termination currentThread leminfo l tenv h typeid_env cont =
       let consume_func_call_perm g =
@@ -3283,7 +3438,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
   
   and
     goto_block (pn,ilist) blocks_done lblenv tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env return_cont econt block =
-    let `Block (inv, ss, cont) = block in
+    let `Block (inv, ss, cont, record_storage) = block in
     let l() =
       match (inv, ss) with
         (Some (l, _, _), _) -> l
@@ -3296,6 +3451,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | (true, None) -> assert_false h env (l()) "Loop invariant required." None
       | (_, Some (l, inv, tenv)) ->
         reportStmtExec l;
+        end_dying_storage (pn,ilist) leminfo funcmap predinstmap sizemap ghostenv l h tenv env $. fun h env ->
+        record_storage l h env;
         consume_asn rules [] h env ghostenv env inv true real_unit (fun _ h _ _ _ ->
           check_backedge_termination (List.assoc current_thread_name env) leminfo l tenv h env $. fun h ->
           check_leaks h env l "Loop leaks heap chunks"
@@ -3368,7 +3525,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let (decls, ss) =
       let rec iter decls ss =
         match ss with
-          (DeclStmt _) as s::ss -> iter (s::decls) ss
+          (* "#storage_local" adds a variable to the environment, which the invariants in this block need too. *)
+          (DeclStmt _ | ExprStmt (CallExpr (_, "#storage_local", _, _, _, _))) as s::ss -> iter (s::decls) ss
         | _ -> (List.rev decls, ss)
       in
       iter [] ss
@@ -3416,6 +3574,30 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       iter [] ss
     in
     let lblenv_ref = ref [] in
+    (* Rust: which locals have storage at each invariant (by its location), and whether their address is the one at the start of this block. Recorded when a path
+       arrives at the invariant. All paths have to agree on which locals have storage. Once the code after the invariant is being verified, with the recorded
+       address, they also have to agree on that. *)
+    let storage_at_invs : (loc * ((string * bool * termnode * bool) list ref * bool ref)) list ref = ref [] in
+    let record_storage l_opt l h env_here =
+      match l_opt, storage_locals env_here with
+        None, _ | _, [] -> ()
+      | Some linv, here ->
+        let here = here |> List.map begin fun (x, is_const, state) ->
+            let same_addr = state == storage_live && (match storage_state x env with Some state0 -> state0 == storage_live | None -> false) && definitely_equal (List.assoc x env) (List.assoc x env_here) in
+            (x, is_const, state, same_addr)
+          end
+        in
+        match List.assoc_opt linv !storage_at_invs with
+          None -> storage_at_invs := (linv, (ref here, ref false))::!storage_at_invs
+        | Some (recorded, is_fixed) ->
+          recorded := !recorded |> List.map begin fun (x, is_const, state, same_addr) ->
+              match List.find_opt (fun (y, _, _, _) -> y = x) here with
+                Some (_, _, state', same_addr') when state' == state && (same_addr' || not same_addr || not !is_fixed) -> (x, is_const, state, same_addr && same_addr')
+              | _ ->
+                ignore (assert_false h env_here l (Printf.sprintf "The storage of local variable '%s' is not the same each time this invariant is reached." x) None);
+                (x, is_const, state, same_addr)
+            end
+    in
     let (lblenv, blocks) =
       let rec iter blocks =
         match blocks with
@@ -3427,7 +3609,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               [] -> cont sizemap tenv ghostenv h env
             | block'::_ -> goto_block (pn,ilist) blocks_done !lblenv_ref tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env return_cont econt block'
           in
-          let block' = `Block (inv, ss, cont) in
+          let block' = `Block (inv, ss, cont, record_storage (Option.map (fun (l, _, _) -> l) inv)) in
           let lblenv =
             let cont blocks_done sizemap tenv ghostenv h env =
               goto_block (pn,ilist) blocks_done !lblenv_ref tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env return_cont econt block'
@@ -3454,12 +3636,24 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         goto_block (pn,ilist) blocks_done lblenv tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env return_cont econt block0
     end;
     begin
-      List.iter
-        begin fun (`Block (inv, ss, cont) as block) ->
+      let verify_inv_block (`Block (inv, ss, cont, _) as block) =
           match inv with
             None -> ()
           | Some (l, inv, tenv) ->
             execute_branch begin fun () ->
+            let env =
+              match List.assoc_opt l !storage_at_invs with
+                None -> env
+              | Some (recorded, is_fixed) ->
+                is_fixed := true;
+                List.fold_left
+                  begin fun env (x, is_const, state, same_addr) ->
+                    let env = set_storage_state x is_const state env in
+                    if same_addr then env else
+                    (x, get_unique_var_symb_non_ghost (x ^ "_addr") (PtrType Void))::List.filter (fun (y, _) -> y <> x) env
+                  end
+                  env !recorded
+            in
             let env =
               flatmap
                 begin fun (x, v) ->
@@ -3500,8 +3694,21 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               verify_miniblock (pn,ilist) blocks_done lblenv tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env ss (cont blocks_done) return_cont econt
             )
             end
-        end
-        blocks
+      in
+      (* An invariant that has not been reached yet can still be reached from a later one, so it waits. If none is left that has been reached, the rest is
+         unreachable. *)
+      let is_reached (`Block (inv, _, _, _)) = match inv with Some (l, _, _) -> List.mem_assoc l !storage_at_invs | None -> false in
+      let rec iter blocks =
+        let blocks = if storage_locals env = [] then blocks else
+          match List.find_opt is_reached blocks with
+            Some block -> block::List.filter (fun block' -> block' != block) blocks
+          | None -> blocks
+        in
+        match blocks with
+          [] -> ()
+        | block::blocks -> verify_inv_block block; iter blocks
+      in
+      iter (blocks |> List.filter (fun (`Block (inv, _, _, _)) -> inv <> None))
     end;
     success()
   and verify_miniblock (pn,ilist) blocks_done lblenv tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env ss tcont return_cont econt =

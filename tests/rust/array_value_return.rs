@@ -42,7 +42,7 @@ unsafe fn f1() -> [u8; 1]
 //@ req true;
 //@ ens exists::<[u8; 1]>(?r) &*& Array_elems(r) == cons(1, nil) &*& &result as *u8 != &r as *u8; //~should_fail
 {
-    //@ assert array_::<u8>(?qt, 1, _) &*& array_::<u8>(?q0, 1, _); // a temporary and the return place
+    //@ assert array_::<u8>(?q0, 1, _); // the return place
     //@ open array_::<u8>(q0, 1, _);
     let a = f2();
     f3(a);
