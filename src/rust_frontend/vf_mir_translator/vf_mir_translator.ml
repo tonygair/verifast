@@ -8781,8 +8781,37 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
         CallExpr
           (loc, "shareable_place", [], [], [ LitPat (Var (loc, "k")); LitPat (Var (loc, "l")) ], Static) )
 
+  (* The program's definitions of type predicate p for the ADT called name (the same search as user_provided_type_pred_defs_for below). *)
+  let user_provided_type_pred_defs_for_name name (ghost_decls : Ast.decl list) p =
+    let rec iter modulePath decls =
+      if not (String.starts_with ~prefix:modulePath name) then []
+      else
+        decls
+        |> Util.flatmap @@ function
+           | Ast.TypePredDef
+               ( _,
+                 _,
+                 ( IdentTypeExpr (_, None, sn)
+                 | ConstructedTypeExpr (_, sn, _) ),
+                 p',
+                 body )
+             when String.ends_with ~suffix:sn name
+                  && (if modulePath = "" then sn else modulePath ^ "::" ^ sn)
+                     = name
+                  && p' = p ->
+               [ body ]
+           | ModuleDecl (loc, moduleName, _, decls') ->
+               let modulePath =
+                 if modulePath = "" then moduleName
+                 else modulePath ^ "::" ^ moduleName
+               in
+               iter modulePath decls'
+           | _ -> []
+    in
+    iter "" ghost_decls
+
   let translate_adt_def (ghost_decl_map : (string * Ast.decl) list)
-      (ghost_decls : Ast.decl list) (trait_impls : trait_impl list)
+      (ghost_decls : Ast.decl list) (trait_impls : trait_impl list) (plain_structs : string list)
       (adt_def_cpn : AdtDefRd.t) =
     let open AdtDefRd in
     let id_cpn = id_get adt_def_cpn in
@@ -8991,7 +9020,33 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                       false,
                       [] ) ]
             in
-            Ok (Mir.Enum, [], [], decl, Rust_parser.own_pred_decls_for_enum def_loc name ctors vf_tparams @ tag_apart_marker_decls @ variant_field_ptr_decls @ freeze_lemmas)
+            (* TRUSTED (enum-share, 2026-12-24): the share of a PLAIN-SHARED enum E is defined as
+                 pred E_share(k, t, l) = exists::<E>(?v) &*& [_]frac_borrow(k, mk_points_to::<E>(l, v)) &*& [_](<E>.own)(t, v);
+               i.e. during k the bytes at l hold a fixed value v that can be read with a part of k's token, and v satisfies E's own.
+               PLAIN-SHARED, from rustc's types: E is an enum of this crate with variants, without lifetime, type or const parameters,
+               Freeze (no UnsafeCell in its bytes), the program defines no .own for it, and each field of each variant is bool, char, an
+               integer, a raw pointer or a plain struct (plain_structs). Then E's own is pure (no chunks), so [_]own loses nothing.
+               Why this is the share that the general lemmas (share_full_borrow, share_full_borrow_Freeze, share_Freeze_begin,
+               init_ref_share, init_ref_frozen, share_ref_begin, share_mono, Sync::sync, produce_const_ref) produce for such an E:
+               a full borrow can be fractured (full_borrow_into_frac), a borrow of a part of the bytes is one of the bytes
+               (frac_borrow_implies_scaled), the others hand out a read of the bytes for k themselves, and a pure own is free.
+               The marker `E#plain_share` lets this definition through the G262 check (verifast1.ml); a program cannot write it. *)
+            let plain_share_decls =
+              let rec plain_share_field (ty : D.ty) =
+                match ty.kind with
+                | Bool | Int _ | UInt _ | Char | RawPtr _ -> true
+                | D.Adt { id; kind = D.StructKind; substs = [] } -> List.mem (translate_adt_def_id id) plain_structs
+                | _ -> false
+              in
+              let user_defines_own =
+                user_provided_type_pred_defs_for_name name ghost_decls "own" <> []
+              in
+              if not is_local || vf_tparams <> [] || variants = [] || not (is_freeze_get adt_def_cpn) || user_defines_own ||
+                 not (List.for_all (fun (v : D.variant_def) -> List.for_all (fun (fd : D.variant_def_field_def) -> plain_share_field fd.ty) v.fields) decoded_variants)
+              then []
+              else Rust_parser.share_pred_decls_for_plain_enum def_loc name
+            in
+            Ok (Mir.Enum, [], [], decl, Rust_parser.own_pred_decls_for_enum def_loc name ctors vf_tparams @ tag_apart_marker_decls @ variant_field_ptr_decls @ freeze_lemmas @ plain_share_decls)
         | UnionKind -> failwith "Todo: AdtDef::Union"
         | Undefined _ -> Error (`TrAdtDef "Unknown ADT kind")
       in
@@ -11288,9 +11343,37 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       in
       let adt_defs_cpn = VfMirRd.VfMir.adt_defs_get vf_mir_cpn in
       let* adt_defs_cpn = CapnpAux.ind_list_get_list adt_defs_cpn in
+      (* The plain structs (see plain_share_field in translate_adt_def): structs of this crate without generic parameters, Freeze, not
+         repr(packed), with only public fields, each of which is bool, char, an integer, a raw pointer or again a plain struct. Their own is
+         the default one (the fields' own), and a program cannot define their own or share (structs with public fields). *)
+      let plain_structs =
+        let decoded = List.map D.decode_adt_def adt_defs_cpn in
+        let candidates =
+          decoded |> List.filter (fun (d : D.adt_def) ->
+            (match d.kind with D.StructKind -> true | _ -> false) && d.is_local && d.hir_generics.params = [] && d.is_freeze && not d.is_packed)
+        in
+        let rec fix known =
+          let field_ok (fd : D.variant_def_field_def) =
+            (match fd.vis with D.Public -> true | _ -> false) &&
+            match fd.ty.kind with
+            | Bool | Int _ | UInt _ | Char | RawPtr _ -> true
+            | D.Adt { id; kind = D.StructKind; substs = [] } -> List.mem (translate_adt_def_id id) known
+            | _ -> false
+          in
+          let known' =
+            candidates |> List.filter_map (fun (d : D.adt_def) ->
+              let n = translate_adt_def_id d.id in
+              if List.mem n known then Some n
+              else if List.for_all (fun (v : D.variant_def) -> List.for_all field_ok v.fields) d.variants then Some n
+              else None)
+          in
+          if List.length known' = List.length known then known else fix known'
+        in
+        fix []
+      in
       let* adt_defs =
         ListAux.try_map
-          (translate_adt_def ghost_decl_map ghost_decls struct_trait_impls)
+          (translate_adt_def ghost_decl_map ghost_decls struct_trait_impls plain_structs)
           adt_defs_cpn
       in
       let adt_defs = List.filter_map Fun.id adt_defs in

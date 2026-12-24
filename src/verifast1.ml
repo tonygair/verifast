@@ -4944,7 +4944,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             | InductiveType (i, _) when List.mem_assoc i inductivemap1 ->
               begin match predName with
                 "own" -> Hashtbl.mem rust_enum_names i
-              | "share" | "full_borrow_content" -> false
+              (* The translator's definition of the share of a plain-shared enum (see plain_share_decls in vf_mir_translator.ml). Only it
+                 declares the marker, whose name a program cannot write. A program's own definition for such an enum is a duplicate. *)
+              | "share" -> List.mem_assoc (i ^ "#plain_share") purefuncmap
+              | "full_borrow_content" -> false
               | _ -> true
               end
             | _ -> false

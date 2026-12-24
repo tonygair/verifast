@@ -1142,6 +1142,28 @@ let own_pred_decls_for_enum l en ctors tparams =
   in
   own_pred_decls @ [own_pred_def]
 
+(* The share of a plain-shared enum E without parameters (see plain_share_decls in vf_mir_translator.ml, where it is TRUSTED):
+     pred E_share(k: lifetime_t, t: thread_id_t, l: *E) = exists::<E>(?v) &*& [_]frac_borrow(k, mk_points_to::<E>(l, v)) &*& [_](<E>.own)(t, v);
+     type_pred_def <E>.share = E_share;
+     fix E#plain_share() -> bool;    (the marker that lets the definition through the G262 check in verifast1.ml) *)
+let share_pred_decls_for_plain_enum l en =
+  let en_tp = ConstructedTypeExpr (l, en, []) in
+  let var x = LitPat (Var (l, x)) in
+  let ps = [IdentTypeExpr (l, None, "lifetime_t"), "k"; IdentTypeExpr (l, None, "thread_id_t"), "t"; PtrTypeExpr (l, en_tp), "l"] in
+  let value = CallExpr (l, "exists", [en_tp], [], [VarPat (l, "v")], Static) in
+  let read =
+    CoefAsn (l, DummyPat,
+      CallExpr (l, "frac_borrow", [], [], [var "k"; LitPat (CallExpr (l, "mk_points_to", [en_tp], [], [var "l"; var "v"], Static))], Static))
+  in
+  let own = CoefAsn (l, DummyPat, ExprCallExpr (l, TypePredExpr (l, en_tp, "own"), [var "t"; var "v"])) in
+  let body = Sep (l, value, Sep (l, read, own)) in
+  [
+    PredFamilyDecl (l, en ^ "_share", [], 0, List.map fst ps, None, Inductiveness_Inductive);
+    PredFamilyInstanceDecl (l, en ^ "_share", [], [], List.map (fun (tp, x) -> (tp, x)) ps, body);
+    TypePredDef (l, [], en_tp, "share", Left (l, en ^ "_share"));
+    Func (l, Fixpoint, [], Some (ManifestTypeExpr (l, Bool)), en ^ "#plain_share", [], false, (None, None), None, false, None, false, []);
+  ]
+
 (* A struct that a spec file declares gets an abstract <S>.own (`S_own`, declared but not defined) and nothing that makes one. The same
    module can define it instead, as a program does for its own structs: `pred<Ts> <S<Ts>>.own(t, v) = ...;`. That definition then replaces
    the abstract one (verifast1.ml turns it into the predicate constructor `S_own`). TRUSTED, as every spec is: the definition says what owning
