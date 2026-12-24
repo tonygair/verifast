@@ -4842,9 +4842,16 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                   Ok (`TrRvalueExpr (Ast.CallExpr (loc, "#verifast_unsupported_unsizing", [], [], [ LitPat (Ast.StringLit (loc, types)) ], Static)))
               end
           | {operand=Copy {local; projection=[BoxAsNonNull _]}}
-            when (match cast_data.operand_ty.kind with
-                  | Adt { id = { name = "std::ptr::Unique" | "core::ptr::Unique" } } -> false
-                  | Adt _ -> true
+            when (match cast_data.kind, cast_data.operand_ty.kind, cast_data.ty.kind with
+                  | _, Adt { id = { name = "std::ptr::Unique" | "core::ptr::Unique" } }, _ -> false
+                  | Transmute, Adt { id }, RawPtr _ ->
+                    (* Only a struct of this crate whose one field that is not a PhantomData is `pointer: NonNull<_>`: PhantomData
+                       has size 0 and alignment 1, so that struct is the pointer, at offset 0, whatever its repr. *)
+                    let name = TrName.translate_def_path (translate_adt_def_id id) in
+                    begin match List.find_opt (fun (a : Mir.adt_def_tr) -> a.name = name) Args.body_tr_defs_ctx.adt_defs with
+                    | Some { fds_no_zst = [ { name = "pointer"; ty = { vf_ty = Ast.StructTypeExpr (_, Some "std::ptr::NonNull", _, _, _) } } ] } -> true
+                    | _ -> false
+                    end
                   | _ -> false) ->
             (* TRUSTED (translator rule, Ch29): the built-in dereference of a Box that the crate defines itself (the lang item
                owned_box in a copy of alloc). rustc's ElaborateBoxDerefs makes it `copy (b.0) as *const T (BoxDerefTransmute)`. The
@@ -4852,9 +4859,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                std::boxed::Box::as_mut_ptr; a Box whose field 0 is another struct is not that Box, and the spec is for another type.
                Here the value is read from the field: `NonNull::as_ptr((b.0).pointer)`, the pure function of std/lib.rsspec that gives
                the pointer of a NonNull (it is in rust_translator_pure_funcs, verifast1.ml, for this use; a call of the method
-               NonNull::<T>::as_ptr has another name). rustc requires field 0 of the Box to be a chain of repr(transparent) structs that
-               ends in the raw pointer (it builds the path b.0.0.0 itself), and NonNull<T> is repr(transparent) over *const T.
-               VeriFast checks that b.0 has a field `pointer` and that it is a NonNull. *)
+               NonNull::<T>::as_ptr has another name). rustc does NOT check the layout of field 0: ElaborateBoxDerefs transmutes the
+               whole field, whatever it is. So the rule checks it here, in the guard above: the cast is a Transmute to a raw pointer,
+               and field 0 is a struct of this crate whose only field that is not a PhantomData is `pointer: NonNull<_>`. Then field 0
+               is exactly that NonNull at offset 0, and NonNull<T> is repr(transparent) over *const T. Any other field 0 (two
+               pointers, a length, ...) is not matched and goes to the arm below, which refuses it. The pointee of `pointer` must
+               be the T of the Box: otherwise `NonNull::as_ptr` has the wrong type and VeriFast refuses the cast. *)
             let id = translate_local_decl_id_ local.name in
             let pointer = Ast.Select (loc, Ast.Select (loc, Ast.Var (loc, id), "0"), "pointer") in
             Ok (`TrRvalueExpr (Ast.CallExpr (loc, "std::ptr::NonNull::as_ptr", [], [], [ LitPat pointer ], Static)))

@@ -523,6 +523,8 @@ verifast -allow_should_fail -allow_dead_code wrapping_byte_arith.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code raw_ptr_eq_address.rs
 verifast -allow_should_fail -allow_dead_code box_deref_local_box.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code box_deref_local_box.rs
+verifast -allow_should_fail -allow_dead_code box_deref_local_box_layout.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code box_deref_local_box_layout.rs
 verifast -allow_should_fail -allow_dead_code nonnull_read.rs
 verifast -allow_should_fail -allow_dead_code ptr_place_to_nonnull_frac.rs
 verifast parser_test.rs
