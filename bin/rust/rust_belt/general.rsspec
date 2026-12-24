@@ -266,7 +266,7 @@ type_pred_def <u64>.share = u64_share;
 type_pred_def <u128>.share = u128_share;
 type_pred_def <usize>.share = usize_share;
 
-// f32, f64 (Ch28 F1). f32 is VeriFast's `float`, f64 its `double` (f16: prelude.rsspec, std_f16_). Every bit pattern is a valid
+// f32, f64 (Ch28 F1). f32 is VeriFast's `float`, f64 its `double` (f16: std/lib.rsspec, std::f16::F16). Every bit pattern is a valid
 // value of these types and none has a safety invariant, so own is true, as for the integer types; share is the plain fractured
 // borrow of the value. A float's value is opaque: nothing is known of it.
 pred f32_own(t: thread_id_t, v: f32;) = true;
