@@ -5166,7 +5166,16 @@ use rustc_span::RemapPathScopeComponents;
                 && place.projection.len() <= 2
                 && place.projection.iter().all(|elem| {
                     matches!(elem, mir::ProjectionElem::Field(field_idx, _) if field_idx.as_usize() == 0)
-                });
+                })
+                // `X.0.0` is folded only for a Box whose field 0 is a type of another crate (std's Unique: the drop glue of std's
+                // Box). For a Box whose field 0 is a struct of this crate (a copy of alloc), X.0.0 is another place than X.0, and the
+                // translator reads the pointer of X.0 for a BoxAsNonNull (vf_mir_translator.ml, the BoxAsNonNull cast): so X.0.0
+                // keeps its projections.
+                && (place.projection.len() == 1
+                    || match pty.projection_ty(enc_ctx.tcx, place.projection[0]).ty.kind() {
+                        ty::TyKind::Adt(adt_def, _) => !adt_def.did().is_local(),
+                        _ => true,
+                    });
             if is_box_field0_projection {
                 // The only projections that can be applied to a Box are
                 // `X.0: std::ptr::Unique<T>` (emitted by ElaborateBoxDerefs) and

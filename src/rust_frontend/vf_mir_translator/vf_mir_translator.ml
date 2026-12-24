@@ -4863,6 +4863,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                owned_box in a copy of alloc). rustc's ElaborateBoxDerefs makes it `copy (b.0) as *const T (BoxDerefTransmute)`. The
                Box of the compiler's own alloc has a Unique<T> in field 0 and is dealt with below, by the spec of
                std::boxed::Box::as_mut_ptr; a Box whose field 0 is another struct is not that Box, and the spec is for another type.
+               For such a Box the exporter makes a BoxAsNonNull of the place `b.0` only (lib.rs, encode_place: `b.0.0` keeps its
+               projections when field 0 is a struct of this crate), so the operand here is field 0 itself.
                Here the value is read from the field: `NonNull::as_ptr((b.0).pointer)`, the pure function of std/lib.rsspec that gives
                the pointer of a NonNull (it is in rust_translator_pure_funcs, verifast1.ml, for this use; a call of the method
                NonNull::<T>::as_ptr has another name). rustc does NOT check the layout of field 0: ElaborateBoxDerefs transmutes the
