@@ -3035,6 +3035,20 @@ use rustc_span::RemapPathScopeComponents;
                         if ty.walk().any(|a| matches!(a.kind(), ty::GenericArgKind::Lifetime(_))) {
                             continue;
                         }
+                        // Only types built from these, so that the translator can take the typeid (not of a fn item, G367).
+                        let plain = ty.walk().all(|a| match a.kind() {
+                            ty::GenericArgKind::Type(t) => match t.kind() {
+                                ty::Param(_) | ty::Tuple(_) | ty::Array(..) | ty::Adt(..) | ty::RawPtr(..) | ty::Bool | ty::Char
+                                | ty::Int(_) | ty::Uint(_) | ty::Float(_) => true,
+                                ty::Alias(_, alias) => matches!(alias.kind, ty::AliasTyKind::Projection { .. }),
+                                _ => false,
+                            },
+                            ty::GenericArgKind::Const(_) => true,
+                            ty::GenericArgKind::Lifetime(_) => false,
+                        });
+                        if !plain {
+                            continue;
+                        }
                         if tcx.type_is_copy_modulo_regions(typing_env, ty) {
                             tys.push(ty);
                         }
