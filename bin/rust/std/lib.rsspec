@@ -1745,15 +1745,73 @@ mod slice {
         req true;
         ens upcast::<Iter<'a0, T>, Iter<'a1, T>>(iter).as_slice() == iter.as_slice();
 
+    // SOUNDNESS (2026-12-24). What shows that n elements at p are still there while k is alive: a fractured borrow, for k, of the memory
+    // of each element. While k is alive such a borrow gives out only a part of the memory, and freeing it needs all of it (the
+    // reason why a slice of u8 that is shared for k cannot be freed). A share is not enough: what <T>.share says is up to T. For a
+    // type with an UnsafeCell it is a nonatomic borrow of the memory, which unsafe code can open and never close, and then free the
+    // memory while the share and the lifetime token remain. For the simple types (u8, u16, ...) the share is such a fractured borrow
+    // (simple_share), which elems_frac_borrowed_from_share_u8 below shows for u8.
+    pred_ctor elem_memory<T>(p: *T)(;) = *p |-> ?_;
+
+    pred elems_frac_borrowed<T>(k: lifetime_t, p: *T, n: usize) =
+        if n <= 0 { true } else { [_]frac_borrow(k, elem_memory::<T>(p)) &*& [_]elems_frac_borrowed::<T>(k, p + 1, n - 1) };
+
+    // Proved: the elements from i on.
+    lem elems_frac_borrowed_drop<T>(k: lifetime_t, p: *T, n: usize, i: usize)
+        req [_]elems_frac_borrowed::<T>(k, p, n) &*& 0 <= i &*& i <= n;
+        ens [_]elems_frac_borrowed::<T>(k, p + i, n - i);
+    {
+        if i != 0 {
+            open elems_frac_borrowed::<T>(k, p, n);
+            elems_frac_borrowed_drop::<T>(k, p + 1, n - 1, i - 1);
+        }
+    }
+
+    lem elems_frac_borrowed_from_array_share_u8(k: lifetime_t, t: thread_id_t, p: *u8, n: usize)
+        req [_]array_share::<u8>(k, t, p, n);
+        ens [_]elems_frac_borrowed::<u8>(k, p, n);
+    {
+        open array_share::<u8>(k, t, p, n);
+        if n <= 0 {
+            close elems_frac_borrowed::<u8>(k, p, n);
+            leak elems_frac_borrowed::<u8>(k, p, n);
+        } else {
+            elems_frac_borrowed_from_array_share_u8(k, t, p + 1, n - 1);
+            open u8_share(k, t, p);
+            produce_lem_ptr_chunk implies_frac(u8_full_borrow_content(t, p), elem_memory::<u8>(p))() {
+                open [?f]u8_full_borrow_content(t, p)();
+                close [f]elem_memory::<u8>(p)();
+            } {
+                produce_lem_ptr_chunk implies_frac(elem_memory::<u8>(p), u8_full_borrow_content(t, p))() {
+                    open [?f]elem_memory::<u8>(p)();
+                    close [f]u8_full_borrow_content(t, p)();
+                } {
+                    frac_borrow_implies(k, u8_full_borrow_content(t, p), elem_memory::<u8>(p));
+                }
+            }
+            close elems_frac_borrowed::<u8>(k, p, n);
+            leak elems_frac_borrowed::<u8>(k, p, n);
+        }
+    }
+
+    // Proved: a slice of u8 that thread t shares for k has its elements' memory borrowed for k.
+    lem elems_frac_borrowed_from_share_u8(k: lifetime_t, t: thread_id_t, s: *[u8])
+        req [_](<[u8]>.share)(k, t, s);
+        ens [_]elems_frac_borrowed::<u8>(k, s as *u8, s.len());
+    {
+        open slice_share::<u8>()(k, t, s);
+        elems_frac_borrowed_from_array_share_u8(k, t, s as *u8, s.len());
+    }
+
     // How the caller of a method of Iter shows that the elements that remain are still there: an iterator can outlive them in unsafe code,
     // and an erased 'a says nothing (it is 'static at a call). The methods make references to the elements and compute with their addresses,
     // and both are undefined behavior after the memory is freed.
     // - ReadAccess(f, vs): the caller can read the elements, vs.
     // - OwnerAccess(k, t, q): the elements are the rest of a slice that thread t shares for k (`<[T]>.share`, which slice_share defines:
-    //   the pointer is valid and each element is shared), as an owned Iter<k, T> says, and k has not ended (lend_iter_elems).
-    //   The elements of an array_share alone would not be enough: what <T>.share says is up to T. This relies on what every share must give
-    //   when a reference is made from it: VeriFast asks a program's type to prove init_ref_<S>, which needs [_]frac_borrow(k, ref_initialized_(p))
-    //   (G303), and it holds for the types of the spec files (e.g. slice_share, array_share).
+    //   the pointer is valid and each element is shared), as an owned Iter<k, T> says, and k has not ended (lend_iter_elems); and
+    //   the memory of each of them is borrowed for k (elems_frac_borrowed).
+    //   The share alone is not enough: what <T>.share says is up to T. That init_ref_<S> needs [_]frac_borrow(k, ref_initialized_(p)) (G303)
+    //   does not make up for it: for a type with an UnsafeCell, ref_initialized can be closed without the memory (G258).
     // Not checked: that nothing wrote to the elements between two calls (G235).
     inductive elems_access<T> = ReadAccess(real, list<T>) | OwnerAccess(lifetime_t, thread_id_t, real);
 
@@ -1761,9 +1819,9 @@ mod slice {
     pred elems_in_shared_slice<T>(k: lifetime_t, t: thread_id_t, s: *[T], j: usize, p: *T, n: usize) =
         [_](<[T]>.share)(k, t, s) &*& 0 <= j &*& j <= s.len() &*& p == s as *T + j &*& n == s.len() - j;
 
-    // Lent by lend_iter_elems: the elements that the Iter had, and the lifetime token that keeps them alive.
+    // Lent by lend_iter_elems: the elements that the Iter had, the borrows of their memory, and the lifetime token that keeps them alive.
     pred iter_elems_lent<T>(k: lifetime_t, t: thread_id_t, q: real, p: *T, n: usize) =
-        [q]lifetime_token(k) &*& elems_in_shared_slice::<T>(k, t, ?s, ?j, p, n);
+        [q]lifetime_token(k) &*& elems_in_shared_slice::<T>(k, t, ?s, ?j, p, n) &*& [_]elems_frac_borrowed::<T>(k, p, n);
 
     pred elems_alive<T>(p: *T, n: usize, a: elems_access<T>) =
         match a {
@@ -1808,9 +1866,9 @@ mod slice {
         close Iter_own::<'a, T>()(t, iter);
     }
 
-    // Proved from the definition of <Iter<'a, T>>.own.
+    // Proved from the definition of <Iter<'a, T>>.own. The caller shows that the memory of the elements is borrowed for 'a.
     lem lend_iter_elems<'a, T>(iter: Iter<'a, T>)
-        req <Iter<'a, T>>.own(?t, iter) &*& [?q]lifetime_token('a);
+        req <Iter<'a, T>>.own(?t, iter) &*& [?q]lifetime_token('a) &*& [_]elems_frac_borrowed::<T>('a, iter.as_slice() as *T, iter.as_slice().len());
         ens iter_elems_lent::<T>('a, t, q, iter.as_slice() as *T, iter.as_slice().len()) &*& 0 <= iter.as_slice().len();
     {
         open Iter_own::<'a, T>()(t, iter);
@@ -1824,14 +1882,29 @@ mod slice {
     // elements from i on.
     lem return_iter_elems<'a, T>(iter: Iter<'a, T>, i: usize)
         req iter_elems_lent::<T>('a, ?t, ?q, ?p, ?n) &*& 0 <= i &*& i <= n &*& iter.as_slice() as *T == p + i &*& iter.as_slice().len() == n - i;
-        ens <Iter<'a, T>>.own(t, iter) &*& [q]lifetime_token('a);
+        ens <Iter<'a, T>>.own(t, iter) &*& [q]lifetime_token('a) &*& [_]elems_frac_borrowed::<T>('a, iter.as_slice() as *T, iter.as_slice().len());
     {
         open iter_elems_lent::<T>('a, t, q, p, n);
+        elems_frac_borrowed_drop::<T>('a, p, n, i);
         assert elems_in_shared_slice::<T>('a, t, ?s, ?j, p, n);
         open elems_in_shared_slice::<T>('a, t, s, j, p, n);
         assert iter.as_slice() as *T == s as *T + (j + i);
         close elems_in_shared_slice::<T>('a, t, s, j + i, iter.as_slice() as *T, iter.as_slice().len());
         close Iter_own::<'a, T>()(t, iter);
+    }
+
+    // Proved: the memory of the elements of an owned Iter<'a, u8> is borrowed for 'a (from the share of u8).
+    lem elems_frac_borrowed_from_iter_own_u8<'a>(iter: Iter<'a, u8>)
+        req <Iter<'a, u8>>.own(?t, iter);
+        ens <Iter<'a, u8>>.own(t, iter) &*& [_]elems_frac_borrowed::<u8>('a, iter.as_slice() as *u8, iter.as_slice().len());
+    {
+        open Iter_own::<'a, u8>()(t, iter);
+        assert elems_in_shared_slice::<u8>('a, t, ?s, ?j, _, _);
+        open elems_in_shared_slice::<u8>('a, t, s, j, iter.as_slice() as *u8, iter.as_slice().len());
+        elems_frac_borrowed_from_share_u8('a, t, s);
+        elems_frac_borrowed_drop::<u8>('a, s as *u8, s.len(), j);
+        close elems_in_shared_slice::<u8>('a, t, s, j, iter.as_slice() as *u8, iter.as_slice().len());
+        close Iter_own::<'a, u8>()(t, iter);
     }
 
     @*/
@@ -2009,8 +2082,10 @@ mod slice {
     pred elems_or_empty<T>(p: *T, n: usize; vs: list<T>) = if n <= 0 { vs == nil } else { p[..n] |-> vs };
 
     // TRUSTED (G338). What `[T]::is_empty` and `[T]::iter` ask for: evidence that `self` is not a reference to freed memory. Either
-    // the caller can read the elements (SliceRead), or it holds the slice's share at a lifetime `k` and a part of `k`'s token
-    // (SliceShared), as every safe function that is given a `&'k [T]` does. The caller gets the same back. Neither gives access.
+    // the caller can read the elements (SliceRead), or it holds the slice's share at a lifetime `k`, a part of `k`'s token and a
+    // borrow for `k` of the memory of each element (SliceShared). The caller gets the same back. Neither gives access.
+    // SOUNDNESS (2026-12-24): the share and the token alone are not enough: see elems_frac_borrowed. A safe function that is given a
+    // `&'k [T]` has the borrows when T's share is one (u8: elems_frac_borrowed_from_share_u8), not for every T.
     // Stated on the slice's element pointer `p` and length `n`, not on the slice value (Ch28, 2026-12-17): a slice that exists only
     // inside one expression (`a[..n].iter()`) cannot be named by ghost code, but its element pointer and length can. A slice
     // reference is its element pointer and length, so this is the same evidence; the share is that of a slice with both.
@@ -2019,7 +2094,8 @@ mod slice {
     pred slice_alive<T>(p: *T, n: usize, e: slice_alive_evidence<T>) =
         match e {
             SliceRead(f, vs) => [f]elems_or_empty::<T>(p, n, vs) &*& 0 < f,
-            SliceShared(k, t, q) => [_](<[T]>.share)(k, t, ?l) &*& l as *T == p &*& l.len() == n &*& [q]lifetime_token(k) &*& 0 < q
+            SliceShared(k, t, q) => [_](<[T]>.share)(k, t, ?l) &*& l as *T == p &*& l.len() == n &*& [q]lifetime_token(k) &*& 0 < q &*&
+                [_]elems_frac_borrowed::<T>(k, p, n)
         };
 
     @*/

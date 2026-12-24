@@ -110,10 +110,25 @@ unsafe fn consistent<'a>(xs: &'a [u8])
     //@ open std::slice::elems_alive::<u8>(xs as *u8, xs.len(), _);
 }
 
-// A safe function that is given the iterator, for any T, also with interior mutability.
-fn skip_first<'a, T>(mut it: std::slice::Iter<'a, T>) -> std::slice::Iter<'a, T> {
+// A safe function that is given the iterator, for u8 (its share is a borrow of the memory).
+fn skip_first<'a>(mut it: std::slice::Iter<'a, u8>) -> std::slice::Iter<'a, u8> {
     //@ let i = it;
-    //@ assert <std::slice::Iter<'a, T>>.own(?t, i) &*& [?q]lifetime_token('a);
+    //@ assert <std::slice::Iter<'a, u8>>.own(?t, i) &*& [?q]lifetime_token('a);
+    //@ std::slice::elems_frac_borrowed_from_iter_own_u8::<'a>(i);
+    //@ std::slice::lend_iter_elems::<'a, u8>(i);
+    //@ close std::slice::elems_alive::<u8>(i.as_slice() as *u8, i.as_slice().len(), std::slice::OwnerAccess('a, t, q));
+    let _r = it.next();
+    //@ open std::slice::elems_alive::<u8>(_, _, _);
+    //@ std::slice::return_iter_elems::<'a, u8>(it, i.as_slice().len() - it.as_slice().len());
+    it
+}
+
+// For any T, also with interior mutability, when the caller shows that the memory of the elements is borrowed for 'a.
+unsafe fn skip_first_any_t<'a, T>(mut it: std::slice::Iter<'a, T>) -> std::slice::Iter<'a, T>
+//@ req <std::slice::Iter<'a, T>>.own(?t, it) &*& [?q]lifetime_token('a) &*& [_]std::slice::elems_frac_borrowed::<T>('a, it.as_slice() as *T, it.as_slice().len());
+//@ ens <std::slice::Iter<'a, T>>.own(t, result) &*& [q]lifetime_token('a);
+{
+    //@ let i = it;
     //@ std::slice::lend_iter_elems::<'a, T>(i);
     //@ close std::slice::elems_alive::<T>(i.as_slice() as *T, i.as_slice().len(), std::slice::OwnerAccess('a, t, q));
     let _r = it.next();
@@ -124,7 +139,7 @@ fn skip_first<'a, T>(mut it: std::slice::Iter<'a, T>) -> std::slice::Iter<'a, T>
 
 // The result gives no new access, also if the caller owns the iterator.
 unsafe fn owner_gets_no_ref<'a, T>(mut it: std::slice::Iter<'a, T>)
-//@ req <std::slice::Iter<'a, T>>.own(?t, it) &*& [?q]lifetime_token('a) &*& 1 <= it.as_slice().len();
+//@ req <std::slice::Iter<'a, T>>.own(?t, it) &*& [?q]lifetime_token('a) &*& 1 <= it.as_slice().len() &*& [_]std::slice::elems_frac_borrowed::<T>('a, it.as_slice() as *T, it.as_slice().len());
 //@ ens [_]frac_borrow('a, ref_initialized_::<T>(it.as_slice() as *T)); //~should_fail
 {
     //@ let i = it;
@@ -157,15 +172,16 @@ unsafe fn no_access<'a, T>(xs: &'a [T])
     it.next();
 }
 
-// That they are shared is not enough: T decides what that means.
-unsafe fn only_shared<'a, T>(xs: &'a [T])
-//@ req [?q]lifetime_token('a) &*& [_](<[T]>.share)('a, ?t, xs) &*& xs.len() == 1;
+// That they are shared is not enough: OwnerAccess is for the elements of an owned iterator. (At u8, so that SliceShared holds.)
+unsafe fn only_shared<'a>(xs: &'a [u8])
+//@ req [?q]lifetime_token('a) &*& [_](<[u8]>.share)('a, ?t, xs) &*& xs.len() == 1;
 //@ ens [q]lifetime_token('a);
 {
-    //@ close std::slice::slice_alive::<T>(xs as *T, xs.len(), std::slice::SliceShared('a, t, q));
+    //@ std::slice::elems_frac_borrowed_from_share_u8('a, t, xs);
+    //@ close std::slice::slice_alive::<u8>(xs as *u8, xs.len(), std::slice::SliceShared('a, t, q));
     let mut it = xs.iter();
-    //@ open std::slice::slice_alive::<T>(xs as *T, xs.len(), _);
-    //@ close std::slice::elems_alive::<T>(xs as *T, 1, std::slice::OwnerAccess('a, t, q)); //~should_fail
+    //@ open std::slice::slice_alive::<u8>(xs as *u8, xs.len(), _);
+    //@ close std::slice::elems_alive::<u8>(xs as *u8, 1, std::slice::OwnerAccess('a, t, q)); //~should_fail
     it.next();
 }
 
