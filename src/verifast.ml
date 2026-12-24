@@ -3995,6 +3995,25 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           cont None env ghostenv
       end @@ fun this_term_opt env ghostenv -> 
       produce_asn_with_post env [] [] ghostenv env pre real_unit (Some (PredicateChunkSize 0)) None (fun h ghostenv env post' ->
+        (* The layout condition (see rust_layout_types). *)
+        begin fun cont ->
+          if is_rust && k = Regular then
+            let terms =
+              rust_layout_types g tparams' ss |> flatmap (fun t -> try array_size_fit_terms l env t with StaticError _ -> [])
+            in
+            let rec iter terms =
+              match terms with
+                [] -> cont ()
+              | (tp, fits) :: terms ->
+                if ctxt#query (ctxt#mk_not fits) then
+                  assert_false h env l (Printf.sprintf "This fn has a local of type '%s', whose size does not fit in an isize here" (string_of_type tp)) None
+                else
+                  assume fits @@ fun () -> iter terms
+            in
+            iter terms
+          else
+            cont ()
+        end @@ fun () ->
         begin fun cont ->
           if is_rust && tparams <> [] then begin
             with_context (Executing (h, env, l, "Producing function lifetime token")) @@ fun () ->

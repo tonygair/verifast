@@ -1849,17 +1849,65 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      (a variable, a temporary, a struct closed from bytes whose array fields the struct's size does not cover) must keep that true. Its
      type may be too big: VeriFast verifies a fn whatever its instantiations, and rustc -O even builds and runs a fn with an unused
      local of type [u8; usize::MAX]. So, before laying out such an object, check (not assume) that each array in it fits in an isize. *)
-  let rec check_array_sizes_fit l h env tp =
+  (* For each array in a value of type [tp] (through struct and tuple fields and nested arrays): the type, and `N * size_of::<T>() <= isize::MAX`. *)
+  let rec array_size_fit_terms l env tp =
+    match strip_cell_marks tp with
+      StaticArrayType (elemTp, n) ->
+      let size = ctxt#mk_mul (eval_const_type l env n) (sizeof_core l env elemTp) in
+      (tp, ctxt#mk_le size max_intptr_term) :: array_size_fit_terms l env elemTp
+    | StructType (sn, targs) -> struct_real_fields sn targs |> flatmap (fun (_, t) -> array_size_fit_terms l env t)
+    | _ -> []
+
+  let check_array_sizes_fit l h env tp =
     if dialect = Some Rust then
-      match strip_cell_marks tp with
-        StaticArrayType (elemTp, n) ->
-        let size = ctxt#mk_mul (eval_const_type l env n) (sizeof_core l env elemTp) in
-        if not (ctxt#query (ctxt#mk_le size max_intptr_term)) then
-          assert_term (ctxt#mk_le size max_intptr_term) h env l
-            (Printf.sprintf "The size of an array of type '%s' must be known to fit in an isize (at most isize::MAX bytes)" (string_of_type tp)) None;
-        check_array_sizes_fit l h env elemTp
-      | StructType (sn, targs) -> struct_real_fields sn targs |> List.iter (fun (_, t) -> check_array_sizes_fit l h env t)
-      | _ -> ()
+      array_size_fit_terms l env tp |> List.iter begin fun (tp, fits) ->
+        if not (ctxt#query fits) then
+          assert_term fits h env l
+            (Printf.sprintf "The size of an array of type '%s' must be known to fit in an isize (at most isize::MAX bytes)" (string_of_type tp)) None
+      end
+
+  (* SOUNDNESS. The layout condition of a Rust fn, as rustc's layout check gives it: when rustc instantiates a fn, it lays out the
+     type of each of its locals, and refuses a type whose size does not fit ("values of the type ... are too big for the target
+     architecture"). VeriFast verifies the fn once for all instantiations, so:
+     - the fn's body assumes, at its start, that each array in the types of its real locals (the return place, the variables and
+       temporaries that MIR declares) fits, unless the fn's precondition shows that it does not: then it is an error;
+     - each call of the fn with known type and const arguments must prove those conditions, instantiated (see verify_call).
+     A local whose type cannot be read here gets no assumption; laying it out then needs the fact (check_array_sizes_fit).
+     TRUSTED: a call that VeriFast does not see (from a crate that VeriFast does not verify, or through a trait, a fn pointer or a
+     closure) is taken to meet the condition. Rustc's layout check is that condition; rustc does not always run it at -O for a local
+     that MIR optimizations remove (an unused local of type [u8; usize::MAX] builds and runs), and such a program is taken to be
+     outside the language: its fn is instantiated at a type that cannot be laid out. *)
+  let rust_layout_types_table : (string, type_ list) Hashtbl.t = Hashtbl.create 32
+
+  let rust_layout_types g tparams ss =
+    match Hashtbl.find_opt rust_layout_types_table g with
+      Some ts -> ts
+    | None ->
+      let tes = ref [] in
+      let rec visit s =
+        match s with
+          PureStmt _ -> ()
+        | DeclStmt (_, ds) -> ds |> List.iter (fun (_, te, _, _, _) -> match te with Some te -> tes := te :: !tes | None -> ())
+        | _ -> stmt_fold_open (fun () s -> visit s) () s
+      in
+      List.iter visit ss;
+      let no_inferred l _ = static_error l "An inferred type" None in
+      let rec has_array t =
+        match strip_cell_marks t with
+          StaticArrayType _ -> true
+        | StructType (sn, targs) -> List.exists (fun (_, t) -> has_array t) (struct_real_fields sn targs)
+        | _ -> false
+      in
+      let ts =
+        List.rev !tes |> flatmap begin fun te ->
+          match check_pure_type_core typedefmap ("", []) tparams te Real no_inferred with
+            t when (try has_array t with StaticError _ -> false) -> [t]
+          | _ -> []
+          | exception StaticError _ -> []
+        end
+      in
+      Hashtbl.replace rust_layout_types_table g ts;
+      ts
 
   (** Used to produce malloc'ed, global, local, or nested C variables/objects.
     * If [tp] is a struct type, [producePaddingChunk] says whether the padding chunk for the outermost struct should be produced.
@@ -2408,6 +2456,42 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     let own_tpenv = tpenv_with_bounds |> List.map @@ fun ((tp, {sized}), ta) -> (tp, ta) in
     check_targ_kinds l own_tpenv;
     let tpenv = add_outer_tparams funenv tparams own_tpenv in
+    (* The callee's layout condition (see rust_layout_types). *)
+    begin match g with
+      Some g when dialect = Some Rust && not pure ->
+      begin match try_assoc g funcmap with
+        Some (FuncInfo (_, _, _, Regular, callee_tparams, _, _, _, _, _, _, _, _, Some (Some (_, (ss, _))), _, _)) ->
+        rust_layout_types g (List.map fst callee_tparams) ss |> List.iter begin fun t ->
+          let t = instantiate_type own_tpenv t in
+          let terms =
+            try array_size_fit_terms l env t with StaticError _ ->
+              static_error l (Printf.sprintf "Cannot check that the arrays in the type '%s' of a local of '%s' fit in an isize" (string_of_type t) g) None
+          in
+          (* A condition that depends on the caller's type or const parameters must be proved: the caller passes it on to the
+             caller's own instantiations only this way. A condition on a type that the caller wrote out in full is about that type
+             alone; it is refused here only if it is known not to hold (as at the start of the callee). *)
+          let rec mentions_tparams t =
+            match unfold_inferred_type t with
+              GhostTypeParam _ | RealTypeParam _ | BoundedGhostTypeParam _ -> true
+            | StructType (_, ts) | InductiveType (_, ts) -> List.exists mentions_tparams ts
+            | RustRefType (lft, _, t) -> mentions_tparams lft || mentions_tparams t
+            | PtrType t | ConstPointee t | CellType t | ManuallyDropType t | Slice t -> mentions_tparams t
+            | StaticArrayType (t, n) -> mentions_tparams t || mentions_tparams n
+            | Bool | Int _ | RustChar | Float | Double | LongDouble | Str | Void | StaticLifetime | LiteralConstType _ -> false
+            | _ -> true
+          in
+          terms |> List.iter begin fun (tp, fits) ->
+            let msg = Printf.sprintf "'%s' has a local of type '%s' here: its size must be known to fit in an isize (at most isize::MAX bytes)" g (string_of_type tp) in
+            if mentions_tparams tp then
+              assert_term fits h env l msg None
+            else if ctxt#query (ctxt#mk_not fits) then
+              assert_false h env l msg None
+          end
+        end
+      | _ -> ()
+      end
+    | _ -> ()
+    end;
     (* Checked after the arguments: a lifetime argument that MIR erased is an inferred type, which the
        argument types may resolve (e.g. `self: &mut S<'a>` for a callee on `S<'x>`); only one they leave
        unresolved defaults to 'static. *)

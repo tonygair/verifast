@@ -46,13 +46,56 @@ unsafe fn zero_sized<const N: usize>(x: [(); N]) -> [(); N]
     a
 }
 
-// Without that precondition the size of the array may not fit, and the local cannot be laid out.
-unsafe fn generic_unknown_size<T, const N: usize>(x: [T; N]) -> [T; N] //~should_fail
+// Without that precondition, the body still knows it: rustc lays out the locals of each instantiation, and each call that VeriFast
+// sees must prove it (see array_local_too_big.rs).
+unsafe fn generic_layout<T, const N: usize>(x: [T; N]) -> [T; N]
 //@ req true;
 //@ ens result == x;
 {
     let mut a = x;
+    let p = &raw mut a;
+    //@ assert pointer_within_limits(p as *u8 + int_of_const(typeid(N)) * std::mem::size_of::<T>()) == true;
     a
+}
+
+unsafe fn call_small(x: [u32; 8]) -> [u32; 8]
+//@ req true;
+//@ ens result == x;
+{
+    generic_layout::<u32, 8>(x)
+}
+
+// A caller that is generic passes the condition on through its own precondition.
+unsafe fn call_generic<T, const N: usize>(x: [T; N]) -> [T; N]
+//@ req int_of_const(typeid(N)) * std::mem::size_of::<T>() <= isize::MAX;
+//@ ens result == x;
+{
+    generic_layout::<T, N>(x)
+}
+
+// Or through a local of its own of that type (here the argument and the result).
+unsafe fn call_generic_own_local<T, const N: usize>(x: [T; N]) -> [T; N]
+//@ req true;
+//@ ens result == x;
+{
+    let y = generic_layout::<T, N>(x);
+    y
+}
+
+// An array of pointers or closures: its size is not known, but no caller can make it too big.
+unsafe fn pointers(p: [*const u8; 2]) -> [*const u8; 2]
+//@ req true;
+//@ ens true;
+{
+    let a = p;
+    a
+}
+
+unsafe fn call_pointers(p: [*const u8; 2]) -> [*const u8; 2]
+//@ req true;
+//@ ens true;
+{
+    pointers(p)
 }
 
 fn main() {}

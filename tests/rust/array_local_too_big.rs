@@ -157,6 +157,36 @@ unsafe fn forced<const N: usize>() -> usize //~should_fail
     7
 }
 
+// The callee does not know N, so its body is fine; the caller instantiates it at a size that does not fit (rustc -O builds this
+// and runs it; the body could tell N == usize::MAX apart and do anything there).
+unsafe fn unknown_n<const N: usize>() -> usize
+//@ req true;
+//@ ens result == 7;
+{
+    let b: [u8; N];
+    if N == usize::MAX {
+        //@ array__inv::<u8>();
+        //@ assert false;
+        return 9;
+    }
+    7
+}
+
+unsafe fn caller_no_big_local() -> usize
+//@ req true;
+//@ ens result == 7;
+{
+    unknown_n::<{ usize::MAX }>() //~should_fail
+}
+
+// A generic caller must pass the condition on: here it does not know it.
+unsafe fn generic_caller<const M: usize>() -> usize
+//@ req true;
+//@ ens result == 7;
+{
+    unknown_n::<M>() //~should_fail
+}
+
 // A generic element type of unknown size.
 struct Big { x: [u8; 4096] }
 
