@@ -105,6 +105,7 @@ verifast -fno-strict-aliasing -assume_no_provenance -allow_should_fail -allow_de
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code zero_size_address.rs
 verifast -ignore_unwind_paths zero_size_address_ok.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code ghost_int_range.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code usize_wrapping_add.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code phantom_data_ref.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_struct_ref.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code unsafecell_struct_ref_memory.rs

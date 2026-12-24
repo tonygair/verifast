@@ -445,6 +445,8 @@ mod num {
         ens [f](*x |-> v);
     
     fix wrapping_sub_usize(a: usize, b: usize) -> usize { if b <= a { a - b } else { a + usize::MAX + 1 - b } }
+
+    fix wrapping_add_usize(a: usize, b: usize) -> usize { if a + b <= usize::MAX { a + b } else { a + b - usize::MAX - 1 } }
     
     @*/
 
@@ -474,6 +476,14 @@ mod num {
         fn wrapping_sub(self: usize, other: usize) -> usize;
         //@ req true;
         //@ ens result == wrapping_sub_usize(self, other);
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch25). The twin of wrapping_sub above. std docs: "Wrapping (modular) addition. Computes `self + rhs`,
+        // wrapping around at the boundary of the type." For usize operands the sum is below 2 * (usize::MAX + 1), so one
+        // subtraction of usize::MAX + 1 is the wrap (wrapping_add_usize).
+        fn wrapping_add(self: usize, other: usize) -> usize;
+        //@ req true;
+        //@ ens result == wrapping_add_usize(self, other);
         //@ on_unwind_ens false;
         
         // TRUSTED (Ch18 S1). "Unchecked integer subtraction. Computes self - rhs, assuming overflow cannot occur."
