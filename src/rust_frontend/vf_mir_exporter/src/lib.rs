@@ -147,14 +147,30 @@ struct SourceFile {
     helper_text: preprocessor::HelperText,
 }
 
-/// Whether a crate is one of the compiler's own library crates (core, alloc, std, ..): it is in the sysroot.
+/// The files of the sysroot's library directory for the target (where core, alloc, std, .. are), with symbolic links
+/// resolved. Read once: the exporter runs one compiler session.
+fn sysroot_lib_files<'tcx>(tcx: TyCtxt<'tcx>) -> &'static std::collections::HashSet<std::path::PathBuf> {
+    static FILES: std::sync::OnceLock<std::collections::HashSet<std::path::PathBuf>> = std::sync::OnceLock::new();
+    FILES.get_or_init(|| match std::fs::read_dir(&*tcx.sess.target_tlib_path.dir) {
+        Ok(entries) => entries
+            .filter_map(|entry| entry.ok())
+            .filter_map(|entry| entry.path().canonicalize().ok())
+            .collect(),
+        Err(_) => std::collections::HashSet::new(),
+    })
+}
+
+/// Whether a crate is one of the compiler's own library crates (core, alloc, std, ..): each file rustc loaded it from is
+/// a file of the sysroot's library directory for the target. Both sides are compared with symbolic links resolved, not by
+/// path text: some toolchains (e.g. Nix) install that directory's libraries as links to files elsewhere. A crate built
+/// from other sources is another file, so it is not a sysroot crate, whatever its name or the path it is loaded by.
 fn is_sysroot_crate<'tcx>(tcx: TyCtxt<'tcx>, cnum: rustc_hir::def_id::CrateNum) -> bool {
     if cnum == rustc_hir::def_id::LOCAL_CRATE {
         return false;
     }
-    let Ok(sysroot) = tcx.sess.opts.sysroot.path().canonicalize() else { return false };
+    let sysroot_lib_files = sysroot_lib_files(tcx);
     let mut paths = tcx.used_crate_source(cnum).paths().peekable();
-    paths.peek().is_some() && paths.all(|path| path.canonicalize().is_ok_and(|path| path.starts_with(&sysroot)))
+    paths.peek().is_some() && paths.all(|path| path.canonicalize().is_ok_and(|path| sysroot_lib_files.contains(&path)))
 }
 
 /// The helper items that the preprocessor added to the source files, and the uses of them that it added.
