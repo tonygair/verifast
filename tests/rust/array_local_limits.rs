@@ -1,5 +1,5 @@
-// A local of array type lies at an address that is not null and has room for the array (see array_local_too_big.rs): for a size
-// that is known to fit in an isize. Rustc lays out only such types, so a generic body can ask for it in its precondition.
+// A local of array type can be laid out only if its size is known to fit in an isize (see array_local_too_big.rs). Then its address is not
+// null and its end is within limits. For a generic [T; N], the fact can come from the precondition.
 
 #![allow(dead_code)]
 
@@ -37,14 +37,21 @@ unsafe fn generic<T, const N: usize>(x: [T; N]) -> [T; N]
     a
 }
 
-// Without that precondition the size of the array may not fit, and then it is not known that the end of the array is within limits.
-unsafe fn generic_unknown_size<T, const N: usize>(x: [T; N]) -> [T; N]
+// Zero-sized elements: any length fits.
+unsafe fn zero_sized<const N: usize>(x: [(); N]) -> [(); N]
+//@ req true;
+//@ ens result == x;
+{
+    let a = x;
+    a
+}
+
+// Without that precondition the size of the array may not fit, and the local cannot be laid out.
+unsafe fn generic_unknown_size<T, const N: usize>(x: [T; N]) -> [T; N] //~should_fail
 //@ req true;
 //@ ens result == x;
 {
     let mut a = x;
-    let p = &raw mut a;
-    //@ assert pointer_within_limits(p as *u8 + int_of_const(typeid(N)) * std::mem::size_of::<T>()) == true; //~should_fail
     a
 }
 

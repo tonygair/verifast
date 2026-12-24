@@ -386,6 +386,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         | (lft, t, coef)::temps when t == loop_token_marker ->
           iter (Chunk ((get_pred_symb "lifetime_token", true), [], coef, [lft], None) :: h) temps
         | (addr, t, coef)::temps ->
+          check_array_sizes_fit l h env t;
           produce_c_object l coef addr t eval_h Uninitialized true true h env $. fun h _ ->
           iter h temps
       in
@@ -1124,6 +1125,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           Default
       in
       check_array_lengths l h env (StructType (sn, targs));
+      check_array_sizes_fit l h env (StructType (sn, targs));
       produce_c_object l real_unit pointerTerm (StructType (sn, targs)) eval_h init false true h env $. fun h env ->
       cont h env
     | ExprStmt (CallExpr (l, "open_struct", targs, [], args, Static)) when language = CLang ->
@@ -1418,6 +1420,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 | Some e -> Expr (check_c_initializer check_expr_t (pn,ilist) tparams tenv e t)
               in
               let verify_ctor_call = verify_ctor_call (pn, ilist) leminfo funcmap predinstmap sizemap tenv ghostenv h env addr (Some addr_name) in
+              check_array_sizes_fit l h env t;
               produce_cxx_object l (if is_const_var then real_half else real_unit) addr t eval_h verify_ctor_call init true true h env @@ fun h env ->
               iter h ((x, envTp)::tenv) ghostenv ((x, addr)::env) xs
           in

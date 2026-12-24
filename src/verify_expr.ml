@@ -1844,6 +1844,23 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       | StructType (sn, targs) -> struct_real_fields sn targs |> List.iter (fun (_, t) -> check_array_lengths l h env t)
       | _ -> ()
 
+  (* SOUNDNESS. Rust: every chunk stands for memory of a real allocation, and the prelude says so of every chunk: `array_inv`, `array__inv`
+     and `points_to_limits` give that its size is at most isize::MAX and that its end is within limits. A local laid out from nothing
+     (a variable, a temporary, a struct closed from bytes whose array fields the struct's size does not cover) must keep that true. Its
+     type may be too big: VeriFast verifies a fn whatever its instantiations, and rustc -O even builds and runs a fn with an unused
+     local of type [u8; usize::MAX]. So, before laying out such an object, check (not assume) that each array in it fits in an isize. *)
+  let rec check_array_sizes_fit l h env tp =
+    if dialect = Some Rust then
+      match strip_cell_marks tp with
+        StaticArrayType (elemTp, n) ->
+        let size = ctxt#mk_mul (eval_const_type l env n) (sizeof_core l env elemTp) in
+        if not (ctxt#query (ctxt#mk_le size max_intptr_term)) then
+          assert_term (ctxt#mk_le size max_intptr_term) h env l
+            (Printf.sprintf "The size of an array of type '%s' must be known to fit in an isize (at most isize::MAX bytes)" (string_of_type tp)) None;
+        check_array_sizes_fit l h env elemTp
+      | StructType (sn, targs) -> struct_real_fields sn targs |> List.iter (fun (_, t) -> check_array_sizes_fit l h env t)
+      | _ -> ()
+
   (** Used to produce malloc'ed, global, local, or nested C variables/objects.
     * If [tp] is a struct type, [producePaddingChunk] says whether the padding chunk for the outermost struct should be produced.
     * (A padding chunk is always produced for nested structs.)
