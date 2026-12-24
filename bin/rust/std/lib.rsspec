@@ -274,6 +274,67 @@ mod iter {
 
     }
 
+    // TRUSTED (Ch28 H5, for the big numbers' `mul_digits`): `for (i, x) in s.iter().enumerate()`, only for a slice Iter (the impls
+    // below name that type). std (iter/adapters/enumerate.rs): `struct Enumerate<I> { iter: I, count: usize }`; `next` is
+    //     let a = self.iter.next()?;
+    //     let i = self.count;
+    //     self.count += 1;
+    //     Some((i, a))
+    // with `#[rustc_inherit_overflow_checks]`. So it is slice::Iter's `next` (TRUSTED, Ch22) with the count beside it: on None the
+    // `?` returns at once (Iter::next changes nothing then); on Some(a) the result is (the old count, a) and the count goes up by one.
+    // The `+= 1` cannot overflow: the caller shows count + (the elements still to come) <= usize::MAX, and there is one to come.
+    // As for `IterMut::next` and the zip above: the elements still to come are asked for (a part, for reading), because a
+    // reference to one of them is made; the same part is given back (split at the element given out); the caller gets no more
+    // permission than it had (the result is an index and a pointer). No code of T runs. `into_iter` is std's `impl<I: Iterator>
+    // IntoIterator for I` (iter/traits/collect.rs), which returns `self`.
+    struct Enumerate<I>;
+
+    /*@
+    // The two fields of std's Enumerate of a slice Iter: the inner iterator and the count.
+    fix Enumerate_iter<'a, T>(e: Enumerate<std::slice::Iter<'a, T>>) -> std::slice::Iter<'a, T>;
+    fix Enumerate_count<'a, T>(e: Enumerate<std::slice::Iter<'a, T>>) -> usize;
+    @*/
+
+    impl<'a, T> std::iter::IntoIterator for std::iter::Enumerate<std::slice::Iter<'a, T>> {
+
+        fn into_iter(self: std::iter::Enumerate<std::slice::Iter<'a, T>>) -> std::iter::Enumerate<std::slice::Iter<'a, T>>;
+        //@ req true;
+        //@ ens result == self;
+        //@ on_unwind_ens false;
+
+    }
+
+    impl<'a, T> std::iter::Iterator for std::iter::Enumerate<std::slice::Iter<'a, T>> {
+
+        // The caller can read the elements still to come (a part f of them; elems_or_empty, because an empty slice need not point
+        // into an allocation); it gets the same part back, with the one that the result points to split off at the front, so that a
+        // pattern `(i, &x)` can read it.
+        fn next<'b>(self: &'b mut std::iter::Enumerate<std::slice::Iter<'a, T>>) -> std::option::Option<(usize, &'a T)>;
+        /*@
+        req *self |-> ?e &*&
+            [?f]std::slice::elems_or_empty::<T>(std::iter::Enumerate_iter(e).as_slice() as *T, std::iter::Enumerate_iter(e).as_slice().len(), ?vs) &*&
+            std::iter::Enumerate_count(e) + std::iter::Enumerate_iter(e).as_slice().len() <= usize::MAX;
+        @*/
+        /*@
+        ens *self |-> ?e1 &*&
+            match result {
+                Option::None =>
+                    std::iter::Enumerate_iter(e).as_slice().len() == 0 &*& e1 == e &*&
+                    [f]std::slice::elems_or_empty::<T>(std::iter::Enumerate_iter(e).as_slice() as *T, std::iter::Enumerate_iter(e).as_slice().len(), vs),
+                Option::Some(p) =>
+                    0 < std::iter::Enumerate_iter(e).as_slice().len() &*&
+                    p.0 == std::iter::Enumerate_count(e) &*& p.1 as *T == std::iter::Enumerate_iter(e).as_slice() as *T &*&
+                    [f](*(std::iter::Enumerate_iter(e).as_slice() as *T) |-> head(vs)) &*&
+                    [f]std::slice::elems_or_empty::<T>(std::iter::Enumerate_iter(e).as_slice() as *T + 1, std::iter::Enumerate_iter(e).as_slice().len() - 1, tail(vs)) &*&
+                    std::iter::Enumerate_iter(e1).as_slice() as *T == std::iter::Enumerate_iter(e).as_slice() as *T + 1 &*&
+                    std::iter::Enumerate_iter(e1).as_slice().len() == std::iter::Enumerate_iter(e).as_slice().len() - 1 &*&
+                    std::iter::Enumerate_count(e1) == std::iter::Enumerate_count(e) + 1
+            };
+        @*/
+        //@ on_unwind_ens false;
+
+    }
+
     // Approved 2026-12-15, S8 (bignum `Ord::cmp`): `iter().cloned().rev()` on a slice, and `cmp` of two of those, for T = u64 and T = u8 only.
     struct Cloned<I> {
         it: I,
@@ -458,7 +519,24 @@ mod num {
         //@ req true;
         //@ ens if self + other <= u32::MAX { result == std::option::Option::Some(self + other) } else { result == std::option::Option::None };
         //@ on_unwind_ens false;
-        
+
+        // TRUSTED (Ch28 H6): the u64 `carrying_mul_add` spec below, word for word, with u32 (the u32 instance of the bignum
+        // `impl_full_ops!` macro).
+        fn carrying_mul_add(self: u32, rhs: u32, carry: u32, add: u32) -> (u32, u32);
+        //@ req true;
+        //@ ens true;
+        //@ on_unwind_ens false;
+
+    }
+
+    // TRUSTED (Ch28 H6): the u64 `carrying_mul_add` spec below, word for word, with u16 (the u16 instance of `impl_full_ops!`).
+    impl u16 {
+
+        fn carrying_mul_add(self: u16, rhs: u16, carry: u16, add: u16) -> (u16, u16);
+        //@ req true;
+        //@ ens true;
+        //@ on_unwind_ens false;
+
     }
 
     impl u64 {
@@ -509,6 +587,15 @@ mod num {
         //@ ens true;
         //@ on_unwind_ens false;
 
+        // TRUSTED (Ch28 H6, for the big numbers' `full_mul_add`, which `mul_digits` calls): only that it returns, without touching
+        // memory, as for `carrying_mul`. Nothing is said about the result. std (uint_macros.rs): `intrinsics::carrying_mul_add(self,
+        // rhs, carry, add)`; "This cannot overflow, as the double-width result has exactly enough space for the largest possible
+        // result"; it cannot panic. (`carrying_mul`, approved, is `Self::carrying_mul_add(self, rhs, carry, 0)`.)
+        fn carrying_mul_add(self: u64, rhs: u64, carry: u64, add: u64) -> (u64, u64);
+        //@ req true;
+        //@ ens true;
+        //@ on_unwind_ens false;
+
     }
 
     // TRUSTED, approved by Tony 2026-12-11 11:29 (for Ch28's `Big8x3::mul_small`, the u8 instance of the bignum macro): the u64
@@ -523,6 +610,12 @@ mod num {
 
         // TRUSTED (Ch28 H3): the u64 `carrying_add` spec above, word for word, with u8 (the u8 instance of the bignum macro).
         fn carrying_add(self: u8, rhs: u8, carry: bool) -> (u8, bool);
+        //@ req true;
+        //@ ens true;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch28 H6): the u64 `carrying_mul_add` spec above, word for word, with u8 (the u8 instance of `impl_full_ops!`).
+        fn carrying_mul_add(self: u8, rhs: u8, carry: u8, add: u8) -> (u8, u8);
         //@ req true;
         //@ ens true;
         //@ on_unwind_ens false;
@@ -1964,6 +2057,14 @@ mod slice {
         fn cloned<'c, U>(self: std::slice::Iter<'a, T>) -> std::iter::Cloned<std::slice::Iter<'a, T>>;
         //@ req true;
         //@ ens result == std::iter::Cloned::<std::slice::Iter<'a, T>> { it: self };
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch28 H5, for the big numbers' `mul_digits`): `it.enumerate()`. std (iter/traits/iterator.rs): the default method,
+        // `Enumerate::new(self)`, which is `Enumerate { iter, count: 0 }` (iter/adapters/enumerate.rs); slice::Iter does not override
+        // it. No code of T runs; nothing is read. See std::iter::Enumerate_iter.
+        fn enumerate(self: std::slice::Iter<'a, T>) -> std::iter::Enumerate<std::slice::Iter<'a, T>>;
+        //@ req true;
+        //@ ens std::iter::Enumerate_iter(result) == self &*& std::iter::Enumerate_count(result) == 0;
         //@ on_unwind_ens false;
 
     }

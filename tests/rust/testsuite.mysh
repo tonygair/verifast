@@ -676,6 +676,7 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_range_in
 verifast -ignore_ref_creation -allow_should_fail -allow_dead_code ch28_array_index_rev_cmp.rs
 verifast -allow_should_fail -allow_dead_code partial_ord_ge.rs
 verifast -allow_should_fail -allow_dead_code zip_slices.rs
+verifast -allow_should_fail -allow_dead_code enumerate_slices.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code outcome_thin_pointer.rs
 verifast -allow_should_fail -allow_dead_code outcome_thin_pointer.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code outcome_thin_pointer_not_call.rs
