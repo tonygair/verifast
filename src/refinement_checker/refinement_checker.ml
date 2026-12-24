@@ -102,6 +102,8 @@ type literal_const_expr =
 | USizeValue of int (* size, in bytes; typically 8 *) * Stdint.uint64
 | CharValue of Stdint.uint32
 | AdtValue of string * gen_arg list * Stdint.uint128
+(* A float constant (Ch28 F1): its type's size in bytes and its bits. Two such constants are the same value exactly if these are equal. *)
+| FloatValue of int * Stdint.uint128
 and const_expr =
   ParamConstExpr of string
 | LiteralConstExpr of literal_const_expr
@@ -146,6 +148,7 @@ let string_of_literal_const_expr = function
 | USizeValue (size, i) -> Printf.sprintf "USizeValue %d %s" size (Stdint.Uint64.to_string i)
 | CharValue i -> Printf.sprintf "CharValue %s" (Stdint.Uint32.to_string i)
 | AdtValue (name, _, data) -> Printf.sprintf "AdtValue %s %s" name (Stdint.Uint128.to_string data)
+| FloatValue (size, bits) -> Printf.sprintf "FloatValue %d %s" size (Stdint.Uint128.to_string bits)
 
 let string_of_const_expr = function
   ParamConstExpr param -> Printf.sprintf "ParamConstExpr %s" param
@@ -197,6 +200,7 @@ let decode_scalar_int ty scalar_int_cpn =
   | UInt PtrWidth, _ -> USizeValue (size, Stdint.Uint128.to_uint64 data)
   | Char, 4 -> CharValue (Stdint.Uint128.to_uint32 data)
   | Adt (name, kind, args), _ -> AdtValue (name, args, data)
+  | Float _, _ -> FloatValue (size, data)
 
 type generic_env = {
   lifetimes: (string * region) list;

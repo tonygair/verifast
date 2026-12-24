@@ -25,6 +25,8 @@ begin_parallel
   refinement-checker const-param-value_orig.rs const-param-value_verified.rs
   !refinement-checker const-param-value_orig.rs const-param-value_verified_bad.rs
   !refinement-checker const-param-value_orig.rs const-param-value_verified_bad2.rs
+  refinement-checker float-consts_orig.rs float-consts_verified.rs
+  !refinement-checker float-consts_orig.rs float-consts_verified_bad.rs
   refinement-checker unchecked-binop_orig.rs unchecked-binop_verified.rs
   !refinement-checker unchecked-binop_orig.rs unchecked-binop_verified_bad.rs
   refinement-checker raw-ptr-field_orig.rs raw-ptr-field_verified.rs
