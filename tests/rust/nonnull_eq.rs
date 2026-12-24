@@ -36,10 +36,10 @@ unsafe fn f(z: *const u8, k: *const u64) -> bool
     let y;
     {
         let mut b: u64 = 2;
-        let p = &raw mut b;
-        //@ points_to_limits(p);
-        y = touch(p, k);
-        n2 = NonNull::new_unchecked(p);
+        let q = &raw mut b;
+        //@ points_to_limits(q);
+        y = touch(q, k);
+        n2 = NonNull::new_unchecked(q);
     }
     let e = n1 == n2;
     let p1 = n1.as_ptr();
