@@ -370,6 +370,32 @@ mod cmp {
 
 mod num {
 
+    /*@
+
+    // Integer logarithms (Ch30). Definitions only: nothing is assumed here.
+    // ilog_pow(b, r) is b^r, for 0 <= r < 256, by squaring: b^0 = 1, b^(2k) = b^k * b^k, b^(2k+1) = b * b^k * b^k
+    // (ilog_pow_f counts the halvings with its fuel: 8 are enough below 256).
+    fix ilog_n8() -> nat { succ(succ(succ(succ(succ(succ(succ(succ(zero)))))))) }
+    fix ilog_pow_f(b: i32, r: i32, fuel: nat) -> i32 {
+        match fuel {
+            zero => 1,
+            succ(f) => if r <= 0 { 1 } else if r % 2 == 0 { ilog_pow_f(b, r / 2, f) * ilog_pow_f(b, r / 2, f) } else { b * ilog_pow_f(b, r / 2, f) * ilog_pow_f(b, r / 2, f) }
+        }
+    }
+    fix ilog_pow(b: i32, r: i32) -> i32 { ilog_pow_f(b, r, ilog_n8) }
+    // is_ilog(b, n, r): r is the integer logarithm of n in base b, the greatest r with b^r <= n (as b^(r + 1) > n). TRUSTED (Ch30) only as
+    // a definition: a new symbol and the two lemmas that define it (each way of the equivalence), so that the prover does not expand
+    // the powers where a proof only passes the fact on.
+    fix is_ilog(b: i32, n: i32, r: i32) -> bool;
+    lem is_ilog_intro(b: i32, n: i32, r: i32);
+        req 0 <= r && ilog_pow(b, r) <= n && n < ilog_pow(b, r + 1);
+        ens is_ilog(b, n, r) == true;
+    lem is_ilog_elim(b: i32, n: i32, r: i32);
+        req is_ilog(b, n, r) == true;
+        ens 0 <= r && ilog_pow(b, r) <= n && n < ilog_pow(b, r + 1);
+
+    @*/
+
     struct TryFromIntError;
 
     impl u32 {
@@ -443,6 +469,182 @@ mod num {
         //@ ens result == if self < 0 { self + 256 } else { self };
         //@ on_unwind_ens false;
     }
+
+    // TRUSTED (Ch30), but PROVED in the Ch30 proof: the contract of `checked_ilog10` of each signed type, word for word the one that
+    // the proof verifies for a copy of core's body (int_macros.rs: `imp::int_log10::$ActualT(self as $ActualT)`); its verify.sh checks
+    // the copy's body against the library and its contract against these lines.
+    impl i8 {
+        fn checked_ilog10(self: i8) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl i16 {
+        fn checked_ilog10(self: i16) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl i32 {
+        fn checked_ilog10(self: i32) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl i64 {
+        fn checked_ilog10(self: i64) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl i128 {
+        fn checked_ilog10(self: i128) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl isize {
+        fn checked_ilog10(self: isize) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    // TRUSTED (Ch30), but PROVED in the Ch30 proof: the contract of `checked_ilog10` of each unsigned type, word for word the one that
+    // the proof verifies for a copy of core's body (uint_macros.rs: `match NonZero::new(self) { Some(x) => Some(x.ilog10()), None => None }`).
+    impl u8 {
+        fn checked_ilog10(self: u8) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl u16 {
+        fn checked_ilog10(self: u16) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl u32 {
+        fn checked_ilog10(self: u32) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl u64 {
+        fn checked_ilog10(self: u64) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl u128 {
+        fn checked_ilog10(self: u128) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl usize {
+        fn checked_ilog10(self: usize) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(10, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    // TRUSTED (Ch30), but PROVED in the Ch30 proof: the contracts of `checked_ilog2` (copies of core's bodies, int_macros.rs and uint_macros.rs).
+    impl u8 {
+        fn checked_ilog2(self: u8) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl u16 {
+        fn checked_ilog2(self: u16) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl u32 {
+        fn checked_ilog2(self: u32) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl u64 {
+        fn checked_ilog2(self: u64) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl u128 {
+        fn checked_ilog2(self: u128) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl usize {
+        fn checked_ilog2(self: usize) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self == 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl i8 {
+        fn checked_ilog2(self: i8) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl i16 {
+        fn checked_ilog2(self: i16) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl i32 {
+        fn checked_ilog2(self: i32) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl i64 {
+        fn checked_ilog2(self: i64) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl i128 {
+        fn checked_ilog2(self: i128) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+    impl isize {
+        fn checked_ilog2(self: isize) -> std::option::Option<u32>;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::option::Option<u32>>.own(t, result) &*& match result { Option::None => self <= 0, Option::Some(r) => 0 < self && std::num::is_ilog(2, self, r) };
+        //@ on_unwind_ens false;
+    }
+
+
 
     impl i16 {
         fn cast_unsigned(self: i16) -> u16;
@@ -648,21 +850,60 @@ mod num {
         req true;
         ens 0 < nz.get() &*& nz.get() <= 340282366920938463463374607431768211455;
 
+    // NonZero_zero::<T>(n): n is 0. A contract that is generic in T cannot compare n with 0, so `NonZero::new` says it with this, and
+    // these say what it means for each unsigned type. TRUSTED (Ch30) only in that they define it.
+    fix NonZero_zero<T>(n: T) -> bool;
+    lem_auto(NonZero_zero::<u8>(n)) NonZero_zero_u8(n: u8);
+        req true;
+        ens NonZero_zero::<u8>(n) == (n == 0);
+    lem_auto(NonZero_zero::<u16>(n)) NonZero_zero_u16(n: u16);
+        req true;
+        ens NonZero_zero::<u16>(n) == (n == 0);
+    lem_auto(NonZero_zero::<u32>(n)) NonZero_zero_u32(n: u32);
+        req true;
+        ens NonZero_zero::<u32>(n) == (n == 0);
+    lem_auto(NonZero_zero::<u64>(n)) NonZero_zero_u64(n: u64);
+        req true;
+        ens NonZero_zero::<u64>(n) == (n == 0);
+    lem_auto(NonZero_zero::<u128>(n)) NonZero_zero_u128(n: u128);
+        req true;
+        ens NonZero_zero::<u128>(n) == (n == 0);
+    lem_auto(NonZero_zero::<usize>(n)) NonZero_zero_usize(n: usize);
+        req true;
+        ens NonZero_zero::<usize>(n) == (n == 0);
+
     // TRUSTED (Ch22). "A value that is known not to equal zero." It is `Copy`, and has no other condition. So, as for a
     // usize, owning one takes nothing: a safe function may return it. Only for usize, and only `own`, not `share`.
     lem close_NonZero_usize_own(t: thread_id_t, nz: NonZero<usize>);
         req true;
         ens <NonZero<usize>>.own(t, nz);
 
+    // TRUSTED (Ch30). As close_NonZero_usize_own (Ch22), for the other unsigned integer types.
+    lem close_NonZero_u8_own(t: thread_id_t, nz: NonZero<u8>);
+        req true;
+        ens <NonZero<u8>>.own(t, nz);
+    lem close_NonZero_u16_own(t: thread_id_t, nz: NonZero<u16>);
+        req true;
+        ens <NonZero<u16>>.own(t, nz);
+    lem close_NonZero_u32_own(t: thread_id_t, nz: NonZero<u32>);
+        req true;
+        ens <NonZero<u32>>.own(t, nz);
+    lem close_NonZero_u64_own(t: thread_id_t, nz: NonZero<u64>);
+        req true;
+        ens <NonZero<u64>>.own(t, nz);
+    lem close_NonZero_u128_own(t: thread_id_t, nz: NonZero<u128>);
+        req true;
+        ens <NonZero<u128>>.own(t, nz);
+
     @*/
 
     impl<T> NonZero<T> {
 
-        // TRUSTED (G99). "Creates a non-zero if the given value is not zero." Nothing is said about when the result is None.
-        // Only for usize.
+        // TRUSTED (G99; widened for Ch30). "Creates a non-zero if the given value is not zero." For the unsigned integer types. The
+        // result is None exactly when n is 0 (NonZero_zero, below).
         fn new(n: T) -> std::option::Option<NonZero<T>>;
-        //@ req typeid(T) == typeid(usize);
-        //@ ens match result { Option::None => true, Option::Some(nz) => nz.get() == n };
+        //@ req typeid(T) == typeid(usize) || typeid(T) == typeid(u8) || typeid(T) == typeid(u16) || typeid(T) == typeid(u32) || typeid(T) == typeid(u64) || typeid(T) == typeid(u128);
+        //@ ens match result { Option::None => NonZero_zero::<T>(n) == true, Option::Some(nz) => nz.get() == n &*& NonZero_zero::<T>(n) == false };
         //@ on_unwind_ens false;
 
         // TRUSTED (Ch18 S19). "Returns the contained value as a primitive type."
@@ -681,6 +922,144 @@ mod num {
         //@ on_unwind_ens false;
 
     }
+
+    // TRUSTED (Ch30), but PROVED in the Ch30 proof: the contracts of `ilog10` and `ilog2` of `NonZero<$Int>` for each unsigned type,
+    // word for word the ones that the proof verifies for copies of core's bodies (nonzero.rs: `imp::int_log10::$Int(self)` and
+    // `Self::BITS - 1 - self.leading_zeros()`), but for the precondition: the copies ask for `<NonZero<$Int>>.own(?t, self)` (they are
+    // safe methods), which close_NonZero_<$Int>_own gives for any NonZero, so here it is `req true`.
+    impl NonZero<u8> {
+        fn ilog10(self: NonZero<u8>) -> u32;
+        //@ req true;
+        //@ ens std::num::is_ilog(10, self.get(), result) == true;
+        //@ on_unwind_ens false;
+    }
+
+    impl NonZero<u16> {
+        fn ilog10(self: NonZero<u16>) -> u32;
+        //@ req true;
+        //@ ens std::num::is_ilog(10, self.get(), result) == true;
+        //@ on_unwind_ens false;
+    }
+
+    impl NonZero<u32> {
+        fn ilog10(self: NonZero<u32>) -> u32;
+        //@ req true;
+        //@ ens std::num::is_ilog(10, self.get(), result) == true;
+        //@ on_unwind_ens false;
+    }
+
+    impl NonZero<u64> {
+        fn ilog10(self: NonZero<u64>) -> u32;
+        //@ req true;
+        //@ ens std::num::is_ilog(10, self.get(), result) == true;
+        //@ on_unwind_ens false;
+    }
+
+    impl NonZero<u128> {
+        fn ilog10(self: NonZero<u128>) -> u32;
+        //@ req true;
+        //@ ens std::num::is_ilog(10, self.get(), result) == true;
+        //@ on_unwind_ens false;
+    }
+
+    impl NonZero<usize> {
+        fn ilog10(self: NonZero<usize>) -> u32;
+        //@ req true;
+        //@ ens std::num::is_ilog(10, self.get(), result) == true;
+        //@ on_unwind_ens false;
+    }
+
+    impl NonZero<u8> {
+        // TRUSTED (Ch30). "Returns the number of leading zeros in the binary representation of `self`." A NonZero is not 0, so it is
+        // the r with 2^(8 - 1 - r) <= self < 2^(8 - r).
+        fn leading_zeros(self: NonZero<u8>) -> u32;
+        //@ req true;
+        //@ ens 0 <= result &*& result < 8 &*& std::num::is_ilog(2, self.get(), 7 - result) == true;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch30), but PROVED in the Ch30 proof (a copy of core's body: `Self::BITS - 1 - self.leading_zeros()`).
+        fn ilog2(self: NonZero<u8>) -> u32;
+        //@ req true;
+        //@ ens std::num::is_ilog(2, self.get(), result) == true;
+        //@ on_unwind_ens false;
+    }
+
+    impl NonZero<u16> {
+        // TRUSTED (Ch30). "Returns the number of leading zeros in the binary representation of `self`." A NonZero is not 0, so it is
+        // the r with 2^(16 - 1 - r) <= self < 2^(16 - r).
+        fn leading_zeros(self: NonZero<u16>) -> u32;
+        //@ req true;
+        //@ ens 0 <= result &*& result < 16 &*& std::num::is_ilog(2, self.get(), 15 - result) == true;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch30), but PROVED in the Ch30 proof (a copy of core's body: `Self::BITS - 1 - self.leading_zeros()`).
+        fn ilog2(self: NonZero<u16>) -> u32;
+        //@ req true;
+        //@ ens std::num::is_ilog(2, self.get(), result) == true;
+        //@ on_unwind_ens false;
+    }
+
+    impl NonZero<u32> {
+        // TRUSTED (Ch30). "Returns the number of leading zeros in the binary representation of `self`." A NonZero is not 0, so it is
+        // the r with 2^(32 - 1 - r) <= self < 2^(32 - r).
+        fn leading_zeros(self: NonZero<u32>) -> u32;
+        //@ req true;
+        //@ ens 0 <= result &*& result < 32 &*& std::num::is_ilog(2, self.get(), 31 - result) == true;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch30), but PROVED in the Ch30 proof (a copy of core's body: `Self::BITS - 1 - self.leading_zeros()`).
+        fn ilog2(self: NonZero<u32>) -> u32;
+        //@ req true;
+        //@ ens std::num::is_ilog(2, self.get(), result) == true;
+        //@ on_unwind_ens false;
+    }
+
+    impl NonZero<u64> {
+        // TRUSTED (Ch30). "Returns the number of leading zeros in the binary representation of `self`." A NonZero is not 0, so it is
+        // the r with 2^(64 - 1 - r) <= self < 2^(64 - r).
+        fn leading_zeros(self: NonZero<u64>) -> u32;
+        //@ req true;
+        //@ ens 0 <= result &*& result < 64 &*& std::num::is_ilog(2, self.get(), 63 - result) == true;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch30), but PROVED in the Ch30 proof (a copy of core's body: `Self::BITS - 1 - self.leading_zeros()`).
+        fn ilog2(self: NonZero<u64>) -> u32;
+        //@ req true;
+        //@ ens std::num::is_ilog(2, self.get(), result) == true;
+        //@ on_unwind_ens false;
+    }
+
+    impl NonZero<u128> {
+        // TRUSTED (Ch30). "Returns the number of leading zeros in the binary representation of `self`." A NonZero is not 0, so it is
+        // the r with 2^(128 - 1 - r) <= self < 2^(128 - r).
+        fn leading_zeros(self: NonZero<u128>) -> u32;
+        //@ req true;
+        //@ ens 0 <= result &*& result < 128 &*& std::num::is_ilog(2, self.get(), 127 - result) == true;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch30), but PROVED in the Ch30 proof (a copy of core's body: `Self::BITS - 1 - self.leading_zeros()`).
+        fn ilog2(self: NonZero<u128>) -> u32;
+        //@ req true;
+        //@ ens std::num::is_ilog(2, self.get(), result) == true;
+        //@ on_unwind_ens false;
+    }
+
+    impl NonZero<usize> {
+        // TRUSTED (Ch30). "Returns the number of leading zeros in the binary representation of `self`." A NonZero is not 0, so it is
+        // the r with 2^(64 - 1 - r) <= self < 2^(64 - r).
+        fn leading_zeros(self: NonZero<usize>) -> u32;
+        //@ req true;
+        //@ ens 0 <= result &*& result < 64 &*& std::num::is_ilog(2, self.get(), 63 - result) == true;
+        //@ on_unwind_ens false;
+
+        // TRUSTED (Ch30), but PROVED in the Ch30 proof (a copy of core's body: `Self::BITS - 1 - self.leading_zeros()`).
+        fn ilog2(self: NonZero<usize>) -> u32;
+        //@ req true;
+        //@ ens std::num::is_ilog(2, self.get(), result) == true;
+        //@ on_unwind_ens false;
+    }
+
+
 
 }
 
@@ -704,6 +1083,56 @@ mod marker {
 }
 
 mod intrinsics {
+
+    // TRUSTED (Ch30). `ctlz_nonzero`: "Like `ctlz`, but extra-unsafe as it returns `undef` when given an `x` with value `0`"; `ctlz`:
+    // "Returns the number of leading unset bits (zeroes) in an integer type `T`". So for x != 0 it is the r with x < 2^(N - r) and
+    // 2^(N - 1 - r) <= x, for N the number of bits of T. A contract that is generic in T cannot compare x with 0, so it says this with
+    // ctlz_arg_nonzero and ctlz_result, and these lemmas say what they mean for each signed type (for a positive x).
+    /*@
+    fix ctlz_arg_nonzero<T>(x: T) -> bool;
+    fix ctlz_result<T>(x: T, r: i32) -> bool;
+    lem_auto(ctlz_arg_nonzero::<i8>(x)) ctlz_arg_nonzero_i8(x: i8);
+        req true;
+        ens ctlz_arg_nonzero::<i8>(x) == (x != 0);
+    lem_auto(ctlz_result::<i8>(x, r)) ctlz_result_i8(x: i8, r: i32);
+        req 0 < x;
+        ens ctlz_result::<i8>(x, r) == (0 <= r && r < 8 && std::num::is_ilog(2, x, 7 - r));
+    lem_auto(ctlz_arg_nonzero::<i16>(x)) ctlz_arg_nonzero_i16(x: i16);
+        req true;
+        ens ctlz_arg_nonzero::<i16>(x) == (x != 0);
+    lem_auto(ctlz_result::<i16>(x, r)) ctlz_result_i16(x: i16, r: i32);
+        req 0 < x;
+        ens ctlz_result::<i16>(x, r) == (0 <= r && r < 16 && std::num::is_ilog(2, x, 15 - r));
+    lem_auto(ctlz_arg_nonzero::<i32>(x)) ctlz_arg_nonzero_i32(x: i32);
+        req true;
+        ens ctlz_arg_nonzero::<i32>(x) == (x != 0);
+    lem_auto(ctlz_result::<i32>(x, r)) ctlz_result_i32(x: i32, r: i32);
+        req 0 < x;
+        ens ctlz_result::<i32>(x, r) == (0 <= r && r < 32 && std::num::is_ilog(2, x, 31 - r));
+    lem_auto(ctlz_arg_nonzero::<i64>(x)) ctlz_arg_nonzero_i64(x: i64);
+        req true;
+        ens ctlz_arg_nonzero::<i64>(x) == (x != 0);
+    lem_auto(ctlz_result::<i64>(x, r)) ctlz_result_i64(x: i64, r: i32);
+        req 0 < x;
+        ens ctlz_result::<i64>(x, r) == (0 <= r && r < 64 && std::num::is_ilog(2, x, 63 - r));
+    lem_auto(ctlz_arg_nonzero::<i128>(x)) ctlz_arg_nonzero_i128(x: i128);
+        req true;
+        ens ctlz_arg_nonzero::<i128>(x) == (x != 0);
+    lem_auto(ctlz_result::<i128>(x, r)) ctlz_result_i128(x: i128, r: i32);
+        req 0 < x;
+        ens ctlz_result::<i128>(x, r) == (0 <= r && r < 128 && std::num::is_ilog(2, x, 127 - r));
+    lem_auto(ctlz_arg_nonzero::<isize>(x)) ctlz_arg_nonzero_isize(x: isize);
+        req true;
+        ens ctlz_arg_nonzero::<isize>(x) == (x != 0);
+    lem_auto(ctlz_result::<isize>(x, r)) ctlz_result_isize(x: isize, r: i32);
+        req 0 < x;
+        ens ctlz_result::<isize>(x, r) == (0 <= r && r < 64 && std::num::is_ilog(2, x, 63 - r));
+    @*/
+    unsafe fn ctlz_nonzero<T>(x: T) -> u32;
+    //@ req ctlz_arg_nonzero::<T>(x) == true;
+    //@ ens ctlz_result::<T>(x, result) == true;
+    //@ on_unwind_ens false;
+
 
     fn ub_checks() -> bool;
     //@ req true;
