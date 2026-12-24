@@ -1871,10 +1871,14 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
      architecture"). VeriFast verifies the fn once for all instantiations, so:
      - the fn's body assumes, at its start, that each array in the types of its real locals (the return place, the variables and
        temporaries that MIR declares) fits, unless the fn's precondition shows that it does not: then it is an error;
-     - each call of the fn with known type and const arguments must prove those conditions, instantiated (see verify_call).
+     - each call that the translator routes to the fn's body checks those conditions, instantiated (see verify_call): one that
+       depends on the caller's type or const parameters must be proved; one on a type that the caller wrote out in full is
+       refused only if it is known not to hold, and is otherwise trusted as below.
      A local whose type cannot be read here gets no assumption; laying it out then needs the fact (check_array_sizes_fit).
-     TRUSTED: a call that VeriFast does not check (from a crate that VeriFast does not verify, or through a trait bound, a fn
-     pointer or a closure) is taken to meet the condition: "a fn that is emitted obeys rustc's layout rule". Rustc checks the layout
+     TRUSTED: every call that the translator does not route to a known fn body is taken to meet the condition, including calls
+     from a crate that VeriFast does not verify, through a trait bound, a fn pointer or a closure, and static calls of a trait
+     method that are not resolved to one impl (e.g. a trait with a type parameter, or an array self type); and so is a condition
+     on a written-out type that is not known not to hold: "a fn that is emitted obeys rustc's layout rule". Rustc checks the layout
      of every local of every fn that it emits code for. It skips the check for a fn that the MIR inliner removes at all its call
      sites (-O2/-O3 with debuginfo below 2, or -Zmir-opt-level=4), and in const evaluation. So `cargo build --release` can build and
      run a program that calls such a fn at a type too big to lay out; for that program, this trust does not hold. *)
