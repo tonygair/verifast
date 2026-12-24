@@ -1095,6 +1095,49 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           };
     }
 
+  (* f16, f32, f64 (Ch28 F1): f32 is VeriFast's `float`, f64 its `double`, f16 the opaque struct `std::f16::F16` (std/lib.rsspec); f128 is not
+     supported. SOUNDNESS: every bit pattern is a valid value of these types and none has a safety invariant, so own is true (as for the
+     integer types); share is the plain fractured borrow of the value (rust_belt/general.rsspec, f32_share etc.). The values are opaque:
+     a float constant is `transmute_uint` of its bits (translate_scalar_int), and no float operation is modelled: VeriFast refuses arithmetic,
+     comparisons and casts on `float` and `double` (verifast1.ml, floating_point_fun_call_expr) and on std::f16::F16 (operation_expr);
+     negation needs a signed integer (tests/rust/float_op_*.rs). Sharing an f16 is not supported (no fractured-borrow content for it). *)
+  and float_ty_info (float_ty : D.float_ty) loc =
+    let open Ast in
+    let* name, vf_ty =
+      match float_ty with
+      | D.F16 -> Ok ("f16", StructTypeExpr (loc, Some "std::f16::F16", None, [], []))
+      | D.F32 -> Ok ("f32", ManifestTypeExpr (loc, Float))
+      | D.F64 -> Ok ("f64", ManifestTypeExpr (loc, Double))
+      | D.F128 -> Ast.static_error loc "The type f128 is not yet supported" None
+    in
+    let size = SizeofExpr (loc, TypeExpr vf_ty) in
+    let own _ _ = Ok (True loc) in
+    let fbc_name = name ^ "_full_borrow_content" in
+    let full_bor_content, shr =
+      if float_ty = D.F16 then
+        ( (fun _ _ -> Error "Expressing the full borrow content of an f16 is not yet supported"),
+          fun _ _ _ -> Error "Expressing the shared ownership of an f16 is not yet supported" )
+      else (RustBelt.simple_fbc loc fbc_name, simple_shr loc fbc_name)
+    in
+    let points_to tid l vid_op =
+      let* pat = RustBelt.Aux.vid_op_to_var_pat vid_op loc in
+      Ok (PointsTo (loc, l, RegularPointsTo, pat))
+    in
+    Ok
+      {
+        Mir.vf_ty;
+        interp =
+          RustBelt.
+            {
+              size;
+              own;
+              shr;
+              full_bor_content;
+              points_to;
+              pointee_fbc = None;
+            };
+      }
+
   and char_ty_info loc =
     let open Ast in
     let vf_ty =
@@ -2155,8 +2198,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | Int int_ty_cpn -> translate_int_ty int_ty_cpn loc
     | UInt u_int_ty_cpn -> translate_u_int_ty u_int_ty_cpn loc
     | Char -> Ok (char_ty_info loc)
-    | Float float_ty ->
-        Ast.static_error loc "Floating point types are not yet supported" None
+    | Float float_ty -> float_ty_info float_ty loc
     | Adt adt_ty_cpn -> translate_adt_ty adt_ty_cpn loc
     | Foreign -> Ast.static_error loc "Foreign types are not yet supported" None
     | RawPtr raw_ptr_ty_cpn -> translate_raw_ptr_ty raw_ptr_ty_cpn loc
@@ -10362,7 +10404,8 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       | te -> te
     in
     let is_simple = function
-      | Int (_, _) | Bool | RustChar | Str | UnionType _ (* `!` *) -> true
+      (* Float and Double: f32 and f64 (Ch28 F1); f16 is a struct type. *)
+      | Int (_, _) | Bool | RustChar | Str | UnionType _ (* `!` *) | Float | Double -> true
       | _ -> false
     in
     let has_known_head = function

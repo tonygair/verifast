@@ -5139,6 +5139,9 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       end;
       WMethodCall (l, className, methodName, signature, args, Static, [])
     else
+    (* Ch28 F1: in Rust, f32 and f64 values are opaque. Their operations are not modelled, so they are refused, whatever functions the program
+       declares (a Rust fn named, say, vf__float_eq must not become the meaning of `==`). *)
+    let () = if is_rust then static_error l "Floating-point operations are not supported" None in
     let g = "vf__" ^ prefix ^ "_" ^ fun_name in
     if funcmap == [] then static_error l "Cannot perform this floating-point operation in an annotation" None;
     if not (List.mem_assoc g funcmap) then static_error l (Printf.sprintf "Must include header <math.h> when using floating-point operations. (Pseudo-function %s not found.)" g) None;
@@ -5148,6 +5151,10 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     match t with
       Float|Double|LongDouble ->
       floating_point_fun_call_expr funcmap l t (string_of_operator operator) [TypedExpr (arg1, t); TypedExpr (arg2, t)]
+    (* Ch28 F1: Rust's f16 is the opaque struct std::f16::F16 (bin/rust/std/lib.rsspec). Its operations are float operations (e.g. `x == x`
+       is false for a NaN), not the structural ones of a struct, so they are refused, as are those of f32 and f64 (floating_point_fun_call_expr). *)
+    | StructType ("std::f16::F16", []) when is_rust ->
+      static_error l "Floating-point operations are not supported" None
     | _ -> WOperation (l, operator, [arg1; arg2], t)
   
   let next_temp_var_name =

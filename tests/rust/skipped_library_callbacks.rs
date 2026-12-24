@@ -50,9 +50,11 @@ unsafe impl GlobalAlloc for Alloc {
 #[global_allocator]
 static ALLOC: Alloc = Alloc;
 
-// Not listed: no library fn with a contract calls it.
-impl PartialEq for Bad {
-    fn eq(&self, _: &Bad) -> bool { true }
+// Not listed: no library fn with a contract calls it. (This was `impl PartialEq for Bad` until PartialEq::eq got a contract (Ch28 D1):
+// generic code can now call that impl through the contract, so it is listed.)
+impl std::ops::Not for Bad {
+    type Output = u32;
+    fn not(self) -> u32 { 0 }
 }
 
 unsafe fn unwrap(b: Bad) -> u32

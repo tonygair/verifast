@@ -677,6 +677,16 @@ verifast -ignore_ref_creation -allow_should_fail -allow_dead_code ch28_array_ind
 verifast -allow_should_fail -allow_dead_code partial_ord_ge.rs
 verifast -allow_should_fail -allow_dead_code zip_slices.rs
 verifast -allow_should_fail -allow_dead_code enumerate_slices.rs
+verifast -allow_should_fail -allow_dead_code float_values.rs
+verifast -allow_should_fail -allow_dead_code ops_traits_generic.rs
+!verifast float_op_f16_eq.rs
+!verifast float_op_f16_lt.rs
+!verifast float_op_f16_cast.rs
+!verifast float_f16_shared_ref.rs
+!verifast float_op_eq.rs
+!verifast float_op_add.rs
+!verifast float_op_to_int.rs
+!verifast float_f128.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code outcome_thin_pointer.rs
 verifast -allow_should_fail -allow_dead_code outcome_thin_pointer.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code outcome_thin_pointer_not_call.rs

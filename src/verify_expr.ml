@@ -3011,6 +3011,9 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           Bool -> Some "bool"
         | Int (signedness, FixedWidthRank k) when 0 <= k && k <= 4 -> Some ((if signedness = Signed then "i" else "u") ^ string_of_int (8 lsl k))
         | Int (signedness, PtrRank) -> Some (if signedness = Signed then "isize" else "usize")
+        (* Ch28 F1: f32 and f64 are as these (every bit pattern is a valid value; f32_full_borrow_content holds only the points-to). *)
+        | Float -> Some "f32"
+        | Double -> Some "f64"
         | _ -> None
       in
       match name_opt with

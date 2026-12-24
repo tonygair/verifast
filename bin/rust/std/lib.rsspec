@@ -100,9 +100,57 @@ mod ops {
         //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& [_](<Self>.share('a, t, self)) &*& <Args>.own(t, args);
         //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& < <Self as std::ops::FnOnce<Args>>::Output>.own(t, result);
         //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
-        
+
     }
-    
+
+    // TRUSTED (Ch28 D1, for the default `FloatExt::integer_decode`, generic over `Self::Int`). The contracts of a safe function
+    // with these signatures: the two operands are owned and given up, the result is owned, the token comes back, also after a
+    // panic. Nothing about the result. None of them has a default body, so an impl in the verified crate is checked against
+    // its contract (or, with -skip_specless_fns, reported as skipped); for an impl in std, a safe fn meets its type.
+    trait Shr<Rhs> {
+
+        type Output;
+
+        fn shr(self: Self, rhs: Rhs) -> <Self as std::ops::Shr<Rhs>>::Output;
+        //@ req thread_token(?t) &*& <Self>.own(t, self) &*& <Rhs>.own(t, rhs);
+        //@ ens thread_token(t) &*& < <Self as std::ops::Shr<Rhs>>::Output>.own(t, result);
+        //@ on_unwind_ens thread_token(t);
+
+    }
+
+    trait Shl<Rhs> {
+
+        type Output;
+
+        fn shl(self: Self, rhs: Rhs) -> <Self as std::ops::Shl<Rhs>>::Output;
+        //@ req thread_token(?t) &*& <Self>.own(t, self) &*& <Rhs>.own(t, rhs);
+        //@ ens thread_token(t) &*& < <Self as std::ops::Shl<Rhs>>::Output>.own(t, result);
+        //@ on_unwind_ens thread_token(t);
+
+    }
+
+    trait BitAnd<Rhs> {
+
+        type Output;
+
+        fn bitand(self: Self, rhs: Rhs) -> <Self as std::ops::BitAnd<Rhs>>::Output;
+        //@ req thread_token(?t) &*& <Self>.own(t, self) &*& <Rhs>.own(t, rhs);
+        //@ ens thread_token(t) &*& < <Self as std::ops::BitAnd<Rhs>>::Output>.own(t, result);
+        //@ on_unwind_ens thread_token(t);
+
+    }
+
+    trait BitOr<Rhs> {
+
+        type Output;
+
+        fn bitor(self: Self, rhs: Rhs) -> <Self as std::ops::BitOr<Rhs>>::Output;
+        //@ req thread_token(?t) &*& <Self>.own(t, self) &*& <Rhs>.own(t, rhs);
+        //@ ens thread_token(t) &*& < <Self as std::ops::BitOr<Rhs>>::Output>.own(t, result);
+        //@ on_unwind_ens thread_token(t);
+
+    }
+
     struct Range<Idx> {
         start: Idx,
         end: Idx,
@@ -457,12 +505,26 @@ mod cmp {
 
     @*/
 
+    // TRUSTED (Ch28 D1, for `bits >> n == Self::Int::ZERO` in the default `FloatExt::integer_decode`). The contract of a safe
+    // function with this signature, as for `partial_cmp` below: each reference is shared for its lifetime, and the tokens come
+    // back. Nothing about the answer. `eq` has no default body: every impl's own `eq` is checked against this contract (or, with
+    // -skip_specless_fns, reported as skipped). The default `ne` is not given a contract.
+    trait PartialEq<Rhs> {
+
+        fn eq<'a, 'b>(self: &'a Self, other: &'b Rhs) -> bool;
+        //@ req thread_token(?t) &*& [?qa]lifetime_token('a) &*& [_](<Self>.share('a, t, self)) &*& [?qb]lifetime_token('b) &*& [_](<Rhs>.share('b, t, other));
+        //@ ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qb]lifetime_token('b);
+        //@ on_unwind_ens thread_token(t) &*& [qa]lifetime_token('a) &*& [qb]lifetime_token('b);
+
+    }
+
     // TRUSTED (Ch28 H2, for `*x >= *y` on Ch28's big numbers). The contracts of a safe function with these signatures: each
     // reference is shared for its lifetime, and the tokens come back. `partial_cmp` has no default body: every impl's own
     // `partial_cmp` is checked against this contract (or, with -skip_specless_fns, reported as skipped). `ge` is the default
     // method; core (cmp.rs): `self.partial_cmp(other).is_some_and(Ordering::is_ge)`. It calls only Self's `partial_cmp`, with
     // the same two references, so it meets the same contract when `partial_cmp` does. An impl that overrides `ge` is checked
     // against this contract.
+
     trait PartialOrd<Rhs> {
 
         fn partial_cmp<'a, 'b>(self: &'a Self, other: &'b Rhs) -> std::option::Option<std::cmp::Ordering>;
@@ -512,6 +574,16 @@ mod cmp {
 mod num {
 
     struct TryFromIntError;
+
+    // core/src/num/mod.rs: `pub enum FpCategory { Nan, Infinite, Zero, Subnormal, Normal }` (derives Copy, Clone, PartialEq, Eq, Debug).
+    enum FpCategory {
+        Nan,
+        Infinite,
+        Zero,
+        Subnormal,
+        Normal,
+    }
+
 
     impl u32 {
 
@@ -3642,6 +3714,76 @@ mod boxed {
         fn assume_init(b: Box<std::mem::MaybeUninit<T>, A>) -> Box<T, A>;
         //@ req Box_in(?t, b, ?alloc_id, ?value) &*& std::mem::MaybeUninit::inner(value) == some(?value_);
         //@ ens Box_in(t, result, alloc_id, value_);
+
+    }
+
+}
+
+mod f16 {
+
+    // The type f16 (Ch28 F1): VeriFast has no 2-byte float type, so the MIR translator gives f16 this opaque struct type, F16, and so does
+    // the name `f16` in specs. Its values are not known, and neither is its size. Every bit pattern is a valid f16 and it has no
+    // safety invariant, so own is true (as for f32 and f64, rust_belt/general.rsspec). Sharing an f16 is not supported (the MIR
+    // translator refuses references to it).
+    struct F16;
+
+    //@ pred <F16>.own(t, v;) = true;
+
+    // TRUSTED (Ch28 D2, for the f16 impls of Ch28's `Float::to_bits` and `Float::classify`): as for f32 below. core (f16.rs):
+    // `to_bits` is `unsafe { mem::transmute(self) }`; `classify` is the same masks and match as f32's.
+    impl f16 {
+
+        fn to_bits(self: f16) -> u16;
+        //@ req true;
+        //@ ens true;
+        //@ on_unwind_ens false;
+
+        fn classify(self: f16) -> std::num::FpCategory;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::num::FpCategory>.own(t, result);
+        //@ on_unwind_ens false;
+
+    }
+
+}
+
+mod f32 {
+
+    // TRUSTED (Ch28 D2, for the f32 impls of Ch28's `Float::to_bits` and `Float::classify`): each returns, without touching memory
+    // and without a panic. Nothing is said about the result, but that `classify`'s is owned (every value of a fieldless enum is). core (f32.rs): `to_bits` is `unsafe { mem::transmute(self) }` ("`u32`
+    // is a plain old datatype so we can always transmute to it"); `classify` is `let b = self.to_bits(); match (b &
+    // Self::MANTISSA_MASK, b & Self::EXPONENT_MASK) { (0, Self::EXPONENT_MASK) => FpCategory::Infinite, (_, Self::EXPONENT_MASK) =>
+    // FpCategory::Nan, (0, 0) => FpCategory::Zero, (_, 0) => FpCategory::Subnormal, _ => FpCategory::Normal }`: masks and a match.
+    impl f32 {
+
+        fn to_bits(self: f32) -> u32;
+        //@ req true;
+        //@ ens true;
+        //@ on_unwind_ens false;
+
+        fn classify(self: f32) -> std::num::FpCategory;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::num::FpCategory>.own(t, result);
+        //@ on_unwind_ens false;
+
+    }
+
+}
+
+mod f64 {
+
+    // TRUSTED (Ch28 D2): as for f32. core (f64.rs): the same bodies, with u64.
+    impl f64 {
+
+        fn to_bits(self: f64) -> u64;
+        //@ req true;
+        //@ ens true;
+        //@ on_unwind_ens false;
+
+        fn classify(self: f64) -> std::num::FpCategory;
+        //@ req thread_token(?t);
+        //@ ens thread_token(t) &*& <std::num::FpCategory>.own(t, result);
+        //@ on_unwind_ens false;
 
     }
 

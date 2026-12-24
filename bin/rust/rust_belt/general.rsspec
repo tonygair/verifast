@@ -266,6 +266,22 @@ type_pred_def <u64>.share = u64_share;
 type_pred_def <u128>.share = u128_share;
 type_pred_def <usize>.share = usize_share;
 
+// f32, f64 (Ch28 F1). f32 is VeriFast's `float`, f64 its `double` (f16: prelude.rsspec, std_f16_). Every bit pattern is a valid
+// value of these types and none has a safety invariant, so own is true, as for the integer types; share is the plain fractured
+// borrow of the value. A float's value is opaque: nothing is known of it.
+pred f32_own(t: thread_id_t, v: f32;) = true;
+pred f64_own(t: thread_id_t, v: f64;) = true;
+pred_ctor f32_full_borrow_content(t: thread_id_t, l: *f32)(;) = *l |-> ?_;
+pred_ctor f64_full_borrow_content(t: thread_id_t, l: *f64)(;) = *l |-> ?_;
+pred f32_share(k: lifetime_t, t: thread_id_t, l: *f32) = [_]frac_borrow(k, f32_full_borrow_content(t, l));
+pred f64_share(k: lifetime_t, t: thread_id_t, l: *f64) = [_]frac_borrow(k, f64_full_borrow_content(t, l));
+type_pred_def <f32>.own = f32_own;
+type_pred_def <f64>.own = f64_own;
+type_pred_def <f32>.full_borrow_content = f32_full_borrow_content;
+type_pred_def <f64>.full_borrow_content = f64_full_borrow_content;
+type_pred_def <f32>.share = f32_share;
+type_pred_def <f64>.share = f64_share;
+
 lem close_ref_mut_own<'a, T: ?Sized>(t: thread_id_t, l: &'a mut T);
     req full_borrow('a, <T>.full_borrow_content(t, l));
     ens <&'a mut T>.own(t, l);

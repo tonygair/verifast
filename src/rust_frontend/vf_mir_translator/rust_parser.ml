@@ -112,6 +112,8 @@ let rec parse_type = function%parser
 | [ (l, Ident "char") ] -> ManifestTypeExpr (l, RustChar)
 | [ (l, Ident "f32" ) ] -> ManifestTypeExpr (l, Float)
 | [ (l, Ident "f64" ) ] -> ManifestTypeExpr (l, Double)
+(* f16 is the opaque struct std::f16::F16 of std/lib.rsspec, as the MIR translator gives it (Ch28 F1). *)
+| [ (l, Ident "f16" ) ] -> StructTypeExpr (l, Some "std::f16::F16", None, [], [])
 | [ (l, Ident "real" ) ] -> ManifestTypeExpr (l, RealType)
 | [ (l, Ident x); [%let l, x = parse_simple_path_rest l x];
     [%let t = function%parser
@@ -1175,6 +1177,8 @@ let rec parse_impl_rest l tparams = function%parser
     match tp with
     | IdentTypeExpr (lx, None, x) -> (lx, x, [])
     | ManifestTypeExpr (lx, tp) -> (lx, Printf.sprintf "<impl %s>" (Verifast0.rust_string_of_type tp), [])
+    (* `impl f16 { ... }` (f16 is the struct std::f16::F16, see parse_type): rustc names its items `<impl f16>::f`. *)
+    | StructTypeExpr (lx, Some "std::f16::F16", None, [], []) -> (lx, "<impl f16>", [])
     | ConstructedTypeExpr (lx, x, targs) -> (lx, x, targs)
     (* `impl<T> [T] { ... }`: rustc names its items `<impl [T]>::f` *)
     | SliceTypeExpr (lx, elemTp) -> (lx, Printf.sprintf "<impl [%s]>" (string_of_type_expr elemTp), [])
