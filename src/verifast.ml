@@ -2822,6 +2822,15 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           Some u, Some r when unwind_paths_checked && ctxt#query (ctxt#mk_eq r (unwinding_term ())) ->
           (* G1 step 1: a panic in this pass of the body (`return unwinding()`). *)
           free_locals endBodyLoc h' tenv env !locals_to_free $. fun h' _ ->
+          (* SOUNDNESS (local-outlives, attack e01/e02). The path after the panic leaves the loop with the environment of the loop's
+             entry, where a local that came to life in this pass has no storage, so nothing would free it when the function ends:
+             memory that the loop's on_unwind_ens took from it would outlive it (and the function). So its memory is taken here,
+             before on_unwind_ens is consumed, as on the normal exit (exit_loop); it must be whole. *)
+          let new_locals =
+            storage_locals env |> List.filter (fun (x, _, state) ->
+              (state == storage_live || state == storage_dying) && (match storage_state x env_head with Some state' -> state' == storage_dead | None -> false))
+          in
+          free_locals endBodyLoc h' tenv env (List.map (fun (x, is_const, _) -> (x, is_const)) new_locals) $. fun h' _ ->
           check_unwind_post u h' env
         | _ ->
           (* G1 (approved design): without an on_unwind_ens, a panic that leaves the body by `return unwinding()` is refused.
