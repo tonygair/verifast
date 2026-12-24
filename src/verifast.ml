@@ -226,9 +226,12 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
       Some state -> Some state
     | None -> try_assoc (storage_key x true) env
 
+  (* A new binding goes in front and hides the old one (lookups take the first), as an assignment does. The old one is not
+     removed: a requires/ensures loop finds its own old_x bindings by their position from the end (remove_own_bindings), and
+     removing a binding behind them would move them. *)
   let set_storage_state x is_const state env =
     let key = storage_key x is_const in
-    (key, state)::List.filter (fun (y, _) -> y <> key) env
+    (key, state)::env
 
   (* h_after, with the chunks that were in h_before in the order that they had there. Taking a chunk out of the heap changes the order of the others, and a proof
      can depend on it: where more than one chunk matches, the first is used. Each chunk is moved, never copied, so this is a permutation of h_after. *)
@@ -766,7 +769,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
         let addr = get_unique_var_symb_non_ghost (x ^ "_addr") (PtrType Void) in
         (* The new memory goes to the end of the heap, as if x had been declared at the start of the body. *)
         produce_c_object l (if is_const then real_half else real_unit) addr t eval_h Uninitialized true true [] env $. fun h_new env ->
-        cont (h @ h_new) (set_storage_state x is_const storage_live ((x, addr)::List.filter (fun (y, _) -> y <> x) env))
+        cont (h @ h_new) (set_storage_state x is_const storage_live ((x, addr)::env))
       end
     | ExprStmt (CallExpr (l, "#storage_dead", [], [], [LitPat (Var (_, x))], Static)) when dialect = Some Rust ->
       begin match List.find_opt (fun (y, _, _) -> y = x) (storage_locals env) with
@@ -2685,7 +2688,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               let t = match List.assoc x tenv with RefType t -> t | _ -> assert false in
               let addr = List.assoc x env' in
               produce_c_object l (if is_const then real_half else real_unit) addr t eval_h Uninitialized true true h env $. fun h env ->
-              iter h (set_storage_state x is_const storage_live ((x, addr)::List.filter (fun (y, _) -> y <> x) env)) new_locals
+              iter h (set_storage_state x is_const storage_live ((x, addr)::env)) new_locals
           in
           iter h env new_locals
         in
@@ -3650,7 +3653,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                   begin fun env (x, is_const, state, same_addr) ->
                     let env = set_storage_state x is_const state env in
                     if same_addr then env else
-                    (x, get_unique_var_symb_non_ghost (x ^ "_addr") (PtrType Void))::List.filter (fun (y, _) -> y <> x) env
+                    (x, get_unique_var_symb_non_ghost (x ^ "_addr") (PtrType Void))::env
                   end
                   env !recorded
             in
