@@ -4415,6 +4415,30 @@ use rustc_span::RemapPathScopeComponents;
             Self::is_or_has_unsafe_cell(tcx, typing_env, ty, false, &mut std::collections::HashSet::new())
         }
 
+        /// Whether this is `slice::from_raw_parts::<T>` (core's `slice::raw::from_raw_parts`, also reached as `std::slice::from_raw_parts`),
+        /// for a T that is or has an UnsafeCell. SOUNDNESS (G258): its contract asks for slice_ref_initialized, which does not show that the
+        /// memory of such elements is there (`&*ptr::slice_from_raw_parts(..)` asks for it: create_slice_ref_cells_raw). A type parameter
+        /// does not count, as for `&*p` (see place_is_cell_struct) and for NonNull::as_ref.
+        fn is_slice_from_raw_parts_of_cells(
+            tcx: TyCtxt<'tcx>,
+            typing_env: ty::TypingEnv<'tcx>,
+            def_id: rustc_hir::def_id::DefId,
+            substs: ty::GenericArgsRef<'tcx>,
+        ) -> bool {
+            let is_from_raw_parts = tcx.item_name(def_id).as_str() == "from_raw_parts"
+                // The path in the crate that defines it: it does not depend on how this crate names it.
+                && tcx.lang_items().sized_trait().is_some_and(|sized| sized.krate == def_id.krate)
+                && tcx.def_path(def_id).to_string_no_crate_verbose() == "::slice::raw::from_raw_parts";
+            if !is_from_raw_parts {
+                return false;
+            }
+            let Some(ty) = substs.types().next() else { return false };
+            let ty = tcx
+                .try_normalize_erasing_regions(typing_env, ty::Unnormalized::new_wip(ty))
+                .unwrap_or(ty);
+            Self::is_or_has_unsafe_cell(tcx, typing_env, ty, false, &mut std::collections::HashSet::new())
+        }
+
         fn encode_rvalue(
             tcx: TyCtxt<'tcx>,
             enc_ctx: &mut EncCtx<'tcx, 'a>,
@@ -4998,6 +5022,12 @@ use rustc_span::RemapPathScopeComponents;
             if let ty::TyKind::FnDef(def_id, substs) = func.ty(&enc_ctx.body().local_decls, tcx).kind() {
                 let typing_env = enc_ctx.body().typing_env(tcx);
                 fn_call_data_cpn.set_is_as_ref_of_cells(Self::is_nonnull_as_ref_of_cells(
+                    tcx,
+                    typing_env,
+                    *def_id,
+                    substs.skip_binder(),
+                ));
+                fn_call_data_cpn.set_is_from_raw_parts_of_cells(Self::is_slice_from_raw_parts_of_cells(
                     tcx,
                     typing_env,
                     *def_id,

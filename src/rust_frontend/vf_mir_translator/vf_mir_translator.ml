@@ -3775,6 +3775,25 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           (bounds_unknown_get fn_call_data_cpn)
           ~resolved_local_impl_item:(resolved_local_impl_item_get fn_call_data_cpn) ()
       in
+      (* SOUNDNESS (G258): slice::from_raw_parts for an element type that is or has an UnsafeCell. Its contract asks for
+         slice_ref_initialized, which does not show that the memory of such elements is there. So the call is checked against
+         std::slice::from_raw_parts_cells (std/lib.rsspec), which also asks for the memory, as create_slice_ref_cells_raw does for
+         `&*ptr::slice_from_raw_parts(..)`. Any other form of the call is refused. *)
+      let fn_call_rexpr =
+        if not (is_from_raw_parts_of_cells_get fn_call_data_cpn) then fn_call_rexpr
+        else
+          let cells_name = "std::slice::from_raw_parts_cells" in
+          match fn_call_rexpr with
+          | FnCallOutcome (Ast.CallExpr (l, "std::slice::from_raw_parts", targs, pats0, pats, binding)) ->
+              FnCallOutcome (Ast.CallExpr (l, cells_name, targs, pats0, pats, binding))
+          | FnCallResult (Ast.CallExpr (l, "std::slice::from_raw_parts", targs, pats0, pats, binding)) ->
+              FnCallResult (Ast.CallExpr (l, cells_name, targs, pats0, pats, binding))
+          | _ ->
+              Ast.static_error fn_loc
+                "slice::from_raw_parts for an element type that is or has an UnsafeCell is supported only as a direct call of \
+                 std::slice::from_raw_parts. Write `&*ptr::slice_from_raw_parts(data, len)` instead, which asks for the memory."
+                None
+      in
       (* T5, Approved 2026-12-15: the S of an `on_unwind` block for this call, on its unwinding branch (see `on_unwind_branch`). *)
       let on_unwind_stmts =
         match fn_call_rexpr with

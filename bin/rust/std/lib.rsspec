@@ -1937,9 +1937,23 @@ mod slice {
     // reads of `len` consecutive initialized values of type T, which must not be mutated for 'a (except inside an UnsafeCell), of at most
     // isize::MAX bytes in all. The body is `&*ptr::slice_from_raw_parts(data, len)`, so this is the contract of create_slice_ref: the caller
     // sets up the new slice (precreate_slice_ref), which shows that the elements are there.
+    // SOUNDNESS (G258, 2026-12-24): not for a T that is or has an UnsafeCell. For such a T, ref_initialized can be closed without the
+    // memory, so this contract alone would make a slice of freed memory. VeriFast checks such a call against from_raw_parts_cells below
+    // (is_slice_from_raw_parts_of_cells in the MIR exporter). As for `&*p`, a type parameter T does not count.
     unsafe fn from_raw_parts<'a, T>(data: *const T, len: usize) -> &'a [T];
     //@ req slice_ref_precreated_token::<T>(data, len, ?p) &*& [?f]slice_ref_initialized::<T>(p, len) &*& slice_ptr_valid::<T>(data, len) == true;
     //@ ens [f]slice_ref_initialized::<T>(p, len) &*& result as *T == p &*& result.len() == len;
+    //@ on_unwind_ens false;
+
+    // SOUNDNESS (G258, 2026-12-24). Not a std fn: the contract that VeriFast uses for a call of from_raw_parts whose T is or has an
+    // UnsafeCell. It is from_raw_parts with one more condition, as create_slice_ref_cells_raw is for create_slice_ref: the caller has to
+    // show that the memory of all elements is there, with a fraction of it, and gets the same back. A program cannot call it by name.
+    unsafe fn from_raw_parts_cells<'a, T>(data: *const T, len: usize) -> &'a [T];
+    /*@
+    req slice_ref_precreated_token::<T>(data, len, ?p) &*& [?f]slice_ref_initialized::<T>(p, len) &*& slice_ptr_valid::<T>(data, len) == true &*&
+        [?g]data[..len] |-?-> ?vs;
+    @*/
+    //@ ens [f]slice_ref_initialized::<T>(p, len) &*& [g]data[..len] |-?-> vs &*& result as *T == p &*& result.len() == len;
     //@ on_unwind_ens false;
 
     /*@
