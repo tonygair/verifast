@@ -692,6 +692,8 @@ verifast -allow_should_fail -allow_dead_code partial_ord_ge.rs
 verifast -allow_should_fail -allow_dead_code zip_slices.rs
 verifast -allow_should_fail -allow_dead_code enumerate_slices.rs
 verifast -allow_should_fail -allow_dead_code float_values.rs
+verifast -allow_dead_code float_enum_field.rs
+verifast -ignore_unwind_paths -allow_dead_code float_enum_field.rs
 verifast -allow_should_fail -allow_dead_code ops_traits_generic.rs
 !verifast float_op_f16_eq.rs
 !verifast float_op_f16_lt.rs

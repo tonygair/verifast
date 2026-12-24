@@ -3728,6 +3728,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
             let rec type_is_inhabited tp =
               match tp with
                 Bool | Int (_, _) | RustChar | RealType | PtrType _ | RustRefType _ | ObjType _ | ArrayType _ | BoxIdType | HandleIdType | AnyType | AbstractType _ | Str | Slice _ -> true
+              | Float | Double | LongDouble -> true (* Ch28 F1: a float has values (any bit pattern); was a match failure (attack N1) *)
               | GhostTypeParam _ -> true  (* Should be checked at instantiation site. *)
               | PredType (tps, pts, _, _) -> true
               | PureFuncType (t1, t2) -> type_is_inhabited t2
@@ -3775,6 +3776,7 @@ module VerifyProgram1(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               Bool -> Some []
             | GhostTypeParam x -> Some [x]
             | Int (_, _) | RustChar | RealType | PtrType _ | RustRefType _ | PredType (_, _, _, _) | ObjType _ | ArrayType _ | BoxIdType | HandleIdType | AnyType | AbstractType _ | Str | Slice _ -> None
+            | Float | Double | LongDouble -> None (* Ch28 F1: finitely many values (bit patterns); not claimed infinite, as for Int (attack N1) *)
             | PureFuncType (_, _) -> None (* CAVEAT: This assumes we do *not* have extensionality *)
             | ProjectionType _ when dialect = Some Rust -> None (* Not known (G284) *)
             | CellType t | ManuallyDropType t -> type_is_infinite t (* its values are t's *)
