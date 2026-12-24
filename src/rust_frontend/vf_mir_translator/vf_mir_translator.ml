@@ -46,6 +46,12 @@ let spec_crate_names : string list ref = ref []
    `closureSigParentLifetimes`); see `closures_with_lifetimes_paths` *)
 let closure_sig_parent_lifetimes : (string * string list) list ref = ref []
 
+(* SOUNDNESS: the verified closures with a region that rustc inferred (`'<call>:…` in `closure_sig_parent_lifetimes`) that a call has
+   already been accepted for. Such a closure is accepted only at the one call of which its expression is an argument, which the mark
+   names by its span. But two instances of one macro put two calls at one span; a closure of the first instance can reach the second
+   (in a value whose type mentions it). So each such closure is accepted at one call only: a second call with that span is refused. *)
+let inferred_closures_accepted : string list ref = ref []
+
 (* The def path of the item (fn or closure) whose body a closure is in *)
 let closure_parent_path (def_path : string) =
   let suffix = "::{closure#" in
@@ -3182,14 +3188,30 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               not (List.mem "?" parent_lfts) && (parent_lfts = [] || List.for_all in_parent closures)
               && List.for_all is_this_call call_marks
             in
+            (* The closures accepted here because of a `'<call>` mark: each only once (see `inferred_closures_accepted`). *)
+            let inferred_closures =
+              List.filter
+                (fun c -> List.exists (String.starts_with ~prefix:"'<call>") (Option.value ~default:[] (List.assoc_opt c !closure_sig_parent_lifetimes)))
+                closures
+            in
+            let inferred_once = not (List.exists (fun c -> List.mem c !inferred_closures_accepted) inferred_closures) in
             if call_loc <> Ast.DummyLoc && is_spec_crate_path name && List.for_all generic_arg_is_std_only (substs @ real_substs)
-               && parent_lfts_ok
-            then `Held parent_lfts
+               && parent_lfts_ok && inferred_once && !Rust_parser.enclosing_fn_path <> None
+            then begin
+              inferred_closures_accepted := inferred_closures @ !inferred_closures_accepted;
+              `Held parent_lfts
+            end
             else `Refused
         | _ -> `None
       in
-      begin match lifetime_closure_call with
-        `Held parent_lfts -> Ast.rust_calls_holding_lifetimes := (call_loc, parent_lfts) :: !Ast.rust_calls_holding_lifetimes
+      begin match lifetime_closure_call, !Rust_parser.enclosing_fn_path with
+        `Held parent_lfts, Some fn_path ->
+        (* SOUNDNESS: keyed by the calling body and the location (see `Ast.rust_calls_holding_lifetimes`); two calls at one location
+           in one body get the union of their lists. *)
+        let key = (TrName.translate_def_path fn_path, call_loc) in
+        let old = Option.value ~default:[] (List.assoc_opt key !Ast.rust_calls_holding_lifetimes) in
+        Ast.rust_calls_holding_lifetimes :=
+          (key, List.sort_uniq compare (old @ parent_lfts)) :: List.remove_assoc key !Ast.rust_calls_holding_lifetimes
       | _ -> ()
       end;
       if has_closure_substs || lifetime_closure_call = `Refused then
@@ -11694,7 +11716,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let bodies_cpn = bodies_cpn @ closure_bodies_cpn in
       verified_closure_paths := List.map BodyRd.def_path_get closure_bodies_cpn;
       closure_sig_parent_lifetimes :=
-        List.map (fun body_cpn -> (BodyRd.def_path_get body_cpn, BodyRd.closure_sig_parent_lifetimes_get_list body_cpn)) closure_bodies_cpn;      local_root_names :=
+        List.map (fun body_cpn -> (BodyRd.def_path_get body_cpn, BodyRd.closure_sig_parent_lifetimes_get_list body_cpn)) closure_bodies_cpn;
+      inferred_closures_accepted := [];
+      local_root_names :=
         (let first path = match String.index_opt path ':' with Some i -> String.sub path 0 i | None -> path in
          List.map first
            (List.filter_map (function Ast.ModuleDecl (_, name, _, _) -> Some name | _ -> None) module_decls
