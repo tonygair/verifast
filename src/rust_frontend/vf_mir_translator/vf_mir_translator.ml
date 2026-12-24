@@ -10381,6 +10381,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     | ( Const { kind = Value { ty = { kind = UInt USize }; val_tree = Leaf { data = n1 } } },
         Const { kind = Value { ty = { kind = UInt USize }; val_tree = Leaf { data = n2 } } } ) ->
         if n1 = n2 then Some env else None
+    (* A const parameter of the impl, e.g. N in `impl<const N: usize> Tr for S<N>`: it matches any constant, once. *)
+    | Const { kind = Param { name } }, Const c2 ->
+        begin match List.assoc_opt name env.const_env with
+        | None -> Some { env with const_env = (name, c2) :: env.const_env }
+        | Some c1' -> if c1' = c2 then Some env else None
+        end
     | Const c1, Const c2 -> None (* TODO *)
     (* Different kinds of arguments, e.g. a parameter N of an impl in an .rsspec file (always taken to be a type
        parameter) and a const argument: not supported, so they do not match. *)

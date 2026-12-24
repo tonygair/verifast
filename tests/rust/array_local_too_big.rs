@@ -187,6 +187,39 @@ unsafe fn generic_caller<const M: usize>() -> usize
     unknown_n::<M>() //~should_fail
 }
 
+// A const parameter of an impl: a static call is routed to the impl's fn, so the call checks its condition.
+trait Tr {
+    unsafe fn m(x: u8) -> usize;
+    //@ req true;
+    //@ ens result <= isize::MAX;
+}
+
+struct S<const N: usize>;
+
+impl<const N: usize> Tr for S<N> {
+    unsafe fn m(x: u8) -> usize
+    //@ req true;
+    //@ ens result <= isize::MAX;
+    {
+        let b: [u8; N];
+        N
+    }
+}
+
+unsafe fn impl_const_caller() -> usize
+//@ req true;
+//@ ens result <= isize::MAX;
+{
+    <S<{ usize::MAX }> as Tr>::m(0) //~should_fail
+}
+
+unsafe fn impl_const_caller_small() -> usize
+//@ req true;
+//@ ens result <= isize::MAX;
+{
+    <S<16> as Tr>::m(0)
+}
+
 // A generic element type of unknown size.
 struct Big { x: [u8; 4096] }
 

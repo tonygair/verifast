@@ -1873,10 +1873,11 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        temporaries that MIR declares) fits, unless the fn's precondition shows that it does not: then it is an error;
      - each call of the fn with known type and const arguments must prove those conditions, instantiated (see verify_call).
      A local whose type cannot be read here gets no assumption; laying it out then needs the fact (check_array_sizes_fit).
-     TRUSTED: a call that VeriFast does not see (from a crate that VeriFast does not verify, or through a trait, a fn pointer or a
-     closure) is taken to meet the condition. Rustc's layout check is that condition; rustc does not always run it at -O for a local
-     that MIR optimizations remove (an unused local of type [u8; usize::MAX] builds and runs), and such a program is taken to be
-     outside the language: its fn is instantiated at a type that cannot be laid out. *)
+     TRUSTED: a call that VeriFast does not check (from a crate that VeriFast does not verify, or through a trait bound, a fn
+     pointer or a closure) is taken to meet the condition: "a fn that is emitted obeys rustc's layout rule". Rustc checks the layout
+     of every local of every fn that it emits code for. It skips the check for a fn that the MIR inliner removes at all its call
+     sites (-O2/-O3 with debuginfo below 2, or -Zmir-opt-level=4), and in const evaluation. So `cargo build --release` can build and
+     run a program that calls such a fn at a type too big to lay out; for that program, this trust does not hold. *)
   let rust_layout_types_table : (string, type_ list) Hashtbl.t = Hashtbl.create 32
 
   let rust_layout_types g tparams ss =
