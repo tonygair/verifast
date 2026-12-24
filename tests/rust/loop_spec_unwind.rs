@@ -154,8 +154,8 @@ unsafe fn for_nested(a: usize, b: usize, p: *mut i32)
 {
     for x in [a, b] {
         /*@
-        req thread_token(t) &*& iter |-> ?it &*& iter_1 |-?-> _ &*& <std::array::IntoIter<usize, 2>>.own(t, it) &*& *p |-> ?v &*& v == 1 || v == 2;
-        ens thread_token(t) &*& iter |-> _ &*& iter_1 |-?-> _ &*& *p |-> ?w &*& w == 1 || w == 2;
+        req thread_token(t) &*& iter |-> ?it &*& <std::array::IntoIter<usize, 2>>.own(t, it) &*& *p |-> ?v &*& v == 1 || v == 2;
+        ens thread_token(t) &*& iter |-> _ &*& *p |-> ?w &*& w == 1 || w == 2;
         @*/
         for _y in 0..x {
             /*@
@@ -174,8 +174,8 @@ unsafe fn for_nested_unwind(a: usize, b: usize, p: *mut i32)
 {
     for x in [a, b] {
         /*@
-        req thread_token(t) &*& iter |-> ?it &*& iter_1 |-?-> _ &*& <std::array::IntoIter<usize, 2>>.own(t, it) &*& *p |-> _;
-        ens thread_token(t) &*& iter |-> _ &*& iter_1 |-?-> _ &*& *p |-> _;
+        req thread_token(t) &*& iter |-> ?it &*& <std::array::IntoIter<usize, 2>>.own(t, it) &*& *p |-> _;
+        ens thread_token(t) &*& iter |-> _ &*& *p |-> _;
         @*/
         for _y in 0..x {
             /*@

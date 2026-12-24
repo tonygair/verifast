@@ -237,7 +237,7 @@ unsafe fn in_loop(q: *mut i32)
 {
     let mut i = 0;
     loop {
-        //@ inv thread_token(t) &*& *q |-> _ &*& [1/2]g |-> _ &*& 0 <= i &*& i <= 3;
+        //@ inv thread_token(t) &*& *q |-> _ &*& 0 <= i &*& i <= 3;
         let g = Loud { n: 0 };
         //@ close <Loud>.own(t, g);
         step(q);
@@ -253,7 +253,7 @@ unsafe fn in_loop_wrong(q: *mut i32)
 {
     let mut i = 0;
     loop {
-        //@ inv thread_token(t) &*& *q |-> _ &*& [1/2]g |-> _ &*& 0 <= i &*& i <= 3;
+        //@ inv thread_token(t) &*& *q |-> _ &*& 0 <= i &*& i <= 3;
         let g = Loud { n: 0 };
         //@ close <Loud>.own(t, g);
         step(q);

@@ -381,7 +381,7 @@ unsafe fn in_loop(p: *mut i32, q: *mut i32)
 {
     let mut i = 0;
     loop {
-        //@ inv thread_token(t) &*& *p |-> _ &*& *q |-> _ &*& [1/2]g |-> _ &*& 0 <= i &*& i <= 3;
+        //@ inv thread_token(t) &*& *p |-> _ &*& *q |-> _ &*& 0 <= i &*& i <= 3;
         let g = Loud { p };
         step(q);
         if i == 3 { break; }
@@ -396,7 +396,7 @@ unsafe fn in_loop_step_wrong(p: *mut i32, q: *mut i32)
 {
     let mut i = 0;
     loop {
-        //@ inv thread_token(t) &*& *p |-> _ &*& *q |-> _ &*& [1/2]g |-> _ &*& 0 <= i &*& i <= 3;
+        //@ inv thread_token(t) &*& *p |-> _ &*& *q |-> _ &*& 0 <= i &*& i <= 3;
         let g = Loud { p };
         step(q);
         if i == 3 { break; }
@@ -411,7 +411,7 @@ unsafe fn in_loop_drop_wrong(p: *mut i32, q: *mut i32)
 {
     let mut i = 0;
     loop {
-        //@ inv thread_token(t) &*& *p |-> _ &*& *q |-> _ &*& [1/2]g |-> _ &*& 0 <= i &*& i <= 3;
+        //@ inv thread_token(t) &*& *p |-> _ &*& *q |-> _ &*& 0 <= i &*& i <= 3;
         let g = Loud { p };
         step(q);
         if i == 3 { break; }
@@ -459,8 +459,8 @@ unsafe fn in_for(a: usize, b: usize, p: *mut i32, q: *mut i32)
 {
     for _x in [a, b] {
         /*@
-        req thread_token(t) &*& iter |-> ?it &*& <std::array::IntoIter<usize, 2>>.own(t, it) &*& [1/2]g |-> _ &*& *p |-> 7 &*& *q |-> 1;
-        ens thread_token(t) &*& iter |-> _ &*& [1/2]g |-> _ &*& *p |-> ?v &*& *q |-> ?w &*&
+        req thread_token(t) &*& iter |-> ?it &*& <std::array::IntoIter<usize, 2>>.own(t, it) &*& *p |-> 7 &*& *q |-> 1;
+        ens thread_token(t) &*& iter |-> _ &*& *p |-> ?v &*& *q |-> ?w &*&
             v == 7 && w == 1 || v == 7 && w == 2 || v == 8 && w == 1;
         @*/
         let g = Loud { p };
@@ -475,8 +475,8 @@ unsafe fn in_for_drop_wrong(a: usize, b: usize, p: *mut i32, q: *mut i32)
 {
     for _x in [a, b] {
         /*@
-        req thread_token(t) &*& iter |-> ?it &*& <std::array::IntoIter<usize, 2>>.own(t, it) &*& [1/2]g |-> _ &*& *p |-> 7 &*& *q |-> 1;
-        ens thread_token(t) &*& iter |-> _ &*& [1/2]g |-> _ &*& *p |-> ?v &*& *q |-> ?w &*&
+        req thread_token(t) &*& iter |-> ?it &*& <std::array::IntoIter<usize, 2>>.own(t, it) &*& *p |-> 7 &*& *q |-> 1;
+        ens thread_token(t) &*& iter |-> _ &*& *p |-> ?v &*& *q |-> ?w &*&
             v == 7 && w == 1 || v == 7 && w == 2; //~should_fail
         @*/
         let g = Loud { p };
@@ -491,8 +491,8 @@ unsafe fn in_for_step_wrong(a: usize, b: usize, p: *mut i32, q: *mut i32)
 {
     for _x in [a, b] {
         /*@
-        req thread_token(t) &*& iter |-> ?it &*& <std::array::IntoIter<usize, 2>>.own(t, it) &*& [1/2]g |-> _ &*& *p |-> 7 &*& *q |-> 1;
-        ens thread_token(t) &*& iter |-> _ &*& [1/2]g |-> _ &*& *p |-> ?v &*& *q |-> ?w &*&
+        req thread_token(t) &*& iter |-> ?it &*& <std::array::IntoIter<usize, 2>>.own(t, it) &*& *p |-> 7 &*& *q |-> 1;
+        ens thread_token(t) &*& iter |-> _ &*& *p |-> ?v &*& *q |-> ?w &*&
             v == 7 && w == 1 || v == 8 && w == 1; //~should_fail
         @*/
         let g = Loud { p };
