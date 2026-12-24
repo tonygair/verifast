@@ -4845,11 +4845,17 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             when (match cast_data.kind, cast_data.operand_ty.kind, cast_data.ty.kind with
                   | _, Adt { id = { name = "std::ptr::Unique" | "core::ptr::Unique" } }, _ -> false
                   | Transmute, Adt { id }, RawPtr _ ->
-                    (* Only a struct of this crate whose one field that is not a PhantomData is `pointer: NonNull<_>`: PhantomData
-                       has size 0 and alignment 1, so that struct is the pointer, at offset 0, whatever its repr. *)
+                    (* Only a struct of this crate whose one field that is not a PhantomData is `pointer: NonNull<_>`, and that
+                       has no align(N) (nor repr(simd)): PhantomData has size 0 and alignment 1, and repr(packed) is refused for
+                       every struct, so that struct is the pointer, at offset 0, with the pointer's size and alignment, for
+                       repr(Rust), repr(C) and repr(transparent). An align(N) could make it larger than the pointer. *)
                     let name = TrName.translate_def_path (translate_adt_def_id id) in
+                    let no_explicit_align attrs =
+                      List.for_all (function Ast.RustExplicitAlign -> false | Ast.RustReprCLayout n -> n <= 1 | _ -> true) attrs
+                    in
                     begin match List.find_opt (fun (a : Mir.adt_def_tr) -> a.name = name) Args.body_tr_defs_ctx.adt_defs with
-                    | Some { fds_no_zst = [ { name = "pointer"; ty = { vf_ty = Ast.StructTypeExpr (_, Some "std::ptr::NonNull", _, _, _) } } ] } -> true
+                    | Some { fds_no_zst = [ { name = "pointer"; ty = { vf_ty = Ast.StructTypeExpr (_, Some "std::ptr::NonNull", _, _, _) } } ];
+                             def = Ast.Struct (_, _, _, _, attrs) } -> no_explicit_align attrs
                     | _ -> false
                     end
                   | _ -> false) ->
@@ -4861,8 +4867,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                the pointer of a NonNull (it is in rust_translator_pure_funcs, verifast1.ml, for this use; a call of the method
                NonNull::<T>::as_ptr has another name). rustc does NOT check the layout of field 0: ElaborateBoxDerefs transmutes the
                whole field, whatever it is. So the rule checks it here, in the guard above: the cast is a Transmute to a raw pointer,
-               and field 0 is a struct of this crate whose only field that is not a PhantomData is `pointer: NonNull<_>`. Then field 0
-               is exactly that NonNull at offset 0, and NonNull<T> is repr(transparent) over *const T. Any other field 0 (two
+               and field 0 is a struct of this crate whose only field that is not a PhantomData is `pointer: NonNull<_>`, with no
+               align(N) or repr(simd) (repr(packed) is refused for every struct). Then field 0 is exactly that NonNull at offset 0,
+               with its size, and NonNull<T> is repr(transparent) over *const T. Any other field 0 (two
                pointers, a length, ...) is not matched and goes to the arm below, which refuses it. The pointee of `pointer` must
                be the T of the Box: otherwise `NonNull::as_ptr` has the wrong type and VeriFast refuses the cast. *)
             let id = translate_local_decl_id_ local.name in
