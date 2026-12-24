@@ -589,7 +589,7 @@ let nonnull_ref_fn name mutability: string * body =
     };
     generics=[{name="T"; kind=Type}; {name="'a"; kind=Lifetime}];
     clauses=[];
-    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
+    freeze_tparams=[]; copy_tys=[]; implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false; is_derived=false;
     visibility=Public;
   }
@@ -847,7 +847,7 @@ let fns_to_be_inlined: (string * body) list =
         {name="A"; kind=Type};
       ];
       clauses=[];
-      freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
+      freeze_tparams=[]; copy_tys=[]; implemented_trait_fn=""; is_trait_fn=false;
       is_drop_fn=false; is_derived=false;
       visibility=Public;
     }
@@ -946,7 +946,7 @@ let fns_to_be_inlined: (string * body) list =
       {name="A"; kind=Type};
     ];
     clauses=[];
-    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
+    freeze_tparams=[]; copy_tys=[]; implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false; is_derived=false;
     visibility=Public;
   }
@@ -1186,7 +1186,7 @@ let fns_to_be_inlined: (string * body) list =
       {name="F"; kind=Type};
     ];
     clauses=[];
-    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
+    freeze_tparams=[]; copy_tys=[]; implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false; is_derived=false;
     visibility=Public;
   });
@@ -1425,7 +1425,7 @@ let fns_to_be_inlined: (string * body) list =
       {name="O"; kind=Type};
     ];
     clauses=[];
-    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
+    freeze_tparams=[]; copy_tys=[]; implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false; is_derived=false;
     visibility=Public;
   });
@@ -1642,7 +1642,7 @@ let fns_to_be_inlined: (string * body) list =
       {name="F"; kind=Type};
     ];
     clauses=[];
-    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
+    freeze_tparams=[]; copy_tys=[]; implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false; is_derived=false;
     visibility=Public;
   });
@@ -1823,7 +1823,7 @@ let fns_to_be_inlined: (string * body) list =
       {name="F"; kind=Type};
     ];
     clauses=[];
-    freeze_tparams=[]; implemented_trait_fn=""; is_trait_fn=false;
+    freeze_tparams=[]; copy_tys=[]; implemented_trait_fn=""; is_trait_fn=false;
     is_drop_fn=false; is_derived=false;
     visibility=Public;
   }
@@ -2250,12 +2250,54 @@ let check_local_tys_match (local_tys0: local_tys) x0 (local_tys1: local_tys) x1 
   if ty0 <> ty1 then
     failwith (Printf.sprintf "The types of the locals %s and %s do not match: %s versus %s" (string_of_lv_path x0) (string_of_lv_path x1) (string_of_ty ty0) (string_of_ty ty1))
 
+(* A parameter declared `mut` that the function never mutates means the same without `mut`. VeriFast gives a function only half of the
+   permission for a parameter that is not `mut`, so a verified version may have to add it. So treat shared references to such a
+   parameter like those to a parameter that is not `mut`.
+   Not mutated means: no assignment to it or to a place inside it, no call that stores its result there, and no reference to it other
+   than shared ones, and no raw pointer. (Also counted are places behind it, if it is a pointer; that only means the parameter stays
+   `mut`.) Moving out of a parameter and dropping it do not need `mut`. *)
+let ignore_unneeded_mut_of_params (body: body): body =
+  let mutated_locals =
+    body.basic_blocks |> List.concat_map @@ fun (bb: basic_block) ->
+      let by_statements =
+        bb.statements |> List.concat_map @@ fun (s: statement) ->
+          match s.kind with
+            Assign {lhs_place; rhs_rvalue} ->
+            lhs_place.local.name::
+            begin match rhs_rvalue with
+              Ref {bor_kind; place} when bor_kind <> Shared -> [place.local.name]
+            | RawPtr {place} -> [place.local.name]
+            | _ -> []
+            end
+          | _ -> []
+      in
+      match bb.terminator.kind with
+        Call {destination} -> destination.local.name::by_statements
+      | _ -> by_statements
+  in
+  let nb_params = List.length body.inputs in
+  let unmutated_params =
+    body.local_decls
+    |> List.filteri (fun i _ -> 1 <= i && i <= nb_params)
+    |> List.filter_map (fun ({id={name}}: local_decl) -> if List.mem name mutated_locals then None else Some name)
+  in
+  let map_statement (s: statement): statement =
+    match s.kind with
+      Assign {lhs_place; rhs_rvalue=Ref ({bor_kind=Shared; place={projection=[]} as place} as ref_data)} when List.mem place.local.name unmutated_params ->
+      {s with kind=Assign {lhs_place; rhs_rvalue=Ref {ref_data with place={place with local_is_mutable=false}}}}
+    | _ -> s
+  in
+  {body with basic_blocks=body.basic_blocks |> List.map (fun (bb: basic_block) -> {bb with statements=List.map map_statement bb.statements})}
+
 (* The body of a closure or fn of the crate that `bodies` is from, for inlining.
    SOUNDNESS (G287): by its own path, which is unique in the crate. Not by its key in `bodies`, nor by its canonical path: these leave out the
-   lifetimes' names, so they do not tell the closures in two impls apart if the impls differ only in their lifetimes. *)
+   lifetimes' names, so they do not tell the closures in two impls apart if the impls differ only in their lifetimes.
+   Ch28: an inlined body gets ignore_unneeded_mut_of_params too, as the bodies that are checked against each other do. It is the same
+   program: a `mut` parameter that the body never mutates (no assignment, no `&mut` or raw borrow, no call result into it) behaves as
+   one without `mut`, whether the body is inlined or not. *)
 let find_body_to_inline bodies path: body =
   match List.filter (fun (_, (body: body)) -> body.def_path = path) bodies with
-    [_, body] -> body
+    [_, body] -> ignore_unneeded_mut_of_params body
   | [] -> failwith (Printf.sprintf "Cannot inline %s: it has no body in this crate" path)
   | _ -> failwith (Printf.sprintf "Cannot inline %s: several bodies have this path" path)
 
@@ -3070,44 +3112,7 @@ let check_clause_refines_clause genv0 clause0 genv1 clause1 =
       if decode_ty genv0 cahty0.ty <> decode_ty genv1 cahty1.ty then failwith "The two const-arg-has-type clauses have different types"
   | _ -> failwith "The two clauses have different kinds"
 
-(* A parameter declared `mut` that the function never mutates means the same without `mut`. VeriFast gives a function only half of the
-   permission for a parameter that is not `mut`, so a verified version may have to add it. So treat shared references to such a
-   parameter like those to a parameter that is not `mut`.
-   Not mutated means: no assignment to it or to a place inside it, no call that stores its result there, and no reference to it other
-   than shared ones, and no raw pointer. (Also counted are places behind it, if it is a pointer; that only means the parameter stays
-   `mut`.) Moving out of a parameter and dropping it do not need `mut`. *)
-let ignore_unneeded_mut_of_params (body: body): body =
-  let mutated_locals =
-    body.basic_blocks |> List.concat_map @@ fun (bb: basic_block) ->
-      let by_statements =
-        bb.statements |> List.concat_map @@ fun (s: statement) ->
-          match s.kind with
-            Assign {lhs_place; rhs_rvalue} ->
-            lhs_place.local.name::
-            begin match rhs_rvalue with
-              Ref {bor_kind; place} when bor_kind <> Shared -> [place.local.name]
-            | RawPtr {place} -> [place.local.name]
-            | _ -> []
-            end
-          | _ -> []
-      in
-      match bb.terminator.kind with
-        Call {destination} -> destination.local.name::by_statements
-      | _ -> by_statements
-  in
-  let nb_params = List.length body.inputs in
-  let unmutated_params =
-    body.local_decls
-    |> List.filteri (fun i _ -> 1 <= i && i <= nb_params)
-    |> List.filter_map (fun ({id={name}}: local_decl) -> if List.mem name mutated_locals then None else Some name)
-  in
-  let map_statement (s: statement): statement =
-    match s.kind with
-      Assign {lhs_place; rhs_rvalue=Ref ({bor_kind=Shared; place={projection=[]} as place} as ref_data)} when List.mem place.local.name unmutated_params ->
-      {s with kind=Assign {lhs_place; rhs_rvalue=Ref {ref_data with place={place with local_is_mutable=false}}}}
-    | _ -> s
-  in
-  {body with basic_blocks=body.basic_blocks |> List.map (fun (bb: basic_block) -> {bb with statements=List.map map_statement bb.statements})}
+(* ignore_unneeded_mut_of_params: defined above find_body_to_inline, which uses it too. *)
 
 (* Specialized copies of generic fns (G214)
    A contract cannot say much about a value of a type parameter, such as which values an `R: Iterator` yields. So the verified crate may
