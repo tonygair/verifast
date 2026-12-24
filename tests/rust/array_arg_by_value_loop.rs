@@ -26,11 +26,10 @@ unsafe fn caller()
     let mut c: u8 = 1;
     let mut prev: u8 = 0;
     let mut i: u8 = 0;
-    //@ assert array_::<u8>(?p, 2, _); // The temporary
     loop {
         /*@
-        inv 0 <= i &*& i <= 2 &*& array_::<u8>(p, 2, _) &*&
-            if i == 1 { exists::<[u8; 2]>(?v) &*& &v as *u8 == p &*& prev == nth(0, Array_elems(v)) } else { true };
+        inv 0 <= i &*& i <= 2 &*&
+            if i == 1 { exists::<[u8; 2]>(?v) &*& prev == nth(0, Array_elems(v)) } else { true };
         @*/
         if i >= 2 {
             break;
@@ -43,15 +42,6 @@ unsafe fn caller()
         }
         prev = r;
         c = 5;
-        /*@
-        {
-            points_to_limits::<u8>(p);
-            points_to_limits::<u8>(p + 1);
-            close array_::<u8>(p + 1 + 1, 0, nil);
-            close array_::<u8>(p + 1, 1, _);
-            close array_::<u8>(p, 2, _);
-        }
-        @*/
         i += 1;
     }
 }

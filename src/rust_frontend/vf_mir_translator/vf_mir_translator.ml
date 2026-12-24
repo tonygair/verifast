@@ -2248,6 +2248,10 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
          so the others never ran). Each ghost command is run once, by one tag. *)
       let tagged_ghost_stmts : Ast.stmt list ref = ref []
 
+      (* The locals for which the body has a StorageLive, and those of type (). See storage_stmts. *)
+      let storage_live_locals : string list ref = ref []
+      let unit_locals : string list ref = ref []
+
       (* A tag is matched with the ghost command whose tag it is by position, in the text that rustc saw (the positions in
          ghost_stmt_tag_positions). A statement tag `crate::VeriFast_ghost_command()` starts where its ghost command's tag is
          (`Stmt_tag_at`); a ghost-tail tag `e.VeriFast_ghost_tail_n()` ends just before its ghost command (`Tail_tag_ending_at`),
@@ -2366,6 +2370,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       in
       let local_decl : Mir.local_decl = { mutability; id; ty = ty_info; loc } in
       Ok local_decl
+
+    (* SOUNDNESS (G247, verifast#947). Where the storage of a local begins or ends. See storage_live in verifast.ml. A local of type () has no bytes, and MIR has one
+       for each ghost command, so these are left out: they live for the whole function. *)
+    let storage_stmts name local loc =
+      if List.mem local !State.unit_locals then Ok []
+      else Ok [ Ast.ExprStmt (CallExpr (loc, name, [], [], [ LitPat (Var (loc, local)) ], Static)) ]
 
     let translate_to_vf_local_decl loc
         ({ mutability = mut; id; ty = (lazy ty_info) } : Mir.local_decl) =
@@ -4804,20 +4814,25 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           Rocq_writer.rocq_print_application TranslatorArgs.rocq_writer "StorageLive" @@ fun () ->
           Rocq_writer.rocq_print_argument TranslatorArgs.rocq_writer @@ fun () ->
           Rocq_writer.rocq_print_string_literal TranslatorArgs.rocq_writer local;
-          Ok [] (* FIXME https://github.com/verifast/verifast/issues/947 *)
+          if not (List.mem local !State.storage_live_locals) then State.storage_live_locals := local :: !State.storage_live_locals;
+          storage_stmts "#storage_live" local loc
       | StorageDead local_cpn -> (
           let local = translate_local_decl_id local_cpn in
           Rocq_writer.rocq_print_application TranslatorArgs.rocq_writer "StorageDead" @@ fun () ->
           Rocq_writer.rocq_print_argument TranslatorArgs.rocq_writer @@ fun () ->
           Rocq_writer.rocq_print_string_literal TranslatorArgs.rocq_writer local;
-          (* FIXME https://github.com/verifast/verifast/issues/947 *)
-          (* The list has the last reference first, and that one has to end first. *)
-          List.filter (fun (last, _) -> last = LocalDeclIdRd.name_get local_cpn) !State.raw_ref_mut_ends
-          |> ListAux.try_map (fun (_, holder) ->
-                 (* No type is written here. rustc erases the lifetimes in MIR's types, so a type written here could not name them. VeriFast takes the
-                    type, lifetimes included, from the variable, as it did for create_ref_mut's result, which is in that variable. *)
-                 let reference = Ast.Var (loc, translate_local_decl_id_ holder) in
-                 Ok (Ast.PureStmt (loc, ExprStmt (CallExpr (loc, "end_ref_mut", [], [], [ LitPat reference ], Static))))))
+          (* The list has the last reference first, and that one has to end first. These ghost commands run before the local's memory is
+             taken (see storage_dying in verifast.ml). *)
+          let* ends =
+            List.filter (fun (last, _) -> last = LocalDeclIdRd.name_get local_cpn) !State.raw_ref_mut_ends
+            |> ListAux.try_map (fun (_, holder) ->
+                   (* No type is written here. rustc erases the lifetimes in MIR's types, so a type written here could not name them. VeriFast takes the
+                      type, lifetimes included, from the variable, as it did for create_ref_mut's result, which is in that variable. *)
+                   let reference = Ast.Var (loc, translate_local_decl_id_ holder) in
+                   Ok (Ast.PureStmt (loc, ExprStmt (CallExpr (loc, "end_ref_mut", [], [], [ LitPat reference ], Static)))))
+          in
+          let* storage = storage_stmts "#storage_dead" local loc in
+          Ok (ends @ storage))
       | PlaceMention _ -> failwith "TODO: StatementKind::PlaceMention"
       | Assume operand_cpn ->
           let* operand = translate_operand operand_cpn loc in
@@ -5042,7 +5057,20 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           | s::ss -> find_innermost_loop_spec_block (Ast.stmt_loc s)
           | _ -> None
         in
-        let stmts = List.map (fun s -> (find_innermost_loop_spec_block (Ast.stmt_loc s), s)) bb.statements in
+        (* The position of a StorageLive or StorageDead says nothing about the loop it is in: a local of the loop's body can
+         * end on the way out of the loop. So these go with the statement that comes after them. *)
+        let stmts =
+          List.fold_right
+            (fun s stmts ->
+              let block =
+                match s, stmts with
+                | Ast.ExprStmt (CallExpr (_, ("#storage_live" | "#storage_dead"), _, _, _, _)), (block, _) :: _ -> block
+                | Ast.ExprStmt (CallExpr (_, ("#storage_live" | "#storage_dead"), _, _, _, _)), [] -> terminator_loop_spec_block
+                | _ -> find_innermost_loop_spec_block (Ast.stmt_loc s)
+              in
+              (block, s) :: stmts)
+            bb.statements []
+        in
         let rec iter bb stmts =
           match stmts with
             [] ->
@@ -5334,6 +5362,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                                       stmt :: find_label stmts
                                 in
                                 stmt :: find_label stmts
+                            (* The storage ends in this round of the loop, so before the recursive call. *)
+                            | (Ast.ExprStmt (CallExpr (_, "#storage_dead", _, _, _, _)) as stmt) :: stmts ->
+                                stmt :: collect_epilog epilog_stmts stmts
                             | stmt :: stmts ->
                                 collect_epilog (stmt :: epilog_stmts) stmts
                           in
@@ -6826,6 +6857,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             let vf_local_decls =
               List.map (translate_to_vf_local_decl loc) (ret_place_decl :: local_decls)
             in
+            State.unit_locals :=
+              local_decls
+              |> List.filter_map (fun ({ id; ty = (lazy ty_info) } : Mir.local_decl) ->
+                     match ty_info.vf_ty with
+                     | Ast.StructTypeExpr (_, Some "std_tuple_0_", _, _, _) | ManifestTypeExpr (_, StructType ("std_tuple_0_", _)) -> Some id
+                     | _ -> None);
             let bblocks_cpn = basic_blocks_get_list body_cpn in
             if TranslatorArgs.track_raw_ref_mut then State.raw_ref_mut_ends := find_ref_mut_ends local_decls_cpn bblocks_cpn;
             State.skipped_shared_refs := find_skipped_shared_refs bblocks_cpn;
@@ -6836,6 +6873,14 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                     (fun bblock_cpn ->
                       translate_basic_block ret_place_id bblock_cpn)
                     bblocks_cpn
+            in
+            let storage_local_stmts =
+              local_decls
+              |> List.filter_map (fun ({ id; mutability } : Mir.local_decl) ->
+                     if List.mem id !State.storage_live_locals && not (List.mem id !State.unit_locals) then
+                       let is_const = match mutability with Mut -> Ast.False loc | Not -> Ast.True loc in
+                       Some (Ast.ExprStmt (CallExpr (loc, "#storage_local", [], [], [ LitPat (Var (loc, id)); LitPat is_const ], Static)))
+                     else None)
             in
             let toplevel_blocks = find_blocks (bblocks @ !State.on_unwind_bblocks) in
             let vf_bblocks =
@@ -6867,7 +6912,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               (mk_fn_decl contract
                  (Some
                     ( body_tr_defs_ctx.concrete_projection_eq_stmts
-                      @ projection_clause_stmts @ vf_local_decls @ merged_types_stmts @ const_param_stmts @ vf_bblocks,
+                      @ projection_clause_stmts @ vf_local_decls @ storage_local_stmts @ merged_types_stmts @ const_param_stmts @ vf_bblocks,
                       closing_cbrace_loc )))
         in
         let body_sig_opt =

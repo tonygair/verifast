@@ -510,6 +510,7 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | Assert (_, False _) -> true
     | ExprStmt (CallExpr (l, "std::hint::unreachable_unchecked", _, _, _, _)) -> reportShouldFail "allow_dead_code" (root_caller_token l); true
     | LabelStmt _ -> true
+    | ExprStmt (CallExpr (_, ("#storage_local" | "#storage_live" | "#storage_dead"), _, _, _, _)) -> true
     | PureStmt _ | NonpureStmt _ | BlockStmt _ -> true
     | _ -> false
 
