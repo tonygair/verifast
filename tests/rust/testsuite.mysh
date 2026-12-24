@@ -732,6 +732,9 @@ verifast -allow_should_fail -allow_dead_code -skip_specless_fns -ignore_unwind_p
 verifast -allow_should_fail -allow_dead_code -skip_specless_fns closure_dead_lifetime/held_lifetimes.rs
 verifast -allow_should_fail -allow_dead_code -skip_specless_fns -ignore_unwind_paths closure_dead_lifetime/held_lifetimes.rs
 [ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/held_lifetimes_dyn.rs 2>&1 | grep -o 'Dynamic types are not yet supported' | head -n 1)" = $'Dynamic types are not yet supported' ]
+[ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/macro_instances_fold.rs 2>&1 | grep -o "no part of lifetime_token('e) is available" | head -n 1)" = $'no part of lifetime_token(\'e) is available' ]
+[ "$(verifast -allow_dead_code -skip_specless_fns -ignore_unwind_paths closure_dead_lifetime/macro_instances_one_body.rs 2>&1 | grep -o "no part of lifetime_token('b) is available" | head -n 1)" = $'no part of lifetime_token(\'b) is available' ]
+verifast -allow_dead_code -skip_specless_fns -ignore_unwind_paths closure_dead_lifetime/macro_instances_held.rs
 verifast -allow_should_fail -allow_dead_code -skip_specless_fns nested_file_module_ghost/main.rs
 verifast -allow_should_fail -allow_dead_code -ignore_ref_creation -ignore_unwind_paths enum_variant_place.rs
 verifast -allow_should_fail -allow_dead_code -ignore_ref_creation -ignore_unwind_paths enum_variant_other_type.rs

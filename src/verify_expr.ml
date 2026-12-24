@@ -2588,10 +2588,18 @@ module VerifyExpr(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
        So each lifetime in the generic arguments must be known here, and the caller must hold a part of its token: half of that part is held
        back for the whole call, so that the lifetime cannot end during it (as `let_lft` and hold_function_lifetime do). 'static does not end. *)
     let h, give_back_closure_lifetimes =
-      if dialect <> Some Rust || pure || l = DummyLoc || not (List.mem_assoc l !Ast.rust_calls_holding_lifetimes) then h, (fun h cont -> cont h) else
+      if dialect <> Some Rust || pure || l = DummyLoc || not (List.exists (fun ((_, l'), _) -> l' = l) !Ast.rust_calls_holding_lifetimes) then h, (fun h cont -> cont h) else
       (* The lifetimes of the caller that the closures' signatures name, which VeriFast's closure types leave out (G200). The closure's
-         contract gives its body their tokens as well, so they are held too. *)
-      let closure_parent_lifetimes = List.assoc l !Ast.rust_calls_holding_lifetimes in
+         contract gives its body their tokens as well, so they are held too.
+         SOUNDNESS: looked up by this body and this location, not by the location alone (two instances of one macro put calls in different
+         bodies at one location). A call at a location that has entries only for other bodies is refused rather than given no hold: then
+         either it is no such call, or the names of the bodies do not match, and holding nothing would be wrong in the second case. *)
+      let closure_parent_lifetimes =
+        match !Ast.rust_verifying_fn with
+          Some g when List.mem_assoc (g, l) !Ast.rust_calls_holding_lifetimes -> List.assoc (g, l) !Ast.rust_calls_holding_lifetimes
+        | _ ->
+          static_error l "This call is at the location of a call that passes or calls a closure whose signature mentions a lifetime in another body (two instances of one macro?), and VeriFast found no entry for this body; it is refused" None
+      in
       let lifetime_token_symb = get_pred_symb "lifetime_token" in
       let lft_of_symb = get_pure_func_symb "lft_of" in
       let typeid_env = extra_typeid_env @ env in
