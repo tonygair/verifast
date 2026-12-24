@@ -301,9 +301,34 @@ impl SourceFiles {
 /// The files that rustc has read for this crate, and whether as text (Rust code).
 static READ_FILES: std::sync::Mutex<Vec<(std::path::PathBuf, bool)>> = std::sync::Mutex::new(Vec::new());
 
+/// The directories that rustc reads the Rust library sources from, if they are installed: the sources of the standard
+/// library (`$sysroot/lib/rustlib/src/rust`, the `rust-src` component) and of the compiler
+/// (`$sysroot/lib/rustlib/rustc-src/rust`, the `rustc-dev` component), as rustc found them in the sysroot for this
+/// session, with symbolic links resolved. Set in `CompilerCalls::config`, before any file is read; unset, there are none.
+static LIBRARY_SOURCE_DIRS: std::sync::OnceLock<Vec<std::path::PathBuf>> = std::sync::OnceLock::new();
+
+fn library_source_dirs(opts: &rustc_session::config::Options) -> Vec<std::path::PathBuf> {
+    [&opts.real_rust_source_base_dir, &opts.real_rustc_dev_source_base_dir]
+        .into_iter()
+        .flatten()
+        .filter_map(|dir| dir.canonicalize().ok())
+        .collect()
+}
+
+/// SOUNDNESS (G450): whether `path` is a file of the Rust library sources, i.e. it is in one of `LIBRARY_SOURCE_DIRS`. The
+/// paths are compared with symbolic links resolved and by whole components, not by their text (it was: the path contains
+/// `toolchains`), so a user file is never taken for a library file because of the name of a directory it is in, and its
+/// specs are always read. A path that cannot be resolved is not a library file.
+fn is_library_source(path: &std::path::Path) -> bool {
+    match (LIBRARY_SOURCE_DIRS.get(), path.canonicalize()) {
+        (Some(dirs), Ok(path)) => dirs.iter().any(|dir| path.starts_with(dir)),
+        _ => false,
+    }
+}
+
 fn record_read_file(path: &std::path::Path, is_text: bool) {
     // See the remark on dependencies' source files in `FileLoader::read_file`.
-    if !path.to_string_lossy().contains("toolchains") {
+    if !is_library_source(path) {
         let mut read_files = READ_FILES.lock().unwrap();
         let file = (path.to_path_buf(), is_text);
         if !read_files.contains(&file) {
@@ -394,9 +419,10 @@ impl rustc_span::source_map::FileLoader for FileLoader {
         trace!("FileLoader::read_file({:?})", path);
         let contents = std::fs::read_to_string(&path)?;
         record_read_file(path, true);
-        // Apparently, if the Rust library sources are installed, rustc reads them.
-        // For now, this nasty hack skips those files. TODO: Find a way to keep rustc from reading dependencies' source files.
-        if path.to_string_lossy().contains("toolchains") {
+        // If the Rust library sources are installed, rustc reads them (e.g. for diagnostics). They are not preprocessed.
+        // Every other file is, wherever it is, so that its specs are read. TODO: Find a way to keep rustc from reading
+        // dependencies' source files.
+        if is_library_source(path) {
             Ok(contents)
         } else {
             let mut directives = Vec::new();
@@ -479,6 +505,9 @@ impl rustc_driver::Callbacks for CompilerCalls {
         match &config.file_loader {
             None => {}
             Some(loader) => todo!(),
+        }
+        if LIBRARY_SOURCE_DIRS.set(library_source_dirs(&config.opts)).is_err() {
+            panic!("the library source directories were set twice");
         }
         if self.preprocess_mode != PreprocessMode::DoNotPreprocess {
             config.file_loader = Some(Box::from(FileLoader {

@@ -699,6 +699,9 @@ verifast -allow_should_fail -allow_dead_code encode_utf8_single_seq.rs
 verifast hidden_locals.rs
 verifast -allow_should_fail -allow_dead_code this_pred.rs
 verifast use_decls_in_modules.rs
+verifast -allow_should_fail toolchains/false_ens.rs
+verifast toolchains/spec_is_read.rs
+verifast toolchains_in_file_name.rs
 verifast -allow_should_fail as_casts.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code slice_index.rs
 verifast -ignore_unwind_paths -allow_should_fail slice_index_bad_post.rs
