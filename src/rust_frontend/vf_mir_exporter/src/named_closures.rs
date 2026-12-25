@@ -133,6 +133,136 @@ fn is_shared_ref_without_cells<'tcx>(tcx: TyCtxt<'tcx>, env: ty::TypingEnv<'tcx>
     target.is_sized(tcx, without_bounds) && target.is_freeze(tcx, without_bounds)
 }
 
+/// See `Body.closureSigParentLifetimes`.
+///
+/// rustc's type of the closure has its signature with every free region erased (writeback), so the named ones are read from the signature
+/// that the user wrote (`user_provided_sigs`): a named early-bound or late-bound lifetime of an item around the closure gets its name, as
+/// the exporter writes it in types (`encode_region`); 'static is left out; regions bound in the signature, and the holes `_` (canonical
+/// variables), are not free lifetimes of the items around it; any other region is "?".
+///
+/// A free region R that rustc inferred (not written) is not known by name, so it cannot be held. It is accepted only if
+/// - the closure expression is itself an argument of a call of a fn or method (not of a constructor such as `Some`, which is no call in
+///   MIR); the entry is then `'<call>:L:C:L':C'`, that call's span (1-based columns, as the translator's locations), and the translator
+///   accepts the closure only at the call with that span; and
+/// - the closure expression (signature and body) names no lifetime parameter of an item around it (`mentions_outer_lifetime`).
+/// Otherwise "?".
+///
+/// Why this is sound: the closure's type then occurs only in that call's generic arguments and in the closure itself, and the closure
+/// names no outer lifetime, so R is constrained only at that call, by the lifetimes in its generic arguments, which the caller holds for
+/// the whole call. (R is not constrained by its body alone in a way that matters: without outer names the body can relate R only to the
+/// closure's own lifetimes and 'static.)
+pub fn closure_sig_parent_lifetimes<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId) -> Vec<String> {
+    let Some(local) = def_id.as_local() else { return vec!["?".to_string()] };
+    let ty = tcx.type_of(def_id).instantiate_identity().skip_normalization();
+    let ty::Closure(_, args) = ty.kind() else { return vec!["?".to_string()] };
+    let sig = args.as_closure().sig();
+    let mut names: Vec<String> = Vec::new();
+    let mut add = |name: String| {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    };
+    match tcx.typeck(local).user_provided_sigs.get(&local) {
+        Some(user_sig) => tcx.for_each_free_region(&user_sig.value, |r| match r.kind() {
+            ty::ReStatic | ty::ReBound(..) => {}
+            ty::ReEarlyParam(p) if p.name.as_str() != "'_" => add(p.name.as_str().to_string()),
+            ty::ReEarlyParam(p) => add(format!("'_{}", p.index)),
+            ty::ReLateParam(lp) => match lp.kind {
+                ty::LateParamRegionKind::Named(def_id) if tcx.item_name(def_id).as_str() != "'_" => {
+                    add(tcx.item_name(def_id).as_str().to_string())
+                }
+                _ => add("?".to_string()),
+            },
+            _ => add("?".to_string()),
+        }),
+        None => add("?".to_string()),
+    }
+    if has_inferred_regions(tcx, local, sig) {
+        match call_of_argument(tcx, local) {
+            Some(_) if mentions_outer_lifetime(tcx, local) => add("?".to_string()),
+            Some(span) => {
+                let sm = tcx.sess.source_map();
+                let (lo, hi) = (sm.lookup_char_pos(span.lo()), sm.lookup_char_pos(span.hi()));
+                add(format!("'<call>:{}:{}:{}:{}", lo.line, lo.col.0 + 1, hi.line, hi.col.0 + 1));
+            }
+            None => add("?".to_string()),
+        }
+    }
+    names
+}
+
+/// Whether the closure's signature has a free region that rustc inferred, i.e. one that the user did not write. In rustc's signature
+/// every free region is erased ('static perhaps not); in the written one (`user_provided_sigs`) the written free regions are named
+/// ('static or a lifetime parameter) and the rest are holes. So there is one iff rustc's signature has more free regions (erased or
+/// 'static) than the written one has named ones. Without a written signature: whether rustc's has any free region.
+fn has_inferred_regions<'tcx>(tcx: TyCtxt<'tcx>, closure: rustc_hir::def_id::LocalDefId, sig: ty::PolyFnSig<'tcx>) -> bool {
+    struct Count(usize);
+    impl<'tcx> ty::TypeVisitor<TyCtxt<'tcx>> for Count {
+        fn visit_region(&mut self, r: ty::Region<'tcx>) {
+            match r.kind() {
+                ty::ReBound(..) => {} // bound in the signature, or a hole (canonical variable) of the written one
+                ty::ReErased | ty::ReStatic | ty::ReEarlyParam(_) | ty::ReLateParam(_) => self.0 += 1,
+                _ => self.0 += 1,
+            }
+        }
+    }
+    let mut free = Count(0);
+    ty::TypeVisitable::visit_with(&sig, &mut free);
+    let mut named = Count(0);
+    if let Some(user_sig) = tcx.typeck(closure).user_provided_sigs.get(&closure) {
+        ty::TypeVisitable::visit_with(&user_sig.value, &mut named);
+    }
+    free.0 > named.0
+}
+
+/// Whether the closure expression (its signature or its body, and closures inside it) names a lifetime parameter of an item around it
+/// (`'static` and anonymous lifetimes do not count; a lifetime introduced inside the closure, e.g. by `for<'b>`, does not either).
+/// Such a name could constrain a lifetime of the signature that rustc inferred (r05: `let (_y,): (&'e u8,) = (x,);`).
+fn mentions_outer_lifetime(tcx: TyCtxt<'_>, closure: rustc_hir::def_id::LocalDefId) -> bool {
+    struct Finder<'tcx> {
+        tcx: TyCtxt<'tcx>,
+        closure: rustc_hir::def_id::LocalDefId,
+        found: bool,
+    }
+    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Finder<'tcx> {
+        type NestedFilter = rustc_middle::hir::nested_filter::OnlyBodies;
+        fn maybe_tcx(&mut self) -> TyCtxt<'tcx> {
+            self.tcx
+        }
+        fn visit_lifetime(&mut self, lifetime: &'tcx rustc_hir::Lifetime) {
+            // An elided or `'_` lifetime (e.g. in `|x: &u8|`) is lowered as a fresh parameter of the item around the closure, but it
+            // has no name, so nothing else in the closure can name it; only named ones count.
+            if let rustc_hir::LifetimeKind::Param(param) = lifetime.kind {
+                if lifetime.ident.name.as_str() != "'_" && !self.tcx.is_descendant_of(param.to_def_id(), self.closure.to_def_id()) {
+                    self.found = true;
+                }
+            }
+        }
+    }
+    let rustc_hir::Node::Expr(expr) = tcx.hir_node_by_def_id(closure) else { return true };
+    let mut finder = Finder { tcx, closure, found: false };
+    rustc_hir::intravisit::Visitor::visit_expr(&mut finder, expr);
+    finder.found
+}
+
+/// If the closure expression is directly an argument (not the receiver) of a call of a fn or method: that call's span. Not for a call of
+/// a constructor (`Some(..)`, a tuple struct), which is an aggregate in MIR, not a call.
+fn call_of_argument(tcx: TyCtxt<'_>, closure: rustc_hir::def_id::LocalDefId) -> Option<rustc_span::Span> {
+    let hir_id = tcx.local_def_id_to_hir_id(closure);
+    let rustc_hir::Node::Expr(e) = tcx.parent_hir_node(hir_id) else { return None };
+    match e.kind {
+        rustc_hir::ExprKind::Call(callee, args) if args.iter().any(|a| a.hir_id == hir_id) => {
+            let callee_ty = tcx.typeck(closure).node_type(callee.hir_id);
+            match callee_ty.kind() {
+                ty::FnDef(def_id, _) if !matches!(tcx.def_kind(*def_id), rustc_hir::def::DefKind::Ctor(..)) => Some(e.span),
+                _ => None,
+            }
+        }
+        rustc_hir::ExprKind::MethodCall(_, _, args, _) if args.iter().any(|a| a.hir_id == hir_id) => Some(e.span),
+        _ => None,
+    }
+}
+
 /// See `Body.mappedFnProblem`.
 ///
 /// The original has `o.map(|x| e)`, and the verified crate has `match o { None => None, Some(x) => Some(f__VeriFast_closure(c, x)) }`, where `c` are the

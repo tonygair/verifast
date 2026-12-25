@@ -43,8 +43,10 @@ unsafe fn fold_param<'a>(it: std::slice::Iter<'a, u8>) -> u64
     })
 }
 
-// What ghost commands in a closure are for: reading through the closure's shared `&u8` argument (compare `or_bits` in
-// closure_args.rs, whose `|acc, &b|` reads at the closure's entry, before any ghost command can run).
+// Ghost commands in a closure see the closure's shared `&u8` argument and what its contract gives for it (compare `or_bits` in
+// closure_args.rs, whose `|acc, &b|` reads at the closure's entry, before any ghost command can run). The read `*b` itself gets
+// the ghost steps of closure_shared_read.rs, which open the fractured borrow with the whole fraction of the token that the
+// contract gives; so the closure's own commands look at these chunks but do not open the borrow themselves.
 unsafe fn fold_read<'a>(it: std::slice::Iter<'a, u8>) -> u64
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u8>>.own(t, it);
 //@ ens thread_token(t) &*& [q]lifetime_token('a);
@@ -54,11 +56,8 @@ unsafe fn fold_read<'a>(it: std::slice::Iter<'a, u8>) -> u64
     //@ close u64_own(t, 0);
     it.fold/*@::<'a, u8, u64, std_closure_<{closure 0}>>@*/(0, |a, b| {
         //@ assert [_]frac_borrow(?k, u8_full_borrow_content(_t, b)) &*& [?q1]lifetime_token(k);
-        //@ let f = open_frac_borrow(k, u8_full_borrow_content(_t, b), q1);
-        //@ open [f]u8_full_borrow_content(_t, b)();
         let x = *b;
-        //@ close [f]u8_full_borrow_content(_t, b)();
-        //@ close_frac_borrow(f, u8_full_borrow_content(_t, b));
+        //@ assert [_]frac_borrow(k, u8_full_borrow_content(_t, b)) &*& [q1]lifetime_token(k);
         (1 << (x & 0x3f)) | a
     })
 }

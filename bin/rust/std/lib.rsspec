@@ -2137,6 +2137,36 @@ mod slice {
         //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& <B>.own(t, result);
         //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a);
 
+        // TRUSTED (Ch28, for the big numbers' `is_zero`). As `fold` above: the contract of a safe function with this signature
+        // (`*self` given as its memory, as for `next`), so a closure passed here is called only as a verified closure's contract
+        // allows. std (slice/iter/macros.rs) overrides `all` for slice iterators:
+        // `while let Some(x) = self.next() { if !f(x) { return false; } } true`. It calls only `next` and `f`; `*self` stays an
+        // Iter over the elements from some index on of the same shared slice (what remains). Only `*self`'s memory is given back.
+        fn all<F, 'b>(self: &'b mut std::slice::Iter<'a, T>, f: F) -> bool;
+        // SOUNDNESS (attack ATTACK2 p1m): only for a closure whose body VeriFast verifies (is_verified_closure, as for `map`). A
+        // type of the program can implement FnMut (fn_traits), and VeriFast gives its call_mut's body a part of the token of each
+        // lifetime of the type, which this contract does not hold: a body for a dead lifetime proves false.
+        /*@
+        req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?iter0 &*& <std::slice::Iter<'a, T>>.own(t, iter0) &*& <F>.own(t, f) &*&
+            std::iter::is_verified_closure(typeid(F)) == true;
+        @*/
+        //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?_;
+        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?_;
+
+        // TRUSTED (Ch28, for `flt2dec::round_up`). Word for word the `all` contract above: the contract of a safe function with
+        // this signature (`*self` given as its memory, as for `next`), so a closure passed here is called only as a verified
+        // closure's contract allows. Nothing about the result. std (slice/iter/macros.rs) overrides `rposition` for slice
+        // iterators: `let n = len!(self); let mut i = n; while let Some(x) = self.next_back() { i -= 1; if predicate(x) { ..
+        // return Some(i); } } None`. It calls only `next_back` and `predicate`. Only `*self`'s memory is given back.
+        fn rposition<P, 'b>(self: &'b mut std::slice::Iter<'a, T>, predicate: P) -> std::option::Option<usize>;
+        // SOUNDNESS (attack ATTACK2 p1m): only for a closure whose body VeriFast verifies, as for `all` above.
+        /*@
+        req thread_token(?t) &*& [?q]lifetime_token('a) &*& *self |-> ?iter0 &*& <std::slice::Iter<'a, T>>.own(t, iter0) &*& <P>.own(t, predicate) &*&
+            std::iter::is_verified_closure(typeid(P)) == true;
+        @*/
+        //@ ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?_;
+        //@ on_unwind_ens thread_token(t) &*& [q]lifetime_token('a) &*& *self |-> ?_;
+
         // Approved 2026-12-15, S8 (bignum `Ord::cmp`): wraps the iterator.
         fn cloned<'c, U>(self: std::slice::Iter<'a, T>) -> std::iter::Cloned<std::slice::Iter<'a, T>>;
         //@ req true;
@@ -2438,6 +2468,18 @@ mod slice {
         //@ ens slice_alive::<T>(self as *T, self.len(), e) &*& result.as_slice() == self;
         //@ on_unwind_ens false;
 
+        // TRUSTED (Ch28, for `flt2dec::round_up`): `s.fill(value)` ONLY for T = u8 (the precondition asks typeid(T) == typeid(u8),
+        // so a call at any other T cannot be verified). For another T it would be false: std then runs T's clone_from/clone,
+        // which can need lifetimes that this contract does not hold (attack a1d). std (slice/mod.rs): `pub fn fill(&mut self,
+        // value: T) where T: Clone { specialize::SpecFill::spec_fill(self, value); }`, and (slice/specialize.rs)
+        // `impl SpecFill<u8> for [u8] { fn spec_fill(&mut self, value: u8) { unsafe { crate::intrinsics::write_bytes(
+        // self.as_mut_ptr(), value, self.len()); } } }`: it writes the bytes of `self` and nothing else, runs no code of the
+        // caller, and cannot panic. Nothing about the values written.
+        fn fill<'a>(self: &'a mut [T], value: T);
+        //@ req typeid(T) == typeid(u8) &*& (self as *T)[..self.len()] |-> ?vs0;
+        //@ ens (self as *T)[..self.len()] |-> ?vs;
+        //@ on_unwind_ens false;
+
     }
 
     // Range indexing (`&s[..end]`, `&s[start..]`, `&s[start..end]`) panics unless the range is within
@@ -2553,6 +2595,21 @@ mod slice {
         /*@
         ens [f](self as *T)[..self.len()] |-> vs &*& index.start <= index.end &*& index.end <= self.len() &*&
             result as *T == self as *T + index.start &*& result.len() == index.end - index.start;
+        @*/
+        //@ on_unwind_ens [f](self as *T)[..self.len()] |-> vs;
+
+    }
+
+    // TRUSTED (Ch28, for `flt2dec::round_up`): the same for `&mut s[start..]`. std (slice/index.rs), `impl SliceIndex<[T]> for
+    // RangeFrom<usize>`: `fn index_mut(self, slice: &mut [T]) -> &mut [T] { if self.start > slice.len() { slice_index_fail(..) }
+    // .. let new_len = unchecked_sub(slice.len(), self.start); &mut *get_offset_len_mut_noubcheck(slice, self.start, new_len) }`.
+    impl<T> std::ops::IndexMut<std::ops::RangeFrom<usize>> for [T] {
+
+        fn index_mut<'a>(self: &'a mut [T], index: std::ops::RangeFrom<usize>) -> &'a mut [T];
+        //@ req [?f](self as *T)[..self.len()] |-> ?vs &*& slice_ptr_valid::<T>(self as *T, self.len()) == true;
+        /*@
+        ens [f](self as *T)[..self.len()] |-> vs &*& index.start <= self.len() &*&
+            result as *T == self as *T + index.start &*& result.len() == self.len() - index.start;
         @*/
         //@ on_unwind_ens [f](self as *T)[..self.len()] |-> vs;
 

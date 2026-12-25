@@ -717,6 +717,8 @@ verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code copy_dup_neg.r
 verifast -ignore_unwind_paths -allow_dead_code owned_assoc_consts.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code owned_assoc_consts_pub.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code owned_assoc_consts_neg.rs
+verifast -allow_should_fail -allow_dead_code closure_all.rs
+verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code closure_all.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code outcome_thin_pointer.rs
 verifast -allow_should_fail -allow_dead_code outcome_thin_pointer.rs
 verifast -ignore_unwind_paths -allow_should_fail -allow_dead_code outcome_thin_pointer_not_call.rs
@@ -745,6 +747,35 @@ verifast -allow_should_fail -allow_dead_code -allow_assume -skip_specless_fns cl
 verifast -allow_should_fail -allow_dead_code shared_ref_read.rs
 verifast -allow_should_fail -allow_dead_code -skip_specless_fns closure_shared_read.rs
 verifast -allow_should_fail -allow_dead_code -skip_specless_fns -ignore_unwind_paths closure_dead_lifetime/full_chain.rs
+verifast -allow_should_fail -allow_dead_code -skip_specless_fns closure_dead_lifetime/held_lifetimes.rs
+verifast -allow_should_fail -allow_dead_code -skip_specless_fns -ignore_unwind_paths closure_dead_lifetime/held_lifetimes.rs
+verifast -allow_should_fail -allow_dead_code -skip_specless_fns closure_dead_lifetime/passthrough_wrapper.rs
+verifast -allow_should_fail -allow_dead_code -skip_specless_fns -ignore_unwind_paths closure_dead_lifetime/passthrough_wrapper.rs
+verifast -allow_should_fail -allow_dead_code -skip_specless_fns -ignore_unwind_paths closure_dead_lifetime/passthrough_w1_helper.rs
+verifast -allow_should_fail -allow_dead_code -skip_specless_fns closure_dead_lifetime/passthrough_w2_trait.rs
+verifast -allow_should_fail -allow_dead_code -skip_specless_fns -ignore_unwind_paths closure_dead_lifetime/passthrough_w2_trait.rs
+[ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/fnmut_rposition_dead.rs 2>&1 | grep -o 'lib.rsspec.2165,55-57.: error: Cannot prove condition. .Cannot prove std::iter::is_verified_closure.W_type_info' | head -n 1)" = $'lib.rsspec(2165,55-57): error: Cannot prove condition. (Cannot prove std::iter::is_verified_closure(W_type_info' ]
+[ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/fnmut_all_dead.rs 2>&1 | grep -o 'lib.rsspec.2151,55-57.: error: Cannot prove condition. .Cannot prove std::iter::is_verified_closure.W_type_info' | head -n 1)" = $'lib.rsspec(2151,55-57): error: Cannot prove condition. (Cannot prove std::iter::is_verified_closure(W_type_info' ]
+verifast -allow_should_fail -allow_dead_code fill_dead.rs
+verifast -allow_should_fail -allow_dead_code -ignore_unwind_paths fill_dead.rs
+verifast -allow_should_fail -allow_dead_code slice_fill_range_from.rs
+verifast -allow_should_fail -allow_dead_code -ignore_unwind_paths slice_fill_range_from.rs
+[ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/held_lifetimes_dyn.rs 2>&1 | grep -o 'Dynamic types are not yet supported' | head -n 1)" = $'Dynamic types are not yet supported' ]
+[ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/macro_instances_fold.rs 2>&1 | grep -o 'no part of lifetime_token..e. is available' | head -n 1 | tr -d \\047)" = $'no part of lifetime_token(e) is available' ]
+[ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/macro_instances_all.rs 2>&1 | grep -o 'no part of lifetime_token..e. is available' | head -n 1 | tr -d \\047)" = $'no part of lifetime_token(e) is available' ]
+[ "$(verifast -allow_dead_code -skip_specless_fns -ignore_unwind_paths closure_dead_lifetime/macro_instances_one_body.rs 2>&1 | grep -o 'no part of lifetime_token..b. is available' | head -n 1 | tr -d \\047)" = $'no part of lifetime_token(b) is available' ]
+verifast -allow_dead_code -skip_specless_fns -ignore_unwind_paths closure_dead_lifetime/macro_instances_held.rs
+verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/attack_b/b02_local_lemma_regression.rs
+[ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/attack_b/b01_local_lemma_named_other_body.rs 2>&1 | grep -o 'Duplicate function name' | head -n 1)" = $'Duplicate function name' ]
+[ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/attack_b/b03_same_name_two_modules.rs 2>&1 | grep -o 'no part of lifetime_token..e. is available' | head -n 1 | tr -d \\047)" = $'no part of lifetime_token(e) is available' ]
+[ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/attack_b/b04_inherent_impls_same_method.rs 2>&1 | grep -o 'no part of lifetime_token..e. is available' | head -n 1 | tr -d \\047)" = $'no part of lifetime_token(e) is available' ]
+[ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/attack_b/b05_generic_struct_two_impls.rs 2>&1 | grep -o 'no part of lifetime_token..e. is available' | head -n 1 | tr -d \\047)" = $'no part of lifetime_token(e) is available' ]
+[ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/attack_b/b06_trait_impls_same_method.rs 2>&1 | grep -o 'no part of lifetime_token..e. is available' | head -n 1 | tr -d \\047)" = $'no part of lifetime_token(e) is available' ]
+[ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/attack_b/b08_local_lemma_in_module.rs 2>&1 | grep -o 'no part of lifetime_token..e. is available' | head -n 1 | tr -d \\047)" = $'no part of lifetime_token(e) is available' ]
+[ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/attack_b/b09_union_plain_and_lifetime.rs 2>&1 | grep -o 'no part of lifetime_token..b. is available' | head -n 1 | tr -d \\047)" = $'no part of lifetime_token(b) is available' ]
+[ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/attack_b/b11_nested_fns_in_blocks.rs 2>&1 | grep -o 'no part of lifetime_token..e. is available' | head -n 1 | tr -d \\047)" = $'no part of lifetime_token(e) is available' ]
+[ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/attack_b/b11b_nested_fns_in_blocks_swapped.rs 2>&1 | grep -o 'no part of lifetime_token..e. is available' | head -n 1 | tr -d \\047)" = $'no part of lifetime_token(e) is available' ]
+[ "$(verifast -allow_dead_code -skip_specless_fns closure_dead_lifetime/attack_b/b12_local_lemma_named_specless_fn.rs 2>&1 | grep -o 'no part of lifetime_token..e. is available' | head -n 1 | tr -d \\047)" = $'no part of lifetime_token(e) is available' ]
 verifast -allow_should_fail -allow_dead_code -skip_specless_fns nested_file_module_ghost/main.rs
 verifast -allow_should_fail -allow_dead_code -ignore_ref_creation -ignore_unwind_paths enum_variant_place.rs
 verifast -allow_should_fail -allow_dead_code -ignore_ref_creation -ignore_unwind_paths enum_variant_other_type.rs

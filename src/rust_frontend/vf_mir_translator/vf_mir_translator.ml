@@ -35,10 +35,50 @@ let owned_assoc_consts : string list ref = ref []
    lifetime 'r, but nothing that can call a closure asks its caller for these tokens: `Fn::call`, `FnMut::call_mut` and
    `FnOnce::call_once` ask only for `<Args>.own(t, args)`, and neither do the std functions whose specs take an `F`
    (fold, map, ...) for lifetimes that are in a type argument. A caller could then pass a reference whose lifetime has
-   ended (use after free, tests/rust/closure_dead_lifetime/). So such a closure is verified, but it may not be passed
-   or called at all: a call whose generic arguments mention it is rejected, as for a closure whose body is not
-   verified (see `ty_has_unverified_fn`). *)
+   ended (use after free, tests/rust/closure_dead_lifetime/). So a call whose generic arguments mention such a closure
+   is accepted only if it is a call of a function of a crate with specs (std), not of this crate, whose generic
+   arguments name no type of this crate (`ty_is_std_only`), and then only while the caller holds back a part of the
+   token of every lifetime in the callee's generic arguments for the whole call (`Ast.rust_calls_holding_lifetimes`,
+   checked by verify_call). Every other such call is rejected (see `translate_fn_call_rexpr`). *)
 let closures_with_lifetimes_paths : string list ref = ref []
+
+(* Def paths of the `__VeriFast_wrapper` fns of this crate that hand each argument whose type mentions a type parameter on, unchanged,
+   only to calls of functions of a crate with specs (std) whose generic arguments name no type of this crate other than through the
+   wrapper's type parameters (see `body_is_passthrough_wrapper`). SOUNDNESS: such a wrapper may be passed a closure of
+   `closures_with_lifetimes_paths`, like a std function: it can neither call the closure itself nor keep it (no other local, nor its
+   result, has a type that mentions a type parameter), so every call of the closure is made by one of those std calls, during the
+   wrapper's call. The caller holds a part of the token of each lifetime in the wrapper's generic arguments for the whole call
+   (`Ast.rust_calls_holding_lifetimes`), and each of those std calls in the wrapper holds a part of the token of each lifetime in its own
+   generic arguments for its call, as for a std call that is passed such a closure directly (see `translate_fn_call_rexpr`). *)
+let passthrough_wrapper_paths : string list ref = ref []
+
+(* The names of the crates whose specs are given (std, and those of -extern_spec). The path of an item of this crate never
+   starts with one of them (see `check_not_in_other_crate`). *)
+let spec_crate_names : string list ref = ref []
+
+(* For each verified closure: the lifetimes of the items around it that its signature names (the exporter's
+   `closureSigParentLifetimes`); see `closures_with_lifetimes_paths` *)
+let closure_sig_parent_lifetimes : (string * string list) list ref = ref []
+
+(* SOUNDNESS: the verified closures with a region that rustc inferred (`'<call>:…` in `closure_sig_parent_lifetimes`) that a call has
+   already been accepted for. Such a closure is accepted only at the one call of which its expression is an argument, which the mark
+   names by its span. But two instances of one macro put two calls at one span; a closure of the first instance can reach the second
+   (in a value whose type mentions it). So each such closure is accepted at one call only: a second call with that span is refused. *)
+let inferred_closures_accepted : string list ref = ref []
+
+(* The def path of the item (fn or closure) whose body a closure is in *)
+let closure_parent_path (def_path : string) =
+  let suffix = "::{closure#" in
+  let n = String.length suffix in
+  let rec find i =
+    if i < 0 then None
+    else if String.sub def_path i n = suffix then Some (String.sub def_path 0 i)
+    else find (i - 1)
+  in
+  find (String.length def_path - n)
+
+(* The first segments of the paths of this crate's modules, traits and fn bodies (see `is_spec_crate_path`) *)
+let local_root_names : string list ref = ref []
 
 let string_contains (s : string) (sub : string) =
   let n = String.length s and m = String.length sub in
@@ -1947,11 +1987,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
              (extract_implicit_outlives_clauses_from_generic_arg regions)
     | _ -> []
 
-  (* Whether a closure whose body is not verified, a closure that may not be called (`closures_with_lifetimes_paths`),
-     or a function item, occurs in a type *)
+  (* Whether a closure whose body is not verified, or a function item, occurs in a type. (A verified closure whose
+     signature mentions a lifetime: see `ty_has_lifetime_closure`.) *)
   and ty_has_unverified_fn ({ kind } : D.ty) =
     match kind with
-    | Closure { def_id } -> not (List.mem def_id !verified_closure_paths) || List.mem def_id !closures_with_lifetimes_paths
+    | Closure { def_id } -> not (List.mem def_id !verified_closure_paths)
     | FnDef _ -> true
     | Adt { substs } -> List.exists generic_arg_has_unverified_fn substs
     | Alias { args } -> List.exists generic_arg_has_unverified_fn args
@@ -1965,6 +2005,183 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
 
   and generic_arg_has_unverified_fn (arg : D.generic_arg) =
     match arg.kind with Type ty -> ty_has_unverified_fn ty | Lifetime _ | Const _ -> false
+
+  (* Whether a verified closure whose signature mentions a lifetime (`closures_with_lifetimes_paths`) occurs in a type *)
+  and ty_has_lifetime_closure ({ kind } : D.ty) =
+    match kind with
+    | Closure { def_id } -> List.mem def_id !closures_with_lifetimes_paths
+    | Adt { substs } -> List.exists generic_arg_has_lifetime_closure substs
+    | Alias { args } -> List.exists generic_arg_has_lifetime_closure args
+    | RawPtr { ty } -> ty_has_lifetime_closure ty
+    | Ref { ty } -> ty_has_lifetime_closure ty
+    | Slice ty -> ty_has_lifetime_closure ty
+    | Array { elem_ty } -> ty_has_lifetime_closure elem_ty
+    | Tuple tys -> List.exists ty_has_lifetime_closure tys
+    | FnPtr { output; erased_inputs_and_output } -> List.exists ty_has_lifetime_closure (output :: erased_inputs_and_output)
+    | _ -> false
+
+  and generic_arg_has_lifetime_closure (arg : D.generic_arg) =
+    match arg.kind with Type ty -> ty_has_lifetime_closure ty | Lifetime _ | Const _ -> false
+
+  (* The def paths of the closures of `closures_with_lifetimes_paths` that occur in a generic argument *)
+  and lifetime_closures_in_generic_arg (arg : D.generic_arg) =
+    let rec in_ty ({ kind } : D.ty) =
+      match kind with
+      | Closure { def_id } -> if List.mem def_id !closures_with_lifetimes_paths then [ def_id ] else []
+      | Adt { substs } -> List.concat_map lifetime_closures_in_generic_arg substs
+      | Alias { args } -> List.concat_map lifetime_closures_in_generic_arg args
+      | RawPtr { ty } | Ref { ty } | Slice ty -> in_ty ty
+      | Array { elem_ty } -> in_ty elem_ty
+      | Tuple tys -> List.concat_map in_ty tys
+      | FnPtr { output; erased_inputs_and_output } -> List.concat_map in_ty (output :: erased_inputs_and_output)
+      | _ -> []
+    in
+    match arg.kind with Type ty -> in_ty ty | Lifetime _ | Const _ -> []
+
+  (* Whether a type is built only from primitive types, references, raw pointers, tuples, arrays, slices, ADTs of a crate
+     with specs (std) and verified closures. Not from type parameters, associated types, ADTs of this crate, fn items, fn
+     pointers or trait objects. A std function called with such generic arguments reaches no code of this crate other than
+     those closures: an impl of this crate could be selected only for a type of this crate (orphan rule). *)
+  and ty_is_std_only ({ kind } : D.ty) =
+    match kind with
+    | Bool | Int _ | UInt _ | Char | Float _ | Str | Never -> true
+    | Closure { def_id } -> List.mem def_id !verified_closure_paths
+    | Adt { id = { name }; substs } -> is_spec_crate_path name && List.for_all generic_arg_is_std_only substs
+    | RawPtr { ty } | Ref { ty } | Slice ty -> ty_is_std_only ty
+    | Array { elem_ty } -> ty_is_std_only elem_ty
+    | Tuple tys -> List.for_all ty_is_std_only tys
+    | _ -> false
+
+  and generic_arg_is_std_only (arg : D.generic_arg) =
+    match arg.kind with Type ty -> ty_is_std_only ty | Lifetime _ | Const _ -> true
+
+  (* Whether a type may mention a type parameter (see `passthrough_wrapper_paths`). True for the kinds of types it does not look into. *)
+  and ty_mentions_param ({ kind } : D.ty) =
+    match kind with
+    | Bool | Int _ | UInt _ | Char | Float _ | Str | Never -> false
+    | Param _ -> true
+    | Adt { substs } -> List.exists generic_arg_mentions_param substs
+    | Alias { args } -> List.exists generic_arg_mentions_param args
+    | RawPtr { ty } | Ref { ty } | Slice ty -> ty_mentions_param ty
+    | Array { elem_ty } -> ty_mentions_param elem_ty
+    | Tuple tys -> List.exists ty_mentions_param tys
+    | FnPtr { output; erased_inputs_and_output } -> List.exists ty_mentions_param (output :: erased_inputs_and_output)
+    | _ -> true
+
+  and generic_arg_mentions_param (arg : D.generic_arg) =
+    match arg.kind with Type ty -> ty_mentions_param ty | Lifetime _ | Const _ -> false
+
+  (* `ty_is_std_only`, where a type parameter counts as std only: in a wrapper of `passthrough_wrapper_paths`, whose callers' generic
+     arguments are std only. *)
+  and ty_is_std_only_mod_params ({ kind } as ty : D.ty) =
+    match kind with
+    | Param _ -> true
+    | Adt { id = { name }; substs } -> is_spec_crate_path name && List.for_all generic_arg_is_std_only_mod_params substs
+    | RawPtr { ty } | Ref { ty } | Slice ty -> ty_is_std_only_mod_params ty
+    | Array { elem_ty } -> ty_is_std_only_mod_params elem_ty
+    | Tuple tys -> List.for_all ty_is_std_only_mod_params tys
+    | _ -> ty_is_std_only ty
+
+  and generic_arg_is_std_only_mod_params (arg : D.generic_arg) =
+    match arg.kind with Type ty -> ty_is_std_only_mod_params ty | Lifetime _ | Const _ -> true
+
+  (* SOUNDNESS (see `passthrough_wrapper_paths`): whether a body is that of a `__VeriFast_wrapper` fn whose arguments of types that mention
+     a type parameter are used only as whole moved arguments of calls of functions of a crate with specs whose generic arguments are std
+     only up to type parameters, or dropped; and in which no other local (the result included) has a type that mentions a type parameter.
+     Any statement or terminator of another kind than those below makes it not such a body. *)
+  and body_is_passthrough_wrapper (body : D.body) =
+    String.ends_with ~suffix:"__VeriFast_wrapper" body.def_path &&
+    (* A free fn only (attack w2: a trait fn's default body is not the body that runs for an impl that overrides it; nor is an
+       impl's fn the only body that a call of a trait fn can reach). *)
+    body.def_kind = Fn && body.impl_self_ty = D.Nothing && not body.is_trait_fn && body.implemented_trait_fn = "" &&
+    let n_inputs = List.length body.inputs in
+    let locals = List.mapi (fun i (decl : D.local_decl) -> (i, decl.id.name, decl.ty)) body.local_decls in
+    let passed0 = locals |> List.filter_map (fun (i, x, ty) -> if 1 <= i && i <= n_inputs && ty_mentions_param ty then Some x else None) in
+    (* `x = move y` (rustc moves an argument into a temporary before a call): x is handed on like y. *)
+    let move_of (s : D.statement) =
+      match s.kind with
+      | Assign { lhs_place = { local = x; projection = [] }; rhs_rvalue = Use (Move { local = y; projection = [] }) } -> Some (x.name, y.name)
+      | _ -> None
+    in
+    let moves = body.basic_blocks |> List.concat_map (fun (bb : D.basic_block) -> List.filter_map move_of bb.statements) in
+    let rec close_passed passed =
+      let passed' = List.sort_uniq compare (passed @ List.filter_map (fun (x, y) -> if List.mem y passed then Some x else None) moves) in
+      if List.length passed' = List.length passed then passed else close_passed passed'
+    in
+    let passed = close_passed (List.sort_uniq compare passed0) in
+    let others_ok = locals |> List.for_all (fun (i, x, ty) -> if i = 0 then not (List.mem x passed) && not (ty_mentions_param ty) else List.mem x passed || not (ty_mentions_param ty)) in
+    let is_handing_move (s : D.statement) = match move_of s with Some (_, y) -> List.mem y passed | None -> false in
+    let place_mentions (place : D.place) =
+      List.mem place.local.name passed ||
+      place.projection |> List.exists (function D.Index { local } -> List.mem local.name passed | _ -> false)
+    in
+    let operand_mentions (op : D.operand) =
+      match op with Copy place | Move place -> place_mentions place | Constant _ | RuntimeChecks _ -> false
+    in
+    let rvalue_mentions (rv : D.rvalue) =
+      match rv with
+      | Use op -> operand_mentions op
+      | Ref { place } -> place_mentions place
+      | RawPtr { place } -> place_mentions place
+      | Cast { operand } -> operand_mentions operand
+      | BinaryOp { operandl; operandr } -> operand_mentions operandl || operand_mentions operandr
+      | Aggregate { operands } -> List.exists operand_mentions operands
+      | UnaryOp { operand } -> operand_mentions operand
+      | Discriminant { place } -> place_mentions place
+      | Repeat { operand } -> operand_mentions operand
+      | ThreadLocalRef -> false
+    in
+    let statement_ok (s : D.statement) =
+      match s.kind with
+      | Assign _ when is_handing_move s -> true
+      | Assign { lhs_place; rhs_rvalue } -> not (place_mentions lhs_place) && not (rvalue_mentions rhs_rvalue)
+      | Nop | StorageLive _ | StorageDead _ -> true
+      | PlaceMention place -> not (place_mentions place)
+      | Assume op -> not (operand_mentions op)
+      | SetDiscriminant | CopyNonOverlapping -> false
+    in
+    let terminator_ok (t : D.terminator) =
+      match t.kind with
+      | Goto _ | UnwindResume | Return | Unreachable | UnwindTerminate -> true
+      | SwitchInt { discr } -> not (operand_mentions discr)
+      | Assert { cond } -> not (operand_mentions cond)
+      (* A drop runs no code of this crate either: only of a whole local whose type is std only up to type parameters. *)
+      | Drop { place } ->
+        place.projection = [] &&
+        (match List.find_opt (fun (_, x, _) -> x = place.local.name) locals with
+         | Some (_, _, ty) -> ty_is_std_only_mod_params ty
+         | None -> false)
+      | Call { func; args; destination; real_substs } ->
+        not (operand_mentions func) && not (place_mentions destination) &&
+        let handed_on (op : D.operand) =
+          match op with Move { local; projection = [] } -> List.mem local.name passed | _ -> false
+        in
+        args |> List.for_all (fun op -> not (operand_mentions op) || handed_on op) &&
+        (* EVERY call (not only those that are handed such an argument; attack w1: a generic fn of this crate called with the
+           type parameter in its generic arguments and the closure's address) is of a function item (no fn pointer, no dyn)
+           of a crate with specs whose generic arguments are std only up to type parameters, so no code of this crate runs
+           in it; or the tag of a ghost command (`crate::VeriFast_ghost_command()`, an empty fn that the preprocessor adds). *)
+        (match func with
+         | Constant { const = Val { ty = { kind = FnDef { id = { name }; substs } } } } ->
+           (name = "VeriFast_ghost_command" && args = [] && substs = []) ||
+           (* Not a direct call of the closure (Fn::call, FnMut::call_mut, FnOnce::call_once): that is refused when the closure is
+              passed directly too (G242). *)
+           let cname = canonicalize_item_name name in
+           not (List.exists (fun s -> String.ends_with ~suffix:s cname) [ "::FnOnce::call_once"; "::FnMut::call_mut"; "::Fn::call" ]) &&
+           is_spec_crate_path name && List.for_all generic_arg_is_std_only_mod_params (substs @ real_substs)
+         | _ -> false)
+      | TailCall | Yield | CoroutineDrop | FalseEdge | InlineAsm -> false
+    in
+    others_ok &&
+    body.basic_blocks |> List.for_all (fun (bb : D.basic_block) -> List.for_all statement_ok bb.statements && terminator_ok bb.terminator)
+
+  (* Whether a path is that of an item of a crate with specs: std (VeriFast reads `core::` as `std::`, see canonicalize_item_name), or a
+     crate of -extern_spec. Not if the first segment of the path is also that of an item of this crate (e.g. a module `core`). *)
+  and is_spec_crate_path (name : string) =
+    let first = match String.index_opt name ':' with Some i -> String.sub name 0 i | None -> name in
+    not (List.mem first !local_root_names) &&
+    let name = canonicalize_item_name name in
+    List.exists (fun c -> String.starts_with ~prefix:(c ^ "::") name) !spec_crate_names
 
   (* Whether a kind of type that is not listed here occurs in the type of a field as it is written. (G284 asked this of UnsafeCell too; since
      G266 stage 4 an UnsafeCell counts as any struct.) What an associated type stands for is not looked at here: the exporter does that
@@ -3083,13 +3300,87 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             List.exists generic_arg_has_unverified_fn substs
         | _ -> false
       in
-      if has_closure_substs then
+      (* SOUNDNESS: a verified closure whose signature mentions a lifetime (`closures_with_lifetimes_paths`) gets the tokens
+         of those lifetimes from its contract, which no caller of `call_once`, `call_mut` or `call` is asked for. It may be
+         passed or called only by a call of a std function (real Rust code, not code verified against those trusted specs)
+         whose generic arguments name no type of this crate (`ty_is_std_only`): then every lifetime with which that call
+         can call the closure is one of its generic arguments (perhaps inside a type argument, or a late-bound one), or one
+         of its own, which it keeps alive while it uses it. verify_call then holds back a part of the token of each
+         lifetime in the generic arguments for the whole call (`Ast.rust_calls_holding_lifetimes`), so each is alive
+         whenever the call calls the closure. A call that can call it later gets it back in a value whose type mentions
+         it, and so is again such a call.
+         But VeriFast's type of the closure leaves out the lifetimes of the items around it (G200), and its signature can name
+         them (`|x: &'e u8|` in `impl<'e>`), while the generic arguments need not (`Iter<'static, u8>`): rustc then passes a
+         reference of another lifetime as `&'e u8`. The closure's contract gives its body the token of 'e too. So these
+         lifetimes (`closure_sig_parent_lifetimes`) are held as well: the call must be in the closure's parent, where they are
+         lifetime parameters of the caller. A region of the signature that has no name here ("?") is refused.
+         A region that rustc inferred has no name and cannot be held. It is accepted only at the one call of which the closure
+         expression is an argument (`'<call>:…`), and only if the closure names no lifetime of the items around it (the
+         exporter refuses it otherwise): then that region is constrained only at that call, by the lifetimes in its generic
+         arguments, which are held. *)
+      let lifetime_closure_call =
+        match D.decode_operand callee_cpn with
+          Constant {const = Val {ty = {kind = FnDef { id = { name }; substs }}}}
+          when List.exists generic_arg_has_lifetime_closure (substs @ real_substs) ->
+            let closures = List.sort_uniq compare (List.concat_map lifetime_closures_in_generic_arg (substs @ real_substs)) in
+            let parent_lfts =
+              closures
+              |> List.concat_map (fun c -> Option.value ~default:[ "?" ] (List.assoc_opt c !closure_sig_parent_lifetimes))
+              |> List.sort_uniq compare
+            in
+            (* `'<call>:L:C:L':C'`: the closure's signature has a lifetime that rustc inferred, and the closure expression is an
+               argument of the call with that span; accepted only at that call (see closure_sig_parent_lifetimes in the exporter). *)
+            let call_marks, parent_lfts = List.partition (String.starts_with ~prefix:"'<call>") parent_lfts in
+            let mark_of = function
+              | Ast.Lexed ((_, l1, c1), (_, l2, c2)) -> Some (Printf.sprintf "'<call>:%d:%d:%d:%d" l1 c1 l2 c2)
+              | _ -> None
+            in
+            let is_this_call m = Some m = mark_of call_loc || Some m = mark_of fn_loc in
+            let in_parent c = closure_parent_path c = !Rust_parser.enclosing_fn_path in
+            let parent_lfts_ok =
+              not (List.mem "?" parent_lfts) && (parent_lfts = [] || List.for_all in_parent closures)
+              && List.for_all is_this_call call_marks
+            in
+            (* The closures accepted here because of a `'<call>` mark: each only once (see `inferred_closures_accepted`). *)
+            let inferred_closures =
+              List.filter
+                (fun c -> List.exists (String.starts_with ~prefix:"'<call>") (Option.value ~default:[] (List.assoc_opt c !closure_sig_parent_lifetimes)))
+                closures
+            in
+            let inferred_once = not (List.exists (fun c -> List.mem c !inferred_closures_accepted) inferred_closures) in
+            if call_loc <> Ast.DummyLoc && (is_spec_crate_path name || List.mem name !passthrough_wrapper_paths)
+               && List.for_all generic_arg_is_std_only (substs @ real_substs)
+               && parent_lfts_ok && inferred_once && !Rust_parser.enclosing_fn_path <> None
+            then begin
+              inferred_closures_accepted := inferred_closures @ !inferred_closures_accepted;
+              `Held parent_lfts
+            end
+            else `Refused
+        (* In a wrapper of `passthrough_wrapper_paths`: a call whose generic arguments mention a type parameter (one of those that
+           can be passed a closure of `closures_with_lifetimes_paths`) holds the tokens of the lifetimes in them, as above. *)
+        | Constant {const = Val {ty = {kind = FnDef { substs }}}}
+          when (match !Rust_parser.enclosing_fn_path with Some p -> List.mem p !passthrough_wrapper_paths | None -> false)
+               && List.exists generic_arg_mentions_param (substs @ real_substs) ->
+            if call_loc <> Ast.DummyLoc then `Held [] else `Refused
+        | _ -> `None
+      in
+      begin match lifetime_closure_call, !Rust_parser.enclosing_fn_path with
+        `Held parent_lfts, Some fn_path ->
+        (* SOUNDNESS: keyed by the calling body and the location (see `Ast.rust_calls_holding_lifetimes`); two calls at one location
+           in one body get the union of their lists. *)
+        let key = (TrName.translate_def_path fn_path, call_loc) in
+        let old = Option.value ~default:[] (List.assoc_opt key !Ast.rust_calls_holding_lifetimes) in
+        Ast.rust_calls_holding_lifetimes :=
+          (key, List.sort_uniq compare (old @ parent_lfts)) :: List.remove_assoc key !Ast.rust_calls_holding_lifetimes
+      | _ -> ()
+      end;
+      if has_closure_substs || lifetime_closure_call = `Refused then
         Ok
           ( [],
             FnCallResult
               (Ast.CallExpr
                   ( fn_loc,
-                    "#verifast_call_with_closure_genargs",
+                    (if has_closure_substs then "#verifast_call_with_closure_genargs" else "#verifast_call_with_lifetime_closure"),
                     [],
                     [],
                     [],
@@ -11171,6 +11462,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           "rust/std/lib.rsspec"
       in
       let header_names = ("std", std_header_path) :: extern_header_names in
+      spec_crate_names := List.map fst header_names;
       (* The specs of another crate can mention the types and ghost declarations in the std specs, e.g. Option. *)
       let headers =
         parse_prelude ()
@@ -11733,6 +12025,20 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       let closure_bodies_cpn = closure_bodies_to_verify bodies_cpn closure_bodies_cpn in
       let bodies_cpn = bodies_cpn @ closure_bodies_cpn in
       verified_closure_paths := List.map BodyRd.def_path_get closure_bodies_cpn;
+      closure_sig_parent_lifetimes :=
+        List.map (fun body_cpn -> (BodyRd.def_path_get body_cpn, BodyRd.closure_sig_parent_lifetimes_get_list body_cpn)) closure_bodies_cpn;
+      inferred_closures_accepted := [];
+      local_root_names :=
+        (let first path = match String.index_opt path ':' with Some i -> String.sub path 0 i | None -> path in
+         List.map first
+           (List.filter_map (function Ast.ModuleDecl (_, name, _, _) -> Some name | _ -> None) module_decls
+            @ List.map TraitRd.name_get traits_cpn
+            @ List.map BodyRd.def_path_get bodies_cpn));
+      passthrough_wrapper_paths :=
+        bodies_cpn
+        |> List.filter (fun body_cpn -> String.ends_with ~suffix:"__VeriFast_wrapper" (BodyRd.def_path_get body_cpn))
+        |> List.filter (fun body_cpn -> body_is_passthrough_wrapper (D.decode_body body_cpn))
+        |> List.map BodyRd.def_path_get;
       owned_assoc_consts := VfMirRd.VfMir.owned_assoc_consts_get_list vf_mir_cpn;
       closures_with_lifetimes_paths :=
         closure_bodies_cpn

@@ -1021,7 +1021,7 @@ struct Body {
     # a projection, or a tuple, array, raw pointer or ADT with one) and no lifetimes, for which rustc proves `Copy` from the fn's
     # bounds (type_is_copy_modulo_regions in the body's typing env).
     # Empty for a closure.
-    copyTys @38: List(Ty);
+    copyTys @39: List(Ty);
     implementedTraitFn @28: Text; # The path of the trait fn that this fn of a trait impl implements; "" for other fns
     isTraitFn @12: Bool;
     isDropFn @13: Bool; # Implements std::ops::Drop::drop
@@ -1055,6 +1055,12 @@ struct Body {
     # For a closure that Option::map is given: why the verified crate must not write out Option::map and call a named fn in place of the closure;
     # "" if it may. See vf_mir_exporter/src/named_closures.rs.
     mappedFnProblem @36: Text;
+    # For a closure: the lifetimes of the items around it that its signature names, as VeriFast names them in the body of its parent
+    # (lifetimes bound in the signature and 'static are left out). "?" stands for one that has no such name. If the signature has a
+    # lifetime that rustc inferred: "'<call>:L:C:L':C'", the span of the call of which the closure expression is an argument, or "?"
+    # (also if the closure names a lifetime of the items around it).
+    # VeriFast's type of the closure leaves these out (G200). See closure_sig_parent_lifetimes in vf_mir_exporter/src/named_closures.rs.
+    closureSigParentLifetimes @38: List(Text);
     visibility @22: Visibility;
 }
 

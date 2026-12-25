@@ -5,7 +5,10 @@
 // only for <Args>.own(t, args), and std functions such as Option::map do not ask for the lifetimes in their type
 // arguments either. So a caller whose lifetime 'k has ended, and whose memory behind r: &'k u8 has been freed, could
 // call a closure that reads *r. Such a closure (one whose arguments or output mention a lifetime) is still verified,
-// but a call that passes it, or calls it, is refused.
+// but a call that passes it, or calls it, is refused, unless it is a call of a std function whose generic arguments
+// name no type of this crate and the caller holds a part of the token of every lifetime in them for the whole call
+// (held_lifetimes.rs). Each call below is refused: apply, apply2 and apply_sugar are code of this crate, and the
+// direct call_once and Option::map are refused before that rule applies.
 #![feature(fn_traits, unboxed_closures)]
 
 // Makes a reference r whose lifetime 'k has ended and whose memory has been freed, with r's ownership at 'k.

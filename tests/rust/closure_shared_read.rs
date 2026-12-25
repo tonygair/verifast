@@ -7,8 +7,10 @@
 // can read, and nothing else.
 //
 // The fraction of 'r's token that these steps use comes from the closure's generated contract, which nothing
-// that calls a closure provides (closure_dead_lifetime/full_chain.rs). So such a closure is verified, but it
-// cannot be passed or called: only made, as in a `debug_assert!` whose code is not run.
+// that calls a closure provides (closure_dead_lifetime/full_chain.rs). So such a closure can be passed only to a
+// std function whose generic arguments name no type of this crate, while the caller holds a part of the token of
+// each lifetime in them (closure_dead_lifetime/held_lifetimes.rs); otherwise it can only be made, as in a
+// `debug_assert!` whose code is not run.
 
 // A pattern `&v` reads at the start of the closure body.
 unsafe fn or_all()
@@ -18,8 +20,7 @@ unsafe fn or_all()
     let _f = |acc: u64, &v: &u64| acc | v;
 }
 
-// UNSOUND if accepted: passing that closure. A caller of `fold` need not keep the lifetimes in its type argument
-// `B` alive, and FnMut::call_mut does not ask for them.
+// Passing that closure to `fold`: the caller holds 'a, the only lifetime in fold's generic arguments, for the whole call.
 unsafe fn or_all_passed<'a>(it: std::slice::Iter<'a, u64>) -> u64
 //@ req thread_token(?t) &*& [?q]lifetime_token('a) &*& <std::slice::Iter<'a, u64>>.own(t, it);
 //@ ens thread_token(t) &*& [q]lifetime_token('a);
@@ -27,7 +28,7 @@ unsafe fn or_all_passed<'a>(it: std::slice::Iter<'a, u64>) -> u64
 {
     //@ close_closure_own::<{closure 0}>(t);
     //@ close u64_own(t, 0);
-    it.fold/*@::<'a, u64, u64, std_closure_<{closure 0}>>@*/(0, |acc, &v| acc | v) //~should_fail
+    it.fold/*@::<'a, u64, u64, std_closure_<{closure 0}>>@*/(0, |acc, &v| acc | v)
 }
 
 // A closure in the arguments of a macro (as in Ch28's `Big64x20::mul_pow2`, whose
